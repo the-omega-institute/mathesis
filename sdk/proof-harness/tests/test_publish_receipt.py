@@ -20,7 +20,8 @@ REPO = PUBLISHER.REPO
 
 class PublicationTests(unittest.TestCase):
     def fixture(self, maintenance=False, stale=False, unrelated=False, corrupt=False, existing=False,
-                auto=False, changed_base=False, draft=False, closed_request=False, missing_digest=False):
+                auto=False, changed_base=False, draft=False, closed_request=False, missing_digest=False,
+                wrong_run_revision=False):
         pr = {"merged": not auto, "merge_commit_sha": "d" * 40, "state": "open", "draft": draft,
               "head": {"sha": "a" * 40}, "base": {"repo": {"full_name": REPO}, "ref": "main",
                                                      "sha": ("c" if changed_base else "b") * 40},
@@ -43,7 +44,7 @@ class PublicationTests(unittest.TestCase):
         if missing_digest:
             del artifact["digest"]
         run = {"workflow_id": 99 if unrelated else 9, "event": "pull_request_target",
-               "conclusion": "success", "head_sha": "b" * 40,
+               "conclusion": "success", "head_sha": ("b" if wrong_run_revision else "a") * 40,
                "id": 8, "run_attempt": 1, "repository": {"full_name": REPO},
                "path": ".github/workflows/proof.yml",
                "html_url": f"https://github.com/{REPO}/actions/runs/8"}
@@ -147,6 +148,14 @@ class PublicationTests(unittest.TestCase):
     def test_missing_artifact_checksum_is_not_trusted(self):
         with self.assertRaisesRegex(ValueError, "Missing result artifact checksum"):
             self.fixture(missing_digest=True)
+
+    def test_run_api_identifies_the_candidate_separately_from_the_trusted_base(self):
+        # Real PR #2: the run API identified its candidate, while the plan's
+        # trusted base was a different revision. A base-only match is stale.
+        with self.assertRaisesRegex(ValueError, "No successful trusted check"):
+            self.fixture(wrong_run_revision=True)
+        calls = self.fixture(auto=True, wrong_run_revision=True)
+        self.assertFalse(any(call[:3] == ("api", "--method", "PUT") for call in calls))
 
 
 if __name__ == "__main__":

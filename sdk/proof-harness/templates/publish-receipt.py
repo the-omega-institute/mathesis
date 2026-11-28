@@ -61,7 +61,9 @@ def checked_evidence(artifact, run, number, pr):
     if (identity.get("repository") != REPO or identity.get("pull_request") != number
             or identity.get("head") != pr["head"]["sha"]
             or identity.get("contributor_id") != pr["user"]["id"]
-            or identity.get("base") != run["head_sha"]):
+            # The run API names the candidate here, even though GITHUB_SHA
+            # inside pull_request_target names the trusted base workflow.
+            or identity.get("head") != run["head_sha"]):
         return None
     with tempfile.TemporaryDirectory(prefix="proof-check-") as temporary:
         folder = Path(temporary)
