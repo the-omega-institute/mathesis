@@ -1375,6 +1375,23 @@ PRs. A completion includes its merge commit, time, contributor and ranking
 eligibility. An unseeded snapshot has a null observation time. The worker keeps
 the last snapshot on refresh failures.
 
+An open request may include `contribution_target`, containing its reviewed
+mathematical statement, definitions, hypotheses, conclusion, correspondence and
+scope in `review`, together with the exact `lean` text, `target_digest`, pinned
+`toolchain`, `source_url`, target `id` and immutable repository `revision`. This
+field is absent until the complete target is ready. Once the protected
+contribution repository contains its solution, the target is no longer offered;
+`lean_source` points to that immutable proof while shared-library review is
+pending. This does not change the request to `merged`.
+
+A shared-library completion imported from the fixed-target route includes
+`proof_origin: {url, revision, receipt_url, integrator}`. Its `contributor` is the
+original proof author, not the porting account. The importer validates the original
+merged PR, exact proof revision, permanent receipt and successful checking run.
+Such independently checked external contributions become rank-eligible on
+shared-library admission; historical direct imports retain their explicit
+eligibility configuration. Platform accounts and self-work remain excluded.
+
 `GET /api/v1/formalization-requests/leaderboard?period=all|month` returns
 `repository`, `observed_at` and `rows` with rank, contributor, completed count
 and request numbers. Counting requires linked merged contributions; claiming

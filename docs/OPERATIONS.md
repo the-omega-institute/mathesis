@@ -261,14 +261,20 @@ in [API.md](API.md#shared-formalization-requests). Supply a mounted public-read
 GitHub token via `WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE` if traffic exceeds the
 anonymous quota. The token is never sent to a source-provided URL.
 
-All merged contributors keep attribution. Competitive ranking requires a verified
-external identity in `WISHPOOL_REQUESTS_RANKED_LOGINS`, and is always refused for
-request authors and `WISHPOOL_REQUESTS_UNRANKED_LOGINS`. This prevents
-unknown author/coauthor GitHub identities from automatically receiving points.
-For CLI bootstrap the corresponding eligibility environment variable is
-`MATHESIS_REQUESTS_RANKED_LOGINS`; it defaults to empty. Review source authorship
-before adding an identity; do not equate the issue creator with every author.
-An administrator importing a curated snapshot is responsible for the same rule.
+All merged contributors keep attribution. A fixed-target contribution becomes
+rank-eligible after shared-library admission verifies its original contribution
+PR, immutable proof revision, permanent receipt and actual successful checking
+run. Credit belongs to the original proof author, even when another account ports
+the proof. Intake acceptance alone does not complete the request or award points.
+
+Historical direct shared-library imports still require a verified external
+identity in `WISHPOOL_REQUESTS_RANKED_LOGINS`. For CLI bootstrap the corresponding
+variable is `MATHESIS_REQUESTS_RANKED_LOGINS`; it defaults to empty. Both routes
+exclude request authors and `WISHPOOL_REQUESTS_UNRANKED_LOGINS`, including platform
+accounts. Review source authorship before adding an identity; do not equate the
+issue creator with every author. An administrator importing a curated snapshot
+is responsible for the same rule. See [the contribution contract](contract/35-fixed-target-contributions.md)
+for the exact admission and provenance requirements.
 
 There is no dedicated collected-proof CMA sandbox or proof-generation queue.
 Startup supersedes only obsolete `collected_formalization` jobs that are waiting,
