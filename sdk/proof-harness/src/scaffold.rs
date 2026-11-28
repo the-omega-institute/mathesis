@@ -22,6 +22,7 @@ pub fn scaffold(destination: &Path, revision: &str, maintainer: &str) -> Result<
     };
     let files = [
         ("README.md",include_str!("../templates/README.md").replace("__HARNESS_REVISION__",revision)),
+        ("CONTRIBUTING.md", include_str!("../templates/CONTRIBUTING.md").to_string()),
         (".github/workflows/proof.yml",include_str!("../templates/proof.yml").replace("__HARNESS_REVISION__",revision)),
         (".github/workflows/publish-receipt.yml",include_str!("../templates/publish-receipt.yml").replace("__HARNESS_REVISION__",revision)),
         ("tools/prepare-proof.py",include_str!("../templates/prepare-proof.py").into()),
