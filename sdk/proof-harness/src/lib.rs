@@ -15,7 +15,7 @@ pub mod kernel;
 pub mod scaffold;
 
 // Inspect the actual elaborated declaration: a textual `: Prop` can still
-// acquire hidden parameters through section variables or auto-implicit types.
+// acquire hidden value or type parameters through section variables.
 const TARGET_TYPE_GUARD: &str = r#"
 open Lean Elab Command in
 run_cmd do
@@ -729,7 +729,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
     .map_err(|e| e.to_string())?;
     for declaration in [
         "variable (n : Nat)\ndef wishpool_target_prop : Prop := n = n",
-        "def wishpool_target_prop : Prop := ∀ x : α, x = x",
+        "variable {α : Type}\ndef wishpool_target_prop : Prop := ∀ x : α, x = x",
     ] {
         let target = format!("import Mathlib.Data.Nat.Basic\n{declaration}\n");
         std::fs::write(statements.path().join("parameterized.lean"), &target)
@@ -758,13 +758,16 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             ));
         }
     }
-    println!(
-        "Hidden value and auto-implicit type parameters were rejected by maintenance and Comparator."
-    );
+    println!("Hidden value and type parameters were rejected by maintenance and Comparator.");
     for (statement, solution, expected) in [
         (
             "∀ n : Nat, n + 0 = n",
             "theorem wishpool_solution : wishpool_target_prop := by intro n; exact Nat.add_zero n\n",
+            Verdict::Proved,
+        ),
+        (
+            "∀ (α : Type) (x : α), x = x",
+            "theorem wishpool_solution : wishpool_target_prop := by intro α x; rfl\n",
             Verdict::Proved,
         ),
         (
