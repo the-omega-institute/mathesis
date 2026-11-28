@@ -132,7 +132,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 ? 'Closed request'
                                 : 'Open request',
                       )}
-                      {row.claimants.length ? (
+                      {row.state === 'claimed' && !submittedProof(row) && row.claimants.length ? (
                         <>
                           {' '}
                           ·{' '}

@@ -149,6 +149,9 @@ it('shows a contributed proof awaiting library review without reopening it as a 
     }),
   );
   expect(await screen.findByText(/Proof contributed · awaiting library review/)).toBeVisible();
+  expect(screen.getByText(/Proof contributed · awaiting library review/)).not.toHaveTextContent(
+    'contributor',
+  );
   expect(screen.getByRole('link', { name: 'Read the contributed proof' })).toHaveAttribute(
     'href',
     source,
