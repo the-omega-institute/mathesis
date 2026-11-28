@@ -28,10 +28,11 @@ fn proof_check_failure(error: &str, reason: &str) -> String {
         .lines()
         .map(|line| {
             format!(
-                "  {}",
+                "  | {}",
                 line.chars()
                     .filter(|c| !c.is_control() || *c == '\t')
                     .collect::<String>()
+                    .replace("##[", "# #[")
             )
         })
         .collect::<Vec<_>>()
@@ -100,13 +101,18 @@ mod tests {
     #[test]
     fn rejected_proof_feedback_keeps_the_real_error_without_workflow_commands() {
         let reason = format!(
-            "{}\n::error::untrusted annotation\nerror: theorem statement does not match: α\n",
+            "{}\n::error::untrusted annotation\n##[error]legacy annotation\nerror: theorem statement does not match: α\n",
             "dependency output\n".repeat(2000)
         );
         let message = proof_check_failure("Independent proof check failed", &reason);
         assert!(message.contains("theorem statement does not match: α"));
-        assert!(!message.lines().any(|line| line.starts_with("::")));
-        assert!(message.chars().count() < 20_000);
+        assert!(
+            !message
+                .lines()
+                .any(|line| line.trim_start().starts_with("::"))
+        );
+        assert!(!message.contains("##["));
+        assert!(message.chars().count() < 30_000);
         assert_eq!(proof_check_failure("failure", "  \n"), "failure");
     }
 }
