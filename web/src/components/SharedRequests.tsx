@@ -132,7 +132,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 ? 'Closed request'
                                 : 'Open request',
                       )}
-                      {row.claimants.length ? (
+                      {row.state === 'claimed' && !submittedProof(row) && row.claimants.length ? (
                         <>
                           {' '}
                           ·{' '}
@@ -195,7 +195,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                           </p>
                         ) : null}
                         {row.body ? (
-                          row.contribution_target ? (
+                          row.contribution_target || submittedProof(row) ? (
                             <details>
                               <summary>{t('Source context')}</summary>
                               <Markdown text={row.body} skipHtml />

@@ -149,12 +149,17 @@ it('shows a contributed proof awaiting library review without reopening it as a 
     }),
   );
   expect(await screen.findByText(/Proof contributed · awaiting library review/)).toBeVisible();
+  expect(screen.getByText(/Proof contributed · awaiting library review/)).not.toHaveTextContent(
+    'contributor',
+  );
   expect(screen.getByRole('link', { name: 'Read the contributed proof' })).toHaveAttribute(
     'href',
     source,
   );
   expect(screen.queryByRole('link', { name: 'Start this proof' })).not.toBeInTheDocument();
   expect(screen.queryByText(/The exact Lean target is being prepared/)).not.toBeInTheDocument();
+  expect(screen.getByText('Source context')).toBeVisible();
+  expect(screen.getByText('available in Mathesis')).not.toBeVisible();
 });
 
 it('links leaderboard requests to their in-site reader', () => {
