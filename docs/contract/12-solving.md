@@ -17,6 +17,10 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   commands, and imports other than Mathlib, Target, submitted supporting
   modules validated under §14, and prepared libraries declared by the verifier
   workspace (never imported by a target; see `docs/LIBRARY_BINDING.md`).
+- Targets may first import Mathlib or an explicit Mathlib submodule, keeping
+  simple targets' imports small. The same source, import, exact-type and axiom
+  checks apply to either form. Historical target bytes and receipts are not
+  rewritten for this optional form.
 - The verifier image compiles its prepared library from source at the one
   revision pinned in `infra/verifier/lakefile.toml`. That revision,
   `library-modules.txt` and `library-proof.json` change together, and the image

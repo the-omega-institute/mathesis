@@ -16,14 +16,17 @@ fn request(number: u64, ranked: bool) -> SharedFormalizationRequest {
             revision: "a".repeat(40),
             merged_at: "2026-11-23T00:00:00Z".parse().unwrap(),
             contributor: RequestContributor {
+                id: None,
                 login: "external".into(),
                 url: "https://github.com/external".into(),
                 agent: false,
             },
             ranked,
+            proof_origin: None,
         }],
         paper_repository: None,
         lean_source: None,
+        contribution_target: None,
     }
 }
 
@@ -35,6 +38,83 @@ fn old_request_snapshots_load_without_body_or_discussion() {
     let restored: SharedFormalizationRequest = serde_json::from_value(old).unwrap();
     assert!(restored.body.is_empty());
     assert!(restored.comments.is_empty());
+    assert!(restored.contribution_target.is_none());
+    assert!(restored.completions[0].proof_origin.is_none());
+}
+
+#[tokio::test]
+async fn ready_request_targets_require_complete_review_exact_source_and_open_state() {
+    use sha2::{Digest, Sha256};
+    let w = World::new().await;
+    let lean = "import Mathlib\ndef wishpool_target_prop : Prop := True\n";
+    let mut row = request(1, false);
+    row.state = "open".into();
+    row.completions.clear();
+    row.contribution_target = Some(PreparedRequestTarget {
+        id: "request-1".into(),
+        revision: "a".repeat(40),
+        lean: lean.into(),
+        target_digest: format!("{:x}", Sha256::digest(lean.as_bytes())),
+        toolchain: format!("leanprover/lean4:v4.35.0, Mathlib {}", "b".repeat(40)),
+        source_url: "https://example.invalid/source".into(),
+        review: RequestTargetReview {
+            reviewer: "maintainer".into(),
+            source_statement: "Fixture only.".into(),
+            definitions: "No new definitions.".into(),
+            hypotheses: "No hypotheses.".into(),
+            conclusion: "True.".into(),
+            correspondence: "Exact fixture statement.".into(),
+            scope: "Tests only, no public credit.".into(),
+        },
+    });
+    let snapshot = SharedRequestsSnapshot {
+        revision: 1,
+        observed_at: Some(chrono::Utc::now()),
+        requests: vec![row],
+    };
+    w.app
+        .replace_shared_formalization_requests(&snapshot, 0)
+        .await
+        .unwrap();
+    for variant in ["source", "review", "closed", "revision"] {
+        let mut invalid = snapshot.clone();
+        invalid.revision = 2;
+        match variant {
+            "source" => invalid.requests[0]
+                .contribution_target
+                .as_mut()
+                .unwrap()
+                .lean
+                .push(' '),
+            "review" => invalid.requests[0]
+                .contribution_target
+                .as_mut()
+                .unwrap()
+                .review
+                .hypotheses
+                .clear(),
+            "closed" => invalid.requests[0].state = "closed".into(),
+            "revision" => {
+                invalid.requests[0]
+                    .contribution_target
+                    .as_mut()
+                    .unwrap()
+                    .revision = "main".into()
+            }
+            _ => unreachable!(),
+        }
+        assert!(
+            w.app
+                .replace_shared_formalization_requests(&invalid, 1)
+                .await
+                .is_err(),
+            "{variant}"
+        );
+    }
+    assert_eq!(
+        w.app.shared_formalization_requests().await.unwrap(),
+        snapshot
+    );
 }
 
 #[tokio::test]
@@ -44,6 +124,7 @@ async fn shared_request_snapshot_is_atomic_and_closure_or_claiming_does_not_awar
     claimed.state = "claimed".into();
     claimed.completions.clear();
     claimed.claimants = vec![RequestContributor {
+        id: None,
         login: "claimant".into(),
         url: "https://github.com/claimant".into(),
         agent: false,
@@ -111,6 +192,24 @@ fn board_deduplicates_multiple_prs_for_a_request_and_filters_by_completion_month
     };
     assert_eq!(snapshot.leaderboard(false)[0].completed, 2);
     assert_eq!(snapshot.leaderboard(true)[0].completed, 1);
+}
+
+#[test]
+fn github_rename_does_not_split_one_contributors_rank() {
+    let mut first = request(1, true);
+    first.completions[0].contributor.id = Some(42);
+    let mut second = request(2, true);
+    second.completions[0].contributor.id = Some(42);
+    second.completions[0].contributor.login = "renamed-researcher".into();
+    second.completions[0].contributor.url = "https://github.com/renamed-researcher".into();
+    let snapshot = SharedRequestsSnapshot {
+        revision: 1,
+        observed_at: Some(chrono::Utc::now()),
+        requests: vec![first, second],
+    };
+    let rows = snapshot.leaderboard(false);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].completed, 2);
 }
 
 #[tokio::test]

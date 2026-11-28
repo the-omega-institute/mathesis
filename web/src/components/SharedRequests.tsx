@@ -20,7 +20,9 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
   return (
     <section aria-label={t('Shared formalization requests')}>
       <p>
-        {t('Read the mathematical target, follow the discussion, and see who is contributing.')}
+        {t(
+          'Choose a ready target, contribute a Lean proof, and help build the shared mathematical library.',
+        )}
       </p>
       {selected ? (
         <p>
@@ -51,6 +53,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
               }}
             >
               <option value="open">{t('Open requests')}</option>
+              <option value="ready">{t('Ready to contribute')}</option>
               <option value="claimed">{t('Claimed')}</option>
               <option value="merged">{t('Merged contributions')}</option>
               <option value="all">{t('All')}</option>
@@ -60,17 +63,21 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
       )}
       <Async state={data.state} onRetry={data.reload}>
         {(snapshot) => {
-          const rows = snapshot.requests.filter((row) =>
-            selected
-              ? row.number === selected
-              : (status === 'all' ||
-                  (status === 'open'
-                    ? ['open', 'claimed'].includes(row.state)
-                    : row.state === status)) &&
-                `${row.title}\n${row.body ?? ''}`
-                  .toLowerCase()
-                  .includes(query.trim().toLowerCase()),
-          );
+          const rows = snapshot.requests
+            .filter((row) =>
+              selected
+                ? row.number === selected
+                : (status === 'all' ||
+                    (status === 'open'
+                      ? ['open', 'claimed'].includes(row.state)
+                      : status === 'ready'
+                        ? ['open', 'claimed'].includes(row.state) && !!row.contribution_target
+                        : row.state === status)) &&
+                  `${row.title}\n${row.body ?? ''}`
+                    .toLowerCase()
+                    .includes(query.trim().toLowerCase()),
+            )
+            .sort((a, b) => Number(!!b.contribution_target) - Number(!!a.contribution_target));
           return (
             <>
               {snapshot.observed_at ? (
@@ -100,6 +107,12 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                       </Link>
                     )}
                     <p className="entry-meta">
+                      {row.contribution_target ? (
+                        <>
+                          {t('Ready for a Lean proof')}
+                          {' · '}
+                        </>
+                      ) : null}
                       {t(
                         row.state === 'claimed'
                           ? 'Claimed'
@@ -124,8 +137,56 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                     </p>
                     {selected === row.number ? (
                       <div className="formalization-request-detail">
+                        {row.contribution_target ? (
+                          <section aria-label={t('Fixed proof target')}>
+                            <h3>{t('The result to formalize')}</h3>
+                            <Markdown
+                              text={row.contribution_target.review.source_statement}
+                              skipHtml
+                            />
+                            <p>{row.contribution_target.review.scope}</p>
+                            <p>
+                              {t(
+                                'Fork the contribution repository and submit one proof for this target. The statement and checking environment are already fixed.',
+                              )}
+                            </p>
+                            <p>
+                              <ExternalLink
+                                href={`https://github.com/mathesis-papers/contribute/tree/${row.contribution_target.revision}/targets/${row.contribution_target.id}`}
+                              >
+                                {t('Start this proof')}
+                              </ExternalLink>
+                              {' · '}
+                              <ExternalLink href={row.contribution_target.source_url}>
+                                {t('Mathematical source')}
+                              </ExternalLink>
+                            </p>
+                            <details>
+                              <summary>{t('Complete Lean statement and assumptions')}</summary>
+                              <p>{row.contribution_target.review.definitions}</p>
+                              <p>{row.contribution_target.review.hypotheses}</p>
+                              <pre className="lean-source">
+                                <code>{row.contribution_target.lean}</code>
+                              </pre>
+                              <p className="small muted">{row.contribution_target.toolchain}</p>
+                            </details>
+                          </section>
+                        ) : ['open', 'claimed'].includes(row.state) ? (
+                          <p>
+                            {t(
+                              'The exact Lean target is being prepared. You can discuss the mathematics here; proof submissions open when the statement is ready.',
+                            )}
+                          </p>
+                        ) : null}
                         {row.body ? (
-                          <Markdown text={row.body} skipHtml />
+                          row.contribution_target ? (
+                            <details>
+                              <summary>{t('Source context')}</summary>
+                              <Markdown text={row.body} skipHtml />
+                            </details>
+                          ) : (
+                            <Markdown text={row.body} skipHtml />
+                          )
                         ) : (
                           <p className="muted">
                             {t('The request description is being synchronized.')}
@@ -171,6 +232,14 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 </ExternalLink>
                                 {' · '}
                                 <code>{done.revision.slice(0, 8)}</code>
+                                {done.proof_origin ? (
+                                  <>
+                                    {' · '}
+                                    <ExternalLink href={done.proof_origin.url}>
+                                      {t('Original proof contribution')}
+                                    </ExternalLink>
+                                  </>
+                                ) : null}
                               </p>
                             ))}
                           </div>

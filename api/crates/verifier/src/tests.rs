@@ -54,6 +54,9 @@ fn rejects_all_escape_hatches_and_wrong_module_formats() {
         "@[init boot] def value := 1",
         "@[builtin_init boot] def value := 1",
         "run_meta x",
+        "by_elab do pure (Lean.mkConst ``True.intro)",
+        "eval_expr x",
+        "eval% x",
         "_root_.sorryAx",
         "set_option debug.skipKernelTC true",
         "run_cmd x",
@@ -93,6 +96,24 @@ fn target_conversion_is_exact_and_binders_require_regeneration() {
         "theorem wishpool_target : True := by sorry\n#eval 1",
     ] {
         assert!(convert_target(bad).is_err());
+    }
+}
+
+#[test]
+fn selective_mathlib_targets_keep_exact_type_checks_without_loading_the_entire_library() {
+    let body = "def wishpool_target_prop : Prop := ∀ n : Nat, n + 0 = n\n";
+    assert!(validate_target(&format!("import Mathlib.Data.Nat.Basic\n{body}")).is_ok());
+    for first in [
+        "import Target",
+        "import MathlibFake.Data",
+        "import Mathlib.Data.Nat.Basic Target",
+        "import Mathlib...",
+        "import Mathlib.Data.Nat.Basic -- hidden",
+    ] {
+        assert!(
+            validate_target(&format!("{first}\n{body}")).is_err(),
+            "{first}"
+        );
     }
 }
 #[tokio::test]

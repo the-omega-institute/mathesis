@@ -3,7 +3,7 @@ import { t } from '../i18n/locale';
 import { Link } from '../routing/router';
 
 export function formalizationPrompt(origin: string): string {
-  return `Help me contribute a Lean formalization to Mathesis at ${origin}. Read ${origin}/formalize.md, then choose one open, unclaimed target from ${origin}/api/v1/formalization-requests. Check the precise statement, sources and existing formalizations. Use my existing GitHub connection to claim the request, work in its required Lean environment, and submit a checked proof through the linked contribution process. Preserve the mathematical scope, authorship and licenses. Return the request link, proof contribution and actual verification results. If the proof remains incomplete, explain the remaining mathematical gap.`;
+  return `Help me contribute a Lean formalization to Mathesis at ${origin}. Read ${origin}/formalize.md, then choose one open, unclaimed request with a contribution_target from ${origin}/api/v1/formalization-requests. Read its fixed complete statement, definitions, hypotheses, sources and scope. Use my existing GitHub connection to claim the shared request and open one proof PR in mathesis-papers/contribute. Change only that target's solution and helpers; preserve the target, dependencies and checks. Use the pinned Lean environment. Preserve authorship and licenses. Return the request link, proof contribution and actual verification results. A passing proof check and admission to the shared library are separate. If no ready target is available or the proof remains incomplete, explain the exact remaining gap.`;
 }
 
 export function CommunityParticipation({ pending = false }: { pending?: boolean }) {

@@ -3,9 +3,44 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 pub const REQUEST_REPOSITORY: &str = "the-omega-institute/trureturing-requests";
+pub const PROOF_REPOSITORY: &str = "mathesis-papers/contribute";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RequestTargetReview {
+    pub reviewer: String,
+    pub source_statement: String,
+    pub definitions: String,
+    pub hypotheses: String,
+    pub conclusion: String,
+    pub correspondence: String,
+    pub scope: String,
+}
+
+/// An explicitly reviewed public target. This is not a proof receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PreparedRequestTarget {
+    pub id: String,
+    pub revision: String,
+    pub lean: String,
+    pub target_digest: String,
+    pub toolchain: String,
+    pub source_url: String,
+    pub review: RequestTargetReview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestProofOrigin {
+    pub url: String,
+    pub revision: String,
+    pub receipt_url: String,
+    pub integrator: RequestContributor,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RequestContributor {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<u64>,
     pub login: String,
     pub url: String,
     pub agent: bool,
@@ -19,6 +54,9 @@ pub struct RequestCompletion {
     pub contributor: RequestContributor,
     /// Unknown identities, platform accounts and requester self-work keep attribution without rank.
     pub ranked: bool,
+    /// Validated original contribution when a different account ports the proof.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof_origin: Option<RequestProofOrigin>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -48,6 +86,8 @@ pub struct SharedFormalizationRequest {
     pub completions: Vec<RequestCompletion>,
     pub paper_repository: Option<String>,
     pub lean_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub contribution_target: Option<PreparedRequestTarget>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -81,7 +121,14 @@ impl SharedRequestsSnapshot {
                 {
                     continue;
                 }
-                rows.entry(completed.contributor.login.to_lowercase())
+                let identity = completed
+                    .contributor
+                    .id
+                    .map(|id| format!("github:{id}"))
+                    .unwrap_or_else(|| {
+                        format!("login:{}", completed.contributor.login.to_lowercase())
+                    });
+                rows.entry(identity)
                     .or_insert_with(|| (completed.contributor.clone(), BTreeSet::new()))
                     .1
                     .insert(request.number);

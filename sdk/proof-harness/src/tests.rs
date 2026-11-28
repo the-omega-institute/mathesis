@@ -1,0 +1,340 @@
+use super::*;
+use serde_json::json;
+
+struct Fixture {
+    root: tempfile::TempDir,
+    base: String,
+}
+impl Fixture {
+    fn new() -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let repo = root.path();
+        git(repo, &["init", "-q"], 1024).unwrap();
+        git(
+            repo,
+            &["config", "user.email", "fixture@example.invalid"],
+            1024,
+        )
+        .unwrap();
+        git(repo, &["config", "user.name", "Fixture"], 1024).unwrap();
+        let source = "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∀ n : Nat, n + 0 = n\n";
+        let registry = json!({
+            "schema":"mathesis.proof-targets.v1",
+            "environment":{"lean_toolchain":"leanprover/lean4:v4.35.0",
+                "mathlib_revision":"56a005855ea17e0b0958f73ec801ae140b0a1679"},
+            "targets":{"request-1":{
+                "request":1,"title":"Test fixture, never a public mathematical contribution",
+                "source_url":"https://example.invalid/fixture","state":"ready",
+                "target_digest":digest(source),"lean":source,"review":{
+                    "reviewer":"fixture","source_statement":"For every natural n, n+0=n.",
+                    "definitions":"Nat is the natural numbers, + is natural addition.",
+                    "hypotheses":"No additional hypotheses.","conclusion":"n+0=n.",
+                    "correspondence":"Universal quantification, domain and equality match.",
+                    "scope":"Harness fixture only. No request or credit is created."
+                }
+            }}
+        });
+        std::fs::create_dir_all(repo.join("targets/request-1")).unwrap();
+        std::fs::write(repo.join("targets/request-1/Target.lean"), source).unwrap();
+        std::fs::write(repo.join("targets.json"), registry.to_string()).unwrap();
+        std::fs::create_dir_all(repo.join("environment")).unwrap();
+        for name in ENVIRONMENT_FILES {
+            std::fs::write(repo.join("environment").join(name), "fixture\n").unwrap();
+        }
+        let mut value = Self {
+            root,
+            base: String::new(),
+        };
+        value.base = value.commit();
+        value
+    }
+    fn file(&self, path: &str, source: &str) {
+        let path = self.root.path().join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, source).unwrap();
+    }
+    fn proof(&self) {
+        self.file("proofs/request-1/Solution.lean", "import Target\ntheorem wishpool_solution : wishpool_target_prop := by\n  intro n\n  exact Nat.add_zero n\n");
+    }
+    fn commit(&self) -> String {
+        git(self.root.path(), &["add", "--all"], 1024).unwrap();
+        git(self.root.path(), &["commit", "-qm", "fixture"], 1024).unwrap();
+        String::from_utf8(git(self.root.path(), &["rev-parse", "HEAD"], 1024).unwrap())
+            .unwrap()
+            .trim()
+            .into()
+    }
+    fn plan(&self, head: String) -> Result<Plan> {
+        plan(
+            self.root.path(),
+            Identity {
+                repository: "mathesis-papers/contribute".into(),
+                pull_request: 1,
+                contributor: "external-researcher".into(),
+                contributor_id: 42,
+                base: self.base.clone(),
+                head,
+                harness_revision: "a".repeat(40),
+            },
+        )
+    }
+    fn ready(&self) -> Plan {
+        self.proof();
+        self.plan(self.commit()).unwrap()
+    }
+}
+
+fn receipt(plan: &Plan) -> ContributionReceipt {
+    let shard = &plan.shards[0];
+    ContributionReceipt {
+        schema: SCHEMA.into(),
+        identity: plan.identity.clone(),
+        target: shard.id.clone(),
+        request: shard.request,
+        input_digest: shard.input_digest.clone(),
+        receipt: Receipt {
+            verdict: Verdict::Proved,
+            reason: "fixture only".into(),
+            target_digest: shard.verification.target_digest.clone(),
+            solution_digest: solution_digest(
+                &shard.verification.solution,
+                &shard.verification.modules,
+            ),
+            toolchain: shard.environment.label(),
+            axioms: vec![],
+            duration: 1,
+            checked_at: "2026-11-29T00:00:00Z".parse().unwrap(),
+            used_constants: vec![],
+            library_use: None,
+        },
+        comparison: Some(kernel::KernelCheck {
+            backend: "lean-lake-comparator.v1".into(),
+            sandboxed: true,
+            lean_kernel: true,
+            nanoda: true,
+            target_digest: shard.verification.target_digest.clone(),
+            solution_digest: solution_digest(
+                &shard.verification.solution,
+                &shard.verification.modules,
+            ),
+            toolchain: shard.environment.label(),
+            permitted_axioms: mathesis_verifier::STANDARD_AXIOMS
+                .map(str::to_owned)
+                .to_vec(),
+            report_digest: "b".repeat(64),
+            report: String::new(),
+        }),
+    }
+}
+
+#[test]
+fn plans_exact_target_from_base_and_complete_helpers_from_head() {
+    let f = Fixture::new();
+    f.proof();
+    f.file(
+        "proofs/request-1/Modules/Helpers/Addition.lean",
+        "import Mathlib\nlemma extra (n : Nat) : n + 0 = n := Nat.add_zero n\n",
+    );
+    let p = f.plan(f.commit()).unwrap();
+    assert!(!p.maintenance);
+    assert_eq!(p.shards.len(), 1);
+    assert!(
+        p.shards[0]
+            .verification
+            .modules
+            .contains_key("Helpers.Addition")
+    );
+    assert!(p.shards[0].verification.target.contains("∀ n : Nat"));
+    assert_eq!(p.identity.contributor, "external-researcher");
+}
+
+#[test]
+fn unrelated_base_updates_are_not_candidate_changes_but_current_targets_are_binding() {
+    let mut f = Fixture::new();
+    let original = f.base.clone();
+    f.proof();
+    let head = f.commit();
+    git(f.root.path(), &["checkout", "--detach", &original], 1024).unwrap();
+    f.file("README.md", "New unrelated base documentation.");
+    f.base = f.commit();
+    let p = f.plan(head.clone()).unwrap();
+    assert!(!p.maintenance);
+    assert_eq!(p.identity.base, f.base);
+
+    let registry_path = f.root.path().join("targets.json");
+    let mut registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&registry_path).unwrap()).unwrap();
+    registry["targets"]["request-1"]["state"] = json!("integrated");
+    std::fs::write(registry_path, registry.to_string()).unwrap();
+    f.base = f.commit();
+    assert!(f.plan(head).is_err());
+}
+
+#[test]
+fn rejects_mixed_policy_target_environment_and_cross_target_changes() {
+    for path in [
+        "targets/request-1/Target.lean",
+        ".github/workflows/check.yml",
+        "lakefile.lean",
+        "targets.json",
+        "proofs/request-2/Solution.lean",
+        "proofs/request-1/notes.txt",
+        "proofs/request-1/Modules/../bad.lean",
+    ] {
+        let f = Fixture::new();
+        f.proof();
+        f.file(path, "untrusted change");
+        assert!(f.plan(f.commit()).is_err(), "{path}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn git_objects_reject_symlinks_and_executable_sources_without_following_them() {
+    use std::os::unix::{fs::PermissionsExt, fs::symlink};
+    let f = Fixture::new();
+    f.proof();
+    f.file("proofs/request-1/Modules/Regular.lean", "import Mathlib\n");
+    symlink(
+        "/etc/passwd",
+        f.root.path().join("proofs/request-1/Modules/Evil.lean"),
+    )
+    .unwrap();
+    assert!(f.plan(f.commit()).is_err());
+    std::fs::remove_file(f.root.path().join("proofs/request-1/Modules/Evil.lean")).unwrap();
+    std::fs::set_permissions(
+        f.root.path().join("proofs/request-1/Solution.lean"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    assert!(f.plan(f.commit()).is_err());
+}
+
+#[test]
+fn maintenance_is_never_a_successful_proof_and_review_is_bound_to_target_bytes() {
+    let f = Fixture::new();
+    f.file("README.md", "Maintenance.");
+    let p = f.plan(f.commit()).unwrap();
+    assert!(p.maintenance);
+    assert!(aggregate(&p, &[]).is_err());
+    f.file(
+        "targets/request-1/Target.lean",
+        "import Mathlib\ndef wishpool_target_prop : Prop := True\n",
+    );
+    assert!(f.plan(f.commit()).is_err());
+}
+
+#[test]
+fn refuses_removed_solution_and_unregistered_targets() {
+    let mut f = Fixture::new();
+    let p = f.ready();
+    f.base = p.identity.head;
+    std::fs::remove_file(f.root.path().join("proofs/request-1/Solution.lean")).unwrap();
+    assert!(f.plan(f.commit()).is_err());
+    let f = Fixture::new();
+    f.file("proofs/unknown/Solution.lean", "import Target\n");
+    assert!(f.plan(f.commit()).is_err());
+}
+
+#[test]
+fn aggregate_requires_all_real_receipts_and_exact_identity_source_environment_and_axioms() {
+    let f = Fixture::new();
+    let p = f.ready();
+    aggregate(&p, &[receipt(&p)]).unwrap();
+    assert!(aggregate(&p, &[]).is_err());
+    assert!(aggregate(&p, &[receipt(&p), receipt(&p)]).is_err());
+    for field in [
+        "head",
+        "contributor",
+        "input",
+        "target",
+        "source",
+        "toolchain",
+        "verdict",
+        "axiom",
+        "kernel",
+        "sandbox",
+        "nanoda",
+    ] {
+        let mut r = receipt(&p);
+        match field {
+            "head" => r.identity.head = "b".repeat(40),
+            "contributor" => r.identity.contributor = "porting-bot".into(),
+            "input" => r.input_digest = "old-input".into(),
+            "target" => r.receipt.target_digest = "weakened-target".into(),
+            "source" => r.receipt.solution_digest = "different-helper".into(),
+            "toolchain" => r.receipt.toolchain = "other-environment".into(),
+            "verdict" => r.receipt.verdict = Verdict::Rejected,
+            "axiom" => r.receipt.axioms.push("sorryAx".into()),
+            "kernel" => r.comparison = None,
+            "sandbox" => r.comparison.as_mut().unwrap().sandboxed = false,
+            "nanoda" => r.comparison.as_mut().unwrap().nanoda = false,
+            _ => unreachable!(),
+        }
+        assert!(aggregate(&p, &[r]).is_err(), "{field}");
+    }
+}
+
+#[test]
+fn identity_comes_from_the_github_pr_not_candidate_metadata() {
+    let event = json!({"number":4,"pull_request":{"base":{"sha":"a".repeat(40),
+        "repo":{"full_name":"mathesis-papers/contribute"}},"head":{"sha":"b".repeat(40)},
+        "user":{"login":"researcher","id":42}}});
+    assert_eq!(
+        identity(&event, &"c".repeat(40)).unwrap().contributor,
+        "researcher"
+    );
+    assert!(identity(&event, "main").is_err());
+    let mut agent = event.clone();
+    agent["pull_request"]["user"]["login"] = json!("external-proof-agent[bot]");
+    assert!(identity(&agent, &"c".repeat(40)).is_ok());
+    let mut bad = event;
+    bad["pull_request"]["base"]["repo"]["full_name"] = json!("other/repo");
+    assert!(identity(&bad, &"c".repeat(40)).is_err());
+}
+
+#[test]
+fn proof_backlink_must_name_its_actual_request_without_numeric_prefix_confusion() {
+    let f = Fixture::new();
+    let p = f.ready();
+    request_backlink(
+        &p,
+        &format!("Shared request: https://github.com/{QUEUE}/issues/1"),
+    )
+    .unwrap();
+    assert!(request_backlink(&p, &format!("https://github.com/{QUEUE}/issues/10")).is_err());
+    assert!(request_backlink(&p, "Closes #1").is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires WISHPOOL_TEST_LEAN_WORKSPACE; never accepts a public contribution"]
+async fn real_lean_proof_and_wrong_type_use_the_existing_independent_checker() {
+    let workspace = std::env::var("WISHPOOL_TEST_LEAN_WORKSPACE").expect("prepared Lean workspace");
+    let f = Fixture::new();
+    let mut p = f.ready();
+    let env = Environment::read(Path::new(&workspace)).unwrap();
+    p.shards[0].environment = env.clone();
+    p.shards[0].environment_files = ENVIRONMENT_FILES
+        .iter()
+        .map(|name| {
+            (
+                (*name).into(),
+                digest(&std::fs::read_to_string(Path::new(&workspace).join(name)).unwrap()),
+            )
+        })
+        .collect();
+    p.shards[0].verification.toolchain = env.label();
+    let scratch = tempfile::tempdir().unwrap();
+    let checker = Checker {
+        workspace: workspace.into(),
+        scratch: scratch.path().into(),
+        timeout: std::time::Duration::from_secs(1200),
+    };
+    let r = checker.verify(&p.shards[0].verification).await;
+    assert_eq!(r.verdict, Verdict::Proved, "{}", r.reason);
+    p.shards[0].verification.solution =
+        "import Target\ntheorem wishpool_solution : True := by trivial\n".into();
+    let r = checker.verify(&p.shards[0].verification).await;
+    assert_eq!(r.verdict, Verdict::Rejected);
+    assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
