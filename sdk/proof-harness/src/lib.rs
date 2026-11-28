@@ -300,7 +300,19 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     if proof_paths.is_empty() {
         // This is not a proof success. The workflow labels this as maintenance
         // and branch protection requires a maintainer's review.
-        head.registry()?;
+        let proposed = head.registry()?;
+        for (id, target) in &registry.targets {
+            if base
+                .entries
+                .contains_key(&format!("proofs/{id}/Solution.lean"))
+                && proposed
+                    .targets
+                    .get(id)
+                    .is_none_or(|next| next.target_digest != target.target_digest)
+            {
+                return Err("an accepted proof keeps its original target; register a new target for a revised statement".into());
+            }
+        }
         return Ok(Plan {
             schema: SCHEMA.into(),
             identity,
@@ -325,6 +337,9 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
         .ok_or("this target is not ready for proof contributions")?;
     let prefix = format!("proofs/{id}/");
     let solution_path = format!("{prefix}Solution.lean");
+    if base.entries.contains_key(&solution_path) {
+        return Err("this target already has an accepted proof; follow its shared-library integration instead of replacing the contribution".into());
+    }
     let mut modules = BTreeMap::new();
     // Check the entire target project, not just its changed files. Thus an
     // unchanged malicious helper or a removed Solution cannot escape admission.

@@ -118,6 +118,50 @@ async fn ready_request_targets_require_complete_review_exact_source_and_open_sta
 }
 
 #[tokio::test]
+async fn submitted_proofs_keep_their_source_without_awarding_completion_or_points() {
+    let w = World::new().await;
+    let mut row = request(1, false);
+    row.state = "open".into();
+    row.completions.clear();
+    row.lean_source = Some(format!(
+        "https://github.com/{PROOF_REPOSITORY}/blob/{}/proofs/request-1/Solution.lean",
+        "a".repeat(40)
+    ));
+    let snapshot = SharedRequestsSnapshot {
+        revision: 1,
+        observed_at: Some(chrono::Utc::now()),
+        requests: vec![row],
+    };
+    w.app
+        .replace_shared_formalization_requests(&snapshot, 0)
+        .await
+        .unwrap();
+    assert!(
+        w.app
+            .shared_formalization_requests()
+            .await
+            .unwrap()
+            .leaderboard(false)
+            .is_empty()
+    );
+    for path in [
+        "main/proofs/request-1/Solution.lean",
+        "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/proofs/request-1/workflow.yml",
+    ] {
+        let mut invalid = snapshot.clone();
+        invalid.revision = 2;
+        invalid.requests[0].lean_source =
+            Some(format!("https://github.com/{PROOF_REPOSITORY}/blob/{path}"));
+        assert!(
+            w.app
+                .replace_shared_formalization_requests(&invalid, 1)
+                .await
+                .is_err()
+        );
+    }
+}
+
+#[tokio::test]
 async fn shared_request_snapshot_is_atomic_and_closure_or_claiming_does_not_award_credit() {
     let w = World::new().await;
     let mut claimed = request(2, false);

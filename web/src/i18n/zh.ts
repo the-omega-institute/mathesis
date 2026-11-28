@@ -4,6 +4,10 @@ export const zh: Record<string, string> = {
     '选择已准备好的目标，贡献 Lean 证明，共同建设数学知识库。',
   'Ready to contribute': '可以开始贡献',
   'Ready for a Lean proof': '可提交 Lean 证明',
+  'Proof contributed · awaiting library review': '已贡献证明 · 等待知识库收录',
+  'A proof has been contributed. You can read it while it is reviewed for the shared library.':
+    '已有证明贡献，可以阅读；正在等待共享知识库审查收录。',
+  'Read the contributed proof': '阅读已贡献的证明',
   'Fixed proof target': '固定证明目标',
   'The result to formalize': '需要形式化的结果',
   'Fork the contribution repository and submit one proof for this target. The statement and checking environment are already fixed.':

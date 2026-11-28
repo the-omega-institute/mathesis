@@ -54,6 +54,12 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   Internal accounts and self-work remain excluded from ranking. Preserve
   attribution independently of ranking; never duplicate credit for intake
   and shared-library merges.
+- Once a target has a Solution in the protected contribution base, reject
+  attempts to replace it or change/remove its original statement. Revisions use
+  a new target. Read the same immutable repository tree as the target
+  catalog; stop offering that target and show its contributed source while it
+  awaits shared-library review. Incomplete tree reads retain the previous
+  snapshot. Submitted source alone grants neither completion nor ranking.
 - Successful intake checks are preserved after merge as immutable-by-protocol
   release records containing original plan/receipt bytes and actual workflow
   run/artifact provenance. A retry refuses to replace different evidence.

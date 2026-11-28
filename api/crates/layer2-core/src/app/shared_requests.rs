@@ -27,6 +27,22 @@ fn safe_link(value: &str, prefix: &str) -> bool {
 fn valid_revision(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
+fn submitted_proof(value: &str) -> bool {
+    let prefix = format!("https://github.com/{PROOF_REPOSITORY}/blob/");
+    let Some(rest) = value.strip_prefix(&prefix) else {
+        return false;
+    };
+    let parts: Vec<_> = rest.split('/').collect();
+    parts.len() == 4
+        && valid_revision(parts[0])
+        && parts[1] == "proofs"
+        && !parts[2].is_empty()
+        && parts[2].len() <= 100
+        && parts[2]
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        && parts[3] == "Solution.lean"
+}
 fn valid_target(target: &PreparedRequestTarget) -> bool {
     let review = &target.review;
     let environment = target.toolchain.split_once(", Mathlib ");
@@ -107,8 +123,10 @@ impl App {
                     !safe_link(
                         url,
                         "https://github.com/the-omega-institute/trureturing/blob/",
-                    )
+                    ) && !submitted_proof(url)
                 })
+                || (request.lean_source.as_deref().is_some_and(submitted_proof)
+                    && request.contribution_target.is_some())
                 || request.contribution_target.as_ref().is_some_and(|target| {
                     !valid_target(target) || !["open", "claimed"].contains(&request.state.as_str())
                 })

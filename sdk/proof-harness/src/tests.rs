@@ -237,6 +237,33 @@ fn refuses_removed_solution_and_unregistered_targets() {
 }
 
 #[test]
+fn an_accepted_proof_cannot_be_overwritten_by_another_contribution() {
+    let mut f = Fixture::new();
+    f.base = f.ready().identity.head;
+    f.file(
+        "proofs/request-1/Solution.lean",
+        "import Target\ntheorem wishpool_solution : wishpool_target_prop := by intro n; simp\n",
+    );
+    let error = f.plan(f.commit()).unwrap_err();
+    assert!(error.contains("already has an accepted proof"));
+}
+
+#[test]
+fn maintenance_cannot_change_the_statement_of_an_accepted_proof() {
+    let mut f = Fixture::new();
+    f.base = f.ready().identity.head;
+    let path = f.root.path().join("targets.json");
+    let mut registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let source = "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := False\n";
+    registry["targets"]["request-1"]["lean"] = json!(source);
+    registry["targets"]["request-1"]["target_digest"] = json!(digest(source));
+    std::fs::write(path, registry.to_string()).unwrap();
+    f.file("targets/request-1/Target.lean", source);
+    assert!(f.plan(f.commit()).unwrap_err().contains("original target"));
+}
+
+#[test]
 fn aggregate_requires_all_real_receipts_and_exact_identity_source_environment_and_axioms() {
     let f = Fixture::new();
     let p = f.ready();

@@ -328,14 +328,49 @@ fn prepared_targets(
     Ok(rows)
 }
 
-async fn fetch_prepared_targets(
-    github: &GitHub,
-) -> Result<BTreeMap<u64, PreparedRequestTarget>, String> {
+#[derive(Default)]
+struct PreparedContributions {
+    targets: BTreeMap<u64, PreparedRequestTarget>,
+    submitted: BTreeMap<u64, String>,
+}
+
+fn available_targets(
+    targets: BTreeMap<u64, PreparedRequestTarget>,
+    tree: &Value,
+    revision: &str,
+) -> Result<PreparedContributions, String> {
+    if tree["truncated"] != false {
+        return Err("incomplete contribution source tree".into());
+    }
+    let files: BTreeSet<_> = tree["tree"]
+        .as_array()
+        .ok_or("missing contribution source tree")?
+        .iter()
+        .filter(|entry| entry["type"] == "blob" && entry["mode"] == "100644")
+        .filter_map(|entry| entry["path"].as_str())
+        .collect();
+    let mut result = PreparedContributions::default();
+    for (number, target) in targets {
+        let path = format!("proofs/{}/Solution.lean", target.id);
+        if files.contains(path.as_str()) {
+            // This is submitted source, not a new completion or ranking event.
+            result.submitted.insert(
+                number,
+                format!("https://github.com/{PROOF_REPOSITORY}/blob/{revision}/{path}"),
+            );
+        } else {
+            result.targets.insert(number, target);
+        }
+    }
+    Ok(result)
+}
+
+async fn fetch_prepared_targets(github: &GitHub) -> Result<PreparedContributions, String> {
     let branch = github
         .get(&format!("/repos/{PROOF_REPOSITORY}/git/ref/heads/main"))
         .await?;
     if branch.is_null() {
-        return Ok(BTreeMap::new());
+        return Ok(PreparedContributions::default());
     }
     let revision = branch["object"]["sha"]
         .as_str()
@@ -361,10 +396,19 @@ async fn fetch_prepared_targets(
     if bytes.len() > 1_048_576 {
         return Err("target catalog exceeds 1 MiB".into());
     }
-    prepared_targets(
+    let targets = prepared_targets(
         &serde_json::from_slice(&bytes).map_err(|_| "invalid target catalog JSON")?,
         revision,
-    )
+    )?;
+    if targets.is_empty() {
+        return Ok(PreparedContributions::default());
+    }
+    let tree = github
+        .get(&format!(
+            "/repos/{PROOF_REPOSITORY}/git/trees/{revision}?recursive=1"
+        ))
+        .await?;
+    available_targets(targets, &tree, revision)
 }
 
 fn proof_origin_reference(body: &str) -> Option<(u64, String)> {
@@ -569,10 +613,16 @@ pub(crate) async fn fetch(
             saved.comments = discussion(&comments)?;
             saved.claimants = claimants(&issue, &comments);
             saved.contribution_target = if issue["state"] == "open" {
-                prepared.get(&number).cloned()
+                prepared.targets.get(&number).cloned()
             } else {
                 None
             };
+            saved.lean_source = prepared.submitted.get(&number).cloned().or_else(|| {
+                link(
+                    &saved.body,
+                    "https://github.com/the-omega-institute/trureturing/blob/",
+                )
+            });
             if issue["state"] == "open" {
                 saved.state = if saved.claimants.is_empty() {
                     "open"
@@ -678,12 +728,14 @@ pub(crate) async fn fetch(
             completions,
             paper_repository: link(body, "https://github.com/mathesis-papers/")
                 .map(|s| s.split("/blob/").next().unwrap_or(&s).to_owned()),
-            lean_source: link(
-                body,
-                "https://github.com/the-omega-institute/trureturing/blob/",
-            ),
+            lean_source: prepared.submitted.get(&number).cloned().or_else(|| {
+                link(
+                    body,
+                    "https://github.com/the-omega-institute/trureturing/blob/",
+                )
+            }),
             contribution_target: if issue["state"] == "open" {
-                prepared.get(&number).cloned()
+                prepared.targets.get(&number).cloned()
             } else {
                 None
             },
@@ -852,6 +904,56 @@ mod tests {
         );
         value["targets"]["request-97"]["lean"] = json!(format!("{lean} "));
         assert!(prepared_targets(&value, &"b".repeat(40)).is_err());
+    }
+
+    #[test]
+    fn submitted_source_is_not_offered_again_and_incomplete_trees_fail_closed() {
+        let target = PreparedRequestTarget {
+            id: "request-97".into(),
+            revision: "b".repeat(40),
+            lean: String::new(),
+            target_digest: String::new(),
+            toolchain: String::new(),
+            source_url: "https://example.invalid/fixture".into(),
+            review: RequestTargetReview {
+                reviewer: "fixture".into(),
+                source_statement: "Fixture only.".into(),
+                definitions: "None.".into(),
+                hypotheses: "None.".into(),
+                conclusion: "Fixture.".into(),
+                correspondence: "No mathematical credit.".into(),
+                scope: "Tests only.".into(),
+            },
+        };
+        let targets = BTreeMap::from([(97, target)]);
+        let tree = json!({"truncated":false,"tree":[{
+            "path":"proofs/request-97/Solution.lean","type":"blob","mode":"100644"
+        }]});
+        let result = available_targets(targets.clone(), &tree, &"b".repeat(40)).unwrap();
+        assert!(result.targets.is_empty());
+        assert_eq!(
+            result.submitted[&97],
+            format!(
+                "https://github.com/{PROOF_REPOSITORY}/blob/{}/proofs/request-97/Solution.lean",
+                "b".repeat(40)
+            )
+        );
+        let other = json!({"truncated":false,"tree":[{"path":"proofs/request-970/Solution.lean","type":"blob","mode":"100644"}]});
+        assert!(
+            available_targets(targets.clone(), &other, &"b".repeat(40))
+                .unwrap()
+                .targets
+                .contains_key(&97)
+        );
+        assert!(
+            available_targets(
+                targets.clone(),
+                &json!({"truncated":true,"tree":[]}),
+                &"b".repeat(40)
+            )
+            .is_err()
+        );
+        assert!(available_targets(targets, &Value::Null, &"b".repeat(40)).is_err());
     }
     #[test]
     fn repository_comments_stay_in_their_issue_and_keep_chronological_order() {
