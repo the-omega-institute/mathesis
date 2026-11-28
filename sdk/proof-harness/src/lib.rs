@@ -14,6 +14,16 @@ pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
 pub mod kernel;
 pub mod scaffold;
 
+// Inspect the actual elaborated declaration: a textual `: Prop` can still
+// acquire hidden value or type parameters through section variables.
+const TARGET_TYPE_GUARD: &str = r#"
+open Lean Elab Command in
+run_cmd do
+  let info ← getConstInfo (Name.mkSimple "wishpool_target_prop")
+  unless info.type == mkSort Level.zero do
+    throwError "wishpool_target_prop must be a closed proposition with type Prop; bind all statement variables inside the proposition"
+"#;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Registry {
@@ -116,6 +126,25 @@ fn github_login(s: &str) -> bool {
 }
 fn text(s: &str) -> bool {
     !s.trim().is_empty() && s.len() <= 30_000 && !s.contains('\0')
+}
+fn reviewed_text(s: &str) -> bool {
+    text(s)
+        && !matches!(
+            s.trim().to_ascii_lowercase().as_str(),
+            "todo"
+                | "tbd"
+                | "pending"
+                | "unknown"
+                | "n/a"
+                | "..."
+                | "…"
+                | "not reviewed"
+                | "to be determined"
+                | "see above"
+                | "see paper"
+                | "see source"
+                | "same as source"
+        )
 }
 fn https(s: &str) -> bool {
     s.starts_with("https://")
@@ -230,7 +259,7 @@ impl<'a> Tree<'a> {
                     &review.scope,
                 ]
                 .iter()
-                .any(|s| !text(s))
+                .any(|s| !text(s) || target.state == "ready" && !reviewed_text(s))
             {
                 return Err(format!(
                     "{id}: incomplete target or mathematical correspondence review"
@@ -302,6 +331,19 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
         // and branch protection requires a maintainer's review.
         let proposed = head.registry()?;
         for (id, target) in &registry.targets {
+            if let Some(next) = proposed.targets.get(id)
+                && next.target_digest != target.target_digest
+                && next.state == "ready"
+                && !base
+                    .entries
+                    .contains_key(&format!("proofs/{id}/Solution.lean"))
+                && next.review.correspondence == target.review.correspondence
+            {
+                return Err(
+                    "a changed ready statement needs a fresh mathematical correspondence review"
+                        .into(),
+                );
+            }
             if base
                 .entries
                 .contains_key(&format!("proofs/{id}/Solution.lean"))
@@ -591,7 +633,7 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<()> {
         )
         .join("bin");
     let scratch = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let mut import_paths = vec![];
+    let mut import_paths = vec![scratch.path().to_path_buf()];
     for package in std::fs::read_dir(workspace.join(".lake/packages")).map_err(|e| e.to_string())? {
         let path = package
             .map_err(|e| e.to_string())?
@@ -602,6 +644,12 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<()> {
         }
     }
     let lean_path = std::env::join_paths(import_paths).map_err(|e| e.to_string())?;
+    let guard_file = scratch.path().join("CheckTarget.lean");
+    std::fs::write(
+        &guard_file,
+        format!("import Lean\nimport Target\n{TARGET_TYPE_GUARD}"),
+    )
+    .map_err(|e| e.to_string())?;
     let mut count = 0;
     for entry in std::fs::read_dir(directory).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
@@ -616,30 +664,33 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<()> {
         mathesis_verifier::validate_target(&source)?;
         let target_file = scratch.path().join("Target.lean");
         std::fs::write(&target_file, &source).map_err(|e| e.to_string())?;
-        let mut command = tokio::process::Command::new(bin.join("lean"));
-        command
-            .current_dir(scratch.path())
-            .env_clear()
-            .env("HOME", scratch.path())
-            .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
-            .env("LEAN_PATH", &lean_path)
-            .args(["-j", "2", "-o"])
-            .arg(scratch.path().join("Target.olean"))
-            .arg(&target_file)
-            .kill_on_drop(true);
-        let output = tokio::time::timeout(std::time::Duration::from_secs(300), command.output())
-            .await
-            .map_err(|_| "target elaboration deadline exceeded")?
-            .map_err(|e| e.to_string())?;
-        if !output.status.success() {
-            let mut log = output.stdout;
-            log.extend(output.stderr);
-            log.truncate(64 * 1024);
-            return Err(format!(
-                "{} failed elaboration: {}",
-                path.display(),
-                String::from_utf8_lossy(&log)
-            ));
+        for input in [&target_file, &guard_file] {
+            let mut command = tokio::process::Command::new(bin.join("lean"));
+            command
+                .current_dir(scratch.path())
+                .env_clear()
+                .env("HOME", scratch.path())
+                .env("PATH", format!("{}:/usr/bin:/bin", bin.display()))
+                .env("LEAN_PATH", &lean_path)
+                .args(["-j", "2", "-o"])
+                .arg(input.with_extension("olean"))
+                .arg(input)
+                .kill_on_drop(true);
+            let output =
+                tokio::time::timeout(std::time::Duration::from_secs(300), command.output())
+                    .await
+                    .map_err(|_| "target elaboration deadline exceeded")?
+                    .map_err(|e| e.to_string())?;
+            if !output.status.success() {
+                let mut log = output.stdout;
+                log.extend(output.stderr);
+                log.truncate(64 * 1024);
+                return Err(format!(
+                    "{} failed elaboration: {}",
+                    path.display(),
+                    String::from_utf8_lossy(&log)
+                ));
+            }
         }
         count += 1;
     }
@@ -657,10 +708,66 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         timeout: std::time::Duration::from_secs(1200),
     };
     let environment = Environment::read(workspace)?;
+    let statements = tempfile::tempdir_in(&checker.scratch).map_err(|e| e.to_string())?;
+    let locks: BTreeMap<String, String> = ENVIRONMENT_FILES
+        .iter()
+        .map(|name| {
+            std::fs::read_to_string(workspace.join(name))
+                .map(|source| ((*name).into(), digest(&source)))
+                .map_err(|e| e.to_string())
+        })
+        .collect::<Result<_>>()?;
+    std::fs::write(
+        statements.path().join("environment.json"),
+        serde_json::to_vec(&environment).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    std::fs::write(
+        statements.path().join("environment-files.json"),
+        serde_json::to_vec(&locks).map_err(|e| e.to_string())?,
+    )
+    .map_err(|e| e.to_string())?;
+    for declaration in [
+        "variable (n : Nat)\ndef wishpool_target_prop : Prop := n = n",
+        "variable {α : Type}\ndef wishpool_target_prop : Prop := ∀ x : α, x = x",
+    ] {
+        let target = format!("import Mathlib.Data.Nat.Basic\n{declaration}\n");
+        std::fs::write(statements.path().join("parameterized.lean"), &target)
+            .map_err(|e| e.to_string())?;
+        let error = elaborate(statements.path(), workspace)
+            .await
+            .err()
+            .ok_or("maintenance accepted a target with hidden parameters")?;
+        if !error.contains("closed proposition") {
+            return Err(format!(
+                "target shape fixture failed for another reason: {error}"
+            ));
+        }
+        let shard = sandbox_fixture(
+            &environment,
+            target,
+            "theorem wishpool_solution : wishpool_target_prop := by intros; rfl\n",
+        );
+        let error = kernel::check(&shard, workspace, &checker.scratch)
+            .await
+            .err()
+            .ok_or("Comparator accepted a target with hidden parameters")?;
+        if !error.contains("closed proposition") {
+            return Err(format!(
+                "Comparator target fixture failed for another reason: {error}"
+            ));
+        }
+    }
+    println!("Hidden value and type parameters were rejected by maintenance and Comparator.");
     for (statement, solution, expected) in [
         (
             "∀ n : Nat, n + 0 = n",
             "theorem wishpool_solution : wishpool_target_prop := by intro n; exact Nat.add_zero n\n",
+            Verdict::Proved,
+        ),
+        (
+            "∀ (α : Type) (x : α), x = x",
+            "theorem wishpool_solution : wishpool_target_prop := by intro α x; rfl\n",
             Verdict::Proved,
         ),
         (
@@ -678,25 +785,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         let target = format!(
             "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := {statement}\n"
         );
-        let request = Request {
-            required_declaration: None,
-            inspect_constants: vec![],
-            modules: Default::default(),
-            target_digest: digest(&target),
-            target,
-            toolchain: environment.label(),
-            solution: format!("import Target\n{solution}"),
-        };
-        let shard = Shard {
-            id: "sandbox-fixture".into(),
-            request: 0,
-            title: "Internal sandbox fixture, no public credit".into(),
-            source_url: "https://example.invalid/internal-test".into(),
-            environment: environment.clone(),
-            environment_files: Default::default(),
-            input_digest: digest("internal-fixture"),
-            verification: request.clone(),
-        };
+        let shard = sandbox_fixture(&environment, target, solution);
         let checked = kernel::check(&shard, workspace, &checker.scratch).await;
         if expected == Verdict::Rejected {
             if checked.is_ok() {
@@ -705,7 +794,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             continue;
         }
         checked?;
-        let receipt = checker.verify(&request).await;
+        let receipt = checker.verify(&shard.verification).await;
         if receipt.verdict != expected {
             return Err(format!(
                 "real Lean sandbox self-check failed: {}",
@@ -717,6 +806,27 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         "Real Lean proof, disproof and wrong-type rejection passed. Test fixtures issued no community credit."
     );
     Ok(())
+}
+
+fn sandbox_fixture(environment: &Environment, target: String, solution: &str) -> Shard {
+    Shard {
+        id: "sandbox-fixture".into(),
+        request: 0,
+        title: "Internal sandbox fixture, no public credit".into(),
+        source_url: "https://example.invalid/internal-test".into(),
+        environment: environment.clone(),
+        environment_files: Default::default(),
+        input_digest: digest("internal-fixture"),
+        verification: Request {
+            required_declaration: None,
+            inspect_constants: vec![],
+            modules: Default::default(),
+            target_digest: digest(&target),
+            target,
+            toolchain: environment.label(),
+            solution: format!("import Target\n{solution}"),
+        },
+    }
 }
 
 #[cfg(test)]

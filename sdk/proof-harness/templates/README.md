@@ -90,6 +90,15 @@ be byte-identical. CI elaborates every registered target, including pending
 targets, in isolation. Elaboration checks well-formedness; the recorded
 mathematical review checks correspondence with the source.
 
+Before marking a target ready, make every object, domain, variable, quantifier,
+hypothesis and conclusion explicit. Record boundary and empty/zero cases,
+strictness and arithmetic conventions, and check that the assumptions do not
+make the task vacuous. Explain the useful formalization gap and preserve prior
+credit. Keep unresolved interpretations in `preparing`. Placeholder reviews are
+rejected; editing an unproved ready statement requires a refreshed review.
+CI also checks the elaborated target has type `Prop` without hidden term
+parameters. Compilation is one check within the mathematical review.
+
 Changes to targets, dependencies, CI and these rules require maintainer review.
 Do not mix them with a proof PR. Mark targets `preparing` until their source
 review and elaboration pass; mark them `integrated` after shared-library

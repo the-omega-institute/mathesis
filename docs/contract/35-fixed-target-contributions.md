@@ -13,6 +13,20 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   file must match exactly. Independent target elaboration is required;
   elaboration does not prove faithfulness, truth or novelty. Preparing text
   requests remain discussable without an invented submission target.
+- Before marking a statement ready, review its domains, bound variables,
+  quantifiers, every hypothesis, exact conclusion and all needed definitions.
+  Record boundary/empty/zero cases, strict versus weak inequalities and any
+  natural/integer subtraction convention in the existing review. Check that
+  hypotheses have their intended realizations and do not make the result
+  vacuous; explain legitimate degenerate cases. Identify the useful formal
+  gap and prior credit. A missing source, undefined symbol or unresolved
+  interpretation keeps the request preparing. Nonempty fields and successful
+  compilation alone do not constitute this mathematical review.
+- A ready review cannot consist of placeholder text. A changed unproved ready
+  statement requires a refreshed correspondence review even when its digest
+  has been recomputed. Maintenance elaboration and the native proof challenge
+  inspect the elaborated target declaration and require type `Prop` without
+  hidden term parameters; variables must be bound inside the proposition.
 - Public registry imports pin a real full repository revision and validate
   source digests and review completeness. Attach targets only to currently
   open/claimed canonical requests. Refresh targets even if an issue's own
