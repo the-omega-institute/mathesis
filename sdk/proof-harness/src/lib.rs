@@ -276,12 +276,19 @@ pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Ide
 pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     let base = Tree::read(repo, &identity.base)?;
     let head = Tree::read(repo, &identity.head)?;
+    let ancestor = String::from_utf8(git(
+        repo,
+        &["merge-base", &identity.base, &identity.head],
+        1024,
+    )?)
+    .map_err(|_| "invalid merge base")?;
+    let original = Tree::read(repo, ancestor.trim())?;
     let registry = base.registry()?;
     let environment_files = environment_files(&base)?;
-    let paths: BTreeSet<_> = base.entries.keys().chain(head.entries.keys()).collect();
+    let paths: BTreeSet<_> = original.entries.keys().chain(head.entries.keys()).collect();
     let changed: Vec<_> = paths
         .into_iter()
-        .filter(|p| base.entries.get(*p) != head.entries.get(*p))
+        .filter(|p| original.entries.get(*p) != head.entries.get(*p))
         .collect();
     if changed.is_empty() {
         return Err("empty contribution".into());

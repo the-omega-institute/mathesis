@@ -62,6 +62,13 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   become rank-eligible automatically on shared-library admission, subject to
   internal/requester exclusions; historical direct imports keep their existing
   explicit eligibility rule.
+- The trusted completion workflow may automatically merge only a non-draft
+  proof PR backed by its actual successful producer, original checked artifact,
+  mandatory archive checksum and trusted aggregation. Require the current PR
+  head, unchanged trusted base and an open canonical request. Branch protection
+  remains enforced. Maintenance never enters automatic admission. Preserve the
+  permanent release in the same execution because token-authored merges do not
+  trigger downstream workflows; retain manual publication for recovery.
 - Website/API/agent instructions describe the same route. Show ready targets,
   complete statements, mathematical source and one contribution entry. Keep
   hashes and orchestration out of the ordinary mathematical reading.

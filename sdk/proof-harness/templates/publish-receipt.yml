@@ -1,6 +1,9 @@
-name: Preserve accepted proof receipt
+name: Admit checked proofs and preserve receipts
 
 on:
+  workflow_run:
+    workflows: [Fixed-target contribution]
+    types: [completed]
   pull_request_target:
     types: [closed]
   workflow_dispatch:
@@ -12,14 +15,15 @@ on:
 permissions:
   contents: write
   actions: read
+  pull-requests: write
 
 concurrency:
-  group: proof-receipt-${{ github.event.pull_request.number || inputs.pull_request }}
+  group: proof-receipt-${{ github.event.workflow_run.id || github.event.pull_request.number || inputs.pull_request }}
   cancel-in-progress: false
 
 jobs:
   preserve:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:

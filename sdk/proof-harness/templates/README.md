@@ -41,6 +41,10 @@ admission, and Mathesis synchronizes eligible leaderboard contributions.
 Platform agents and internal self-work keep attribution without ranking.
 After merge, the original receipt and kernel report are retained in a permanent
 proof release, with the exact source and workflow execution that produced them.
+Proof submissions passing the independent checks are admitted automatically
+while their exact revision, target base and shared request remain current.
+Target and policy changes require owner review. A failed or stale check never
+merges a proof; correct it and update the same PR.
 
 For integration, the shared-library PR must reference the canonical request and:
 

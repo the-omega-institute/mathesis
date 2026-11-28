@@ -149,6 +149,28 @@ fn plans_exact_target_from_base_and_complete_helpers_from_head() {
 }
 
 #[test]
+fn unrelated_base_updates_are_not_candidate_changes_but_current_targets_are_binding() {
+    let mut f = Fixture::new();
+    let original = f.base.clone();
+    f.proof();
+    let head = f.commit();
+    git(f.root.path(), &["checkout", "--detach", &original], 1024).unwrap();
+    f.file("README.md", "New unrelated base documentation.");
+    f.base = f.commit();
+    let p = f.plan(head.clone()).unwrap();
+    assert!(!p.maintenance);
+    assert_eq!(p.identity.base, f.base);
+
+    let registry_path = f.root.path().join("targets.json");
+    let mut registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&registry_path).unwrap()).unwrap();
+    registry["targets"]["request-1"]["state"] = json!("integrated");
+    std::fs::write(registry_path, registry.to_string()).unwrap();
+    f.base = f.commit();
+    assert!(f.plan(head).is_err());
+}
+
+#[test]
 fn rejects_mixed_policy_target_environment_and_cross_target_changes() {
     for path in [
         "targets/request-1/Target.lean",
