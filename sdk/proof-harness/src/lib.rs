@@ -659,6 +659,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             Verdict::Disproved,
         ),
     ] {
+        println!("Checking internal sandbox fixture: {expected:?}; statement: {statement}");
         let target = format!(
             "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := {statement}\n"
         );

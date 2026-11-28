@@ -6,7 +6,9 @@ Read the original statement, definitions, hypotheses and scope review. Claim
 the shared request with `/claim`; do not open a second task.
 
 1. Fork this repository and create a branch for that target.
-2. Add `proofs/<target-id>/Solution.lean`. Import `Target` and provide
+2. Run `python3 tools/prepare-proof.py <target-id>` to prepare the local Lean
+   workspace and `proofs/<target-id>/Solution.lean`. Follow the printed commands
+   to install the pinned Mathlib cache and check your work. Import `Target` and provide
    `theorem wishpool_solution : wishpool_target_prop := by ...`.
    A counterexample uses `wishpool_disproof : ¬ wishpool_target_prop` instead.
 3. Put any helper modules under `proofs/<target-id>/Modules/`. For example,
@@ -15,8 +17,10 @@ the shared request with `/claim`; do not open a second task.
    the unchanged target against your proof in the pinned environment. Follow
    the actual checker output if a proof needs correction.
 
-Use the Lean version and exact dependency locks in `environment/`. Copy the
-target's `Target.lean` into your local module root to develop the proof. CI
+Use the Lean version and exact dependency locks in `environment/`. The preparation
+command links your editable solution and helpers into `.proof-work/<target-id>`;
+open that directory in VS Code with the Lean 4 extension. Run it again after
+adding a new helper root. The workspace and compiled output are ignored by Git. CI
 always takes its target from the trusted base revision. Never change the
 target, workflow, environment or axiom policy as part of a proof submission.
 The existing verifier supports declarative proofs, Mathlib tactics and
@@ -53,8 +57,9 @@ Mathesis proof contribution: https://github.com/mathesis-papers/contribute/pull/
 Mathesis proof revision: FULL_ORIGINAL_PR_HEAD_SHA
 ```
 
-Keep the original commits or attribution and preserve upstream licenses and
-citations. A claimed task, green catalog check, closed issue or self-reported
+Code contributions use the repository’s [Apache-2.0 license](LICENSE). You retain
+authorship; submitting a proof permits its reuse under this license. Keep the
+original commits or attribution and preserve upstream licenses and citations. A claimed task, green catalog check, closed issue or self-reported
 result alone does not award proof credit.
 
 ## Maintaining a target

@@ -24,14 +24,16 @@ pub fn scaffold(destination: &Path, revision: &str, maintainer: &str) -> Result<
         ("README.md",include_str!("../templates/README.md").replace("__HARNESS_REVISION__",revision)),
         (".github/workflows/proof.yml",include_str!("../templates/proof.yml").replace("__HARNESS_REVISION__",revision)),
         (".github/workflows/publish-receipt.yml",include_str!("../templates/publish-receipt.yml").replace("__HARNESS_REVISION__",revision)),
+        ("tools/prepare-proof.py",include_str!("../templates/prepare-proof.py").into()),
+        ("LICENSE",include_str!("../templates/LICENSE").into()),
         (".github/PULL_REQUEST_TEMPLATE.md","Shared request: https://github.com/the-omega-institute/trureturing-requests/issues/NUMBER\n\nTarget: TARGET_ID\n\nDescribe the proof and helper lemmas. Keep the target, definitions, environment and checks unchanged. Preserve original authorship, citations and licenses.\n".into()),
-        (".github/CODEOWNERS",format!("# Proof submissions use the fixed target and checker.\n/.github/ @{maintainer}\n/environment/ @{maintainer}\n/targets/ @{maintainer}\n/targets.json @{maintainer}\n/README.md @{maintainer}\n/AGENTS.md @{maintainer}\n")),
+        (".github/CODEOWNERS",format!("# Proof submissions use the fixed target and checker.\n/.github/ @{maintainer}\n/environment/ @{maintainer}\n/targets/ @{maintainer}\n/targets.json @{maintainer}\n/tools/ @{maintainer}\n/.gitignore @{maintainer}\n/LICENSE @{maintainer}\n/README.md @{maintainer}\n/AGENTS.md @{maintainer}\n")),
         ("AGENTS.md","Work on one ready target from targets.json. Read its mathematical review and original source. Change only proofs/<id>/Solution.lean and proofs/<id>/Modules/**/*.lean. Do not change the problem, environment or checks to make a proof pass. Never claim success without the independent checker receipt. Keep original authorship, licenses and citations. Claim and discuss the existing shared request; do not create duplicate tasks.\n".into()),
         ("environment/lean-toolchain",format!("{}\n",env.lean_toolchain)),
         ("environment/lakefile.toml",pins["mathlib_lakefile"].as_str().ok_or("missing Lake config")?.into()),
         ("environment/lake-manifest.json",format!("{}\n",serde_json::to_string_pretty(&pins["mathlib_manifest"]).map_err(|e|e.to_string())?)),
         ("targets.json",format!("{}\n",serde_json::to_string_pretty(&registry).map_err(|e|e.to_string())?)),
-        (".gitignore",".lake/\n*.olean\n*.ilean\n*.setup.json\n*.log\n.DS_Store\n".into()),
+        (".gitignore",".proof-work/\n.lake/\n*.olean\n*.ilean\n*.setup.json\n*.log\n.DS_Store\n".into()),
     ];
     for (path, text) in files {
         let path = destination.join(path);
