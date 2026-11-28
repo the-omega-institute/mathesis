@@ -74,6 +74,52 @@ it('keeps pending synchronization inside Mathesis', async () => {
     screen.queryByRole('link', { name: 'Open the shared request queue' }),
   ).not.toBeInTheDocument();
 });
+
+it('offers the complete fixed statement only for a prepared target and filters text-only work', async () => {
+  const prepared = {
+    id: 'request-575',
+    revision: 'a'.repeat(40),
+    lean: 'import Mathlib\ndef wishpool_target_prop : Prop := True\n',
+    target_digest: 'b'.repeat(64),
+    toolchain: 'Pinned Lean and Mathlib',
+    source_url: 'https://example.invalid/source',
+    review: {
+      reviewer: 'maintainer',
+      source_statement: 'A complete mathematical statement.',
+      definitions: 'The domain is specified.',
+      hypotheses: 'All assumptions are explicit.',
+      conclusion: 'The complete conclusion.',
+      correspondence: 'Checked against the source.',
+      scope: 'Full stated scope.',
+    },
+  };
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [
+          { ...request, contribution_target: prepared },
+          { ...request, number: 576, title: 'Text-only request' },
+        ],
+      }),
+    }),
+  );
+  const user = userEvent.setup();
+  await screen.findByRole('link', { name: /A sharp density bound/ });
+  await user.selectOptions(screen.getByLabelText('Status'), 'ready');
+  expect(screen.queryByRole('link', { name: /Text-only request/ })).not.toBeInTheDocument();
+  await user.click(screen.getByRole('link', { name: /A sharp density bound/ }));
+  expect(await screen.findByText('A complete mathematical statement.')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Start this proof' })).toHaveAttribute(
+    'href',
+    `https://github.com/mathesis-papers/contribute/tree/${prepared.revision}/targets/request-575`,
+  );
+  await user.click(screen.getByText('Complete Lean statement and assumptions'));
+  expect(screen.getByText(/def wishpool_target_prop/)).toBeVisible();
+  expect(screen.getByText('All assumptions are explicit.')).toBeVisible();
+});
 it('lean entry uses shared requests publicly instead of creating another local proof job', async () => {
   const create = vi.fn();
   renderWithApp(<SubmitPage initialIntake="lean" />, fakeApi({ submitFormalization: create }));

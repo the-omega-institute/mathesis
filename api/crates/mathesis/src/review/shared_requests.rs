@@ -1,4 +1,5 @@
 //! Fixed, read-only GitHub adapter. A failed refresh never replaces the last snapshot.
+use base64::Engine;
 use chrono::{Timelike, Utc};
 use mathesis_core::{app::App, model::*};
 use serde_json::Value;
@@ -27,7 +28,10 @@ impl GitHub {
         if !response.status().is_success() {
             // A request can mention a normal issue number in the library repo.
             // It is not merged-PR evidence; other transport/auth failures stop refresh.
-            if response.status() == reqwest::StatusCode::NOT_FOUND && path.contains("/pulls/") {
+            if response.status() == reqwest::StatusCode::NOT_FOUND
+                && (path.contains("/pulls/")
+                    || path.starts_with("/repos/mathesis-papers/contribute/"))
+            {
                 return Ok(Value::Null);
             }
             return Err(format!(
@@ -76,6 +80,7 @@ fn contributor(value: &Value) -> Option<RequestContributor> {
         return None;
     }
     Some(RequestContributor {
+        id: value["id"].as_u64().filter(|id| *id > 0),
         login: login.into(),
         url: format!("https://github.com/{login}"),
         agent: value["type"] == "Bot" || login.ends_with("[bot]"),
@@ -249,7 +254,254 @@ fn completion(
         merged_at: pr["merged_at"].as_str()?.parse().ok()?,
         ranked: ranked(&person, requester, excluded, eligible),
         contributor: person,
+        proof_origin: None,
     })
+}
+
+fn prepared_targets(
+    value: &Value,
+    revision: &str,
+) -> Result<BTreeMap<u64, PreparedRequestTarget>, String> {
+    if value["schema"] != "mathesis.proof-targets.v1"
+        || revision.len() != 40
+        || !revision.bytes().all(|b| b.is_ascii_hexdigit())
+    {
+        return Err("invalid contribution target catalog".into());
+    }
+    let environment = &value["environment"];
+    if environment
+        .get("libraries")
+        .is_some_and(|v| v.as_array().is_none_or(|a| !a.is_empty()))
+    {
+        return Err("unsupported public target library profile".into());
+    }
+    let lean = environment["lean_toolchain"]
+        .as_str()
+        .ok_or("missing target toolchain")?;
+    let mathlib = environment["mathlib_revision"]
+        .as_str()
+        .ok_or("missing target Mathlib revision")?;
+    let toolchain =
+        mathesis_verifier::Environment::parse(&format!("{lean}, Mathlib {mathlib}"))?.label();
+    let targets = value["targets"]
+        .as_object()
+        .ok_or("missing target catalog")?;
+    if targets.len() > 2000 {
+        return Err("too many contribution targets".into());
+    }
+    let mut rows = BTreeMap::new();
+    for (id, target) in targets {
+        if target["state"] != "ready" {
+            continue;
+        }
+        let lean = target["lean"]
+            .as_str()
+            .ok_or("missing exact target source")?;
+        let target_digest = target["target_digest"]
+            .as_str()
+            .ok_or("missing target digest")?;
+        if mathesis_verifier::digest(lean) != target_digest {
+            return Err("public target digest mismatch".into());
+        }
+        mathesis_verifier::validate_target(lean)?;
+        let number = target["request"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("missing canonical request")?;
+        let row = PreparedRequestTarget {
+            id: id.clone(),
+            revision: revision.into(),
+            lean: lean.into(),
+            target_digest: target_digest.into(),
+            toolchain: toolchain.clone(),
+            source_url: target["source_url"]
+                .as_str()
+                .ok_or("missing mathematical source")?
+                .into(),
+            review: serde_json::from_value(target["review"].clone())
+                .map_err(|_| "incomplete mathematical correspondence review")?,
+        };
+        if rows.insert(number, row).is_some() {
+            return Err("multiple ready targets for one request are not supported".into());
+        }
+    }
+    Ok(rows)
+}
+
+async fn fetch_prepared_targets(
+    github: &GitHub,
+) -> Result<BTreeMap<u64, PreparedRequestTarget>, String> {
+    let branch = github
+        .get(&format!("/repos/{PROOF_REPOSITORY}/git/ref/heads/main"))
+        .await?;
+    if branch.is_null() {
+        return Ok(BTreeMap::new());
+    }
+    let revision = branch["object"]["sha"]
+        .as_str()
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("invalid contribution catalog revision")?;
+    let file = github
+        .get(&format!(
+            "/repos/{PROOF_REPOSITORY}/contents/targets.json?ref={revision}"
+        ))
+        .await?;
+    if file["encoding"] != "base64" {
+        return Err("unreadable contribution target catalog".into());
+    }
+    let encoded: String = file["content"]
+        .as_str()
+        .ok_or("missing target catalog contents")?
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| "invalid catalog encoding")?;
+    if bytes.len() > 1_048_576 {
+        return Err("target catalog exceeds 1 MiB".into());
+    }
+    prepared_targets(
+        &serde_json::from_slice(&bytes).map_err(|_| "invalid target catalog JSON")?,
+        revision,
+    )
+}
+
+fn proof_origin_reference(body: &str) -> Option<(u64, String)> {
+    let lines = |prefix: &str| {
+        body.lines()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .map(str::trim)
+            .map(str::to_owned)
+            .collect::<Vec<_>>()
+    };
+    let urls = lines("Mathesis proof contribution:");
+    let revisions = lines("Mathesis proof revision:");
+    if urls.len() != 1 || revisions.len() != 1 {
+        return None;
+    }
+    let number = urls[0]
+        .strip_prefix("https://github.com/mathesis-papers/contribute/pull/")?
+        .parse::<u64>()
+        .ok()
+        .filter(|n| *n > 0)?;
+    let revision = &revisions[0];
+    if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    Some((number, revision.clone()))
+}
+
+fn original_contributor(
+    source: &Value,
+    revision: &str,
+    request: u64,
+) -> Option<RequestContributor> {
+    if source["merged"] != true
+        || source["head"]["sha"] != revision
+        || source["base"]["repo"]["full_name"] != PROOF_REPOSITORY
+        || !refers_to_request(source["body"].as_str().unwrap_or_default(), request)
+    {
+        return None;
+    }
+    contributor(&source["user"])
+}
+
+fn released_proof(
+    release: &Value,
+    source: &Value,
+    number: u64,
+    revision: &str,
+    request: u64,
+) -> Option<Value> {
+    let tag = format!("proof-pr-{number}-{revision}");
+    if release["tag_name"] != tag
+        || release["author"]["login"] != "github-actions[bot]"
+        || release["author"]["type"] != "Bot"
+        || release["draft"] == true
+        || release["prerelease"] == true
+        || release["html_url"]
+            != format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/{tag}")
+    {
+        return None;
+    }
+    let record: Value = serde_json::from_str(release["body"].as_str()?).ok()?;
+    let contribution = &record["contribution"];
+    let identity = &contribution["identity"];
+    let receipt = &contribution["receipt"];
+    let comparison = &contribution["comparison"];
+    let sha256 = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    let git_revision = |value: &Value| {
+        value
+            .as_str()
+            .is_some_and(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+    };
+    if record["schema"] != "mathesis.accepted-proof.v1"
+        || contribution["schema"] != "mathesis.proof-contribution.v1"
+        || identity["repository"] != PROOF_REPOSITORY
+        || identity["pull_request"] != number
+        || identity["head"] != revision
+        || identity["contributor_id"].as_u64().is_none_or(|id| id == 0)
+        || identity["contributor_id"] != source["user"]["id"]
+        || !git_revision(&identity["base"])
+        || !git_revision(&identity["harness_revision"])
+        || contribution["request"] != request
+        || !sha256(&contribution["input_digest"])
+        || !sha256(&receipt["target_digest"])
+        || !sha256(&receipt["solution_digest"])
+        || comparison["backend"] != "lean-lake-comparator.v1"
+        || comparison["sandboxed"] != true
+        || comparison["lean_kernel"] != true
+        || comparison["nanoda"] != true
+        || comparison["target_digest"] != receipt["target_digest"]
+        || comparison["solution_digest"] != receipt["solution_digest"]
+        || comparison["toolchain"] != receipt["toolchain"]
+        || comparison["permitted_axioms"] != serde_json::json!(mathesis_verifier::STANDARD_AXIOMS)
+        || !sha256(&comparison["report_digest"])
+        || !["proved", "disproved"].contains(&receipt["verdict"].as_str()?)
+        || receipt["axioms"].as_array()?.iter().any(|a| {
+            !a.as_str()
+                .is_some_and(|a| mathesis_verifier::STANDARD_AXIOMS.contains(&a))
+        })
+        || mathesis_verifier::Environment::parse(receipt["toolchain"].as_str()?).is_err()
+        || record["execution"]["run_id"]
+            .as_u64()
+            .is_none_or(|n| n == 0)
+    {
+        return None;
+    }
+    Some(record)
+}
+
+fn proof_execution_matches(record: &Value, run: &Value) -> bool {
+    let execution = &record["execution"];
+    let base = &record["contribution"]["identity"]["base"];
+    run["id"] == execution["run_id"]
+        && run["workflow_id"] == execution["workflow_id"]
+        && run["event"] == "pull_request_target"
+        && run["conclusion"] == "success"
+        && run["path"] == ".github/workflows/proof.yml"
+        && run["head_sha"] == *base
+        && run["repository"]["full_name"] == PROOF_REPOSITORY
+        && run["html_url"] == execution["run_url"]
+}
+
+fn completion_ranked(
+    done: &RequestCompletion,
+    requester: &str,
+    excluded: &BTreeSet<String>,
+    eligible: &BTreeSet<String>,
+) -> bool {
+    if done.proof_origin.is_some() {
+        !excluded.contains(&done.contributor.login.to_lowercase())
+            && !done.contributor.login.eq_ignore_ascii_case(requester)
+    } else {
+        ranked(&done.contributor, requester, excluded, eligible)
+    }
 }
 
 pub(crate) async fn fetch(
@@ -267,6 +519,7 @@ pub(crate) async fn fetch(
             .map_err(|_| "shared request client unavailable")?,
         token,
     };
+    let prepared = fetch_prepared_targets(&github).await?;
     let issues = github
         .pages(&format!(
             "/repos/{REQUEST_REPOSITORY}/issues?state=all&sort=updated&direction=desc"
@@ -313,6 +566,11 @@ pub(crate) async fn fetch(
             saved.body = issue["body"].as_str().unwrap_or_default().into();
             saved.comments = discussion(&comments)?;
             saved.claimants = claimants(&issue, &comments);
+            saved.contribution_target = if issue["state"] == "open" {
+                prepared.get(&number).cloned()
+            } else {
+                None
+            };
             if issue["state"] == "open" {
                 saved.state = if saved.claimants.is_empty() {
                     "open"
@@ -322,7 +580,7 @@ pub(crate) async fn fetch(
                 .into();
             }
             for done in &mut saved.completions {
-                done.ranked = ranked(&done.contributor, &saved.requested_by, excluded, eligible);
+                done.ranked = completion_ranked(done, &saved.requested_by, excluded, eligible);
             }
             requests.push(saved);
             continue;
@@ -346,9 +604,49 @@ pub(crate) async fn fetch(
                     );
                 }
                 let pr = &pulls[&candidate];
-                if let Some(done) =
+                if let Some(mut done) =
                     completion(pr, candidate, number, &requested_by, excluded, eligible)
                 {
+                    let body = pr["body"].as_str().unwrap_or_default();
+                    if body.contains("Mathesis proof contribution:") {
+                        let Some((original, revision)) = proof_origin_reference(body) else {
+                            continue;
+                        };
+                        let source = github
+                            .get(&format!("/repos/{PROOF_REPOSITORY}/pulls/{original}"))
+                            .await?;
+                        let Some(person) = original_contributor(&source, &revision, number) else {
+                            continue;
+                        };
+                        let tag = format!("proof-pr-{original}-{revision}");
+                        let release = github
+                            .get(&format!("/repos/{PROOF_REPOSITORY}/releases/tags/{tag}"))
+                            .await?;
+                        let Some(record) =
+                            released_proof(&release, &source, original, &revision, number)
+                        else {
+                            continue;
+                        };
+                        let run_id = record["execution"]["run_id"]
+                            .as_u64()
+                            .expect("validated proof run");
+                        let run = github
+                            .get(&format!("/repos/{PROOF_REPOSITORY}/actions/runs/{run_id}"))
+                            .await?;
+                        if !proof_execution_matches(&record, &run) {
+                            continue;
+                        }
+                        done.proof_origin = Some(RequestProofOrigin {
+                            url: format!("https://github.com/{PROOF_REPOSITORY}/pull/{original}"),
+                            revision,
+                            receipt_url: format!(
+                                "https://github.com/{PROOF_REPOSITORY}/releases/tag/{tag}"
+                            ),
+                            integrator: done.contributor.clone(),
+                        });
+                        done.contributor = person;
+                        done.ranked = completion_ranked(&done, &requested_by, excluded, eligible);
+                    }
                     completions.push(done);
                 }
             }
@@ -382,6 +680,11 @@ pub(crate) async fn fetch(
                 body,
                 "https://github.com/the-omega-institute/trureturing/blob/",
             ),
+            contribution_target: if issue["state"] == "open" {
+                prepared.get(&number).cloned()
+            } else {
+                None
+            },
         });
     }
     requests.sort_by_key(|r| std::cmp::Reverse(r.number));
@@ -445,6 +748,106 @@ pub(crate) async fn run(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[test]
+    fn original_proof_attribution_requires_merged_source_exact_revision_and_request() {
+        let revision = "a".repeat(40);
+        let body = format!(
+            "Mathesis proof contribution: https://github.com/mathesis-papers/contribute/pull/7\nMathesis proof revision: {revision}\n"
+        );
+        assert_eq!(proof_origin_reference(&body), Some((7, revision.clone())));
+        assert!(proof_origin_reference(&body.replace("/pull/7", "/pull/7?fake")).is_none());
+        assert!(proof_origin_reference(&format!("{body}{body}")).is_none());
+        let mut source = json!({"merged":true,"head":{"sha":revision},"base":{"repo":{"full_name":PROOF_REPOSITORY}},
+            "body":format!("Shared request: https://github.com/{REQUEST_REPOSITORY}/issues/97"),"user":{"login":"original-formalizer","type":"User"}});
+        assert_eq!(
+            original_contributor(&source, &revision, 97).unwrap().login,
+            "original-formalizer"
+        );
+        assert!(original_contributor(&source, &"b".repeat(40), 97).is_none());
+        assert!(original_contributor(&source, &revision, 970).is_none());
+        source["merged"] = json!(false);
+        assert!(original_contributor(&source, &revision, 97).is_none());
+    }
+
+    #[test]
+    fn accepted_proof_requires_the_actual_target_receipt_and_correct_workflow_execution() {
+        let revision = "a".repeat(40);
+        let source = json!({"user":{"login":"formalizer","id":42}});
+        let mut record = json!({"schema":"mathesis.accepted-proof.v1","contribution":{
+            "schema":"mathesis.proof-contribution.v1","request":97,"input_digest":"b".repeat(64),
+            "identity":{"repository":PROOF_REPOSITORY,"pull_request":7,"head":revision,"base":"c".repeat(40),"harness_revision":"d".repeat(40),"contributor":"formalizer","contributor_id":42},
+            "receipt":{"target_digest":"e".repeat(64),"solution_digest":"f".repeat(64),"verdict":"proved","axioms":[],
+                "toolchain":format!("leanprover/lean4:v4.35.0, Mathlib {}","a".repeat(40))}},
+            "execution":{"run_id":8,"workflow_id":9,"run_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")}});
+        record["contribution"]["comparison"] = json!({"backend":"lean-lake-comparator.v1","sandboxed":true,"lean_kernel":true,"nanoda":true,
+            "target_digest":"e".repeat(64),"solution_digest":"f".repeat(64),"toolchain":format!("leanprover/lean4:v4.35.0, Mathlib {}","a".repeat(40)),
+            "permitted_axioms":mathesis_verifier::STANDARD_AXIOMS,"report_digest":"b".repeat(64)});
+        let release = |record: &Value| json!({"author":{"login":"github-actions[bot]","type":"Bot"},"tag_name":format!("proof-pr-7-{revision}"),"html_url":format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/proof-pr-7-{revision}"),"body":record.to_string()});
+        assert!(released_proof(&release(&record), &source, 7, &revision, 97).is_some());
+        assert!(released_proof(&release(&record), &source, 7, &revision, 970).is_none());
+        let mut run = json!({"id":8,"workflow_id":9,"event":"pull_request_target","conclusion":"success","path":".github/workflows/proof.yml","head_sha":"c".repeat(40),"repository":{"full_name":PROOF_REPOSITORY},"html_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")});
+        assert!(proof_execution_matches(&record, &run));
+        run["path"] = json!(".github/workflows/unrelated.yml");
+        assert!(!proof_execution_matches(&record, &run));
+        record["contribution"]["receipt"]["axioms"] = json!(["sorryAx"]);
+        assert!(released_proof(&release(&record), &source, 7, &revision, 97).is_none());
+        let done = RequestCompletion {
+            url: "https://github.com/the-omega-institute/trureturing/pull/1".into(),
+            revision: "a".repeat(40),
+            merged_at: "2026-11-29T00:00:00Z".parse().unwrap(),
+            contributor: RequestContributor {
+                id: Some(42),
+                login: "formalizer".into(),
+                url: "https://github.com/formalizer".into(),
+                agent: false,
+            },
+            ranked: false,
+            proof_origin: Some(RequestProofOrigin {
+                url: "https://github.com/mathesis-papers/contribute/pull/7".into(),
+                revision: revision.clone(),
+                receipt_url: format!(
+                    "https://github.com/{PROOF_REPOSITORY}/releases/tag/proof-pr-7-{revision}"
+                ),
+                integrator: RequestContributor {
+                    id: None,
+                    login: "porting-bot".into(),
+                    url: "https://github.com/porting-bot".into(),
+                    agent: true,
+                },
+            }),
+        };
+        assert!(
+            completion_ranked(&done, "author", &BTreeSet::new(), &BTreeSet::new()),
+            "new independently checked community contributions do not need a manual allowlist"
+        );
+        assert!(!completion_ranked(
+            &done,
+            "author",
+            &BTreeSet::from(["formalizer".into()]),
+            &BTreeSet::new()
+        ));
+        assert!(!completion_ranked(
+            &done,
+            "formalizer",
+            &BTreeSet::new(),
+            &BTreeSet::new()
+        ));
+    }
+
+    #[test]
+    fn ready_targets_preserve_exact_public_source_and_reject_digest_drift() {
+        let lean = "import Mathlib\ndef wishpool_target_prop : Prop := True\n";
+        let mut value = json!({"schema":"mathesis.proof-targets.v1", "environment":{
+            "lean_toolchain":"leanprover/lean4:v4.35.0","mathlib_revision":"a".repeat(40)},
+            "targets":{"request-97":{"state":"ready","request":97,"lean":lean,"target_digest":mathesis_verifier::digest(lean),"source_url":"https://example.invalid/source", "review":{
+                "reviewer":"maintainer","source_statement":"Fixture.","definitions":"None.","hypotheses":"None.","conclusion":"True.","correspondence":"Exact fixture.","scope":"Test only."}}}});
+        assert_eq!(
+            prepared_targets(&value, &"b".repeat(40)).unwrap()[&97].lean,
+            lean
+        );
+        value["targets"]["request-97"]["lean"] = json!(format!("{lean} "));
+        assert!(prepared_targets(&value, &"b".repeat(40)).is_err());
+    }
     #[test]
     fn repository_comments_stay_in_their_issue_and_keep_chronological_order() {
         let comment = |number, id, created_at| {

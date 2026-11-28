@@ -102,7 +102,8 @@ data:
   WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE: ""
   # Known venue/author accounts retain attribution without competitive ranking.
   WISHPOOL_REQUESTS_UNRANKED_LOGINS: "AlyciaBHZ"
-  # Explicit eligibility follows identity/author checks; unknown accounts keep attribution only.
+  # Legacy direct-library imports need explicit eligibility. The fixed-target
+  # intake verifies original identity/receipt/execution before automatic eligibility.
   WISHPOOL_REQUESTS_RANKED_LOGINS: ""
 
 # Error reports: five per entrant per rolling 24h; no extra deployment key.

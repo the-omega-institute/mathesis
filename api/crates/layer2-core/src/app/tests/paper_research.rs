@@ -81,11 +81,13 @@ async fn public_reading_keeps_source_questions_and_version_bound_requests_withou
                     revision: "a".repeat(40),
                     merged_at: chrono::Utc::now(),
                     contributor: RequestContributor {
+                        id: None,
                         login: "contributor".into(),
                         url: "https://github.com/contributor".into(),
                         agent: false,
                     },
                     ranked: false,
+                    proof_origin: None,
                 }]
             } else {
                 vec![]
@@ -93,6 +95,7 @@ async fn public_reading_keeps_source_questions_and_version_bound_requests_withou
             paper_repository: (number == 2)
                 .then(|| "https://github.com/mathesis-papers/paper".into()),
             lean_source: None,
+            contribution_target: None,
         });
     }
     w.app

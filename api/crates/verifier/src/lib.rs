@@ -395,6 +395,8 @@ fn forbidden_in(text: &str, library: bool) -> Option<String> {
                 | "run_tac"
                 | "run_elab"
                 | "run_meta"
+                | "by_elab"
+                | "eval_expr"
                 | "attribute"
                 | "declare_syntax_cat"
                 | "export"
@@ -408,7 +410,8 @@ fn forbidden_in(text: &str, library: bool) -> Option<String> {
         has_hash_command(text)
     } else {
         text.contains('#')
-    }) || text.contains('«')
+    }) || text.contains("eval%")
+        || text.contains('«')
         || text.contains('»')
         || text.contains('\u{202e}')
     {
@@ -471,8 +474,13 @@ fn validate_target_imports(text: &str, allowed: &[&str]) -> Result<(), String> {
     }
     // A target never imports a prepared library.
     imports(text, allowed, &[])?;
-    if !text.starts_with("import Mathlib\n") {
-        return Err("Target.lean must import Mathlib first".into());
+    let first = text.lines().next().unwrap_or_default();
+    if first != "import Mathlib"
+        && !first
+            .strip_prefix("import ")
+            .is_some_and(|name| name.starts_with("Mathlib.") && allowed_import(name, &[], &[]))
+    {
+        return Err("Target.lean must first import Mathlib or a specific Mathlib module".into());
     }
     let marker = "def wishpool_target_prop : Prop :=";
     if text.matches(marker).count() != 1 {
@@ -1018,6 +1026,12 @@ type Checked = (
 );
 
 /// Independently validate all modules, including unused ones, before I/O.
+pub fn preflight_project(
+    solution: &str,
+    modules: &BTreeMap<String, String>,
+) -> Result<Verdict, String> {
+    validate_project_with(solution, modules, &[]).map(|(verdict, _)| verdict)
+}
 #[cfg(test)]
 fn validate_project(
     solution: &str,

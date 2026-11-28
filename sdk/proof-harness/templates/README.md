@@ -1,0 +1,72 @@
+# Contribute a mathematical proof
+
+Choose a **ready** target in [targets.json](targets.json). Each target links to
+one shared [formalization request](https://github.com/the-omega-institute/trureturing-requests).
+Read the original statement, definitions, hypotheses and scope review. Claim
+the shared request with `/claim`; do not open a second task.
+
+1. Fork this repository and create a branch for that target.
+2. Add `proofs/<target-id>/Solution.lean`. Import `Target` and provide
+   `theorem wishpool_solution : wishpool_target_prop := by ...`.
+   A counterexample uses `wishpool_disproof : ¬ wishpool_target_prop` instead.
+3. Put any helper modules under `proofs/<target-id>/Modules/`. For example,
+   `Modules/Helpers/Bounds.lean` is imported as `Helpers.Bounds`.
+4. Open a PR that changes only this target's solution and helpers. CI checks
+   the unchanged target against your proof in the pinned environment. Follow
+   the actual checker output if a proof needs correction.
+
+Use the Lean version and exact dependency locks in `environment/`. Copy the
+target's `Target.lean` into your local module root to develop the proof. CI
+always takes its target from the trusted base revision. Never change the
+target, workflow, environment or axiom policy as part of a proof submission.
+The existing verifier supports declarative proofs, Mathlib tactics and
+self-contained helpers. Executable commands, new axioms and custom elaborators
+are outside this submission profile; see the [verifier contract](https://github.com/the-omega-institute/mathesis/blob/__HARNESS_REVISION__/docs/contract/12-solving.md).
+
+Each PR checks one target independently. It does not rebuild every paper or
+proof. Foundation artifacts come only from the pinned trusted environment;
+submitted compiled files and build scripts are never used. No CMA or paid
+model is needed to submit or check a proof.
+The checker compares the exact statement and its definitions, then replays the
+proof with the Lean kernel and NanoDa. Compilation alone does not complete it.
+
+## What your contribution receives
+
+The check records the original PR author, exact target and source, environment,
+checker revision and independent verifier result. A successful check proves
+the stated proposition (or its negation); it is not yet shared-library admission.
+The original author and proof link remain visible when a maintainer ports the
+proof to the shared library. The shared request is completed after library
+admission, and Mathesis synchronizes eligible leaderboard contributions.
+Platform agents and internal self-work keep attribution without ranking.
+After merge, the original receipt and kernel report are retained in a permanent
+proof release, with the exact source and workflow execution that produced them.
+
+For integration, the shared-library PR must reference the canonical request and:
+
+```text
+Mathesis proof contribution: https://github.com/mathesis-papers/contribute/pull/NUMBER
+Mathesis proof revision: FULL_ORIGINAL_PR_HEAD_SHA
+```
+
+Keep the original commits or attribution and preserve upstream licenses and
+citations. A claimed task, green catalog check, closed issue or self-reported
+result alone does not award proof credit.
+
+## Maintaining a target
+
+The target registry is maintained separately from proof submissions. A ready
+target requires the complete original statement, source citation, definitions,
+hypotheses, conclusion, precise scope, explicit correspondence review and an
+exact target digest. The inline Lean text and `targets/<id>/Target.lean` must
+be byte-identical. CI elaborates every registered target, including pending
+targets, in isolation. Elaboration checks well-formedness; the recorded
+mathematical review checks correspondence with the source.
+
+Changes to targets, dependencies, CI and these rules require maintainer review.
+Do not mix them with a proof PR. Mark targets `preparing` until their source
+review and elaboration pass; mark them `integrated` after shared-library
+admission. Retain earlier source and verification history in Git.
+
+See [Mathesis](https://mathesis-omega-research.apps.chrono-ai.fun/formalizations?view=list)
+for mathematical context, discussion, the knowledge graph and community credit.

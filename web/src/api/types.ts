@@ -1405,7 +1405,7 @@ export type KnowledgeCapabilities = {
 };
 
 export type KnowledgeBinding = NonNullable<ClaimCoverage['binding']>;
-export type RequestContributor = { login: string; url: string; agent: boolean };
+export type RequestContributor = { id?: number | null; login: string; url: string; agent: boolean };
 export type SharedFormalizationRequest = {
   number: number;
   title: string;
@@ -1428,9 +1428,32 @@ export type SharedFormalizationRequest = {
     merged_at: string;
     contributor: RequestContributor;
     ranked: boolean;
+    proof_origin?: {
+      url: string;
+      revision: string;
+      receipt_url: string;
+      integrator: RequestContributor;
+    } | null;
   }[];
   paper_repository: string | null;
   lean_source: string | null;
+  contribution_target?: {
+    id: string;
+    revision: string;
+    lean: string;
+    target_digest: string;
+    toolchain: string;
+    source_url: string;
+    review: {
+      reviewer: string;
+      source_statement: string;
+      definitions: string;
+      hypotheses: string;
+      conclusion: string;
+      correspondence: string;
+      scope: string;
+    };
+  } | null;
 };
 export type SharedRequestsSnapshot = {
   revision: number;

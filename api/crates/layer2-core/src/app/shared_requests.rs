@@ -1,5 +1,6 @@
 use super::App;
 use crate::{CoreError, CoreResult, model::*};
+use sha2::{Digest, Sha256};
 
 fn valid_login(login: &str) -> bool {
     !login.is_empty()
@@ -9,7 +10,8 @@ fn valid_login(login: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || b"-[]".contains(&b))
 }
 fn valid_person(person: &RequestContributor) -> bool {
-    valid_login(&person.login)
+    person.id.is_none_or(|id| id > 0)
+        && valid_login(&person.login)
         && person.url == format!("https://github.com/{}", person.login)
         && (!person.login.ends_with("[bot]") || person.agent)
 }
@@ -21,6 +23,42 @@ fn safe_link(value: &str, prefix: &str) -> bool {
         && !value
             .chars()
             .any(|c| c.is_whitespace() || c.is_control() || "?<>\"".contains(c))
+}
+fn valid_revision(value: &str) -> bool {
+    value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
+}
+fn valid_target(target: &PreparedRequestTarget) -> bool {
+    let review = &target.review;
+    let environment = target.toolchain.split_once(", Mathlib ");
+    !target.id.is_empty()
+        && target.id.len() <= 100
+        && target
+            .id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        && valid_revision(&target.revision)
+        && target.lean.len() <= 800_000
+        && (target.lean.starts_with("import Mathlib\n")
+            || target.lean.starts_with("import Mathlib."))
+        && target.target_digest == format!("{:x}", Sha256::digest(target.lean.as_bytes()))
+        && environment.is_some_and(|(lean, mathlib)| {
+            lean.starts_with("leanprover/lean4:v")
+                && lean.len() < 100
+                && !lean.chars().any(char::is_whitespace)
+                && valid_revision(mathlib)
+        })
+        && safe_link(&target.source_url, "https://")
+        && valid_login(&review.reviewer)
+        && [
+            &review.source_statement,
+            &review.definitions,
+            &review.hypotheses,
+            &review.conclusion,
+            &review.correspondence,
+            &review.scope,
+        ]
+        .iter()
+        .all(|s| !s.trim().is_empty() && s.len() <= 30_000)
 }
 
 impl App {
@@ -71,6 +109,9 @@ impl App {
                         "https://github.com/the-omega-institute/trureturing/blob/",
                     )
                 })
+                || request.contribution_target.as_ref().is_some_and(|target| {
+                    !valid_target(target) || !["open", "claimed"].contains(&request.state.as_str())
+                })
             {
                 return Err(CoreError::invalid(
                     "invalid canonical formalization request",
@@ -103,6 +144,15 @@ impl App {
                         .is_some_and(|at| completion.merged_at > at)
                     || completion.revision.len() != 40
                     || !completion.revision.bytes().all(|b| b.is_ascii_hexdigit())
+                    || completion.proof_origin.as_ref().is_some_and(|origin| {
+                        !origin
+                            .url
+                            .strip_prefix("https://github.com/mathesis-papers/contribute/pull/")
+                            .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 0))
+                            || !valid_revision(&origin.revision)
+                            || !valid_person(&origin.integrator)
+                            || origin.receipt_url != format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/proof-pr-{}-{}",origin.url.rsplit('/').next().unwrap_or_default(),origin.revision)
+                    })
                 {
                     return Err(CoreError::invalid("invalid request completion evidence"));
                 }

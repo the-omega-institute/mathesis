@@ -1,5 +1,20 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Choose a ready target, contribute a Lean proof, and help build the shared mathematical library.':
+    '选择已准备好的目标，贡献 Lean 证明，共同建设数学知识库。',
+  'Ready to contribute': '可以开始贡献',
+  'Ready for a Lean proof': '可提交 Lean 证明',
+  'Fixed proof target': '固定证明目标',
+  'The result to formalize': '需要形式化的结果',
+  'Fork the contribution repository and submit one proof for this target. The statement and checking environment are already fixed.':
+    'Fork 贡献仓库，为这条目标提交证明。命题和检验环境均已固定。',
+  'Start this proof': '参与这条证明',
+  'Mathematical source': '数学来源',
+  'Complete Lean statement and assumptions': '完整 Lean 命题与假设',
+  'The exact Lean target is being prepared. You can discuss the mathematics here; proof submissions open when the statement is ready.':
+    '正在准备精确的 Lean 目标。可以先参与数学讨论；命题准备完成后即可提交证明。',
+  'Source context': '来源与背景',
+  'Original proof contribution': '原始证明贡献',
   'A paper is accepted when its central claims are supported by complete arguments and evidence, and at least one adds substantive theoretical knowledge or settles a named open problem. We compare the contribution with relevant prior work and examine its assumptions, derivations and evidence. Theoretical models are assessed within their stated scope; empirical claims require empirical support.':
     '论文的主要主张需要有完整论证和证据，且至少一项实质推进理论知识或解决明确的开放问题。我们会对照相关文献，检查假设、推导与证据。理论模型按其声明的适用范围审查，实证主张需要实证支持。',
   'Mathesis reviews theoretical research and conjectures with AI, including mathematics, theoretical physics, theoretical computer science and methodology. Each submission receives one final report with the assessment, reasons and suggestions.':

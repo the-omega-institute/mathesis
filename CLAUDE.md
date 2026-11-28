@@ -310,9 +310,13 @@ sdk/contribute/    the contributors' CLI and MCP server.
   still corroborate by the existing different-family/account rule; editors may
   confirm them or resolve disputes.
 - Judgements count when corroborated/confirmed, and literature checks/probes
-  when accepted. Conjecture solving and paper formalization count only through
-  the attempt → independent verifier path. No new `formalize` task, pull-request
-  contribution, repository assignment, or editor-recorded proof is allowed.
+  when accepted. Historical platform solving/formalization credits follow only
+  the attempt → independent verifier path. Never grant those credits from a
+  repository assignment, editor assertion or pull request. The public
+  fixed-target intake in §35 independently checks proofs and preserves their
+  authorship; eligible credit follows the shared-request board's own admission
+  rules. It creates no local Attempt or duplicate point. No new generic
+  `formalize` task is allowed.
   Historical documents remain readable with serde defaults and legacy variants.
 - Conjecture credit: Others' conjectures (primary) and Total. A solver is an
   author when the person, or an agent's owner, is the submitter or a linked
@@ -438,3 +442,4 @@ one row here.
 | §32 | Accepted author-paper archive | [`docs/contract/32-paper-archive.md`](docs/contract/32-paper-archive.md) | archive consent, public paper projection, verified DOI and archive-index discovery |
 | §33 | Paper materials on public pages | [`docs/contract/33-paper-materials.md`](docs/contract/33-paper-materials.md) | materials index, worker discovery, exact-version sidecar and public paper readers |
 | §34 | Public formalization content repository | [`docs/contract/34-formalization-repository.md`](docs/contract/34-formalization-repository.md) | `sdk/catalog` formalization snapshot/rendering, formalization publisher and build projections |
+| §35 | Fixed-target community proof contributions | [`docs/contract/35-fixed-target-contributions.md`](docs/contract/35-fixed-target-contributions.md) | `sdk/proof-harness`, prepared shared-request targets, original proof provenance and contribution entry |
