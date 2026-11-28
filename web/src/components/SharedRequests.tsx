@@ -1,11 +1,19 @@
 import { useCallback, useState } from 'react';
 import { useApi } from '../api/context';
-import type { SharedRequestBoard } from '../api/types';
+import type { SharedFormalizationRequest, SharedRequestBoard } from '../api/types';
 import { useAsync } from '../api/useAsync';
 import { Async, DateText, ExternalLink } from './ui';
 import { InlineLatex, Markdown } from './Markdown';
 import { t } from '../i18n/locale';
 import { Link, useRouter } from '../routing/router';
+
+function submittedProof(row: SharedFormalizationRequest): boolean {
+  return (
+    ['open', 'claimed'].includes(row.state) &&
+    !row.contribution_target &&
+    !!row.lean_source?.startsWith('https://github.com/mathesis-papers/contribute/blob/')
+  );
+}
 
 export function SharedRequests({ initialQuery = '' }: { initialQuery?: string }) {
   const api = useApi();
@@ -114,13 +122,15 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                         </>
                       ) : null}
                       {t(
-                        row.state === 'claimed'
-                          ? 'Claimed'
-                          : row.state === 'merged'
-                            ? 'Merged contribution'
-                            : row.state === 'closed'
-                              ? 'Closed request'
-                              : 'Open request',
+                        submittedProof(row)
+                          ? 'Proof contributed · awaiting library review'
+                          : row.state === 'claimed'
+                            ? 'Claimed'
+                            : row.state === 'merged'
+                              ? 'Merged contribution'
+                              : row.state === 'closed'
+                                ? 'Closed request'
+                                : 'Open request',
                       )}
                       {row.claimants.length ? (
                         <>
@@ -171,6 +181,12 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                               <p className="small muted">{row.contribution_target.toolchain}</p>
                             </details>
                           </section>
+                        ) : submittedProof(row) ? (
+                          <p>
+                            {t(
+                              'A proof has been contributed. You can read it while it is reviewed for the shared library.',
+                            )}
+                          </p>
                         ) : ['open', 'claimed'].includes(row.state) ? (
                           <p>
                             {t(
@@ -212,7 +228,11 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                               <dt>{t('Existing Lean source')}</dt>
                               <dd>
                                 <ExternalLink href={row.lean_source}>
-                                  {t('Open source')}
+                                  {t(
+                                    submittedProof(row)
+                                      ? 'Read the contributed proof'
+                                      : 'Open source',
+                                  )}
                                 </ExternalLink>
                               </dd>
                             </div>

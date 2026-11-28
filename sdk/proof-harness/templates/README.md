@@ -1,6 +1,8 @@
 # Contribute a mathematical proof
 
-Choose a **ready** target in [targets.json](targets.json). Each target links to
+Choose a **ready** target in [targets.json](targets.json) without an existing
+`proofs/<target-id>/Solution.lean`. An accepted proof remains available for
+reading and shared-library integration; a second PR cannot overwrite it. Each target links to
 one shared [formalization request](https://github.com/the-omega-institute/trureturing-requests).
 Read the original statement, definitions, hypotheses and scope review. Claim
 the shared request with `/claim`; do not open a second task.

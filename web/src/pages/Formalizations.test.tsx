@@ -135,6 +135,28 @@ it('lean entry uses shared requests publicly instead of creating another local p
   expect(create).not.toHaveBeenCalled();
 });
 
+it('shows a contributed proof awaiting library review without reopening it as a new target', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=575');
+  const source = `https://github.com/mathesis-papers/contribute/blob/${'a'.repeat(40)}/proofs/request-575/Solution.lean`;
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [{ ...request, lean_source: source }],
+      }),
+    }),
+  );
+  expect(await screen.findByText(/Proof contributed · awaiting library review/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Read the contributed proof' })).toHaveAttribute(
+    'href',
+    source,
+  );
+  expect(screen.queryByRole('link', { name: 'Start this proof' })).not.toBeInTheDocument();
+  expect(screen.queryByText(/The exact Lean target is being prepared/)).not.toBeInTheDocument();
+});
+
 it('links leaderboard requests to their in-site reader', () => {
   renderWithApp(
     <SharedRequestLeaderboard
