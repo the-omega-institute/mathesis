@@ -15,6 +15,31 @@ fn write<T: serde::Serialize>(path: &str, value: &T) -> Result<()> {
     )
     .map_err(|e| e.to_string())
 }
+
+fn proof_check_failure(error: &str, reason: &str) -> String {
+    if reason.trim().is_empty() {
+        return error.into();
+    }
+    // Keep the final Lean error even when dependency output is long. Prefix
+    // every untrusted line so it cannot become a GitHub workflow command.
+    let tail: String = reason.chars().rev().take(6000).collect();
+    let tail: String = tail.chars().rev().collect();
+    let feedback = tail
+        .lines()
+        .map(|line| {
+            format!(
+                "  | {}",
+                line.chars()
+                    .filter(|c| !c.is_control() || *c == '\t')
+                    .collect::<String>()
+                    .replace("##[", "# #[")
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!("{error}\n\nProof checker feedback:\n{feedback}")
+}
+
 #[tokio::main]
 async fn main() {
     if let Err(error) = run().await {
@@ -44,10 +69,13 @@ async fn run() -> Result<()> {
                 std::fs::write(path,&check.report).map_err(|e|e.to_string())?;
             }
             write(output, &receipt)?;
-            mathesis_proof_harness::aggregate(&plan, &[receipt])?;
+            mathesis_proof_harness::aggregate(&plan, std::slice::from_ref(&receipt))
+                .map_err(|error| proof_check_failure(&error, &receipt.receipt.reason))?;
         }
         ["aggregate", plan, receipt] => {
-            mathesis_proof_harness::aggregate(&read(plan)?, &[read::<ContributionReceipt>(receipt)?])?;
+            let receipt: ContributionReceipt = read(receipt)?;
+            mathesis_proof_harness::aggregate(&read(plan)?, std::slice::from_ref(&receipt))
+                .map_err(|error| proof_check_failure(&error, &receipt.receipt.reason))?;
             println!("Independent proof check passed; shared-library integration is separate.");
         }
         ["targets", repo, revision, output] => {
@@ -64,4 +92,27 @@ async fn run() -> Result<()> {
         _ => return Err("usage: mathesis-proof-harness plan <git-repo> <GitHub-event.json> <harness-sha> <plan.json> | verify <plan.json> <prepared-workspace> <receipt.json> | aggregate <plan.json> <receipt.json> | targets <git-repo> <revision> <output-directory>".into()),
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::proof_check_failure;
+
+    #[test]
+    fn rejected_proof_feedback_keeps_the_real_error_without_workflow_commands() {
+        let reason = format!(
+            "{}\n::error::untrusted annotation\n##[error]legacy annotation\nerror: theorem statement does not match: α\n",
+            "dependency output\n".repeat(2000)
+        );
+        let message = proof_check_failure("Independent proof check failed", &reason);
+        assert!(message.contains("theorem statement does not match: α"));
+        assert!(
+            !message
+                .lines()
+                .any(|line| line.trim_start().starts_with("::"))
+        );
+        assert!(!message.contains("##["));
+        assert!(message.chars().count() < 30_000);
+        assert_eq!(proof_check_failure("failure", "  \n"), "failure");
+    }
 }

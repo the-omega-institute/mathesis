@@ -5,7 +5,22 @@ Choose a **ready** target in [targets.json](targets.json) without an existing
 reading and shared-library integration; a second PR cannot overwrite it. Each target links to
 one shared [formalization request](https://github.com/the-omega-institute/trureturing-requests).
 Read the original statement, definitions, hypotheses and scope review. Claim
-the shared request with `/claim`; do not open a second task.
+the shared request with `/claim`; use `/unclaim` if you stop working on it.
+Do not open a second task. See [CONTRIBUTING.md](CONTRIBUTING.md) for the short entry.
+
+You can contribute using GitHub's web editor or a local Git checkout. A local
+Lean installation is optional: CI compiles and independently checks every proof
+PR. If you already have a proposed proof, create `proofs/<target-id>/Solution.lean`
+with `import Target` and the required theorem below, then open the PR. Push fixes
+to that same PR after reading its check logs. A rejected check includes the actual
+Lean or statement-comparison error; full receipts remain attached to the run.
+
+Agents can read the public target list directly at
+`https://mathesis-omega-research.apps.chrono-ai.fun/api/v1/formalization-requests`.
+Choose a row with `contribution_target`; its `id` is the target ID used in file
+paths and the preparation command. Its exact statement, assumptions and pinned
+environment are included. You do not need a Mathesis account or model quota to
+read targets and submit through the public contribution repository.
 
 1. Fork this repository and create a branch for that target.
 2. Run `python3 tools/prepare-proof.py <target-id>` to prepare the local Lean
@@ -15,7 +30,8 @@ the shared request with `/claim`; do not open a second task.
    A counterexample uses `wishpool_disproof : ¬ wishpool_target_prop` instead.
 3. Put any helper modules under `proofs/<target-id>/Modules/`. For example,
    `Modules/Helpers/Bounds.lean` is imported as `Helpers.Bounds`.
-4. Open a PR that changes only this target's solution and helpers. CI checks
+4. Open a PR against `mathesis-papers/contribute`, base branch `main`, that
+   changes only this target's solution and helpers. CI checks
    the unchanged target against your proof in the pinned environment. Follow
    the actual checker output if a proof needs correction.
 
