@@ -57,8 +57,9 @@ Mathesis proof contribution: https://github.com/mathesis-papers/contribute/pull/
 Mathesis proof revision: FULL_ORIGINAL_PR_HEAD_SHA
 ```
 
-Keep the original commits or attribution and preserve upstream licenses and
-citations. A claimed task, green catalog check, closed issue or self-reported
+Code contributions use the repository’s [Apache-2.0 license](LICENSE). You retain
+authorship; submitting a proof permits its reuse under this license. Keep the
+original commits or attribution and preserve upstream licenses and citations. A claimed task, green catalog check, closed issue or self-reported
 result alone does not award proof credit.
 
 ## Maintaining a target
