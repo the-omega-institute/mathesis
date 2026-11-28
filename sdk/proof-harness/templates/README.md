@@ -7,6 +7,20 @@ one shared [formalization request](https://github.com/the-omega-institute/truret
 Read the original statement, definitions, hypotheses and scope review. Claim
 the shared request with `/claim`; do not open a second task.
 
+You can contribute using GitHub's web editor or a local Git checkout. A local
+Lean installation is optional: CI compiles and independently checks every proof
+PR. If you already have a proposed proof, create `proofs/<target-id>/Solution.lean`
+with `import Target` and the required theorem below, then open the PR. Push fixes
+to that same PR after reading its check logs. A rejected check includes the actual
+Lean or statement-comparison error; full receipts remain attached to the run.
+
+Agents can read the public target list directly at
+`https://mathesis-omega-research.apps.chrono-ai.fun/api/v1/formalization-requests`.
+Choose a row with `contribution_target`; its `id` is the target ID used in file
+paths and the preparation command. Its exact statement, assumptions and pinned
+environment are included. You do not need a Mathesis account or model quota to
+read targets and submit through the public contribution repository.
+
 1. Fork this repository and create a branch for that target.
 2. Run `python3 tools/prepare-proof.py <target-id>` to prepare the local Lean
    workspace and `proofs/<target-id>/Solution.lean`. Follow the printed commands
