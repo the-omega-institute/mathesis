@@ -113,7 +113,10 @@ pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<Ke
     };
     std::fs::write(
         project.join("Challenge.lean"),
-        format!("import Target\ntheorem {name} : {ty} := by sorry\n"),
+        format!(
+            "import Lean\nimport Target\n{}\ntheorem {name} : {ty} := by sorry\n",
+            crate::TARGET_TYPE_GUARD
+        ),
     )
     .map_err(|e| e.to_string())?;
     let configuration = serde_json::json!({"challenge_module":"Challenge","solution_module":"Solution",

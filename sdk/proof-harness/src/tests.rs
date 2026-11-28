@@ -225,6 +225,55 @@ fn maintenance_is_never_a_successful_proof_and_review_is_bound_to_target_bytes()
 }
 
 #[test]
+fn ready_targets_cannot_publish_placeholder_reviews_or_reuse_a_review_after_a_change() {
+    for field in [
+        "source_statement",
+        "definitions",
+        "hypotheses",
+        "conclusion",
+        "correspondence",
+        "scope",
+    ] {
+        let f = Fixture::new();
+        let path = f.root.path().join("targets.json");
+        let mut registry: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        registry["targets"]["request-1"]["review"][field] = json!("TODO");
+        std::fs::write(&path, registry.to_string()).unwrap();
+        assert!(
+            f.plan(f.commit())
+                .unwrap_err()
+                .contains("correspondence review")
+        );
+    }
+    let f = Fixture::new();
+    let source =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∀ n : Nat, 0 + n = n\n";
+    f.file("targets/request-1/Target.lean", source);
+    let path = f.root.path().join("targets.json");
+    let mut registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    registry["targets"]["request-1"]["lean"] = json!(source);
+    registry["targets"]["request-1"]["target_digest"] = json!(digest(source));
+    std::fs::write(&path, registry.to_string()).unwrap();
+    assert!(
+        f.plan(f.commit())
+            .unwrap_err()
+            .contains("fresh mathematical correspondence review")
+    );
+    registry["targets"]["request-1"]["review"]["scope"] = json!("Clarified unrelated scope text.");
+    std::fs::write(&path, registry.to_string()).unwrap();
+    assert!(f.plan(f.commit()).is_err());
+    registry["targets"]["request-1"]["review"]["source_statement"] =
+        json!("For every natural n, 0+n=n.");
+    registry["targets"]["request-1"]["review"]["correspondence"] = json!(
+        "Rechecked the changed statement: zero is now the left summand; the domain is still Nat."
+    );
+    std::fs::write(&path, registry.to_string()).unwrap();
+    assert!(f.plan(f.commit()).unwrap().maintenance);
+}
+
+#[test]
 fn refuses_removed_solution_and_unregistered_targets() {
     let mut f = Fixture::new();
     let p = f.ready();
