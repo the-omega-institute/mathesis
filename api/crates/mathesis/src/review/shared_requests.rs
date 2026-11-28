@@ -479,13 +479,15 @@ fn released_proof(
 
 fn proof_execution_matches(record: &Value, run: &Value) -> bool {
     let execution = &record["execution"];
-    let base = &record["contribution"]["identity"]["base"];
+    // The run API records the candidate; the trusted base comes from the
+    // pull_request_target event and is preserved separately in the receipt.
+    let head = &record["contribution"]["identity"]["head"];
     run["id"] == execution["run_id"]
         && run["workflow_id"] == execution["workflow_id"]
         && run["event"] == "pull_request_target"
         && run["conclusion"] == "success"
         && run["path"] == ".github/workflows/proof.yml"
-        && run["head_sha"] == *base
+        && run["head_sha"] == *head
         && run["repository"]["full_name"] == PROOF_REPOSITORY
         && run["html_url"] == execution["run_url"]
 }
@@ -785,8 +787,11 @@ mod tests {
         let release = |record: &Value| json!({"author":{"login":"github-actions[bot]","type":"Bot"},"tag_name":format!("proof-pr-7-{revision}"),"html_url":format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/proof-pr-7-{revision}"),"body":record.to_string()});
         assert!(released_proof(&release(&record), &source, 7, &revision, 97).is_some());
         assert!(released_proof(&release(&record), &source, 7, &revision, 970).is_none());
-        let mut run = json!({"id":8,"workflow_id":9,"event":"pull_request_target","conclusion":"success","path":".github/workflows/proof.yml","head_sha":"c".repeat(40),"repository":{"full_name":PROOF_REPOSITORY},"html_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")});
+        let mut run = json!({"id":8,"workflow_id":9,"event":"pull_request_target","conclusion":"success","path":".github/workflows/proof.yml","head_sha":revision,"repository":{"full_name":PROOF_REPOSITORY},"html_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")});
         assert!(proof_execution_matches(&record, &run));
+        run["head_sha"] = record["contribution"]["identity"]["base"].clone();
+        assert!(!proof_execution_matches(&record, &run));
+        run["head_sha"] = json!(revision);
         run["path"] = json!(".github/workflows/unrelated.yml");
         assert!(!proof_execution_matches(&record, &run));
         record["contribution"]["receipt"]["axioms"] = json!(["sorryAx"]);
