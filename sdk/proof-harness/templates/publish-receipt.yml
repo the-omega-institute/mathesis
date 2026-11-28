@@ -23,7 +23,7 @@ concurrency:
 
 jobs:
   preserve:
-    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success')
+    if: github.event_name == 'workflow_dispatch' || github.event.pull_request.merged == true || (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'pull_request_target' && github.event.workflow_run.conclusion == 'success')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
