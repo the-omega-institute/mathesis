@@ -33,7 +33,7 @@ pub(crate) fn pins() -> Result<Value> {
             || value["input_sha256"][name] != sha256(source.as_bytes())
         {
             return Err(msg(
-                "verifier pins changed; run python3 sdk/catalog/scripts/refresh-verifier-pins.py",
+                "verifier pins changed; run mathesis-ops refresh-verifier-pins --root .",
             ));
         }
     }
@@ -183,61 +183,7 @@ pub(crate) fn collect(
 }
 
 pub(crate) fn validate_bundle(bundle: &Value) -> Result<()> {
-    if ![Some(1), Some(2)].contains(&bundle["schema_version"].as_u64()) {
-        return Err(msg("unknown verification bundle schema"));
-    }
-    let request = &bundle["verification_request"];
-    let attempt = &bundle["attempt"];
-    let receipt = &attempt["receipt"];
-    target_bytes(request, "target", "target_digest")?;
-    if !matches!(receipt["verdict"].as_str(), Some("proved" | "disproved"))
-        || receipt["target_digest"] != request["target_digest"]
-        || receipt["toolchain"] != request["toolchain"]
-        || attempt["solution"] != request["solution"]
-    {
-        return Err(msg(
-            "bundle does not bind a public checked solution to its target",
-        ));
-    }
-    let modules: BTreeMap<String, String> =
-        serde_json::from_value(request.get("modules").cloned().unwrap_or_else(|| json!({})))?;
-    let attempt_modules = attempt.get("modules").cloned().unwrap_or_else(|| json!({}));
-    if serde_json::to_value(&modules)? != attempt_modules {
-        return Err(msg("bundle supporting modules differ"));
-    }
-    let solution = required(request, "solution")?;
-    let bytes = if modules.is_empty() {
-        solution.as_bytes().to_vec()
-    } else {
-        serde_json::to_vec(&("mathesis-project-v1", solution, &modules))?
-    };
-    if receipt["solution_digest"] != sha256(&bytes) {
-        return Err(msg("bundle solution SHA-256 mismatch"));
-    }
-    let mut paths = BTreeSet::new();
-    for name in modules.keys() {
-        let root = name
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .to_ascii_lowercase();
-        if name.len() > 240
-            || [
-                "target", "solution", "check", "mathlib", "init", "lean", "std", "lake",
-            ]
-            .contains(&root.as_str())
-            || !name.split('.').all(|s| {
-                !s.is_empty()
-                    && s.len() <= 64
-                    && s.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-                    && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            })
-            || !paths.insert(name.to_ascii_lowercase())
-        {
-            return Err(msg("unsafe or colliding supporting module name"));
-        }
-    }
-    Ok(())
+    super::projection::validate_bundle(bundle).map_err(msg)
 }
 
 fn component(s: &str) -> String {
@@ -581,7 +527,7 @@ pub(crate) fn render(
         &json!({"schema":"mathesis.formalization-repository.v1","captured_at":snapshot.meta.captured_at,"api_base":snapshot.meta.api_base,"snapshot_sha256":sha256_file(&snapshot.root.join("snapshot.json"))?,"counts":counts,"papers":works.iter().filter(|w|w.publication=="public").count(),"nodes":index.len(),"leaderboard_rows":{"formalizations":array(leaderboards,"formalizations")?.len(),"conjectures":array(leaderboards,"conjectures")?.len()}}),
     )?;
     let readme = format!(
-        "# Mathesis formalization\n\nThis repository is a projection of public Mathesis routes. Mathesis, its MongoDB records and independent verifier receipts remain the authority. A clone can read and compile the projected sources independently of trureturing publication. Repository pull requests and CI confer no verification or credit.\n\nSnapshot: `{}`. API: {}.\n\n| Category | Count | Scope |\n|---|---:|---|\n| Papers | {} | Current eligible public CC-BY-4.0 archive works |\n| Statements | {} | Current in-scope versioned nodes |\n| Covered by existing base | {} | Matching proved receipt with library_declarations; declarations and library pins retained |\n| Newly formalized | {} | Matching proved receipt with new_lean; this describes sources, not novelty |\n| Open targets | {} | Confirmed exact targets without a verified result |\n| No target yet | {} | Public statements; reason copied from the API |\n| Disproved statements | {} | Kept separate from proved results |\n| Curated targets | {} | Curator's elaborated propositions; not open for submission |\n| Proof bundles | {} | All public verified proof attempts, including also verified |\n| Disproof bundles | {} | All public verified disproof attempts |\n\nA paper-level Lean source link alone establishes no statement-level coverage. Covered targets follow from the recorded declarations together with the submitted Lean; this is not a semantic-equivalence or coverage certificate. Curated targets are the curator's formalizations, not confirmed by the original posers; elaboration shows well-formedness, not faithfulness or a proof.\n\n## Build exact modules\n\nAll targets declare the same root name. There is no aggregate import. `index/modules.json` enumerates every build unit, its toolchain and compatibility with this projection's pins. `lean-toolchain`, Lake files and manifests are generated from the same Mathesis source tree's verifier inputs; `environment/verifier-pins.json` retains those inputs and the pinned upstream locks.\n\nWith the pinned toolchain installed, run `cd ci/mathlib && lake exe cache get` once to prepare Mathlib, then return to the repository root. `python3 scripts/build.py targets` compiles every compatible `targets/**/Target.lean` and `curated/**/Target.lean` separately against that Mathlib-only workspace. `python3 scripts/build.py <exact-path-from-index>` compiles one target. No target proves its proposition.\n\nFor a proof or disproof bundle, first prepare the root Lake workspace (`lake exe cache get`) and compile the required prepared-library imports from source at the recorded revision; the reference verifier's module list is `environment/verifier/library-modules.txt`. This can take about 87 minutes. Then run `python3 scripts/build.py <bundle-directory-from-index> --workspace .`. It compiles supporting modules in dependency order, Target and Solution in a temporary isolated module root, preserving exact bytes. It does not run the independent Mathesis verifier's restricted-source/axiom/constant checks. For historical pins use `--workspace /path/to/matching/prepared/workspace`; mismatches fail explicitly. See each unchanged `bundle.json` for the real verifier replay instructions.\n\n`python3 scripts/check.py` checks generated hashes, target and solution digests, bundle identity and source layout, and index counts without Lean. CI runs this and compiles compatible targets with cached Mathlib. CI does not pull the GHCR base image, build trureturing, compile proof/disproof bundles, guarantee target faithfulness, or award credit. Anonymous pull access to the reference base image was unavailable in the 2026-11-13 probe; see the Mathesis design document for the recorded HTTP evidence. Incompatible historical targets are listed and reported as skipped by the target build command.\n\n## Take part\n\nUse [Mathesis Contribute]({}/contribute) and [sdk/contribute](https://github.com/the-omega-institute/mathesis/tree/develop/sdk/contribute). For a confirmed target, the attempt path is `POST /api/v1/papers/{{record}}/statements/{{claim}}/attempts` (conjectures also have their documented route). Sign in through Mathesis, submit an attempt and wait for the independent verifier receipt; the public leaderboards determine credit. Curated targets do not accept attempts.\n\n[index/nodes.json](index/nodes.json) and `index/papers/<work>.json` keep the base/new/open/no-target split and exact API reasons. [LEADERBOARD.md](LEADERBOARD.md) and [leaderboard.json](leaderboard.json) preserve both public boards, with separate scopes. Finished work is displayed here and may be written back through the [trureturing request queue]({QUEUE}); request URL, state and revision remain null until publicly known. This generator never submits a request or invents write-back state.\n",
+        "# Mathesis formalization\n\nThis repository is a projection of public Mathesis routes. Mathesis, its MongoDB records and independent verifier receipts remain the authority. A clone can read and compile the projected sources independently of trureturing publication. Repository pull requests and CI confer no verification or credit.\n\nSnapshot: `{}`. API: {}.\n\n| Category | Count | Scope |\n|---|---:|---|\n| Papers | {} | Current eligible public CC-BY-4.0 archive works |\n| Statements | {} | Current in-scope versioned nodes |\n| Covered by existing base | {} | Matching proved receipt with library_declarations; declarations and library pins retained |\n| Newly formalized | {} | Matching proved receipt with new_lean; this describes sources, not novelty |\n| Open targets | {} | Confirmed exact targets without a verified result |\n| No target yet | {} | Public statements; reason copied from the API |\n| Disproved statements | {} | Kept separate from proved results |\n| Curated targets | {} | Curator's elaborated propositions; not open for submission |\n| Proof bundles | {} | All public verified proof attempts, including also verified |\n| Disproof bundles | {} | All public verified disproof attempts |\n\nA paper-level Lean source link alone establishes no statement-level coverage. Covered targets follow from the recorded declarations together with the submitted Lean; this is not a semantic-equivalence or coverage certificate. Curated targets are the curator's formalizations, not confirmed by the original posers; elaboration shows well-formedness, not faithfulness or a proof.\n\n## Build exact modules\n\nAll targets declare the same root name. There is no aggregate import. `index/modules.json` enumerates every build unit, its toolchain and compatibility with this projection's pins. `lean-toolchain`, Lake files and manifests are generated from the same Mathesis source tree's verifier inputs; `environment/verifier-pins.json` retains those inputs and the pinned upstream locks.\n\nWith the pinned toolchain installed, run `cd ci/mathlib && lake exe cache get` once to prepare Mathlib, then return to the repository root. `sh scripts/build.sh targets` compiles every compatible `targets/**/Target.lean` and `curated/**/Target.lean` separately against that Mathlib-only workspace. `sh scripts/build.sh <exact-path-from-index>` compiles one target. No target proves its proposition.\n\nFor a proof or disproof bundle, first prepare the root Lake workspace (`lake exe cache get`) and compile the required prepared-library imports from source at the recorded revision; the reference verifier's module list is `environment/verifier/library-modules.txt`. This can take about 87 minutes. Then run `sh scripts/build.sh <bundle-directory-from-index> --workspace .`. It compiles supporting modules in dependency order, Target and Solution in a temporary isolated module root, preserving exact bytes. It does not run the independent Mathesis verifier's restricted-source/axiom/constant checks. For historical pins use `--workspace /path/to/matching/prepared/workspace`; mismatches fail explicitly. See each unchanged `bundle.json` for the real verifier replay instructions.\n\n`sh scripts/check.sh` checks generated hashes, target and solution digests, bundle identity and source layout, and index counts without Lean. CI runs this and compiles compatible targets with cached Mathlib. CI does not pull the GHCR base image, build trureturing, compile proof/disproof bundles, guarantee target faithfulness, or award credit. Anonymous pull access to the reference base image was unavailable in the 2026-11-13 probe; see the Mathesis design document for the recorded HTTP evidence. Incompatible historical targets are listed and reported as skipped by the target build command.\n\n## Take part\n\nUse [Mathesis Contribute]({}/contribute) and [sdk/contribute](https://github.com/the-omega-institute/mathesis/tree/develop/sdk/contribute). Choose one open ready fixed target, read its exact source and participation instructions, then fork `mathesis-papers/contribute`. Change only `proofs/<target-id>/Solution.lean` and its allowed Modules helpers, and open one PR against `mathesis-papers/contribute:main` with the canonical request link. The pinned Rust harness checks the unchanged target and preserves the original contributor receipt. Shared-library admission is the separate completion event used for eligible credit. This projection is a reading and replay artifact; its curated targets do not accept proof submissions.\n\n[index/nodes.json](index/nodes.json) and `index/papers/<work>.json` keep the base/new/open/no-target split and exact API reasons. [LEADERBOARD.md](LEADERBOARD.md) and [leaderboard.json](leaderboard.json) preserve both public boards, with separate scopes. Finished work is displayed here and may be written back through the [trureturing request queue]({QUEUE}); request URL, state and revision remain null until publicly known. This generator never submits a request or invents write-back state.\n",
         snapshot.meta.captured_at,
         snapshot.meta.api_base,
         works.iter().filter(|w| w.publication == "public").count(),
@@ -599,18 +545,37 @@ pub(crate) fn render(
     write_source(root, "README.md", &readme)?;
     for (path, source) in [
         (
-            "scripts/check.py",
-            include_str!("../template/formalization/scripts/check.py"),
+            "scripts/check.sh",
+            include_str!("../template/formalization/scripts/check.sh"),
         ),
         (
-            "scripts/build.py",
-            include_str!("../template/formalization/scripts/build.py"),
+            "scripts/build.sh",
+            include_str!("../template/formalization/scripts/build.sh"),
         ),
         (
             ".github/workflows/check.yml",
             include_str!("../template/formalization/.github/workflows/check.yml"),
         ),
-        (".gitignore", ".lake/\n__pycache__/\n*.olean\n*.ilean\n"),
+        (
+            "tools/projection/Cargo.toml",
+            include_str!("../projection/Cargo.toml"),
+        ),
+        (
+            "tools/projection/Cargo.lock",
+            include_str!("../projection/Cargo.lock"),
+        ),
+        (
+            "tools/projection/src/lib.rs",
+            include_str!("../projection/src/lib.rs"),
+        ),
+        (
+            "tools/projection/src/main.rs",
+            include_str!("../projection/src/main.rs"),
+        ),
+        (
+            ".gitignore",
+            ".lake/\ntools/projection/target/\n*.olean\n*.ilean\n",
+        ),
     ] {
         write_source(root, path, source)?;
     }

@@ -154,3 +154,20 @@ first grant defines its limits. Consumed generations are always preserved.
 Rebinding an allowance to a corrected confirmed target also requires
 `change_allowance: true`. It keeps consumed generations and saved work under a
 fresh round identity; pause/resume cannot authorize the replacement target.
+
+For current shared fixed targets, read `mathesis-contribute formalization-requests`
+or the same public page, then submit one proof PR to
+`mathesis-papers/contribute:main` from your fork. Keep its exact target and original
+source unchanged. The trusted native checker offers an optional editable workspace:
+
+```sh
+# Install from the exact checker revision published by the contribution repository.
+cargo install --locked --git https://github.com/the-omega-institute/mathesis --rev FULL_CHECKER_SHA mathesis-proof-harness
+mathesis-proof-harness prepare /path/to/your/contribute-fork TARGET_ID
+```
+
+You can also edit `proofs/TARGET_ID/Solution.lean` directly and let the protected
+CI perform the independent check. Include the canonical request link in the PR,
+read any Lean diagnostic, and push corrections to that same PR. Existing historical
+proof APIs and receipt downloads remain readable; they do not replace this shared
+fixed-target GitHub intake or its source/admission/credit authority.

@@ -306,6 +306,9 @@ mod fetch;
 mod formalization;
 pub mod material_policy;
 mod model;
+pub mod operations;
+#[path = "../projection/src/lib.rs"]
+pub mod projection;
 mod publishing;
 mod render;
 mod snapshot;

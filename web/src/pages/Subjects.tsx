@@ -12,7 +12,9 @@ export function SubjectsPage() {
       <header className="page-head">
         <div>
           <h1>{t('Browse by subject')}</h1>
-          <p className="lede">{t('Browse papers by mathematical subject.')}</p>
+          <p className="lede">
+            {t('Explore mathematics and the theoretical sciences by subject.')}
+          </p>
           <p className="muted">
             {t('Subject headings follow the Mathematics Subject Classification (MSC 2020).')}
           </p>

@@ -58,3 +58,53 @@ Cookie-origin protection is unchanged. Public reads page 50 local comments at a
 time for one request; neither typing nor posting refetches the full queue. The
 existing safe Markdown/LaTeX reader renders both sources. Discussion uses no CMA,
 model quotas, proof attempts or credit.
+
+Protected editorial priority is stored only in `target-priorities.json` in the
+contribution repository. Its wire contract is `mathesis.target-priorities.v1`:
+
+```json
+{
+  "schema": "mathesis.target-priorities.v1",
+  "targets": {
+    "request-563": {
+      "request": 563,
+      "target_digest": "64 lowercase hex characters",
+      "canonical_source_digest": "64 lowercase hex characters",
+      "priority": "start_here",
+      "why": {"en": "Source-specific mathematical use and contribution.", "zh": "具体的数学用途与证明贡献。"},
+      "dependencies": [],
+      "prerequisites": {"en": ["Required mathematical and Lean background"], "zh": ["所需数学与 Lean 基础"]},
+      "effort": {"en": "An honest scope estimate with its uncertainty", "zh": "注明不确定性的工作范围估计"}
+    }
+  }
+}
+```
+
+Priority values have the named order `start_here`, `next`, `deep`; within a tier,
+use ascending canonical request number then target ID. They express a reviewed
+participation sequence, not a numerical measure of mathematical importance.
+An absent sidecar/entry leaves legacy targets readable without priority. Consumers
+only project an entry when its ID, request, exact target digest and resolved
+canonical source digest match the protected registry/source binding and current
+canonical request. Invalid or stale entries confer no priority. Readiness and
+canonical request state still independently control participation. Dependencies
+reference other registry target IDs; they are editorial prerequisites, not
+inferred Lean dependencies or claims of completed proof. English and Chinese
+`why`, `prerequisites`, and `effort` are required; explanations identify source
+use, prerequisites and uncertainty rather than asserting unverified novelty.
+
+`mathesis-proof-harness preparation-check` action `priority` accepts `registry`,
+optional `evidence` (the existing source-bindings document), and `priority` (this
+sidecar), and validates with `mathesis-verifier::priority`, the same pure
+implementation used by protected maintenance and the API. The SDK preserves
+`mathesis-proof-harness::priority` as a compatibility re-export of that module.
+It returns `{"validated":true}` or fails. Unknown sidecar fields, orphan/stale
+entries, unsupported tiers, unsafe or cyclic dependencies and incomplete reading
+fail protected validation. The sidecar never changes `targets.json`, Target.lean,
+Solutions, environment, original source reviews, receipts or credit identities.
+The existing protected `/targets/` and `/targets.json` ownership is supplemented
+by `/target-priorities.json`; editorial maintenance never produces a proof receipt.
+
+Request #563 has an admitted fixed target and is open for its first checked proof;
+it is not a proved or integrated library result. Requests #735/#737 retain their
+actual published proof receipts and await upstream integration authority.

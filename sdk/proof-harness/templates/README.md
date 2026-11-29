@@ -23,7 +23,7 @@ environment are included. You do not need a Mathesis account or model quota to
 read targets and submit through the public contribution repository.
 
 1. Fork this repository and create a branch for that target.
-2. Run `python3 tools/prepare-proof.py <target-id>` to prepare the local Lean
+2. Install the pinned native checker once with `cargo install --locked --git https://github.com/the-omega-institute/mathesis --rev __HARNESS_REVISION__ mathesis-proof-harness`, then run `sh tools/prepare-proof.sh <target-id>` to prepare the local Lean
    workspace and `proofs/<target-id>/Solution.lean`. Follow the printed commands
    to install the pinned Mathlib cache and check your work. Import `Target` and provide
    `theorem wishpool_solution : wishpool_target_prop := by ...`.

@@ -119,13 +119,7 @@ fn public_sources_bundles_curated_and_boards_survive_offline_render() {
         read_json(&root.join("index/curated.json")).unwrap()["targets"][0]["open_for_submission"],
         false
     );
-    assert!(
-        std::process::Command::new("python3")
-            .arg(root.join("scripts/check.py"))
-            .status()
-            .unwrap()
-            .success()
-    );
+    projection::check(&root).unwrap();
     let before = fs::read(output.join(".mathesis/rendered.json")).unwrap();
     render(
         &input,

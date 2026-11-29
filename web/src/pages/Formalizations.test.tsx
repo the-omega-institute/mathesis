@@ -7,6 +7,7 @@ import { fakeApi, renderWithApp } from '../test/render';
 import { FormalizationsPage } from './Formalizations';
 import { SubmitPage } from './Submit';
 import type { SharedFormalizationRequest } from '../api/types';
+import { coefficientRequest } from '../test/priorityFixtures';
 const url = 'https://github.com/the-omega-institute/trureturing-requests/issues/575';
 const request: SharedFormalizationRequest = {
   number: 575,
@@ -30,6 +31,97 @@ const request: SharedFormalizationRequest = {
   paper_repository: 'https://github.com/mathesis-papers/paper',
   lean_source: null,
 };
+
+it('starts with prioritized ready targets and exposes source-specific guidance without a site login', async () => {
+  const deep = structuredClone(coefficientRequest);
+  deep.number = 97;
+  deep.title = 'A finite arithmetic certificate';
+  deep.contribution_target!.id = 'request-97';
+  deep.priority!.target_id = 'request-97';
+  deep.priority!.group = 'deep';
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [request, deep, coefficientRequest],
+      }),
+    }),
+  );
+  await screen.findByRole('link', { name: coefficientRequest.title });
+  expect(screen.getByLabelText('Status')).toHaveValue('ready');
+  expect(screen.queryByRole('link', { name: request.title })).not.toBeInTheDocument();
+  const targetLinks = screen.getAllByRole('link', {
+    name: /Low-degree coefficient congruence|A finite arithmetic certificate/,
+  });
+  expect(targetLinks.map((link) => link.textContent)).toEqual([
+    coefficientRequest.title,
+    deep.title,
+  ]);
+  await userEvent.type(
+    screen.getByRole('searchbox', { name: 'Search requests' }),
+    'formal power series',
+  );
+  await userEvent.click(screen.getByRole('link', { name: coefficientRequest.title }));
+  expect(screen.getByText(/supplies the integral construction in request 565/)).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Prerequisites' })).toBeVisible();
+  expect(screen.getByText(/retain m = 1, composite m and j = N/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toHaveAttribute(
+    'href',
+    expect.stringContaining('filename=proofs%2Frequest-563%2FSolution.lean'),
+  );
+  expect(screen.queryByText('Sign in to submit a Lean solution')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Submit for verification' })).not.toBeInTheDocument();
+});
+
+it('shows reviewed Chinese in the fixed target panel while preserving source title and Lean bytes', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=563');
+  const row: SharedFormalizationRequest = {
+    ...coefficientRequest,
+    curated_target: {
+      request: 563,
+      request_kind: 'formalization',
+      source_digest: coefficientRequest.source_digest!,
+      statement: 'An English reading.',
+      motivation: 'The coefficient congruence supplies the next construction.',
+      contribution: 'A complete coefficient proof.',
+      known_evidence: '',
+      credit: 'Original source authors.',
+      references: [],
+      state: 'fixed_target',
+      basis: 'existing_admitted_target',
+      gaps: [],
+      translations: {
+        zh: {
+          statement: '这是经审阅的完整系数同余陈述，包含所有端点。',
+          motivation: '该同余供应后续整系数构造。',
+          credit: '保留原始来源署名。',
+        },
+      },
+    },
+  };
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [row],
+      }),
+    }),
+  );
+  await screen.findByRole('heading', { name: row.title });
+  act(() => setLocale('zh'));
+  expect(screen.getByText('这是经审阅的完整系数同余陈述，包含所有端点。')).toBeVisible();
+  expect(
+    screen.queryByText(row.contribution_target!.review.source_statement),
+  ).not.toBeInTheDocument();
+  expect(screen.getByRole('heading', { name: row.title })).toBeVisible();
+  expect(screen.getByText(/它直接供应565的整系数构造/)).toBeVisible();
+  await userEvent.click(screen.getByText('完整 Lean 命题与假设'));
+  expect(screen.getByText(row.contribution_target!.lean)).toBeVisible();
+});
 it('takes requests and their claimants from the shared queue, without calling the legacy target pool', async () => {
   const old = vi.fn();
   renderWithApp(
@@ -44,6 +136,7 @@ it('takes requests and their claimants from the shared queue, without calling th
     }),
   );
   const user = userEvent.setup();
+  await user.selectOptions(screen.getByLabelText('Status'), 'active');
   await screen.findByRole('link', { name: /A sharp density bound/ });
   expect(screen.getByLabelText('Status')).toHaveValue('active');
   expect(screen.getByText(/Choose a ready target for its exact statement/)).toBeVisible();
@@ -120,8 +213,8 @@ it('offers the complete fixed statement only for a prepared target and filters t
   );
   const user = userEvent.setup();
   await screen.findByRole('link', { name: /A sharp density bound/ });
-  expect(screen.getByLabelText('Status')).toHaveValue('active');
-  expect(screen.getByRole('link', { name: /Text-only request/ })).toBeVisible();
+  expect(screen.getByLabelText('Status')).toHaveValue('ready');
+  expect(screen.queryByRole('link', { name: /Text-only request/ })).not.toBeInTheDocument();
   await user.selectOptions(screen.getByLabelText('Status'), 'ready');
   expect(screen.queryByRole('link', { name: /Text-only request/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('link', { name: /A sharp density bound/ }));
@@ -370,6 +463,7 @@ it('invites Chinese readers to ready proof submission and preparation discussion
       }),
     }),
   );
+  await userEvent.selectOptions(screen.getByLabelText('状态'), 'active');
   await screen.findByRole('link', { name: 'A sharp density bound' });
   expect(screen.getByText(/选择已就绪的目标，阅读精确陈述和证明提交指引/)).toBeVisible();
   expect(screen.getByText(/对于仍在准备的请求，可以参与数学讨论/)).toBeVisible();

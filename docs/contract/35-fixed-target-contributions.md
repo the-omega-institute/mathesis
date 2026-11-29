@@ -139,4 +139,6 @@ inventory remains a rollout fallback until the publication carries curation.
 Only `contribute` supplies accepted fixed targets, submitted proofs and their
 receipts. A supported proposal remains preparing until protected admission.
 The existing proof harness's Rust preparation validator is shared by producer
-preflight and protected source-audit admission; Python is a transport/source adapter.
+preflight and protected source-audit admission. Mathesis-owned transport, source
+acquisition and provider lifecycle callers use Rust; external tools retain their
+existing interfaces.

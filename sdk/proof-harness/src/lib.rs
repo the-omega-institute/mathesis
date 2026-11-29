@@ -13,7 +13,10 @@ pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
 pub mod kernel;
 pub mod preparation;
+pub mod priority;
+pub mod publisher;
 pub mod scaffold;
+pub mod workspace;
 
 // Inspect the actual elaborated declaration: a textual `: Prop` can still
 // acquire hidden value or type parameters through section variables.
@@ -351,6 +354,15 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
             before.as_ref(),
             after.as_ref(),
         )?;
+        if head.entries.contains_key(priority::FILE) {
+            let value = serde_json::from_str(&head.source(priority::FILE, 4 * 1024 * 1024)?)
+                .map_err(|_| "invalid priority sidecar")?;
+            priority::validate(
+                &serde_json::to_value(&proposed).map_err(|e| e.to_string())?,
+                after.as_ref(),
+                &value,
+            )?;
+        }
         for (id, target) in &registry.targets {
             if let Some(next) = proposed.targets.get(id)
                 && next.target_digest != target.target_digest

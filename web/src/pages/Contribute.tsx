@@ -70,7 +70,7 @@ export function ContributePage() {
           <h1>{t('Contribute')}</h1>
           <p className="lede">
             {t(
-              'Submit research, pose and solve conjectures, and contribute reusable formal proofs.',
+              'Bring mathematics or theoretical science for review, work on an open question, or contribute a proof of a precise ready target.',
             )}
           </p>
           <p>
@@ -94,7 +94,6 @@ export function ContributePage() {
           <Link to={{ kind: 'submit', intake: 'conjecture' }}>{t('Propose a conjecture')}</Link>
         </p>
       </section>
-      <AgentSubmission />
       <section aria-labelledby="solve-h">
         <h2 id="solve-h">{t('Solve')}</h2>
         <ol className="solve-steps">
@@ -119,7 +118,12 @@ export function ContributePage() {
         <h2>{t('Formalize')}</h2>
         <p>
           {t(
-            'Find a formalization request, claim it in the shared discussion, and link your proof pull request there. Accepted contributions return to the shared library with their authorship. Mathesis displays the same requests and contribution records.',
+            'Choose a ready target by its mathematical use, prerequisites and scope. Read its exact statement, claim the canonical task on GitHub, then open a proof pull request. GitHub runs verification and shows errors in the same PR. Your proof keeps its authorship; admission to the shared library is a separate step.',
+          )}
+        </p>
+        <p>
+          {t(
+            'A GitHub account is sufficient for this proof route. You can write in your browser; no Mathesis sign-in or local Lean installation is required.',
           )}
         </p>
         <p>
@@ -132,6 +136,7 @@ export function ContributePage() {
           <Link to={{ kind: 'learn_lean' }}>{t('Follow the learning guide')}</Link>
         </p>
       </section>
+      <AgentSubmission />
       <section>
         <h2>{t('Report errors')}</h2>
         <p>

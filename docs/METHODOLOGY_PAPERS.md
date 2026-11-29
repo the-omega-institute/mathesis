@@ -41,7 +41,7 @@ sidecars are independent of review and retain their configured behavior.
 
 ## Repository delivery
 
-Use `sdk/collection/deliver_collected_paper.py` (Python 3.11+, standard library).
+Use `mathesis-ops deliver` (the native Rust SDK control).
 Stage only manuscript source inputs in `manuscript/`, put the compiled PDF at
 `paper.pdf`, and commit `mathesis.json` with the following delivery envelope:
 
@@ -80,9 +80,9 @@ local envelope validation; server validation and operator authorization remain
 final. It does not compile LaTeX or run any model.
 
 ```sh
-python3 /path/to/mathesis/sdk/collection/deliver_collected_paper.py /path/to/paper --dry-run
+/path/to/mathesis/sdk/catalog/target/release/mathesis-ops deliver /path/to/paper --dry-run
 MATHESIS_URL=https://mathesis.example MATHESIS_TOKEN="$TOKEN" \
-  python3 /path/to/mathesis/sdk/collection/deliver_collected_paper.py /path/to/paper \
+  /path/to/mathesis/sdk/catalog/target/release/mathesis-ops deliver /path/to/paper \
   --auto-previous-version
 ```
 

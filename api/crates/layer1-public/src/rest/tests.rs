@@ -2559,6 +2559,63 @@ async fn processing_observations_require_admin_before_storage_is_read() {
 }
 
 #[tokio::test]
+async fn public_priority_route_orders_ready_targets_and_withholds_stale_guidance_without_credit() {
+    use mathesis_core::model::SharedRequestsSnapshot;
+    let stores = Arc::new(MemoryStores::default());
+    let app = App::new(
+        stores.ports(Arc::new(SystemClock), Arc::new(OneTheorem)),
+        Policy::default(),
+        BTreeSet::new(),
+    );
+    let mut rows = vec![];
+    for (number, group) in [(20, "deep"), (8, "start_here"), (1, "start_here")] {
+        let target_digest = "301d9caf3a10dca3ccc9c2d7e15b42afe14843a1be53df31aaaba70bae2c280a";
+        rows.push(serde_json::json!({
+            "number":number,"source_digest":"c".repeat(64),"title":"Transport fixture only", "body":"No public mathematical claim.", "comments":[],
+            "url":format!("https://github.com/the-omega-institute/trureturing-requests/issues/{number}"),"state":"open","updated_at":"2026-11-29T00:00:00Z","requested_by":"author","claimants":[],"completions":[],"paper_repository":null,"lean_source":null,
+            "contribution_target":{"id":format!("request-{number}"),"request_source_digest":"c".repeat(64),"revision":"a".repeat(40),"lean":"import Mathlib\ndef wishpool_target_prop : Prop := True\n","target_digest":target_digest,"toolchain":format!("leanprover/lean4:v4.35.0, Mathlib {}", "b".repeat(40)),"source_url":"https://example.invalid/test-only","review":{"reviewer":"maintainer","source_statement":"Fixture only.","definitions":"Fixture only.","hypotheses":"Fixture only.","conclusion":"Fixture only.","correspondence":"Transport test, not semantic evidence.","scope":"Tests only; no credit."}},
+            "priority":{"target_id":format!("request-{number}"),"target_digest":if number == 1 { "f".repeat(64) } else {target_digest.into()},"source_digest":"c".repeat(64),"group":group,"dependencies":[],"reading":{"label":"A source-based route","why":"A specific result supplies a useful next lemma.","prerequisites":["Finite arithmetic"],"effort":"Prove the complete fixed target."},"translations":{}}
+        }));
+    }
+    let snapshot: SharedRequestsSnapshot = serde_json::from_value(
+        serde_json::json!({"revision":1,"observed_at":"2026-11-29T00:00:00Z","requests":rows}),
+    )
+    .unwrap();
+    app.replace_shared_formalization_requests(&snapshot, 0)
+        .await
+        .unwrap();
+    let router = crate::router(app);
+    let (status, public, _) = call(&router, "GET", "/formalization-requests", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        public["requests"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["number"].as_u64().unwrap())
+            .collect::<Vec<_>>(),
+        [8, 20, 1]
+    );
+    assert!(public["requests"][2].get("priority").is_none());
+    assert_eq!(
+        public["requests"][2]["contribution_target"],
+        serde_json::to_value(&snapshot.requests[2].contribution_target).unwrap()
+    );
+    assert_eq!(
+        call(
+            &router,
+            "GET",
+            "/formalization-requests/leaderboard",
+            None,
+            None
+        )
+        .await
+        .1["rows"],
+        serde_json::json!([])
+    );
+}
+
+#[tokio::test]
 async fn shared_request_snapshot_requires_admin_and_conflicting_retries_do_not_replace_it() {
     let stores = Arc::new(MemoryStores::default());
     let app = App::new(

@@ -1,5 +1,42 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Mathematics and theoretical science, carried forward.':
+    '让数学与理论科学成果得到审阅，成为下一步的起点。',
+  'Bring a paper, a short note or a conjecture in mathematics and the theoretical sciences. Receive research review, or choose a precise result and contribute a Lean proof with your own GitHub account.':
+    '带来数学或理论科学的论文、短札或猜想，接受研究审阅；也可以选择一个精确结果，用自己的 GitHub 账号贡献 Lean 证明。',
+  'Choose a ready target by its mathematical use and prerequisites. Read the fixed statement, claim the task on GitHub, and open a proof pull request. GitHub runs the checks; local Lean installation is optional.':
+    '按数学用途和所需基础选择已就绪的目标。阅读固定命题，在 GitHub 认领任务并提交证明合并请求。GitHub 会运行检查，无需在本地安装 Lean。',
+  'Bring mathematics or theoretical science for review, work on an open question, or contribute a proof of a precise ready target.':
+    '提交数学或理论科学研究供审阅，探索开放问题，或为一个精确且已就绪的目标贡献证明。',
+  'Choose a ready target by its mathematical use, prerequisites and scope. Read its exact statement, claim the canonical task on GitHub, then open a proof pull request. GitHub runs verification and shows errors in the same PR. Your proof keeps its authorship; admission to the shared library is a separate step.':
+    '按数学用途、所需基础和范围选择已就绪的目标。阅读精确命题，在 GitHub 的原任务认领，再提交证明合并请求。GitHub 运行验证，错误也在同一合并请求中显示。证明保留你的署名；进入共享库还需单独准入。',
+  'A GitHub account is sufficient for this proof route. You can write in your browser; no Mathesis sign-in or local Lean installation is required.':
+    '这条证明贡献路线只需 GitHub 账号。可以直接在浏览器编写，无需登录 Mathesis 或在本地安装 Lean。',
+  'Choose a ready result by its mathematical use and prerequisites. Read the statement, claim the task on GitHub, and open a proof pull request. A GitHub account is sufficient; local Lean installation is optional.':
+    '按数学用途和所需基础选择已就绪的结果。阅读命题，在 GitHub 认领任务，再提交证明合并请求。只需 GitHub 账号，无需在本地安装 Lean。',
+  'Explore mathematics and the theoretical sciences by subject.': '按学科浏览数学与理论科学研究。',
+  'Recommendations explain source use and prerequisites. Choose by your background; the order is not a ranking of mathematical importance.':
+    '推荐说明具体的来源用途与所需基础。请按自己的背景选择；排列顺序不代表数学重要性排名。',
+  Prerequisites: '所需基础',
+  'What the work involves': '需要完成的工作',
+  'Results to build on': '可承接的结果',
+  'Submit a proof of the complete fixed target, including its boundary cases.':
+    '请提交完整固定目标的证明，包含所有边界情况。',
+  'Collected open questions': '收录的开放问题',
+  'Reviewed Mathesis conjectures': '经 Mathesis 审阅的猜想',
+  'No reviewed open conjectures are currently listed.': '目前没有列出的经审阅开放猜想。',
+  'These dated source readings identify open questions or remaining cases of partially resolved problems. Collection is not a Mathesis acceptance decision or a verified proof.':
+    '这些标注日期的来源整理列出开放问题，或部分解决的问题中仍待解决的情形。收录不代表 Mathesis 接收决定，也不代表证明已经验证。',
+  'These conjectures entered the Mathesis review process. Each entry states whether its exact Lean target has been confirmed by the author.':
+    '这些猜想已进入 Mathesis 审阅流程。各条目明确说明其精确 Lean 目标是否已经作者确认。',
+  'No source-curated open questions are currently listed. You can propose a conjecture with its original source and exact remaining question.':
+    '目前没有列出的来源整理开放问题。欢迎提出猜想，并给出原始来源及精确的剩余问题。',
+  'Start a contribution': '开始贡献',
+  'This leaderboard has no eligible completed contributions yet. Choose a ready proof target, share a conjecture, or work on an open problem. Verification, library admission and leaderboard eligibility are separate steps.':
+    '本榜单目前还没有符合条件的已完成贡献。可以选择已就绪的证明目标、提出猜想，或探索开放问题。证明验证、共享库准入与榜单资格是不同步骤。',
+  'Proof examples awaiting library review': '等待共享库审查的证明示例',
+  'Read submitted proof sources to learn the route. They are not open proof targets or leaderboard entries.':
+    '阅读已提交的证明源码，了解贡献路线。它们不是待做的证明目标，也不是榜单记录。',
   'Share a mathematical question, argument or useful reference.':
     '分享数学问题、论证或有用的参考文献。',
   'No mathematical comments yet. Start the discussion.': '还没有数学讨论。欢迎发起讨论。',

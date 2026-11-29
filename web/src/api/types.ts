@@ -1406,7 +1406,23 @@ export type KnowledgeCapabilities = {
 
 export type KnowledgeBinding = NonNullable<ClaimCoverage['binding']>;
 export type RequestContributor = { id?: number | null; login: string; url: string; agent: boolean };
+export type RequestPriorityReading = {
+  label: string;
+  why: string;
+  prerequisites: string[];
+  effort: string;
+};
+export type RequestPriority = {
+  target_id: string;
+  target_digest: string;
+  source_digest: string;
+  group: string;
+  dependencies: string[];
+  reading: RequestPriorityReading;
+  translations: Record<string, RequestPriorityReading>;
+};
 export type SharedFormalizationRequest = {
+  priority?: RequestPriority | null;
   source_digest?: string;
   number: number;
   title: string;
