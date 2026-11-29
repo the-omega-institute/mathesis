@@ -98,7 +98,12 @@ data:
   WISHPOOL_ARCHIVE_INDEX_URL: ""
   # Optional anonymous public materials catalog; empty disables discovery.
   WISHPOOL_MATERIALS_INDEX_URL: ""
-  # Read-only canonical request synchronization. Optional token is mounted out of band.
+  # Read-only canonical request transport. HTTPS origin and optional service prefix.
+  # For the existing NyxID connection use https://api.nyxid.ai/api/v1/proxy/s/api-github.
+  WISHPOOL_REQUESTS_GITHUB_API_BASE: "https://api.github.com"
+  # Bearer credential for that base only, mounted out of band; never falls back
+  # to anonymous reads if a configured file cannot be read or is empty/invalid.
+  # NyxID example: /run/secrets/github-requests-proxy (service-scoped proxy key).
   WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE: ""
   # Known venue/author accounts retain attribution without competitive ranking.
   WISHPOOL_REQUESTS_UNRANKED_LOGINS: "AlyciaBHZ"

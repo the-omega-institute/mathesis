@@ -7,6 +7,54 @@ use anyhow::{Context, bail};
 use mathesis_core::ids::PersonId;
 use url::Url;
 
+/// Operator-selected transport only; canonical GitHub identities never use this base.
+#[derive(Debug, Clone)]
+pub struct RequestsGitHubApiBase(Url);
+
+impl RequestsGitHubApiBase {
+    pub fn parse(raw: Option<&str>) -> anyhow::Result<Self> {
+        let raw = raw
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or("https://api.github.com");
+        let invalid = || {
+            anyhow::anyhow!(
+                "WISHPOOL_REQUESTS_GITHUB_API_BASE requires a canonical HTTPS base without credentials, query, fragment or escaped/dot path segments"
+            )
+        };
+        let url = Url::parse(raw).map_err(|_| invalid())?;
+        let (authority, path) = raw
+            .split_once("://")
+            .map(|(_, rest)| rest.split_once('/').unwrap_or((rest, "")))
+            .ok_or_else(invalid)?;
+        let path = if path.is_empty() {
+            String::new()
+        } else {
+            format!("/{path}")
+        };
+        if url.scheme() != "https"
+            || url.host_str().is_none()
+            || authority.contains('@')
+            || !url.username().is_empty()
+            || url.password().is_some()
+            || url.query().is_some()
+            || url.fragment().is_some()
+            || raw
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || raw.contains(['%', '\\'])
+            || path.trim_end_matches('/') != url.path().trim_end_matches('/')
+            || path.contains("//")
+        {
+            return Err(invalid());
+        }
+        Ok(Self(url))
+    }
+
+    pub fn url(&self) -> &Url {
+        &self.0
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Storage {
     Mongo {
@@ -133,7 +181,9 @@ pub struct Config {
     pub archive_index_url: Option<String>,
     /// Optional public catalog of exact-version reading and media links.
     pub materials_index_url: Option<String>,
-    /// Optional file containing a token used only for public canonical GitHub reads.
+    /// Trusted HTTPS origin/prefix for the existing read-only GitHub adapter.
+    pub requests_github_api_base: RequestsGitHubApiBase,
+    /// Optional file containing the Bearer credential for the selected API base.
     pub requests_github_token_file: Option<String>,
     pub requests_unranked_logins: std::collections::BTreeSet<String>,
     pub requests_ranked_logins: std::collections::BTreeSet<String>,
@@ -670,7 +720,12 @@ impl Config {
             knowledge_index,
             archive_index_url,
             materials_index_url,
-            requests_github_token_file: get("WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE"),
+            // Preserve raw input so the transport parser can reject noncanonical bases.
+            requests_github_api_base: RequestsGitHubApiBase::parse(
+                lookup("WISHPOOL_REQUESTS_GITHUB_API_BASE").as_deref(),
+            )?,
+            requests_github_token_file: get("WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE")
+                .filter(|s| !s.trim().is_empty()),
             requests_unranked_logins: get("WISHPOOL_REQUESTS_UNRANKED_LOGINS")
                 .unwrap_or_default()
                 .split(',')
@@ -772,6 +827,84 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         Config::from_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn requests_transport_defaults_and_trusted_https_prefix() {
+        let base = [
+            ("WISHPOOL_PUBLIC_URL", "http://127.0.0.1:5173"),
+            ("WISHPOOL_AUTH_MODE", "dev"),
+            ("WISHPOOL_STORAGE", "memory"),
+            ("WISHPOOL_BIND", "127.0.0.1:8080"),
+        ];
+        let direct = config(&base).unwrap();
+        assert_eq!(
+            direct.requests_github_api_base.url().as_str(),
+            "https://api.github.com/"
+        );
+        assert!(direct.requests_github_token_file.is_none());
+        for raw in [
+            "",
+            " \t\n",
+            "https://api.github.com",
+            "https://api.nyxid.ai/api/v1/proxy/s/api-github",
+            "https://api.nyxid.ai/api/v1/proxy/s/api-github/",
+        ] {
+            let mut values = base.to_vec();
+            values.extend([
+                ("WISHPOOL_REQUESTS_GITHUB_API_BASE", raw),
+                (
+                    "WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE",
+                    "/run/secrets/github-requests-proxy",
+                ),
+            ]);
+            let parsed = config(&values).unwrap();
+            assert_eq!(
+                parsed.requests_github_token_file.as_deref(),
+                Some("/run/secrets/github-requests-proxy")
+            );
+            assert_eq!(
+                parsed
+                    .requests_github_api_base
+                    .url()
+                    .as_str()
+                    .trim_end_matches('/'),
+                if raw.trim().is_empty() {
+                    "https://api.github.com"
+                } else {
+                    raw.trim_end_matches('/')
+                }
+            );
+        }
+        for raw in [
+            "http://api.nyxid.ai/api/v1/proxy/s/api-github",
+            "//api.nyxid.ai/api/v1/proxy/s/api-github",
+            "https://user@api.nyxid.ai/proxy",
+            "https://@api.nyxid.ai/proxy",
+            "https://api.nyxid.ai/proxy?service=api-github",
+            "https://api.nyxid.ai/proxy#fragment",
+            "https://api.nyxid.ai/proxy/../other",
+            "https://api.nyxid.ai/proxy/./other",
+            "https://api.nyxid.ai/proxy/%2e%2e/other",
+            "https://api.nyxid.ai/proxy%2fother",
+            "https://api.nyxid.ai/proxy//other",
+            "https://api.nyxid.ai/proxy\\other",
+            " https://api.nyxid.ai/proxy",
+            "https://api.nyxid.ai/proxy\n",
+            "not a URL",
+        ] {
+            let mut values = base.to_vec();
+            values.push(("WISHPOOL_REQUESTS_GITHUB_API_BASE", raw));
+            assert!(config(&values).is_err(), "{raw}");
+        }
+        let mut values = base.to_vec();
+        values.push(("WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE", ""));
+        assert!(
+            config(&values)
+                .unwrap()
+                .requests_github_token_file
+                .is_none()
+        );
     }
 
     #[test]

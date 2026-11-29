@@ -1,4 +1,5 @@
 //! Fixed, read-only GitHub adapter. A failed refresh never replaces the last snapshot.
+use crate::config::RequestsGitHubApiBase;
 use base64::Engine;
 use chrono::{Timelike, Utc};
 use mathesis_core::{app::App, model::*};
@@ -8,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+// Response identities stay canonical even when transport uses a proxy.
 const API: &str = "https://api.github.com";
 const CURATION_REPOSITORY: &str = "mathesis-papers/formalization";
 const LIBRARY: &str = "the-omega-institute/trureturing";
@@ -16,20 +18,85 @@ struct GitHub {
     #[cfg(test)]
     responses: Option<BTreeMap<String, Value>>,
     client: reqwest::Client,
-    token: Option<String>,
+    base: url::Url,
+    authorization: Option<reqwest::header::HeaderValue>,
 }
 impl GitHub {
+    fn new(base: &RequestsGitHubApiBase, token: Option<String>) -> Result<Self, String> {
+        let authorization = token
+            .map(|token| {
+                let token = token.trim();
+                if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+                    return Err("shared request Bearer credential is invalid");
+                }
+                let mut value = reqwest::header::HeaderValue::from_str(&format!("Bearer {token}"))
+                    .map_err(|_| "shared request Bearer credential is invalid")?;
+                value.set_sensitive(true);
+                Ok(value)
+            })
+            .transpose()?;
+        Ok(Self {
+            #[cfg(test)]
+            responses: None,
+            client: reqwest::Client::builder()
+                .redirect(reqwest::redirect::Policy::none())
+                .timeout(Duration::from_secs(45))
+                .user_agent("Mathesis/1.0 (canonical formalization requests)")
+                .build()
+                .map_err(|_| "shared request client unavailable")?,
+            base: base.url().clone(),
+            authorization,
+        })
+    }
+
+    fn request(&self, path: &str) -> Result<reqwest::RequestBuilder, String> {
+        let path_only = path.split('?').next().unwrap_or_default();
+        if ![
+            REQUEST_REPOSITORY,
+            PROOF_REPOSITORY,
+            CURATION_REPOSITORY,
+            LIBRARY,
+        ]
+        .iter()
+        .any(|repository| {
+            let prefix = format!("/repos/{repository}");
+            path_only == prefix || path_only.starts_with(&format!("{prefix}/"))
+        }) || path.contains(['#', '\\', '%'])
+            || path
+                .bytes()
+                .any(|b| b.is_ascii_whitespace() || b.is_ascii_control())
+            || path_only.contains("//")
+        {
+            return Err("shared request path is outside canonical repositories".into());
+        }
+        // Concatenation preserves the configured service prefix. A leading-slash
+        // Url::join would discard it. Reject normalization rather than allowing
+        // source metadata to traverse out of the canonical repository or prefix.
+        let prefix = self.base.path().trim_end_matches('/');
+        let raw = format!("{}{path}", self.base.as_str().trim_end_matches('/'));
+        let url = url::Url::parse(&raw).map_err(|_| "invalid shared request path")?;
+        if url.origin() != self.base.origin()
+            || url.path() != format!("{prefix}{path_only}")
+            || url.query() != path.split_once('?').map(|(_, query)| query)
+            || url.fragment().is_some()
+        {
+            return Err("shared request path escapes its trusted base".into());
+        }
+        let mut request = self.client.get(url);
+        if let Some(authorization) = &self.authorization {
+            request = request.header(reqwest::header::AUTHORIZATION, authorization.clone());
+        }
+        Ok(request)
+    }
+
     async fn get(&self, path: &str) -> Result<Value, String> {
+        let request = self.request(path)?;
         #[cfg(test)]
         if let Some(responses) = &self.responses {
             return responses
                 .get(path)
                 .cloned()
                 .ok_or_else(|| format!("unexpected fixture read: {path}"));
-        }
-        let mut request = self.client.get(format!("{API}{path}"));
-        if let Some(token) = &self.token {
-            request = request.bearer_auth(token);
         }
         let mut response = request
             .send()
@@ -791,21 +858,12 @@ fn completion_ranked(
 
 pub(crate) async fn fetch(
     previous: &SharedRequestsSnapshot,
+    base: &RequestsGitHubApiBase,
     token: Option<String>,
     excluded: &BTreeSet<String>,
     eligible: &BTreeSet<String>,
 ) -> Result<SharedRequestsSnapshot, String> {
-    let github = GitHub {
-        #[cfg(test)]
-        responses: None,
-        client: reqwest::Client::builder()
-            .redirect(reqwest::redirect::Policy::none())
-            .timeout(Duration::from_secs(45))
-            .user_agent("Mathesis/1.0 (canonical formalization requests)")
-            .build()
-            .map_err(|_| "shared request client unavailable")?,
-        token,
-    };
+    let github = GitHub::new(base, token)?;
     fetch_from(&github, previous, excluded, eligible).await
 }
 
@@ -1033,7 +1091,18 @@ async fn fetch_from(
 
 pub(super) async fn refresh(
     app: &App,
+    base: &RequestsGitHubApiBase,
     token: Option<String>,
+    excluded: &BTreeSet<String>,
+    eligible: &BTreeSet<String>,
+) -> Result<(), String> {
+    let github = GitHub::new(base, token)?;
+    refresh_from(app, &github, excluded, eligible).await
+}
+
+async fn refresh_from(
+    app: &App,
+    github: &GitHub,
     excluded: &BTreeSet<String>,
     eligible: &BTreeSet<String>,
 ) -> Result<(), String> {
@@ -1041,33 +1110,42 @@ pub(super) async fn refresh(
         .shared_formalization_requests()
         .await
         .map_err(|e| e.to_string())?;
-    let snapshot = fetch(&previous, token, excluded, eligible).await?;
+    let snapshot = fetch_from(github, &previous, excluded, eligible).await?;
     app.replace_shared_formalization_requests(&snapshot, previous.revision)
         .await
         .map_err(|e| e.to_string())
+}
+
+pub(crate) async fn read_token(token_file: Option<&str>) -> Result<Option<String>, String> {
+    match token_file.filter(|s| !s.trim().is_empty()) {
+        Some(path) => {
+            let token = tokio::fs::read_to_string(path)
+                .await
+                .map_err(|_| "shared request credential file unavailable")?;
+            if token.trim().is_empty() {
+                return Err("shared request credential file is empty".into());
+            }
+            Ok(Some(token.trim().to_owned()))
+        }
+        None => Ok(None),
+    }
 }
 
 /// Request synchronization cannot delay reviews, archive discovery or material publication.
 pub(crate) async fn run(
     app: std::sync::Arc<App>,
     mut shutdown: tokio::sync::watch::Receiver<bool>,
+    base: RequestsGitHubApiBase,
     token_file: Option<String>,
     excluded: BTreeSet<String>,
     eligible: BTreeSet<String>,
 ) {
     loop {
-        let token = match &token_file {
-            Some(path) => match tokio::fs::read_to_string(path).await {
-                Ok(token) => Some(token.trim().to_owned()),
-                Err(_) => {
-                    tracing::warn!("shared request token file unavailable");
-                    None
-                }
-            },
-            None => None,
-        };
         tokio::select! {
-            result = refresh(&app, token, &excluded, &eligible) => match result {
+            result = async {
+                let token = read_token(token_file.as_deref()).await?;
+                refresh(&app, &base, token, &excluded, &eligible).await
+            } => match result {
                 Ok(()) => tracing::info!("refreshed canonical formalization requests and contributions"),
                 Err(error) => tracing::warn!(%error, "shared requests retain their previous snapshot"),
             },
@@ -1084,6 +1162,385 @@ pub(crate) async fn run(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    mod transport {
+        use super::*;
+        use axum::{
+            Router,
+            http::{HeaderMap, StatusCode, header},
+            response::IntoResponse,
+        };
+        use std::sync::{Arc, Mutex};
+
+        const PREFIX: &str = "/api/v1/proxy/s/api-github";
+
+        fn marker() -> String {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 32]>())
+        }
+
+        #[derive(Clone)]
+        enum Reply {
+            Json(Value),
+            Raw(StatusCode, String),
+            Redirect(StatusCode, String),
+        }
+
+        struct Server {
+            base: url::Url,
+            replies: Arc<Mutex<BTreeMap<String, Reply>>>,
+            seen: Arc<Mutex<Vec<(String, HeaderMap)>>>,
+            task: tokio::task::JoinHandle<()>,
+        }
+
+        impl Drop for Server {
+            fn drop(&mut self) {
+                self.task.abort();
+            }
+        }
+
+        impl Server {
+            async fn start(responses: BTreeMap<String, Value>) -> Self {
+                let replies: Arc<Mutex<BTreeMap<_, _>>> = Arc::new(Mutex::new(
+                    responses
+                        .into_iter()
+                        .map(|(k, v)| (k, Reply::Json(v)))
+                        .collect(),
+                ));
+                let seen = Arc::new(Mutex::new(vec![]));
+                let (saved_replies, saved_seen) = (replies.clone(), seen.clone());
+                let router = Router::new().fallback(move |request: axum::extract::Request| {
+                    let path = request.uri().path_and_query().unwrap().to_string();
+                    assert_eq!(request.method(), "GET");
+                    saved_seen
+                        .lock()
+                        .unwrap()
+                        .push((path.clone(), request.headers().clone()));
+                    let reply = path
+                        .strip_prefix(PREFIX)
+                        .and_then(|p| saved_replies.lock().unwrap().get(p).cloned())
+                        .unwrap_or_else(|| {
+                            Reply::Raw(StatusCode::BAD_REQUEST, "unexpected path".into())
+                        });
+                    async move {
+                        match reply {
+                            Reply::Json(value) => axum::Json(value).into_response(),
+                            Reply::Raw(status, body) => (status, body).into_response(),
+                            Reply::Redirect(status, location) => {
+                                (status, [(header::LOCATION, location)], "").into_response()
+                            }
+                        }
+                    }
+                });
+                let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+                let base = url::Url::parse(&format!(
+                    "http://{}{PREFIX}",
+                    listener.local_addr().unwrap()
+                ))
+                .unwrap();
+                let task =
+                    tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+                Self {
+                    base,
+                    replies,
+                    seen,
+                    task,
+                }
+            }
+
+            fn github(&self, token: Option<String>) -> GitHub {
+                let mut github =
+                    GitHub::new(&RequestsGitHubApiBase::parse(None).unwrap(), token).unwrap();
+                // Only the test fixture bypasses HTTPS, avoiding certificates
+                // and external traffic. It uses the production client/policy.
+                github.base = self.base.clone();
+                github
+            }
+        }
+
+        #[test]
+        fn direct_and_proxy_requests_preserve_identity_query_and_sensitive_header() {
+            let token = marker();
+            for raw in [
+                None,
+                Some("https://api.nyxid.ai/api/v1/proxy/s/api-github"),
+                Some("https://api.nyxid.ai/api/v1/proxy/s/api-github/"),
+            ] {
+                let base = RequestsGitHubApiBase::parse(raw).unwrap();
+                for credential in [None, Some(token.clone())] {
+                    let github = GitHub::new(&base, credential.clone()).unwrap();
+                    for path in [
+                        format!(
+                            "/repos/{REQUEST_REPOSITORY}/issues?state=all&sort=updated&direction=desc&per_page=100&page=2"
+                        ),
+                        format!(
+                            "/repos/{PROOF_REPOSITORY}/git/trees/{}?recursive=1",
+                            "a".repeat(40)
+                        ),
+                        format!("/repos/{CURATION_REPOSITORY}"),
+                        format!("/repos/{LIBRARY}/pulls/30294"),
+                    ] {
+                        let request = github.request(&path).unwrap().build().unwrap();
+                        assert_eq!(
+                            request.url().as_str(),
+                            format!("{}{path}", base.url().as_str().trim_end_matches('/'))
+                        );
+                        assert_eq!(request.method(), "GET");
+                        let auth = request.headers().get(header::AUTHORIZATION);
+                        if let Some(token) = &credential {
+                            assert_eq!(auth.unwrap().to_str().unwrap(), format!("Bearer {token}"));
+                            assert!(auth.unwrap().is_sensitive());
+                        } else {
+                            assert!(auth.is_none());
+                        }
+                    }
+                    for path in [
+                        "https://other.test/repos/mathesis-papers/contribute",
+                        "//other.test/repos/mathesis-papers/contribute",
+                        "/repos/other/repository/issues",
+                        "/repos/mathesis-papers/contribute-other/issues",
+                        "/repos/mathesis-papers/contribute/../../../other",
+                        "/repos/mathesis-papers/contribute/%2e%2e/other",
+                        "/repos/mathesis-papers/contribute/%2fother",
+                        "/repos/mathesis-papers/contribute/\\other",
+                        "/repos/mathesis-papers/contribute//other",
+                        "/repos/mathesis-papers/contribute#fragment",
+                        "/repos/mathesis-papers/contribute\n",
+                    ] {
+                        assert!(github.request(path).is_err(), "{path}");
+                    }
+                }
+            }
+        }
+
+        #[tokio::test]
+        async fn credential_files_fail_closed_and_invalid_headers_are_redacted() {
+            let dir = tempfile::tempdir().unwrap();
+            let file = dir.path().join("credential");
+            let path = file.to_str().unwrap();
+            assert!(read_token(None).await.unwrap().is_none());
+            assert!(read_token(Some("")).await.unwrap().is_none());
+            assert!(read_token(Some(path)).await.is_err());
+            tokio::fs::write(&file, " \n").await.unwrap();
+            assert!(read_token(Some(path)).await.is_err());
+            let token = marker();
+            tokio::fs::write(&file, format!("{token}\n")).await.unwrap();
+            assert_eq!(read_token(Some(path)).await.unwrap(), Some(token.clone()));
+            for invalid in [
+                String::new(),
+                format!("{token}\r\nInjected: value"),
+                format!("{token} extra"),
+            ] {
+                let error =
+                    GitHub::new(&RequestsGitHubApiBase::parse(None).unwrap(), Some(invalid))
+                        .err()
+                        .unwrap();
+                assert!(!error.contains(&token));
+                assert_eq!(error, "shared request Bearer credential is invalid");
+            }
+        }
+
+        #[tokio::test]
+        async fn authenticated_and_anonymous_pages_use_the_same_selected_prefix() {
+            let path = format!("/repos/{REQUEST_REPOSITORY}/issues?state=all");
+            let first = format!("{path}&per_page=100&page=1");
+            let second = format!("{path}&per_page=100&page=2");
+            let server = Server::start(BTreeMap::from([
+                (
+                    first.clone(),
+                    Value::Array((1..=100).map(|n| json!({"number": n})).collect()),
+                ),
+                (second.clone(), json!([{"number":101}])),
+            ]))
+            .await;
+            for credential in [None, Some(marker())] {
+                server.seen.lock().unwrap().clear();
+                let rows = server
+                    .github(credential.clone())
+                    .pages(&path)
+                    .await
+                    .unwrap();
+                assert_eq!(rows.len(), 101);
+                let seen = server.seen.lock().unwrap();
+                assert_eq!(
+                    seen.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
+                    [format!("{PREFIX}{first}"), format!("{PREFIX}{second}")]
+                );
+                for (_, headers) in seen.iter() {
+                    assert_eq!(
+                        headers[header::USER_AGENT],
+                        "Mathesis/1.0 (canonical formalization requests)"
+                    );
+                    assert_eq!(
+                        headers
+                            .get(header::AUTHORIZATION)
+                            .and_then(|h| h.to_str().ok()),
+                        credential
+                            .as_ref()
+                            .map(|t| format!("Bearer {t}"))
+                            .as_deref()
+                    );
+                }
+            }
+            server.seen.lock().unwrap().clear();
+            server
+                .replies
+                .lock()
+                .unwrap()
+                .insert(second, Reply::Raw(StatusCode::FORBIDDEN, String::new()));
+            assert!(server.github(Some(marker())).pages(&path).await.is_err());
+            assert_eq!(server.seen.lock().unwrap().len(), 2);
+        }
+
+        #[tokio::test]
+        async fn redirects_and_http_errors_never_retry_or_forward_credentials() {
+            let server = Server::start(BTreeMap::new()).await;
+            let other = Server::start(BTreeMap::new()).await;
+            let path = format!("/repos/{PROOF_REPOSITORY}/git/ref/heads/main");
+            let github = server.github(Some(marker()));
+            for status in [
+                StatusCode::MOVED_PERMANENTLY,
+                StatusCode::FOUND,
+                StatusCode::SEE_OTHER,
+                StatusCode::TEMPORARY_REDIRECT,
+                StatusCode::PERMANENT_REDIRECT,
+            ] {
+                for location in [
+                    format!("{}{path}", server.base),
+                    format!("{}/outside", server.base.origin().ascii_serialization()),
+                    format!("{}{path}", other.base),
+                ] {
+                    server.seen.lock().unwrap().clear();
+                    server
+                        .replies
+                        .lock()
+                        .unwrap()
+                        .insert(path.clone(), Reply::Redirect(status, location));
+                    assert!(github.get(&path).await.is_err());
+                    assert_eq!(server.seen.lock().unwrap().len(), 1);
+                    assert!(other.seen.lock().unwrap().is_empty());
+                }
+            }
+            for status in [
+                StatusCode::UNAUTHORIZED,
+                StatusCode::FORBIDDEN,
+                StatusCode::TOO_MANY_REQUESTS,
+                StatusCode::INTERNAL_SERVER_ERROR,
+            ] {
+                server.seen.lock().unwrap().clear();
+                server
+                    .replies
+                    .lock()
+                    .unwrap()
+                    .insert(path.clone(), Reply::Raw(status, marker()));
+                assert!(github.get(&path).await.is_err());
+                assert_eq!(server.seen.lock().unwrap().len(), 1);
+            }
+            let request_path = format!("/repos/{REQUEST_REPOSITORY}/issues");
+            server.replies.lock().unwrap().insert(
+                request_path.clone(),
+                Reply::Raw(StatusCode::NOT_FOUND, String::new()),
+            );
+            assert!(github.get(&request_path).await.is_err());
+            // Existing narrowly scoped missing-evidence behavior stays intact.
+            for path in [
+                format!("/repos/{LIBRARY}/pulls/1"),
+                format!("/repos/{CURATION_REPOSITORY}/git/ref/heads/main"),
+            ] {
+                server.replies.lock().unwrap().insert(
+                    path.clone(),
+                    Reply::Raw(StatusCode::NOT_FOUND, String::new()),
+                );
+                assert!(github.get(&path).await.unwrap().is_null());
+            }
+        }
+
+        #[tokio::test]
+        async fn proxied_source_bound_refresh_is_atomic_on_transport_and_digest_failure() {
+            use mathesis_core::{memory::MemoryStores, policy::Policy, ports::SystemClock};
+            let (registry, evidence, issues) = source_fixture();
+            let responses = association_github(&registry, Some(&evidence), &issues, true)
+                .responses
+                .unwrap();
+            let page_sha = responses
+                .values()
+                .find_map(|value| {
+                    value["tree"]
+                        .as_array()?
+                        .iter()
+                        .find(|row| row["path"] == "curation/page-001.json")?["sha"]
+                        .as_str()
+                })
+                .unwrap();
+            let page_path = format!("/repos/{PROOF_REPOSITORY}/git/blobs/{page_sha}");
+            let mut damaged_page = responses[&page_path].clone();
+            damaged_page["content"] = base64::engine::general_purpose::STANDARD
+                .encode(vec![b'x'; damaged_page["size"].as_u64().unwrap() as usize])
+                .into();
+            let server = Server::start(responses).await;
+            let github = server.github(Some(marker()));
+            let stores = Arc::new(MemoryStores::default());
+            let app = App::new(
+                stores.ports(Arc::new(SystemClock), Arc::new(crate::latex::LatexReader)),
+                Policy::default(),
+                BTreeSet::new(),
+            );
+            let set = BTreeSet::new();
+            refresh_from(&app, &github, &set, &set).await.unwrap();
+            let saved = app.shared_formalization_requests().await.unwrap();
+            assert_eq!(saved.requests.len(), issues.len());
+            assert!(saved.requests.iter().all(|r| r.comments.is_empty()));
+            assert!(saved.requests.iter().all(|r| {
+                r.url
+                    .starts_with(&format!("https://github.com/{REQUEST_REPOSITORY}/issues/"))
+            }));
+            assert!(
+                saved
+                    .requests
+                    .iter()
+                    .any(|r| r.contribution_target.is_some())
+            );
+            assert!(saved.requests.iter().any(|r| {
+                r.lean_source
+                    .as_ref()
+                    .is_some_and(|url| url.contains("/Solution.lean"))
+            }));
+            assert!(
+                saved
+                    .requests
+                    .iter()
+                    .all(|r| r.state == "claimed" && r.claimants[0].login == "participant")
+            );
+
+            let first = format!("/repos/{PROOF_REPOSITORY}/git/ref/heads/main");
+            let original = server.replies.lock().unwrap()[&first].clone();
+            for reply in [
+                Reply::Raw(StatusCode::FORBIDDEN, marker()),
+                Reply::Raw(StatusCode::TOO_MANY_REQUESTS, marker()),
+                Reply::Raw(StatusCode::SERVICE_UNAVAILABLE, marker()),
+                Reply::Raw(StatusCode::OK, "not JSON".into()),
+                Reply::Redirect(StatusCode::FOUND, format!("{}{first}", server.base)),
+            ] {
+                server.seen.lock().unwrap().clear();
+                server.replies.lock().unwrap().insert(first.clone(), reply);
+                assert!(refresh_from(&app, &github, &set, &set).await.is_err());
+                assert_eq!(server.seen.lock().unwrap().len(), 1);
+                assert_eq!(app.shared_formalization_requests().await.unwrap(), saved);
+            }
+            server.replies.lock().unwrap().insert(first, original);
+            server
+                .replies
+                .lock()
+                .unwrap()
+                .insert(page_path, Reply::Json(damaged_page));
+            assert!(
+                refresh_from(&app, &github, &set, &set)
+                    .await
+                    .unwrap_err()
+                    .contains("digest mismatch")
+            );
+            assert_eq!(app.shared_formalization_requests().await.unwrap(), saved);
+        }
+    }
 
     fn source_fixture() -> (Value, Value, Vec<Value>) {
         let mut registry: Value = serde_json::from_str(include_str!(
@@ -1178,8 +1635,7 @@ mod tests {
         responses.insert(format!("/repos/{REQUEST_REPOSITORY}/issues/comments?sort=created&direction=asc&per_page=100&page=1"), json!(comments));
         GitHub {
             responses: Some(responses),
-            client: reqwest::Client::new(),
-            token: None,
+            ..GitHub::new(&RequestsGitHubApiBase::parse(None).unwrap(), None).unwrap()
         }
     }
 
@@ -1331,9 +1787,8 @@ mod tests {
             ),
         ]);
         let mut github = GitHub {
-            client: reqwest::Client::new(),
-            token: None,
             responses: Some(responses),
+            ..GitHub::new(&RequestsGitHubApiBase::parse(None).unwrap(), None).unwrap()
         };
         let curated = fetch_curation(&github).await.unwrap().unwrap();
         assert_eq!(curated[&563].state, "preparing");
@@ -1562,6 +2017,9 @@ mod tests {
         assert!(
             comment_threads(vec![json!({"issue_url": "https://example.test/issues/1"})]).is_err()
         );
+        assert!(comment_threads(vec![json!({
+            "issue_url": format!("https://api.nyxid.ai/api/v1/proxy/s/api-github/repos/{REQUEST_REPOSITORY}/issues/1")
+        })]).is_err());
     }
     #[test]
     fn discussion_keeps_authorship_markdown_and_comment_edits() {
