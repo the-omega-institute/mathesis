@@ -15,6 +15,10 @@ import {
   requestStatement,
 } from '../lib/requestPriority';
 
+function requestDisplayTitle(title: string): string {
+  return title.replace(/^\[Formalization\]\s*/, '').replace(/ \| (?:DOI:|No DOI(?= \||$)).*$/, '');
+}
+
 function PriorityReading({
   row,
   compact = false,
@@ -317,24 +321,14 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                   <article className="formalization-request-card" key={row.number}>
                     {selected === row.number ? (
                       <h2 className="formalization-request-heading">
-                        <InlineLatex
-                          source={
-                            row.title.replace(/^\[Formalization\]\s*/, '').split(' | DOI:')[0] ??
-                            row.title
-                          }
-                        />
+                        <InlineLatex source={requestDisplayTitle(row.title)} />
                       </h2>
                     ) : (
                       <Link
                         to={{ kind: 'formalizations', view: 'list', request: row.number }}
                         className="formalization-request-heading"
                       >
-                        <InlineLatex
-                          source={
-                            row.title.replace(/^\[Formalization\]\s*/, '').split(' | DOI:')[0] ??
-                            row.title
-                          }
-                        />
+                        <InlineLatex source={requestDisplayTitle(row.title)} />
                       </Link>
                     )}
                     <p className="entry-meta">

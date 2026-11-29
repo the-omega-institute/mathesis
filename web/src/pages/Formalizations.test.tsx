@@ -81,6 +81,66 @@ it('starts with prioritized ready targets and exposes source-specific guidance w
   expect(screen.queryByRole('button', { name: 'Submit for verification' })).not.toBeInTheDocument();
 });
 
+it.each([
+  {
+    name: 'current request 622 without a DOI',
+    // Exact canonical issue title, including its existing ellipsis and trailing space.
+    title:
+      '[Formalization] Let F=N/D be a rational formal power series over Q, with N,D coprime and D(0)=1. If a homogeneous constant-coefficient recurren… | No DOI | A229532 revision 8, Formula field, line 8, is the application; the general rational-series argument ',
+    display:
+      'Let F=N/D be a rational formal power series over Q, with N,D coprime and D(0)=1. If a homogeneous constant-coefficient recurren…',
+  },
+  {
+    name: 'existing request 563 with a DOI',
+    title:
+      '[Formalization] Low coefficients of a power with a coprime exponent | DOI:10.5281/zenodo.24406600 | Lemma 1, Section 2',
+    display: 'Low coefficients of a power with a coprime exponent',
+  },
+  {
+    name: 'mathematical bars before registration metadata',
+    title:
+      '[Formalization] For real x and y, | x + y | ≤ | x | + | y | | No DOI | Source theorem 1',
+    display: 'For real x and y, | x + y | ≤ | x | + | y |',
+  },
+  {
+    name: 'mathematical bars and arbitrary text without registration metadata',
+    title: '[Formalization] For real x, | x | ≥ 0 | equality case | No DOI assumption needed',
+    display: 'For real x, | x | ≥ 0 | equality case | No DOI assumption needed',
+  },
+  {
+    name: 'a terminal No DOI marker',
+    title: '[Formalization] A complete theorem title | No DOI',
+    display: 'A complete theorem title',
+  },
+])(
+  'presents $name consistently in the ready list and target heading',
+  async ({ title, display }) => {
+    // Reuse the UI-only ready target; these title fixtures do not assert new target admission.
+    const row = { ...coefficientRequest, title };
+    const canonical = structuredClone(row);
+    renderWithApp(
+      <FormalizationsPage view="list" />,
+      fakeApi({
+        sharedFormalizationRequests: async () => ({
+          revision: 1,
+          observed_at: row.updated_at,
+          requests: [row],
+        }),
+      }),
+    );
+
+    const link = await screen.findByRole('link', { name: display });
+    expect(link).toHaveTextContent(display);
+    await userEvent.click(link);
+    expect(await screen.findByRole('heading', { name: display })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Original on GitHub' })).toHaveAttribute(
+      'href',
+      row.url,
+    );
+    expect(row).toEqual(canonical);
+  },
+);
+
 it('shows reviewed Chinese in the fixed target panel while preserving source title and Lean bytes', async () => {
   window.history.replaceState(null, '', '/formalizations?view=list&request=563');
   const row: SharedFormalizationRequest = {
