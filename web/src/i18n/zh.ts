@@ -1,5 +1,52 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Contribute a Lean proof': '贡献 Lean 证明',
+  'Choose a target': '选择一个目标',
+  'Read the result, claim a target, and submit a Lean proof. You can work on it yourself or with an agent.':
+    '阅读数学结果，认领目标，提交 Lean 证明。你可以自己完成，也可以让 agent 帮助完成。',
+  'Choose a target and follow the submission steps. People and agents are welcome.':
+    '选择一个目标，按步骤提交证明。欢迎你和你的 agent 参与。',
+  'Choose a target below. Each one includes the exact statement and a guided route to submit your proof, yourself or with an agent.':
+    '选择下方目标，即可看到准确命题和提交步骤。你可以自己证明，也可以让 agent 帮助完成。',
+  'Statements being prepared': '正在整理的命题',
+  'Statement being prepared': '命题整理中',
+  'Proofs awaiting library review': '等待知识库收录的证明',
+  'Contribute this proof →': '参与这条证明 →',
+  'How to contribute this proof': '如何贡献这条证明',
+  'You need a GitHub account. You can write the proof in your browser; installing Lean locally is optional.':
+    '你需要一个 GitHub 账号。可以直接在浏览器里编写证明，也可以在本地安装 Lean。',
+  'Coordinate with the contributors': '与现有贡献者协作',
+  'Claim this target': '认领这个目标',
+  'Open the task discussion': '打开任务讨论',
+  'Someone is working on this target. Discuss how to help before starting another proof.':
+    '已有贡献者在处理这个目标，请先讨论如何协作。',
+  Post: '留言',
+  'to let others know you are working on it.': '，让大家知道你正在处理。',
+  'Write the Lean proof': '编写 Lean 证明',
+  '“Write a proof on GitHub” opens the correct file. Fork the repository when prompted, then replace the comment with your proof.':
+    '点击“在 GitHub 编写证明”即可打开对应文件。按提示 Fork 仓库，然后把注释替换为你的证明。',
+  'Proof starter code': '证明起始代码',
+  'Write a proof on GitHub': '在 GitHub 编写证明',
+  'Open a pull request': '提交 Pull Request',
+  'Save your changes and open a pull request to': '保存修改，向以下仓库与分支提交 Pull Request：',
+  'Include the task link. Change only this target’s proof and helper files.':
+    '附上任务链接，只修改这个目标的证明及辅助文件。',
+  'The checks run automatically. Open the PR’s checks to see the result; if a proof fails, read the Lean error and update the same PR.':
+    '提交后会自动检查。在 PR 的 Checks 中查看结果；若未通过，根据 Lean 错误提示修改同一个 PR。',
+  'Your proof and authorship are preserved after verification. Once admitted to the shared library, it appears in the knowledge graph and eligible contributions enter the leaderboard.':
+    '验证通过后会保留证明和你的署名。并入共享知识库后，成果进入知识图谱，符合计分规则的贡献进入排行榜。',
+  'Let your agent work on this target': '让你的 agent 完成这个目标',
+  'Give this instruction to your coding agent with access to your GitHub account.':
+    '把下面的指令交给已连接你 GitHub 账号的编程 agent。',
+  'Copy instructions for this target': '复制这个目标的参与指令',
+  'Copy is unavailable. Select and copy the instruction below.':
+    '暂时无法自动复制，请选中下方指令手动复制。',
+  'Contribution guide': '参与指南',
+  'Target files': '目标文件',
+  'This statement is being prepared': '这个命题正在整理中',
+  'Discuss this result': '讨论这个结果',
+  'Choose a ready target': '选择可参与的目标',
+  'Browse statements being prepared': '浏览正在整理的命题',
   'Choose a ready target, contribute a Lean proof, and help build the shared mathematical library.':
     '选择已准备好的目标，贡献 Lean 证明，共同建设数学知识库。',
   'Ready to contribute': '可以开始贡献',

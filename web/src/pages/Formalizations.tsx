@@ -1,7 +1,7 @@
 import '../styles/formalizations.css';
 import { t } from '../i18n/locale';
 import { ResearchGraphPage } from './ResearchGraph';
-import { useRouter } from '../routing/router';
+import { Link, useRouter } from '../routing/router';
 import { useEffect } from 'react';
 import { SharedLibraryGraph } from '../components/SharedLibraryGraph';
 import { SharedRequests } from '../components/SharedRequests';
@@ -29,12 +29,26 @@ export function FormalizationsPage({
     <div className="page formalizations-page">
       <header className="page-head formalizations-head">
         <div>
-          <h1>{t('Formalizations')}</h1>
+          <h1>{t(view === 'list' ? 'Contribute a Lean proof' : 'Formalizations')}</h1>
           <p className="lede">
             {t(
-              'Lean is free, open-source software that checks mathematical proofs step by step. Explore how results build on one another, find a proof to contribute, and receive credit for your work.',
+              view === 'list'
+                ? 'Read the result, claim a target, and submit a Lean proof. You can work on it yourself or with an agent.'
+                : 'Lean is free, open-source software that checks mathematical proofs step by step. Explore how results build on one another, find a proof to contribute, and receive credit for your work.',
             )}
           </p>
+          {view !== 'list' ? (
+            <p className="formalization-invitation">
+              <Link className="button" to={{ kind: 'formalizations', view: 'list' }}>
+                {t('Contribute a Lean proof')}
+              </Link>
+              <span>
+                {t(
+                  'Choose a target and follow the submission steps. People and agents are welcome.',
+                )}
+              </span>
+            </p>
+          ) : null}
         </div>
       </header>
       <FormalizationNav active={view === 'list' ? 'requests' : 'graph'} />

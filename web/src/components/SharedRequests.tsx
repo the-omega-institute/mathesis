@@ -6,6 +6,7 @@ import { Async, DateText, ExternalLink } from './ui';
 import { InlineLatex, Markdown } from './Markdown';
 import { t } from '../i18n/locale';
 import { Link, useRouter } from '../routing/router';
+import { ProofParticipation } from './ProofParticipation';
 
 function submittedProof(row: SharedFormalizationRequest): boolean {
   return (
@@ -23,15 +24,10 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
     useCallback((signal: AbortSignal) => api.sharedFormalizationRequests({ signal }), [api]),
   );
   const [query, setQuery] = useState(initialQuery);
-  const [status, setStatus] = useState('open');
+  const [status, setStatus] = useState('ready');
   const [limit, setLimit] = useState(30);
   return (
     <section aria-label={t('Shared formalization requests')}>
-      <p>
-        {t(
-          'Choose a ready target, contribute a Lean proof, and help build the shared mathematical library.',
-        )}
-      </p>
       {selected ? (
         <p>
           <Link to={{ kind: 'formalizations', view: 'list' }}>
@@ -39,35 +35,43 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
           </Link>
         </p>
       ) : (
-        <div className="filter-row">
-          <label>
-            {t('Search requests')}{' '}
-            <input
-              type="search"
-              value={query}
-              onChange={(event) => {
-                setQuery(event.target.value);
-                setLimit(30);
-              }}
-            />
-          </label>
-          <label>
-            {t('Status')}{' '}
-            <select
-              value={status}
-              onChange={(event) => {
-                setStatus(event.target.value);
-                setLimit(30);
-              }}
-            >
-              <option value="open">{t('Open requests')}</option>
-              <option value="ready">{t('Ready to contribute')}</option>
-              <option value="claimed">{t('Claimed')}</option>
-              <option value="merged">{t('Merged contributions')}</option>
-              <option value="all">{t('All')}</option>
-            </select>
-          </label>
-        </div>
+        <>
+          <h2>{t('Choose a target')}</h2>
+          <p>
+            {t(
+              'Choose a target below. Each one includes the exact statement and a guided route to submit your proof, yourself or with an agent.',
+            )}
+          </p>
+          <div className="filter-row">
+            <label>
+              {t('Search requests')}{' '}
+              <input
+                type="search"
+                value={query}
+                onChange={(event) => {
+                  setQuery(event.target.value);
+                  setLimit(30);
+                }}
+              />
+            </label>
+            <label>
+              {t('Status')}{' '}
+              <select
+                value={status}
+                onChange={(event) => {
+                  setStatus(event.target.value);
+                  setLimit(30);
+                }}
+              >
+                <option value="ready">{t('Ready to contribute')}</option>
+                <option value="preparing">{t('Statements being prepared')}</option>
+                <option value="contributed">{t('Proofs awaiting library review')}</option>
+                <option value="merged">{t('Merged contributions')}</option>
+                <option value="all">{t('All')}</option>
+              </select>
+            </label>
+          </div>
+        </>
       )}
       <Async state={data.state} onRetry={data.reload}>
         {(snapshot) => {
@@ -76,11 +80,15 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
               selected
                 ? row.number === selected
                 : (status === 'all' ||
-                    (status === 'open'
-                      ? ['open', 'claimed'].includes(row.state)
-                      : status === 'ready'
-                        ? ['open', 'claimed'].includes(row.state) && !!row.contribution_target
-                        : row.state === status)) &&
+                    (status === 'ready'
+                      ? ['open', 'claimed'].includes(row.state) && !!row.contribution_target
+                      : status === 'preparing'
+                        ? ['open', 'claimed'].includes(row.state) &&
+                          !row.contribution_target &&
+                          !submittedProof(row)
+                        : status === 'contributed'
+                          ? submittedProof(row)
+                          : row.state === status)) &&
                   `${row.title}\n${row.body ?? ''}`
                     .toLowerCase()
                     .includes(query.trim().toLowerCase()),
@@ -88,49 +96,53 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
             .sort((a, b) => Number(!!b.contribution_target) - Number(!!a.contribution_target));
           return (
             <>
-              {snapshot.observed_at ? (
+              {snapshot.observed_at && !selected ? (
                 <p className="small muted">
                   {t('Updated')} <DateText iso={snapshot.observed_at} />
                 </p>
-              ) : (
+              ) : !snapshot.observed_at ? (
                 <p>
                   {t('Formalization requests are being synchronized. Please check again shortly.')}
                 </p>
-              )}
+              ) : null}
               <div className="formalization-request-list">
                 {rows.slice(0, limit).map((row) => (
                   <article className="formalization-request-card" key={row.number}>
                     {selected === row.number ? (
                       <h2 className="formalization-request-heading">
-                        <span className="formalization-request-number">#{row.number}</span>
-                        <InlineLatex source={row.title} />
+                        <InlineLatex
+                          source={
+                            row.title.replace(/^\[Formalization\]\s*/, '').split(' | DOI:')[0] ??
+                            row.title
+                          }
+                        />
                       </h2>
                     ) : (
                       <Link
                         to={{ kind: 'formalizations', view: 'list', request: row.number }}
                         className="formalization-request-heading"
                       >
-                        <span className="formalization-request-number">#{row.number}</span>
-                        <InlineLatex source={row.title} />
+                        <InlineLatex
+                          source={
+                            row.title.replace(/^\[Formalization\]\s*/, '').split(' | DOI:')[0] ??
+                            row.title
+                          }
+                        />
                       </Link>
                     )}
                     <p className="entry-meta">
-                      {row.contribution_target ? (
-                        <>
-                          {t('Ready for a Lean proof')}
-                          {' · '}
-                        </>
-                      ) : null}
                       {t(
-                        submittedProof(row)
-                          ? 'Proof contributed · awaiting library review'
-                          : row.state === 'claimed'
-                            ? 'Claimed'
-                            : row.state === 'merged'
-                              ? 'Merged contribution'
-                              : row.state === 'closed'
-                                ? 'Closed request'
-                                : 'Open request',
+                        row.contribution_target && row.state !== 'claimed'
+                          ? 'Ready for a Lean proof'
+                          : submittedProof(row)
+                            ? 'Proof contributed · awaiting library review'
+                            : row.state === 'claimed'
+                              ? 'Claimed'
+                              : row.state === 'merged'
+                                ? 'Merged contribution'
+                                : row.state === 'closed'
+                                  ? 'Closed request'
+                                  : 'Statement being prepared',
                       )}
                       {row.state === 'claimed' && !submittedProof(row) && row.claimants.length ? (
                         <>
@@ -145,6 +157,13 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                         </>
                       ) : null}
                     </p>
+                    {!selected && row.contribution_target ? (
+                      <p className="formalization-request-entry">
+                        <Link to={{ kind: 'formalizations', view: 'list', request: row.number }}>
+                          {t('Contribute this proof →')}
+                        </Link>
+                      </p>
+                    ) : null}
                     {selected === row.number ? (
                       <div className="formalization-request-detail">
                         {row.contribution_target ? (
@@ -154,19 +173,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                               text={row.contribution_target.review.source_statement}
                               skipHtml
                             />
-                            <p>{row.contribution_target.review.scope}</p>
                             <p>
-                              {t(
-                                'Fork the contribution repository and submit one proof for this target. The statement and checking environment are already fixed.',
-                              )}
-                            </p>
-                            <p>
-                              <ExternalLink
-                                href={`https://github.com/mathesis-papers/contribute/tree/${row.contribution_target.revision}/targets/${row.contribution_target.id}`}
-                              >
-                                {t('Start this proof')}
-                              </ExternalLink>
-                              {' · '}
                               <ExternalLink href={row.contribution_target.source_url}>
                                 {t('Mathematical source')}
                               </ExternalLink>
@@ -175,34 +182,55 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                               <summary>{t('Complete Lean statement and assumptions')}</summary>
                               <p>{row.contribution_target.review.definitions}</p>
                               <p>{row.contribution_target.review.hypotheses}</p>
+                              <p>{row.contribution_target.review.scope}</p>
                               <pre className="lean-source">
                                 <code>{row.contribution_target.lean}</code>
                               </pre>
                               <p className="small muted">{row.contribution_target.toolchain}</p>
                             </details>
+                            <ProofParticipation key={row.contribution_target.id} row={row} />
                           </section>
                         ) : submittedProof(row) ? (
-                          <p>
-                            {t(
-                              'A proof has been contributed. You can read it while it is reviewed for the shared library.',
-                            )}
-                          </p>
+                          <div>
+                            <p>
+                              {t(
+                                'A proof has been contributed. You can read it while it is reviewed for the shared library.',
+                              )}
+                            </p>
+                            <p>
+                              <ExternalLink href={`${row.url}#new_comment_field`}>
+                                {t('Discuss this result')}
+                              </ExternalLink>
+                              {' · '}
+                              <Link to={{ kind: 'formalizations', view: 'list' }}>
+                                {t('Choose a ready target')}
+                              </Link>
+                            </p>
+                          </div>
                         ) : ['open', 'claimed'].includes(row.state) ? (
-                          <p>
-                            {t(
-                              'The exact Lean target is being prepared. You can discuss the mathematics here; proof submissions open when the statement is ready.',
-                            )}
-                          </p>
+                          <div className="formalization-preparing">
+                            <h3>{t('This statement is being prepared')}</h3>
+                            <p>
+                              {t(
+                                'The exact Lean target is being prepared. You can discuss the mathematics here; proof submissions open when the statement is ready.',
+                              )}
+                            </p>
+                            <p>
+                              <ExternalLink href={`${row.url}#new_comment_field`}>
+                                {t('Discuss this result')}
+                              </ExternalLink>
+                              {' · '}
+                              <Link to={{ kind: 'formalizations', view: 'list' }}>
+                                {t('Choose a ready target')}
+                              </Link>
+                            </p>
+                          </div>
                         ) : null}
                         {row.body ? (
-                          row.contribution_target || submittedProof(row) ? (
-                            <details>
-                              <summary>{t('Source context')}</summary>
-                              <Markdown text={row.body} skipHtml />
-                            </details>
-                          ) : (
+                          <details>
+                            <summary>{t('Source context')}</summary>
                             <Markdown text={row.body} skipHtml />
-                          )
+                          </details>
                         ) : (
                           <p className="muted">
                             {t('The request description is being synchronized.')}
@@ -265,11 +293,13 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                           </div>
                         ) : null}
                         {row.comments?.length ? (
-                          <section
+                          <details
                             className="formalization-request-discussion"
                             aria-label={t('Discussion')}
                           >
-                            <h3>{t('Discussion')}</h3>
+                            <summary>
+                              {t('Discussion')} ({row.comments.length})
+                            </summary>
                             {row.comments.map((comment) => (
                               <article className="formalization-request-comment" key={comment.id}>
                                 <p className="entry-meta">
@@ -282,7 +312,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 <Markdown text={comment.body} skipHtml />
                               </article>
                             ))}
-                          </section>
+                          </details>
                         ) : null}
                         <p className="small formalization-request-source">
                           <ExternalLink href={row.url}>{t('Original on GitHub')}</ExternalLink>
@@ -304,6 +334,14 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                       ? 'This request is not in the latest synchronized list.'
                       : 'No requests match these filters.',
                   )}
+                  {!selected && status === 'ready' ? (
+                    <>
+                      {' '}
+                      <button className="text-button" onClick={() => setStatus('preparing')}>
+                        {t('Browse statements being prepared')}
+                      </button>
+                    </>
+                  ) : null}
                 </p>
               ) : null}
             </>
