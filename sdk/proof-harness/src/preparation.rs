@@ -299,6 +299,11 @@ pub fn decide(input: &Value) -> Result<Value> {
         "unsupported preparation checker",
     )?;
     match string(input, "action")? {
+        "source-bindings" => Ok(
+            json!({"bindings":mathesis_verifier::source_binding::resolve(
+            &input["registry"], input.get("evidence").filter(|v| !v.is_null())
+        )?}),
+        ),
         "request" => Ok(json!({"body":request_markdown(&input["value"])?})),
         "reading" => {
             reading(&input["proposal"])?;

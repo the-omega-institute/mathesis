@@ -78,8 +78,9 @@ export const zh: Record<string, string> = {
     '阅读数学结果，认领目标，提交 Lean 证明。你可以自己完成，也可以让 agent 帮助完成。',
   'Choose a target and follow the submission steps. People and agents are welcome.':
     '选择一个目标，按步骤提交证明。欢迎你和你的 agent 参与。',
-  'Choose a target below. Each one includes the exact statement and a guided route to submit your proof, yourself or with an agent.':
-    '选择下方目标，即可看到准确命题和提交步骤。你可以自己证明，也可以让 agent 帮助完成。',
+  'Choose a ready target for its exact statement and guided proof submission, yourself or with an agent. For requests still being prepared, discuss the mathematics and help resolve the listed gaps.':
+    '选择已就绪的目标，阅读精确陈述和证明提交指引，亲自完成或借助智能体协作。对于仍在准备的请求，可以参与数学讨论，帮助补齐列出的缺口。',
+  'Canonical source review': '规范请求来源核对',
   'Statements being prepared': '正在整理的命题',
   'Statement being prepared': '命题整理中',
   'Proofs awaiting library review': '等待知识库收录的证明',

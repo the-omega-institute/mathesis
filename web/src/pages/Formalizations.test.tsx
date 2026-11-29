@@ -46,6 +46,10 @@ it('takes requests and their claimants from the shared queue, without calling th
   const user = userEvent.setup();
   await screen.findByRole('link', { name: /A sharp density bound/ });
   expect(screen.getByLabelText('Status')).toHaveValue('active');
+  expect(screen.getByText(/Choose a ready target for its exact statement/)).toBeVisible();
+  expect(
+    screen.getByText(/For requests still being prepared, discuss the mathematics/),
+  ).toBeVisible();
   await user.selectOptions(screen.getByLabelText('Status'), 'preparing');
   expect(await screen.findByRole('link', { name: /A sharp density bound/ })).toHaveAttribute(
     'href',
@@ -340,6 +344,9 @@ it('shows target-specific value and preparation gaps while hiding registration m
   expect(await screen.findByRole('heading', { name: 'Curated target' })).toBeVisible();
   expect(screen.getByText(/supplies the integral series construction/)).toBeVisible();
   expect(screen.getByText(/Review the full constant-term condition/)).toBeVisible();
+  expect(
+    screen.queryByText('The request description is being synchronized.'),
+  ).not.toBeInTheDocument();
   expect(screen.queryByText(/internal-only-sentinel/)).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
   await userEvent.click(screen.getByText('Reusable evidence and its limits'));
@@ -347,6 +354,80 @@ it('shows target-specific value and preparation gaps while hiding registration m
   act(() => setLocale('zh'));
   expect(screen.getByRole('heading', { name: '整理后的目标' })).toBeVisible();
   expect(screen.getByText('这个系数引理保证生成函数递推构造的整系数性。')).toBeVisible();
+  expect(screen.queryByText('请求正文正在同步。')).not.toBeInTheDocument();
+});
+
+it('invites Chinese readers to ready proof submission and preparation discussion separately', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list');
+  act(() => setLocale('zh'));
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [request],
+      }),
+    }),
+  );
+  await screen.findByRole('link', { name: 'A sharp density bound' });
+  expect(screen.getByText(/选择已就绪的目标，阅读精确陈述和证明提交指引/)).toBeVisible();
+  expect(screen.getByText(/对于仍在准备的请求，可以参与数学讨论/)).toBeVisible();
+});
+
+it('retains historical proof links while requiring scope review for a changed submitted request', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=575');
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 2,
+        observed_at: request.updated_at,
+        requests: [
+          {
+            ...request,
+            lean_source:
+              'https://github.com/mathesis-papers/contribute/blob/' +
+              'a'.repeat(40) +
+              '/proofs/request-575/Solution.lean',
+            curated_target: {
+              request: 575,
+              request_kind: 'fixed_target_revision',
+              source_digest: 'b'.repeat(64),
+              statement: '',
+              motivation: '',
+              contribution: '',
+              known_evidence: 'Historical admitted statement and original proof.',
+              credit: 'Original authors and formalizer.',
+              references: [],
+              state: 'preparing',
+              basis: 'unassociated_historical_target',
+              gaps: [
+                {
+                  code: 'target_revision',
+                  detail: 'Review the changed request scope against the historical statement.',
+                },
+              ],
+              translations: {},
+            },
+          },
+        ],
+      }),
+    }),
+  );
+  expect(
+    await screen.findByRole('heading', { name: 'This statement is being prepared' }),
+  ).toBeVisible();
+  expect(
+    screen.getByText(/Review the changed request scope against the historical statement\./),
+  ).toBeVisible();
+  expect(screen.queryByText('Proof contributed · awaiting library review')).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open source' })).toHaveAttribute(
+    'href',
+    expect.stringContaining('/proofs/request-575/Solution.lean'),
+  );
+  expect(screen.getByRole('link', { name: 'Discuss this result' })).toBeVisible();
 });
 
 it.each(['attribution_review', 'verification_maintenance'])(

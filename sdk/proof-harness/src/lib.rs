@@ -333,6 +333,24 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
         // This is not a proof success. The workflow labels this as maintenance
         // and branch protection requires a maintainer's review.
         let proposed = head.registry()?;
+        // Later association reviews are append-only evidence. They do not
+        // rewrite an admitted target, original review, Solution or environment.
+        let binding_file = mathesis_verifier::source_binding::FILE;
+        let binding_evidence = |tree: &Tree<'_>| -> Result<Option<serde_json::Value>> {
+            if !tree.entries.contains_key(binding_file) {
+                return Ok(None);
+            }
+            let value = serde_json::from_str(&tree.source(binding_file, 8 * 1024 * 1024)?)
+                .map_err(|_| "invalid source binding evidence")?;
+            Ok(Some(value))
+        };
+        let before = binding_evidence(&base)?;
+        let after = binding_evidence(&head)?;
+        mathesis_verifier::source_binding::validate_extension(
+            &serde_json::to_value(&proposed).map_err(|e| e.to_string())?,
+            before.as_ref(),
+            after.as_ref(),
+        )?;
         for (id, target) in &registry.targets {
             if let Some(next) = proposed.targets.get(id)
                 && next.target_digest != target.target_digest

@@ -110,6 +110,7 @@ function preparationLabel(code: string): string {
         credit: 'Original source credit',
         review_revision: 'Source review corrections',
         target_revision: 'Changed request scope',
+        source_binding: 'Canonical source review',
       } as Record<string, string>
     )[code] || code
   );
@@ -118,6 +119,7 @@ function preparationLabel(code: string): string {
 function submittedProof(row: SharedFormalizationRequest): boolean {
   return (
     ['open', 'claimed'].includes(row.state) &&
+    row.curated_target?.request_kind !== 'fixed_target_revision' &&
     !row.contribution_target &&
     !!row.lean_source?.startsWith('https://github.com/mathesis-papers/contribute/blob/')
   );
@@ -157,7 +159,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
           </p>
           <p>
             {t(
-              'Choose a target below. Each one includes the exact statement and a guided route to submit your proof, yourself or with an agent.',
+              'Choose a ready target for its exact statement and guided proof submission, yourself or with an agent. For requests still being prepared, discuss the mathematics and help resolve the listed gaps.',
             )}
           </p>
           <div className="filter-row">
@@ -407,11 +409,11 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                             <summary>{t('Curated target')}</summary>
                             <Markdown text={row.body} skipHtml />
                           </details>
-                        ) : (
+                        ) : !row.curated_target && !row.contribution_target ? (
                           <p className="muted">
                             {t('The request description is being synchronized.')}
                           </p>
-                        )}
+                        ) : null}
                         <dl className="formalization-request-meta">
                           <div>
                             <dt>{t('Proposed by')}</dt>
