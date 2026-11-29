@@ -42,13 +42,19 @@ it('takes requests and their claimants from the shared queue, without calling th
       }),
     }),
   );
+  const user = userEvent.setup();
+  await screen.findByText('No requests match these filters.');
+  await user.selectOptions(screen.getByLabelText('Status'), 'preparing');
   expect(await screen.findByRole('link', { name: /A sharp density bound/ })).toHaveAttribute(
     'href',
     '/formalizations?view=list&request=575',
   );
-  const user = userEvent.setup();
   await user.click(screen.getByRole('link', { name: /A sharp density bound/ }));
+  expect(screen.getByRole('heading', { name: 'This statement is being prepared' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Choose a ready target' })).toBeVisible();
+  await user.click(screen.getByText('Source context'));
   expect(screen.getByText('available in Mathesis')).toBeVisible();
+  await user.click(screen.getByText('Discussion (1)'));
   expect(screen.getAllByRole('link', { name: 'contributor' })[0]).toHaveAttribute(
     'href',
     'https://github.com/contributor',
@@ -108,14 +114,34 @@ it('offers the complete fixed statement only for a prepared target and filters t
   );
   const user = userEvent.setup();
   await screen.findByRole('link', { name: /A sharp density bound/ });
-  await user.selectOptions(screen.getByLabelText('Status'), 'ready');
+  expect(screen.getByLabelText('Status')).toHaveValue('ready');
   expect(screen.queryByRole('link', { name: /Text-only request/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('link', { name: /A sharp density bound/ }));
   expect(await screen.findByText('A complete mathematical statement.')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Start this proof' })).toHaveAttribute(
-    'href',
-    `https://github.com/mathesis-papers/contribute/tree/${prepared.revision}/targets/request-575`,
+  const submit = new URL(
+    screen.getByRole('link', { name: 'Write a proof on GitHub' }).getAttribute('href')!,
   );
+  expect(submit.origin + submit.pathname).toBe(
+    'https://github.com/mathesis-papers/contribute/new/main',
+  );
+  expect(submit.searchParams.get('filename')).toBe('proofs/request-575/Solution.lean');
+  expect(submit.searchParams.get('value')).toContain(
+    'theorem wishpool_solution : wishpool_target_prop',
+  );
+  expect(screen.getByRole('link', { name: 'Open the task discussion' })).toHaveAttribute(
+    'href',
+    url + '#new_comment_field',
+  );
+  expect(screen.getByText('mathesis-papers/contribute:main')).toBeVisible();
+  expect(screen.getByText(/The checks run automatically/)).toBeVisible();
+  await user.click(screen.getByText('Let your agent work on this target'));
+  await user.click(screen.getByRole('button', { name: 'Copy instructions for this target' }));
+  const prompt = await navigator.clipboard.readText();
+  expect(prompt).toContain('request-575');
+  expect(prompt).toContain(prepared.revision);
+  expect(prompt).toContain(url);
+  expect(prompt).toContain('proofs/request-575/Solution.lean');
+  expect(prompt).toContain('Do not claim success without the independent verification receipt');
   await user.click(screen.getByText('Complete Lean statement and assumptions'));
   expect(screen.getByText(/def wishpool_target_prop/)).toBeVisible();
   expect(screen.getByText('All assumptions are explicit.')).toBeVisible();
@@ -187,7 +213,9 @@ it('opens a completed request from a direct link even though the default list is
       }),
     }),
   );
-  expect(await screen.findByText('available in Mathesis')).toBeVisible();
+  await userEvent.click(await screen.findByText('Source context'));
+  expect(screen.getByText('available in Mathesis')).toBeVisible();
+  await userEvent.click(screen.getByText('Discussion (1)'));
   expect(screen.getByText('boundary case')).toBeVisible();
 });
 
@@ -204,4 +232,49 @@ it('keeps a legacy request readable while its description is backfilled', async 
     }),
   );
   expect(await screen.findByText('The request description is being synchronized.')).toBeVisible();
+});
+
+it('gives an unclaimed target the exact claim command and a usable browser proof entry', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=575');
+  const prepared = {
+    id: 'request-575',
+    revision: 'a'.repeat(40),
+    lean: 'import Mathlib\ndef wishpool_target_prop : Prop := True\n',
+    target_digest: 'b'.repeat(64),
+    toolchain: 'Pinned Lean and Mathlib',
+    source_url: 'https://example.invalid/source',
+    review: {
+      reviewer: 'maintainer',
+      source_statement: 'The exact result.',
+      definitions: 'Definitions.',
+      hypotheses: 'No additional assumptions.',
+      conclusion: 'The complete conclusion.',
+      correspondence: 'Compared with source.',
+      scope: 'Scope and prior credit.',
+    },
+  };
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [{ ...request, state: 'open', claimants: [], contribution_target: prepared }],
+      }),
+    }),
+  );
+  expect(
+    await screen.findByRole('heading', { name: 'How to contribute this proof' }),
+  ).toBeVisible();
+  expect(screen.getByText('/claim')).toBeVisible();
+  expect(screen.getByText(/installing Lean locally is optional/)).toBeVisible();
+  expect(screen.queryByText('Statement being prepared')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
+  const user = userEvent.setup();
+  await user.click(screen.getByText('Let your agent work on this target'));
+  vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
+  await user.click(screen.getByRole('button', { name: 'Copy instructions for this target' }));
+  expect(await screen.findByRole('status')).toHaveTextContent(
+    'Select and copy the instruction below.',
+  );
 });

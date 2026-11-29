@@ -7,6 +7,45 @@
   max-width: 76ch;
   color: var(--ink-soft);
 }
+.formalization-invitation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  margin-top: 1.25rem;
+  font-size: 0.9rem;
+}
+.proof-participation {
+  margin-block: 2rem;
+}
+.proof-participation-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+}
+.proof-participation-steps {
+  padding-left: 1.5rem;
+}
+.proof-participation-steps > li {
+  padding-left: 0.5rem;
+  margin-block: 1.5rem;
+}
+.proof-participation-steps p {
+  margin-block: 0.5rem;
+}
+.proof-participation-steps .lean-source {
+  white-space: pre;
+}
+.proof-participation-outcome {
+  color: var(--ink-soft);
+}
+.proof-agent-guide {
+  margin-block: 1.5rem;
+}
+.formalization-request-entry {
+  margin: 0.5rem 0 0;
+}
 .formalization-actions {
   display: flex;
   flex-direction: column;
@@ -73,10 +112,7 @@
   border-bottom: 1px solid var(--rule);
 }
 .formalization-request-heading {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  align-items: baseline;
-  gap: 0.7rem;
+  display: block;
   width: 100%;
   padding: 0;
   border: 0;
@@ -91,14 +127,13 @@
 .formalization-request-heading:focus-visible .inline-latex {
   color: var(--accent);
 }
-.formalization-request-number {
-  color: var(--muted);
-  font-size: 0.85rem;
-  font-variant-numeric: tabular-nums;
+h2.formalization-request-heading {
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  line-height: 1.4;
 }
-
 .formalization-request-card > .entry-meta {
-  margin: 0.45rem 0 0 3.2rem;
+  margin: 0.45rem 0 0;
 }
 .formalization-request-detail {
   max-width: 90ch;
@@ -123,6 +158,9 @@
 .formalization-request-detail h3 {
   margin-top: 1.25rem;
   font-size: 0.95rem;
+}
+.formalization-request-detail .proof-participation > h3 {
+  font-size: 1.1rem;
 }
 .formalization-request-meta {
   display: grid;
