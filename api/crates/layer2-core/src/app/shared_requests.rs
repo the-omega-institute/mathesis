@@ -1,4 +1,5 @@
 use super::App;
+use crate::ports::Listing;
 use crate::{CoreError, CoreResult, model::*};
 use sha2::{Digest, Sha256};
 
@@ -79,7 +80,81 @@ fn valid_target(target: &PreparedRequestTarget) -> bool {
 
 impl App {
     pub async fn shared_formalization_requests(&self) -> CoreResult<SharedRequestsSnapshot> {
-        self.ports.materials.load_shared_requests().await
+        let mut snapshot = self.ports.materials.load_shared_requests().await?;
+        for row in &mut snapshot.requests {
+            row.comments.retain(|c| !request_command_only(&c.body));
+        }
+        Ok(snapshot)
+    }
+
+    pub async fn request_discussion(
+        &self,
+        request: u64,
+        before: Option<String>,
+    ) -> CoreResult<Listing<RequestDiscussionComment>> {
+        if before
+            .as_ref()
+            .is_some_and(|s| s.len() > 40 || uuid::Uuid::parse_str(s).is_err())
+        {
+            return Err(CoreError::invalid("invalid discussion cursor"));
+        }
+        if !self.ports.materials.has_shared_request(request).await? {
+            return Err(CoreError::not_found("shared request", request.to_string()));
+        }
+        self.ports
+            .materials
+            .request_discussion(request, before)
+            .await
+    }
+
+    pub async fn post_request_discussion(
+        &self,
+        caller: &Caller,
+        request: u64,
+        input: NewRequestDiscussionComment,
+    ) -> CoreResult<RequestDiscussionComment> {
+        let person = self
+            .ports
+            .people
+            .get(&caller.person)
+            .await?
+            .ok_or(CoreError::Unauthenticated)?;
+        let body = input.body.trim();
+        if body.is_empty()
+            || body.len() > 20_000
+            || body
+                .chars()
+                .any(|c| c.is_control() && !['\n', '\r', '\t'].contains(&c))
+            || request_command_only(body)
+        {
+            return Err(CoreError::invalid(
+                "write a mathematical discussion comment of 1–20000 UTF-8 bytes",
+            ));
+        }
+        if uuid::Uuid::parse_str(&input.nonce).is_err() || input.nonce.len() != 36 {
+            return Err(CoreError::invalid("invalid discussion retry nonce"));
+        }
+        if !self.ports.materials.has_shared_request(request).await? {
+            return Err(CoreError::not_found("shared request", request.to_string()));
+        }
+        let key = format!(
+            "{request}:{:x}",
+            Sha256::digest(format!("{}\n{}", caller.person, input.nonce).as_bytes())
+        );
+        let comment = RequestDiscussionComment {
+            id: crate::ids::new_uuid(),
+            request,
+            author: RequestDiscussionAuthor {
+                person: person.id,
+                display_name: person.display_name,
+            },
+            body: body.into(),
+            created_at: self.ports.clock.now(),
+        };
+        self.ports
+            .materials
+            .post_request_discussion(&key, &comment)
+            .await
     }
 
     pub async fn replace_shared_formalization_requests(

@@ -1,4 +1,5 @@
-import { screen } from '@testing-library/react';
+import { act, screen } from '@testing-library/react';
+import { setLocale } from '../i18n/locale';
 import userEvent from '@testing-library/user-event';
 import { it, expect, vi } from 'vitest';
 import { SharedRequestLeaderboard } from '../components/SharedRequests';
@@ -43,7 +44,8 @@ it('takes requests and their claimants from the shared queue, without calling th
     }),
   );
   const user = userEvent.setup();
-  await screen.findByText('No requests match these filters.');
+  await screen.findByRole('link', { name: /A sharp density bound/ });
+  expect(screen.getByLabelText('Status')).toHaveValue('active');
   await user.selectOptions(screen.getByLabelText('Status'), 'preparing');
   expect(await screen.findByRole('link', { name: /A sharp density bound/ })).toHaveAttribute(
     'href',
@@ -52,9 +54,9 @@ it('takes requests and their claimants from the shared queue, without calling th
   await user.click(screen.getByRole('link', { name: /A sharp density bound/ }));
   expect(screen.getByRole('heading', { name: 'This statement is being prepared' })).toBeVisible();
   expect(screen.getByRole('link', { name: 'Choose a ready target' })).toBeVisible();
-  await user.click(screen.getByText('Source context'));
+  await user.click(screen.getByText('Curated target'));
   expect(screen.getByText('available in Mathesis')).toBeVisible();
-  await user.click(screen.getByText('Discussion (1)'));
+  expect(await screen.findByText('Discussion (1)')).toBeVisible();
   expect(screen.getAllByRole('link', { name: 'contributor' })[0]).toHaveAttribute(
     'href',
     'https://github.com/contributor',
@@ -114,7 +116,9 @@ it('offers the complete fixed statement only for a prepared target and filters t
   );
   const user = userEvent.setup();
   await screen.findByRole('link', { name: /A sharp density bound/ });
-  expect(screen.getByLabelText('Status')).toHaveValue('ready');
+  expect(screen.getByLabelText('Status')).toHaveValue('active');
+  expect(screen.getByRole('link', { name: /Text-only request/ })).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Status'), 'ready');
   expect(screen.queryByRole('link', { name: /Text-only request/ })).not.toBeInTheDocument();
   await user.click(screen.getByRole('link', { name: /A sharp density bound/ }));
   expect(await screen.findByText('A complete mathematical statement.')).toBeVisible();
@@ -128,7 +132,7 @@ it('offers the complete fixed statement only for a prepared target and filters t
   expect(submit.searchParams.get('value')).toContain(
     'theorem wishpool_solution : wishpool_target_prop',
   );
-  expect(screen.getByRole('link', { name: 'Open the task discussion' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Open the canonical task on GitHub' })).toHaveAttribute(
     'href',
     url + '#new_comment_field',
   );
@@ -193,7 +197,7 @@ it('shows a contributed proof awaiting library review without reopening it as a 
   );
   expect(screen.queryByRole('link', { name: 'Start this proof' })).not.toBeInTheDocument();
   expect(screen.queryByText(/The exact Lean target is being prepared/)).not.toBeInTheDocument();
-  expect(screen.getByText('Source context')).toBeVisible();
+  expect(screen.getByText('Curated target')).toBeVisible();
   expect(screen.getByText('available in Mathesis')).not.toBeVisible();
 });
 
@@ -222,9 +226,9 @@ it('opens a completed request from a direct link even though the default list is
       }),
     }),
   );
-  await userEvent.click(await screen.findByText('Source context'));
+  await userEvent.click(await screen.findByText('Curated target'));
   expect(screen.getByText('available in Mathesis')).toBeVisible();
-  await userEvent.click(screen.getByText('Discussion (1)'));
+  expect(await screen.findByText('Discussion (1)')).toBeVisible();
   expect(screen.getByText('boundary case')).toBeVisible();
 });
 
@@ -287,3 +291,102 @@ it('gives an unclaimed target the exact claim command and a usable browser proof
     'Select and copy the instruction below.',
   );
 });
+
+it('shows target-specific value and preparation gaps while hiding registration machinery', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=575');
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 2,
+        observed_at: request.updated_at,
+        requests: [
+          {
+            ...request,
+            body: 'Consumer registrations internal-only-sentinel',
+            curated_target: {
+              request: 575,
+              request_kind: 'formalization',
+              source_digest: 'a'.repeat(64),
+              statement:
+                'For all positive coprime exponents, the stated coefficients are divisible.',
+              motivation: 'This exact coefficient lemma supplies the integral series construction.',
+              known_evidence: 'The existing prime-only lemma omits composite exponents.',
+              credit:
+                'Original sequence question by its credited author; the paper supplies the proof.',
+              references: ['https://example.invalid/original-source'],
+              state: 'preparing',
+              basis: 'canonical_issue_text',
+              gaps: [
+                {
+                  code: 'source_audit',
+                  detail: 'Review the full constant-term condition and composite boundary.',
+                },
+              ],
+              translations: {
+                zh: {
+                  statement: '所有互素正整数指数都满足指定的系数整除结论。',
+                  motivation: '这个系数引理保证生成函数递推构造的整系数性。',
+                  credit: '原问题与书面证明的贡献者保留各自署名。',
+                  contribution: '形式化需要覆盖合数指数以及指数为一的边界情况。',
+                },
+              },
+            },
+          },
+        ],
+      }),
+    }),
+  );
+  expect(await screen.findByRole('heading', { name: 'Curated target' })).toBeVisible();
+  expect(screen.getByText(/supplies the integral series construction/)).toBeVisible();
+  expect(screen.getByText(/Review the full constant-term condition/)).toBeVisible();
+  expect(screen.queryByText(/internal-only-sentinel/)).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+  await userEvent.click(screen.getByText('Reusable evidence and its limits'));
+  expect(screen.getByText(/prime-only lemma omits composite/)).toBeVisible();
+  act(() => setLocale('zh'));
+  expect(screen.getByRole('heading', { name: '整理后的目标' })).toBeVisible();
+  expect(screen.getByText('这个系数引理保证生成函数递推构造的整系数性。')).toBeVisible();
+});
+
+it.each(['attribution_review', 'verification_maintenance'])(
+  'keeps %s participation in its existing review discussion',
+  async (kind) => {
+    window.history.replaceState(null, '', '/formalizations?view=list&request=575');
+    renderWithApp(
+      <FormalizationsPage view="list" />,
+      fakeApi({
+        sharedFormalizationRequests: async () => ({
+          revision: 2,
+          observed_at: request.updated_at,
+          requests: [
+            {
+              ...request,
+              curated_target: {
+                request: 575,
+                request_kind: kind,
+                source_digest: 'a'.repeat(64),
+                statement: 'Review the exact existing evidence.',
+                motivation: 'Preserve the actual contribution and its original scope.',
+                known_evidence: '',
+                credit: 'Original source authors.',
+                references: [],
+                state: 'preparing',
+                basis: 'canonical_issue_text',
+                gaps: [],
+                translations: {},
+              },
+            },
+          ],
+        }),
+      }),
+    );
+    expect(await screen.findByRole('heading', { name: 'Help review this request' })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Discuss this result' })).toHaveAttribute(
+      'href',
+      '#request-discussion-575',
+    );
+    expect(screen.queryByText(/The exact Lean target is being prepared/)).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+  },
+);

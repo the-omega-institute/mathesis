@@ -5,6 +5,41 @@ use serde::{Deserialize, Serialize};
 pub const REQUEST_REPOSITORY: &str = "the-omega-institute/trureturing-requests";
 pub const PROOF_REPOSITORY: &str = "mathesis-papers/contribute";
 
+/// Source-bound reading and preparation gaps, never a proof or admission receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestCuration {
+    pub request: u64,
+    pub request_kind: String,
+    pub source_digest: String,
+    pub statement: String,
+    pub motivation: String,
+    #[serde(default)]
+    pub contribution: String,
+    pub known_evidence: String,
+    pub credit: String,
+    pub references: Vec<String>,
+    pub state: String,
+    pub basis: String,
+    pub gaps: Vec<RequestPreparationGap>,
+    #[serde(default)]
+    pub translations: std::collections::BTreeMap<String, RequestCurationTranslation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestPreparationGap {
+    pub code: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestCurationTranslation {
+    pub statement: String,
+    pub motivation: String,
+    pub credit: String,
+    #[serde(default)]
+    pub contribution: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequestTargetReview {
@@ -20,6 +55,8 @@ pub struct RequestTargetReview {
 /// An explicitly reviewed public target. This is not a proof receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PreparedRequestTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_source_digest: Option<String>,
     pub id: String,
     pub revision: String,
     pub lean: String,
@@ -70,6 +107,9 @@ pub struct RequestComment {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedFormalizationRequest {
+    /// Exact canonical issue title/newline/body, before presentation trimming.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source_digest: String,
     pub number: u64,
     pub title: String,
     /// Synchronized request text. Older snapshots deserialize as an empty body.
@@ -86,6 +126,8 @@ pub struct SharedFormalizationRequest {
     pub completions: Vec<RequestCompletion>,
     pub paper_repository: Option<String>,
     pub lean_source: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub curated_target: Option<RequestCuration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contribution_target: Option<PreparedRequestTarget>,
 }
@@ -150,4 +192,42 @@ impl SharedRequestsSnapshot {
             })
             .collect()
     }
+}
+
+/// First-party discussion has a Mathesis identity, never an invented GitHub login.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestDiscussionComment {
+    pub id: String,
+    pub request: u64,
+    pub author: RequestDiscussionAuthor,
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestDiscussionAuthor {
+    pub person: crate::ids::PersonId,
+    pub display_name: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewRequestDiscussionComment {
+    /// Caller-generated retry nonce, scoped by the authenticated person and request.
+    pub nonce: String,
+    pub body: String,
+}
+
+/// Only standalone operation lines are hidden. Mathematical text mixed with a
+/// command remains discussion, including quoted/code examples of commands.
+pub fn request_command_only(body: &str) -> bool {
+    let lines: Vec<_> = body
+        .lines()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .collect();
+    !lines.is_empty()
+        && lines
+            .iter()
+            .all(|s| ["/claim", "/unclaim", "/release"].contains(s))
 }

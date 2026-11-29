@@ -67,6 +67,7 @@ pub fn display_name(identity: &VerifiedIdentity) -> String {
 pub struct MemoryStores {
     materials: Mutex<MaterialsSidecar>,
     shared_requests: Mutex<SharedRequestsSnapshot>,
+    request_discussion: Mutex<BTreeMap<String, RequestDiscussionComment>>,
     binding_admissions: Mutex<BTreeMap<PersonId, Vec<crate::model::BindingAdmission>>>,
     collected: Mutex<BTreeMap<String, CollectedVersion>>,
     collected_problems: Mutex<BTreeMap<String, CollectedProblemVersion>>,
@@ -1101,6 +1102,46 @@ impl CollectedProblemStore for MemoryStores {
 
 #[async_trait]
 impl MaterialsStore for MemoryStores {
+    async fn has_shared_request(&self, request: u64) -> CoreResult<bool> {
+        Ok(self
+            .shared_requests
+            .lock()
+            .await
+            .requests
+            .iter()
+            .any(|r| r.number == request))
+    }
+    async fn request_discussion(
+        &self,
+        request: u64,
+        before: Option<String>,
+    ) -> CoreResult<Listing<RequestDiscussionComment>> {
+        let rows: BTreeMap<_, _> = self
+            .request_discussion
+            .lock()
+            .await
+            .values()
+            .filter(|c| c.request == request)
+            .map(|c| (c.id.clone(), c.clone()))
+            .collect();
+        Ok(page(&rows, 50, before, |_| true))
+    }
+    async fn post_request_discussion(
+        &self,
+        key: &str,
+        comment: &RequestDiscussionComment,
+    ) -> CoreResult<RequestDiscussionComment> {
+        let mut rows = self.request_discussion.lock().await;
+        if let Some(saved) = rows.get(key) {
+            if saved.body != comment.body {
+                return Err(CoreError::conflict("discussion retry body changed"));
+            }
+            return Ok(saved.clone());
+        }
+        rows.insert(key.into(), comment.clone());
+        Ok(comment.clone())
+    }
+
     async fn load_shared_requests(&self) -> CoreResult<SharedRequestsSnapshot> {
         Ok(self.shared_requests.lock().await.clone())
     }

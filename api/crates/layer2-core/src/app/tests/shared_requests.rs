@@ -1,7 +1,10 @@
 use super::*;
+use crate::ports::MaterialsStore;
 
 fn request(number: u64, ranked: bool) -> SharedFormalizationRequest {
     SharedFormalizationRequest {
+        source_digest: String::new(),
+        curated_target: None,
         number,
         title: "A precise lemma".into(),
         body: "A formalization target.".into(),
@@ -51,6 +54,7 @@ async fn ready_request_targets_require_complete_review_exact_source_and_open_sta
     row.state = "open".into();
     row.completions.clear();
     row.contribution_target = Some(PreparedRequestTarget {
+        request_source_digest: None,
         id: "request-1".into(),
         revision: "a".repeat(40),
         lean: lean.into(),
@@ -326,4 +330,165 @@ async fn shared_request_import_refuses_forged_contributor_links_and_false_comple
         w.app.shared_formalization_requests().await.unwrap(),
         anchored
     );
+}
+
+#[test]
+fn operational_lines_are_hidden_but_mixed_mathematics_is_preserved() {
+    for body in ["/claim", " \n/unclaim\r\n ", "/release\n/claim"] {
+        assert!(request_command_only(body));
+    }
+    for body in [
+        "/claim\nThe endpoint j=N also works.",
+        "```\n/claim\n```",
+        "/claim lemma",
+        "",
+    ] {
+        assert!(!request_command_only(body));
+    }
+}
+
+#[tokio::test]
+async fn discussion_is_attributed_idempotent_bounded_and_independent_of_snapshot_and_credit() {
+    let w = World::new().await;
+    let alice = w.person("alice", &[]).await;
+    let bob = w.person("bob", &[]).await;
+    let mut row = request(1, false);
+    row.state = "claimed".into();
+    row.completions.clear();
+    row.claimants = vec![RequestContributor {
+        id: None,
+        login: "github-person".into(),
+        url: "https://github.com/github-person".into(),
+        agent: false,
+    }];
+    for (i, body) in [
+        "/claim",
+        "/unclaim",
+        "/claim\nThe coefficient at j=N is included.",
+    ]
+    .iter()
+    .enumerate()
+    {
+        row.comments.push(RequestComment {
+            id: i as u64 + 1,
+            author: row.claimants[0].clone(),
+            body: (*body).into(),
+            created_at: row.updated_at,
+            updated_at: row.updated_at,
+        });
+    }
+    let mut snapshot = SharedRequestsSnapshot {
+        revision: 1,
+        observed_at: Some(chrono::Utc::now()),
+        requests: vec![row],
+    };
+    w.app
+        .replace_shared_formalization_requests(&snapshot, 0)
+        .await
+        .unwrap();
+    let body = NewRequestDiscussionComment {
+        nonce: crate::ids::new_uuid(),
+        body: "For m=25, N=4 the hypotheses are consistent.".into(),
+    };
+    let first = w
+        .app
+        .post_request_discussion(&alice, 1, body.clone())
+        .await
+        .unwrap();
+    assert_eq!(first.author.person, alice.person);
+    assert_eq!(first.author.display_name, "alice");
+    assert_eq!(
+        w.app
+            .post_request_discussion(&alice, 1, body.clone())
+            .await
+            .unwrap(),
+        first
+    );
+    let mut changed = body.clone();
+    changed.body.push('!');
+    assert!(matches!(
+        w.app.post_request_discussion(&alice, 1, changed).await,
+        Err(CoreError::Conflict(_))
+    ));
+    let other = w.app.post_request_discussion(&bob, 1, body).await.unwrap();
+    assert_ne!(first.id, other.id);
+    let projection = w.app.shared_formalization_requests().await.unwrap();
+    assert_eq!(projection.requests[0].comments.len(), 1);
+    assert!(projection.requests[0].comments[0].body.contains("j=N"));
+    assert_eq!(
+        projection.requests[0].claimants,
+        snapshot.requests[0].claimants
+    );
+    assert_eq!(
+        w.stores.load_shared_requests().await.unwrap().requests[0]
+            .comments
+            .len(),
+        3
+    );
+    snapshot.revision = 2;
+    snapshot.requests[0].comments.clear();
+    w.app
+        .replace_shared_formalization_requests(&snapshot, 1)
+        .await
+        .unwrap();
+    let saved = w.app.request_discussion(1, None).await.unwrap();
+    assert_eq!(saved.items.len(), 2);
+    assert!(saved.items.contains(&first));
+    for bad in [
+        "",
+        " \n",
+        "/claim",
+        "/unclaim",
+        "bad\0text",
+        &"x".repeat(20_001),
+    ] {
+        assert!(
+            w.app
+                .post_request_discussion(
+                    &alice,
+                    1,
+                    NewRequestDiscussionComment {
+                        nonce: crate::ids::new_uuid(),
+                        body: bad.into()
+                    }
+                )
+                .await
+                .is_err()
+        );
+    }
+    assert!(
+        w.app
+            .post_request_discussion(
+                &alice,
+                999,
+                NewRequestDiscussionComment {
+                    nonce: crate::ids::new_uuid(),
+                    body: "A source question".into()
+                }
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .request_discussion(1, Some("bad".into()))
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .shared_formalization_requests()
+            .await
+            .unwrap()
+            .leaderboard(false)
+            .is_empty()
+    );
+    assert!(
+        w.app
+            .formalization_leaderboard("all", "all")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(w.stores.queued().await.is_empty());
 }

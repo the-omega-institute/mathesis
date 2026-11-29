@@ -390,6 +390,18 @@ async fn sign_in_round_trip_sets_a_session() {
         .unwrap();
     assert_eq!(send(&h.router, same).await.status, StatusCode::NOT_FOUND);
 
+    // Discussion uses the identical existing cookie-origin protection.
+    for (origin, expected) in [
+        ("https://evil.example", StatusCode::FORBIDDEN),
+        (PUBLIC, StatusCode::NOT_FOUND),
+    ] {
+        let post = Request::post("/api/v1/formalization-requests/563/discussion")
+            .header(header::COOKIE, &session).header(header::ORIGIN, origin)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(json!({"nonce":"019aaaac-0123-7123-8123-0123456789ab","body":"Does the composite case include j=N?"}).to_string())).unwrap();
+        assert_eq!(send(&h.router, post).await.status, expected);
+    }
+
     let logout = Request::post("/auth/logout")
         .header(header::COOKIE, &session)
         .header(header::ORIGIN, PUBLIC)

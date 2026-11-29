@@ -402,6 +402,19 @@ pub trait GrantStore: Send + Sync {
 /// Everything Layer 2 needs, bundled for composition.
 #[async_trait]
 pub trait MaterialsStore: Send + Sync {
+    async fn has_shared_request(&self, request: u64) -> CoreResult<bool>;
+    async fn request_discussion(
+        &self,
+        request: u64,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::RequestDiscussionComment>>;
+    /// Atomic insert-or-return by request/person/nonce; changed retry bodies conflict.
+    async fn post_request_discussion(
+        &self,
+        key: &str,
+        comment: &crate::model::RequestDiscussionComment,
+    ) -> CoreResult<crate::model::RequestDiscussionComment>;
+
     async fn load_shared_requests(&self) -> CoreResult<crate::model::SharedRequestsSnapshot>;
     async fn replace_shared_requests(
         &self,

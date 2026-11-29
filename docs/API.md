@@ -1371,9 +1371,19 @@ See [PAPER_REPOSITORIES.md](PAPER_REPOSITORIES.md) and
 `GET /api/v1/formalization-requests` returns the last complete snapshot with
 `revision`, `observed_at` and `requests`. Each request has its canonical issue
 URL, state (`open`, `claimed`, `merged`, `closed`), claimants and linked merged
-PRs. A completion includes its merge commit, time, contributor and ranking
+PRs. `source_digest` hashes the exact canonical issue title, newline and body before display-title trimming; older snapshots may omit it. A completion includes its merge commit, time, contributor and ranking
 eligibility. An unseeded snapshot has a null observation time. The worker keeps
 the last snapshot on refresh failures.
+
+Each request may also include `curated_target`, a source-bound reading with
+`request`, `request_kind`, `source_digest`, `statement`, `motivation`,
+`contribution`, `known_evidence`, `credit`, `references`, `state`, `basis`, `gaps` (`code`, `detail`),
+and optional checked `translations` (`statement`, `motivation`, `credit`, optional `contribution`). It does
+not change canonical claims, completion, verification or credit. The digest binds
+the exact issue title plus newline plus body. Stale readings are omitted; all
+canonical IDs, including prior-credit and engineering requests, remain accounted
+for. New prepared targets may include `request_source_digest`, which must match
+the same current input before they are offered publicly.
 
 An open request may include `contribution_target`, containing its reviewed
 mathematical statement, definitions, hypotheses, conclusion, correspondence and
@@ -1462,3 +1472,25 @@ may use `kind: "theoretical_model"`, with supported problem, progress, prerequis
 and discharge. Formalization candidates for prose scopes require an exact
 `target_statement` (at most 20,000 characters) and `source_location` (at most
 1,000); missing or oversized values cannot ground a probe.
+
+`GET /formalization-requests/{number}/discussion?before=<comment-id>` returns
+`{items,next_before}` with at most 50 durable first-party comments, newest first.
+Each author has only `person` (Mathesis profile identity) and `display_name`.
+Imported GitHub comments remain in the shared snapshot with their original author;
+command-only activity is filtered from that public discussion projection.
+`POST` on the same route requires sign-in and `{nonce:<UUID>,body:<text>}`.
+Identity/time/id come from the server. Exact retries return the original comment;
+a changed body with that nonce returns 409. Empty, operation-only, control text,
+more than 20,000 UTF-8 bytes or additional input fields return 422. The existing
+cookie-origin rule applies. Unknown canonical request IDs return 404. Comments
+survive imported snapshot replacement, carry no proof credit and need no model quota.
+
+The local integration test `RequestDiscussion.integration.test.tsx` is opt-in:
+with a disposable Mongo database and loopback API in development sign-in mode
+(`WISHPOOL_ADMIN_SUBJECTS=dev:FixtureMaintainer`, public origin
+`http://127.0.0.1:5173`, API role only), run
+`MATHESIS_DISCUSSION_TEST_ORIGIN=http://127.0.0.1:8080 npm test -- src/components/RequestDiscussion.integration.test.tsx --maxWorkers=1`.
+It refuses non-loopback/non-development destinations. The real UI component and
+HTTP client sign in with an actual server cookie, post to the real API/Mongo,
+retry after a lost response, and reload after imported snapshot replacement.
+Use only the disposable test database; the test replaces its imported fixture.

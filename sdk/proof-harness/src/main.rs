@@ -49,6 +49,20 @@ async fn main() {
 }
 async fn run() -> Result<()> {
     let args: Vec<_> = std::env::args().skip(1).collect();
+    if args == ["preparation-check"] {
+        use std::io::Read;
+        let mut bytes = Vec::new();
+        std::io::stdin()
+            .take(40 * 1024 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|e| e.to_string())?;
+        if bytes.len() > 40 * 1024 * 1024 {
+            return Err("preparation check exceeds 40 MiB".into());
+        }
+        let value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        println!("{}", mathesis_proof_harness::preparation::decide(&value)?);
+        return Ok(());
+    }
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
         ["scaffold", destination, revision, maintainer] => mathesis_proof_harness::scaffold::scaffold(Path::new(destination),revision,maintainer)?,
         ["plan", repo, event, harness, output] => {
@@ -87,7 +101,11 @@ async fn run() -> Result<()> {
             write(&Path::new(output).join("environment.json").to_string_lossy(), &environment)?;
             write(&Path::new(output).join("environment-files.json").to_string_lossy(), &files)?;
         }
-        ["elaborate", directory, workspace] => mathesis_proof_harness::elaborate(Path::new(directory),Path::new(workspace)).await?,
+        ["elaborate", directory, workspace] => { mathesis_proof_harness::elaborate(Path::new(directory),Path::new(workspace)).await?; },
+        ["elaborate", directory, workspace, output] => {
+            let receipt = mathesis_proof_harness::elaborate(Path::new(directory),Path::new(workspace)).await?;
+            write(output, &receipt)?;
+        },
         ["self-test", workspace] => mathesis_proof_harness::self_test(Path::new(workspace)).await?,
         _ => return Err("usage: mathesis-proof-harness plan <git-repo> <GitHub-event.json> <harness-sha> <plan.json> | verify <plan.json> <prepared-workspace> <receipt.json> | aggregate <plan.json> <receipt.json> | targets <git-repo> <revision> <output-directory>".into()),
     }

@@ -4712,6 +4712,105 @@
           }
         }
       }
+    },
+    "/api/v1/formalization-requests/{number}/discussion": {
+      "parameters": [
+        {
+          "name": "number",
+          "in": "path",
+          "required": true,
+          "schema": {
+            "type": "integer",
+            "minimum": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "request_discussion",
+        "summary": "Read one bounded page of durable Mathesis discussion",
+        "parameters": [
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first; imported GitHub discussion remains in the shared snapshot.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_before"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "maxItems": 50,
+                      "items": {
+                        "$ref": "#/components/schemas/RequestDiscussionComment"
+                      }
+                    },
+                    "next_before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "post_request_discussion",
+        "summary": "Post as the authenticated Mathesis person; no proof credit or GitHub write",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewRequestDiscussionComment"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Durable comment; exact retries return the original.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RequestDiscussionComment"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign in required"
+          },
+          "403": {
+            "description": "Cookie origin refused"
+          },
+          "404": {
+            "description": "Unknown canonical request"
+          },
+          "409": {
+            "description": "Retry nonce reused with changed body"
+          },
+          "422": {
+            "description": "Invalid text, nonce or forged author"
+          }
+        }
+      }
     }
   },
   "components": {
@@ -10982,6 +11081,16 @@
             "items": {
               "$ref": "#/components/schemas/RequestComment"
             }
+          },
+          "source_digest": {
+            "type": "string",
+            "description": "SHA-256 of exact canonical issue title, newline and body"
+          },
+          "curated_target": {
+            "$ref": "#/components/schemas/RequestCuration"
+          },
+          "contribution_target": {
+            "$ref": "#/components/schemas/PreparedRequestTarget"
           }
         }
       },
@@ -11295,6 +11404,248 @@
           "pdf",
           "source"
         ]
+      },
+      "RequestDiscussionAuthor": {
+        "type": "object",
+        "required": [
+          "person",
+          "display_name"
+        ],
+        "properties": {
+          "person": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestDiscussionComment": {
+        "type": "object",
+        "required": [
+          "id",
+          "request",
+          "author",
+          "body",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "request": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "author": {
+            "$ref": "#/components/schemas/RequestDiscussionAuthor"
+          },
+          "body": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "NewRequestDiscussionComment": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "nonce",
+          "body"
+        ],
+        "properties": {
+          "nonce": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000,
+            "description": "At most 20000 UTF-8 bytes; no operation-only comments."
+          }
+        }
+      },
+      "RequestTargetReview": {
+        "type": "object",
+        "required": [
+          "reviewer",
+          "source_statement",
+          "definitions",
+          "hypotheses",
+          "conclusion",
+          "correspondence",
+          "scope"
+        ],
+        "properties": {
+          "reviewer": {
+            "type": "string"
+          },
+          "source_statement": {
+            "type": "string"
+          },
+          "definitions": {
+            "type": "string"
+          },
+          "hypotheses": {
+            "type": "string"
+          },
+          "conclusion": {
+            "type": "string"
+          },
+          "correspondence": {
+            "type": "string"
+          },
+          "scope": {
+            "type": "string"
+          }
+        }
+      },
+      "PreparedRequestTarget": {
+        "type": "object",
+        "required": [
+          "id",
+          "revision",
+          "lean",
+          "target_digest",
+          "toolchain",
+          "source_url",
+          "review"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "string"
+          },
+          "lean": {
+            "type": "string"
+          },
+          "target_digest": {
+            "type": "string"
+          },
+          "toolchain": {
+            "type": "string"
+          },
+          "source_url": {
+            "type": "string"
+          },
+          "request_source_digest": {
+            "type": "string"
+          },
+          "review": {
+            "$ref": "#/components/schemas/RequestTargetReview"
+          }
+        }
+      },
+      "RequestPreparationGap": {
+        "type": "object",
+        "required": [
+          "code",
+          "detail"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "detail": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestCurationTranslation": {
+        "type": "object",
+        "required": [
+          "statement",
+          "motivation",
+          "credit"
+        ],
+        "properties": {
+          "statement": {
+            "type": "string"
+          },
+          "motivation": {
+            "type": "string"
+          },
+          "credit": {
+            "type": "string"
+          },
+          "contribution": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestCuration": {
+        "type": "object",
+        "required": [
+          "request",
+          "request_kind",
+          "source_digest",
+          "statement",
+          "motivation",
+          "known_evidence",
+          "credit",
+          "references",
+          "state",
+          "basis",
+          "gaps"
+        ],
+        "properties": {
+          "request_kind": {
+            "type": "string"
+          },
+          "source_digest": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "motivation": {
+            "type": "string"
+          },
+          "contribution": {
+            "type": "string"
+          },
+          "known_evidence": {
+            "type": "string"
+          },
+          "credit": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          },
+          "basis": {
+            "type": "string"
+          },
+          "request": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "references": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "format": "uri"
+            }
+          },
+          "gaps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/RequestPreparationGap"
+            }
+          },
+          "translations": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RequestCurationTranslation"
+            }
+          }
+        }
       }
     }
   }

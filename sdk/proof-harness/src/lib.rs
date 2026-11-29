@@ -12,6 +12,7 @@ const CAP: usize = 12 * 1024 * 1024;
 pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
 pub mod kernel;
+pub mod preparation;
 pub mod scaffold;
 
 // Inspect the actual elaborated declaration: a textual `: Prop` can still
@@ -51,6 +52,8 @@ pub struct FaithfulnessReview {
 #[serde(deny_unknown_fields)]
 pub struct Target {
     pub request: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_source_digest: Option<String>,
     pub title: String,
     pub source_url: String,
     /// preparing, ready or integrated. Only ready targets accept proofs.
@@ -231,7 +234,7 @@ impl<'a> Tree<'a> {
         String::from_utf8(bytes).map_err(|_| format!("{path}: UTF-8 source is required"))
     }
     fn registry(&self) -> Result<Registry> {
-        let r: Registry = serde_json::from_str(&self.source("targets.json", 1_048_576)?)
+        let r: Registry = serde_json::from_str(&self.source("targets.json", 32 * 1024 * 1024)?)
             .map_err(|e| format!("invalid target registry: {e}"))?;
         if r.schema != "mathesis.proof-targets.v1" || r.targets.len() > 2000 {
             return Err("unsupported target registry".into());
@@ -355,6 +358,16 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
                 return Err("an accepted proof keeps its original target; register a new target for a revised statement".into());
             }
         }
+        for (id, target) in &proposed.targets {
+            if target.state == "ready"
+                && registry
+                    .targets
+                    .get(id)
+                    .is_none_or(|old| old.target_digest != target.target_digest)
+            {
+                preparation_review(&head, id, target)?;
+            }
+        }
         return Ok(Plan {
             schema: SCHEMA.into(),
             identity,
@@ -459,6 +472,39 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
         maintenance: false,
         shards: vec![shard],
     })
+}
+
+/// Mechanical fencing of a separately authored semantic review. The owner
+/// reviews the actual argument in protected maintenance; this is no oracle for
+/// mathematical equivalence, nonvacuity, completeness, or proof correctness.
+fn preparation_review(tree: &Tree<'_>, id: &str, target: &Target) -> Result<()> {
+    let prefix = format!("preparation/{id}");
+    let proposal: serde_json::Value =
+        serde_json::from_str(&tree.source(&format!("{prefix}/proposal.json"), 512 * 1024)?)
+            .map_err(|_| "invalid target proposal")?;
+    let audit: serde_json::Value =
+        serde_json::from_str(&tree.source(&format!("{prefix}/audit.json"), 512 * 1024)?)
+            .map_err(|_| "invalid target audit")?;
+    let mut expected = serde_json::to_value(target).map_err(|e| e.to_string())?;
+    expected["state"] = "preparing".into();
+    if proposal["target"] != expected
+        || proposal["target_id"] != id
+        || audit["disposition"] != "supported"
+    {
+        return Err(
+            "new ready targets require exact proposal and separate supported source audit".into(),
+        );
+    }
+    let sources = preparation::source_names(&proposal)?;
+    let opened = sources
+        .into_iter()
+        .map(|name| {
+            let data = tree.source(&format!("{prefix}/sources/{name}"), 2 * 1024 * 1024)?;
+            Ok((name, data))
+        })
+        .collect::<Result<BTreeMap<_, _>>>()?;
+    preparation::validate(&proposal, &audit, &opened)?;
+    Ok(())
 }
 
 pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceipt> {
@@ -609,7 +655,7 @@ fn check_environment_files(workspace: &Path, expected: &BTreeMap<String, String>
 
 /// Elaborate maintained statements in the prepared environment. This produces
 /// no proof receipt, no admission judgment and no leaderboard points.
-pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<()> {
+pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<serde_json::Value> {
     let environment: Environment = serde_json::from_slice(
         &std::fs::read(directory.join("environment.json")).map_err(|e| e.to_string())?,
     )
@@ -651,6 +697,7 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<()> {
     )
     .map_err(|e| e.to_string())?;
     let mut count = 0;
+    let mut target_digests = BTreeMap::new();
     for entry in std::fs::read_dir(directory).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
         let path = entry.path();
@@ -662,6 +709,13 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<()> {
         }
         let source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         mathesis_verifier::validate_target(&source)?;
+        target_digests.insert(
+            path.file_stem()
+                .ok_or("invalid target name")?
+                .to_string_lossy()
+                .to_string(),
+            digest(&source),
+        );
         let target_file = scratch.path().join("Target.lean");
         std::fs::write(&target_file, &source).map_err(|e| e.to_string())?;
         for input in [&target_file, &guard_file] {
@@ -694,8 +748,14 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<()> {
         }
         count += 1;
     }
+    if count == 0 {
+        return Err("no targets were elaborated".into());
+    }
+    let receipt = serde_json::json!({"schema":"mathesis.target-elaboration.v1", "environment":environment,
+        "environment_files":files, "targets":target_digests, "closed_prop_guard":true,
+        "checked_at":chrono::Utc::now(), "scope":"target elaboration only; no semantic admission, proof receipt or credit"});
     println!("Elaborated {count} target statements; no proofs or credit were issued.");
-    Ok(())
+    Ok(receipt)
 }
 
 /// Actual compiler smoke checks in the production sandbox, with no public

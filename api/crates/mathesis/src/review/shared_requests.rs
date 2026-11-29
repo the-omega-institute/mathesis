@@ -9,14 +9,24 @@ use std::{
 };
 
 const API: &str = "https://api.github.com";
+const CURATION_REPOSITORY: &str = "mathesis-papers/formalization";
 const LIBRARY: &str = "the-omega-institute/trureturing";
 
 struct GitHub {
+    #[cfg(test)]
+    responses: Option<BTreeMap<String, Value>>,
     client: reqwest::Client,
     token: Option<String>,
 }
 impl GitHub {
     async fn get(&self, path: &str) -> Result<Value, String> {
+        #[cfg(test)]
+        if let Some(responses) = &self.responses {
+            return responses
+                .get(path)
+                .cloned()
+                .ok_or_else(|| format!("unexpected fixture read: {path}"));
+        }
         let mut request = self.client.get(format!("{API}{path}"));
         if let Some(token) = &self.token {
             request = request.bearer_auth(token);
@@ -30,7 +40,8 @@ impl GitHub {
             // It is not merged-PR evidence; other transport/auth failures stop refresh.
             if response.status() == reqwest::StatusCode::NOT_FOUND
                 && (path.contains("/pulls/")
-                    || path.starts_with("/repos/mathesis-papers/contribute/"))
+                    || path.starts_with("/repos/mathesis-papers/contribute/")
+                    || path.starts_with("/repos/mathesis-papers/formalization/"))
             {
                 return Ok(Value::Null);
             }
@@ -45,8 +56,13 @@ impl GitHub {
             .await
             .map_err(|_| "shared request read interrupted")?
         {
-            if bytes.len() + chunk.len() > 8 * 1024 * 1024 {
-                return Err("shared request page exceeds 8 MiB".into());
+            let cap = if path.contains("/git/blobs/") {
+                48 * 1024 * 1024
+            } else {
+                8 * 1024 * 1024
+            };
+            if bytes.len() + chunk.len() > cap {
+                return Err("shared request response exceeds its bound".into());
             }
             bytes.extend_from_slice(&chunk);
         }
@@ -309,6 +325,7 @@ fn prepared_targets(
             .filter(|n| *n > 0)
             .ok_or("missing canonical request")?;
         let row = PreparedRequestTarget {
+            request_source_digest: target["request_source_digest"].as_str().map(str::to_owned),
             id: id.clone(),
             revision: revision.into(),
             lean: lean.into(),
@@ -332,6 +349,7 @@ fn prepared_targets(
 struct PreparedContributions {
     targets: BTreeMap<u64, PreparedRequestTarget>,
     submitted: BTreeMap<u64, String>,
+    curated: BTreeMap<u64, RequestCuration>,
 }
 
 fn available_targets(
@@ -376,39 +394,187 @@ async fn fetch_prepared_targets(github: &GitHub) -> Result<PreparedContributions
         .as_str()
         .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         .ok_or("invalid contribution catalog revision")?;
-    let file = github
-        .get(&format!(
-            "/repos/{PROOF_REPOSITORY}/contents/targets.json?ref={revision}"
-        ))
-        .await?;
-    if file["encoding"] != "base64" {
-        return Err("unreadable contribution target catalog".into());
-    }
-    let encoded: String = file["content"]
-        .as_str()
-        .ok_or("missing target catalog contents")?
-        .chars()
-        .filter(|c| !c.is_ascii_whitespace())
-        .collect();
-    let bytes = base64::engine::general_purpose::STANDARD
-        .decode(encoded)
-        .map_err(|_| "invalid catalog encoding")?;
-    if bytes.len() > 1_048_576 {
-        return Err("target catalog exceeds 1 MiB".into());
-    }
-    let targets = prepared_targets(
-        &serde_json::from_slice(&bytes).map_err(|_| "invalid target catalog JSON")?,
-        revision,
-    )?;
-    if targets.is_empty() {
-        return Ok(PreparedContributions::default());
-    }
     let tree = github
         .get(&format!(
             "/repos/{PROOF_REPOSITORY}/git/trees/{revision}?recursive=1"
         ))
         .await?;
-    available_targets(targets, &tree, revision)
+    if tree["truncated"] != false {
+        return Err("incomplete contribution source tree".into());
+    }
+    // Contents API omits inline data above 1 MiB. Git blobs preserve the same
+    // immutable tree identity while supporting the measured whole queue.
+    let bytes = tree_blob(
+        github,
+        PROOF_REPOSITORY,
+        &tree,
+        "targets.json",
+        32 * 1024 * 1024,
+    )
+    .await?;
+    let targets = prepared_targets(
+        &serde_json::from_slice(&bytes).map_err(|_| "invalid target catalog JSON")?,
+        revision,
+    )?;
+    let mut result = available_targets(targets, &tree, revision)?;
+    // Derived queue discoveries live in the existing publication repository.
+    // Only the protected contribute tree can supply actual fixed targets.
+    if let Some(curated) = fetch_curation(github).await? {
+        result.curated = curated;
+    } else {
+        // Additive rollout: old protected snapshots remain readable until the
+        // first derived publication, without granting that publication authority.
+        load_curation(github, PROOF_REPOSITORY, &tree, &mut result).await?;
+    }
+    Ok(result)
+}
+
+async fn fetch_curation(github: &GitHub) -> Result<Option<BTreeMap<u64, RequestCuration>>, String> {
+    let info = github.get(&format!("/repos/{CURATION_REPOSITORY}")).await?;
+    if info.is_null() {
+        return Ok(None);
+    }
+    let branch = info["default_branch"]
+        .as_str()
+        .filter(|s| !s.is_empty() && !s.contains(['?', '#']))
+        .ok_or("missing curation publication branch")?;
+    let reference = github
+        .get(&format!(
+            "/repos/{CURATION_REPOSITORY}/git/ref/heads/{branch}"
+        ))
+        .await?;
+    let revision = reference["object"]["sha"]
+        .as_str()
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("invalid curation revision")?;
+    let tree = github
+        .get(&format!(
+            "/repos/{CURATION_REPOSITORY}/git/trees/{revision}?recursive=1"
+        ))
+        .await?;
+    if tree["truncated"] != false {
+        return Err("incomplete curation publication tree".into());
+    }
+    let mut result = PreparedContributions::default();
+    if !load_curation(github, CURATION_REPOSITORY, &tree, &mut result).await? {
+        return Ok(None);
+    }
+    Ok(Some(result.curated))
+}
+
+async fn load_curation(
+    github: &GitHub,
+    repository: &str,
+    tree: &Value,
+    result: &mut PreparedContributions,
+) -> Result<bool, String> {
+    let has_curation = tree["tree"]
+        .as_array()
+        .is_some_and(|rows| rows.iter().any(|r| r["path"] == "curation/index.json"));
+    if has_curation {
+        let bytes = tree_blob(github, repository, tree, "curation/index.json", 64 * 1024).await?;
+        let index: Value = serde_json::from_slice(&bytes).map_err(|_| "invalid curation index")?;
+        if index["schema"] != "mathesis.request-curation.v1" || index["queue"] != REQUEST_REPOSITORY
+        {
+            return Err("unsupported request curation contract".into());
+        }
+        let pages = index["pages"]
+            .as_array()
+            .filter(|p| p.len() <= 64)
+            .ok_or("invalid curation page inventory")?;
+        for page in pages {
+            let path = page["path"].as_str().ok_or("missing curation path")?;
+            if !path.starts_with("curation/page-")
+                || !path.ends_with(".json")
+                || path.contains("..")
+            {
+                return Err("invalid curation page path".into());
+            }
+            let data = tree_blob(github, repository, tree, path, 512 * 1024).await?;
+            if page["bytes"].as_u64() != Some(data.len() as u64)
+                || page["sha256"].as_str()
+                    != Some(
+                        mathesis_verifier::digest(
+                            std::str::from_utf8(&data).map_err(|_| "invalid curation UTF-8")?,
+                        )
+                        .as_str(),
+                    )
+            {
+                return Err("curation page digest mismatch".into());
+            }
+            let rows: Vec<RequestCuration> =
+                serde_json::from_slice(&data).map_err(|_| "invalid request curation page")?;
+            if page["records"].as_u64() != Some(rows.len() as u64) {
+                return Err("curation page count differs".into());
+            }
+            for row in rows {
+                if row.request == 0 || result.curated.insert(row.request, row).is_some() {
+                    return Err("duplicate or invalid curated request".into());
+                }
+            }
+        }
+        if index["records"].as_u64() != Some(result.curated.len() as u64)
+            || result.curated.len() > 10000
+        {
+            return Err("incomplete request curation inventory".into());
+        }
+    }
+    Ok(has_curation)
+}
+
+async fn tree_blob(
+    github: &GitHub,
+    repository: &str,
+    tree: &Value,
+    path: &str,
+    cap: usize,
+) -> Result<Vec<u8>, String> {
+    let entry = tree["tree"]
+        .as_array()
+        .ok_or("missing contribution tree")?
+        .iter()
+        .find(|r| r["path"] == path && r["type"] == "blob" && r["mode"] == "100644")
+        .ok_or_else(|| format!("missing regular contribution file: {path}"))?;
+    let size = entry["size"]
+        .as_u64()
+        .filter(|n| *n <= cap as u64)
+        .ok_or("contribution blob exceeds bound")?;
+    let sha = entry["sha"]
+        .as_str()
+        .filter(|s| s.len() == 40 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .ok_or("invalid contribution blob identity")?;
+    let blob = github
+        .get(&format!("/repos/{repository}/git/blobs/{sha}"))
+        .await?;
+    if blob["sha"] != sha || blob["size"].as_u64() != Some(size) || blob["encoding"] != "base64" {
+        return Err("unreadable contribution blob".into());
+    }
+    let encoded: String = blob["content"]
+        .as_str()
+        .ok_or("missing contribution blob")?
+        .chars()
+        .filter(|c| !c.is_ascii_whitespace())
+        .collect();
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .map_err(|_| "invalid contribution blob encoding")?;
+    if bytes.len() != size as usize || bytes.len() > cap {
+        return Err("contribution blob size differs".into());
+    }
+    Ok(bytes)
+}
+
+fn current_curation(
+    prepared: &PreparedContributions,
+    number: u64,
+    title: &str,
+    body: &str,
+) -> Option<RequestCuration> {
+    prepared
+        .curated
+        .get(&number)
+        .filter(|r| r.source_digest == mathesis_verifier::digest(&format!("{title}\n{body}")))
+        .cloned()
 }
 
 fn proof_origin_reference(body: &str) -> Option<(u64, String)> {
@@ -557,6 +723,8 @@ pub(crate) async fn fetch(
     eligible: &BTreeSet<String>,
 ) -> Result<SharedRequestsSnapshot, String> {
     let github = GitHub {
+        #[cfg(test)]
+        responses: None,
         client: reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(45))
@@ -589,9 +757,6 @@ pub(crate) async fn fetch(
             continue;
         }
         let title = issue["title"].as_str().ok_or("request title is missing")?;
-        if !title.starts_with("[Formalization]") {
-            continue;
-        }
         let number = issue["number"]
             .as_u64()
             .filter(|n| *n > 0)
@@ -610,10 +775,23 @@ pub(crate) async fn fetch(
         {
             let mut saved = (*saved).clone();
             saved.body = issue["body"].as_str().unwrap_or_default().into();
+            saved.source_digest = mathesis_verifier::digest(&format!("{title}\n{}", saved.body));
+            saved.curated_target = current_curation(&prepared, number, title, &saved.body);
             saved.comments = discussion(&comments)?;
             saved.claimants = claimants(&issue, &comments);
             saved.contribution_target = if issue["state"] == "open" {
-                prepared.targets.get(&number).cloned()
+                prepared
+                    .targets
+                    .get(&number)
+                    .filter(|target| {
+                        target.request_source_digest.as_ref().is_none_or(|d| {
+                            d == &mathesis_verifier::digest(&format!(
+                                "{title}\n{}",
+                                issue["body"].as_str().unwrap_or_default()
+                            ))
+                        })
+                    })
+                    .cloned()
             } else {
                 None
             };
@@ -716,6 +894,16 @@ pub(crate) async fn fetch(
             "claimed"
         };
         requests.push(SharedFormalizationRequest {
+            source_digest: mathesis_verifier::digest(&format!(
+                "{title}\n{}",
+                issue["body"].as_str().unwrap_or_default()
+            )),
+            curated_target: current_curation(
+                &prepared,
+                number,
+                title,
+                issue["body"].as_str().unwrap_or_default(),
+            ),
             number,
             title: title.trim_start_matches("[Formalization]").trim().into(),
             body: body.into(),
@@ -735,7 +923,18 @@ pub(crate) async fn fetch(
                 )
             }),
             contribution_target: if issue["state"] == "open" {
-                prepared.targets.get(&number).cloned()
+                prepared
+                    .targets
+                    .get(&number)
+                    .filter(|target| {
+                        target.request_source_digest.as_ref().is_none_or(|d| {
+                            d == &mathesis_verifier::digest(&format!(
+                                "{title}\n{}",
+                                issue["body"].as_str().unwrap_or_default()
+                            ))
+                        })
+                    })
+                    .cloned()
             } else {
                 None
             },
@@ -802,6 +1001,90 @@ pub(crate) async fn run(
 mod tests {
     use super::*;
     use serde_json::json;
+    #[tokio::test]
+    async fn derived_curation_pins_publication_pages_without_supplying_proof_authority() {
+        let revision = "a".repeat(40);
+        let rows = json!([{"request":563,"request_kind":"formalization","source_digest":"b".repeat(64),"statement":"Complete source review still required.","motivation":"A coefficient construction.","known_evidence":"A prime-only declaration.","credit":"Original source authors.","references":[],"state":"preparing","basis":"canonical_issue_text","gaps":[],"translations":{}}]);
+        let page = serde_json::to_vec_pretty(&rows).unwrap();
+        let index = serde_json::to_vec(&json!({"schema":"mathesis.request-curation.v1","queue":REQUEST_REPOSITORY,"records":1,"pages":[{"path":"curation/page-001.json","bytes":page.len(),"sha256":mathesis_verifier::digest(std::str::from_utf8(&page).unwrap()),"records":1}]})).unwrap();
+        let index_sha = "c".repeat(40);
+        let page_sha = "d".repeat(40);
+        let blob = |data: &[u8], sha: &str| json!({"sha":sha,"size":data.len(),"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(data)});
+        let responses = BTreeMap::from([
+            (
+                format!("/repos/{CURATION_REPOSITORY}"),
+                json!({"default_branch":"main"}),
+            ),
+            (
+                format!("/repos/{CURATION_REPOSITORY}/git/ref/heads/main"),
+                json!({"object":{"sha":revision}}),
+            ),
+            (
+                format!("/repos/{CURATION_REPOSITORY}/git/trees/{revision}?recursive=1"),
+                json!({"truncated":false,"tree":[{"path":"curation/index.json","type":"blob","mode":"100644","sha":index_sha,"size":index.len()},{"path":"curation/page-001.json","type":"blob","mode":"100644","sha":page_sha,"size":page.len()}]}),
+            ),
+            (
+                format!("/repos/{CURATION_REPOSITORY}/git/blobs/{index_sha}"),
+                blob(&index, &index_sha),
+            ),
+            (
+                format!("/repos/{CURATION_REPOSITORY}/git/blobs/{page_sha}"),
+                blob(&page, &page_sha),
+            ),
+        ]);
+        let mut github = GitHub {
+            client: reqwest::Client::new(),
+            token: None,
+            responses: Some(responses),
+        };
+        let curated = fetch_curation(&github).await.unwrap().unwrap();
+        assert_eq!(curated[&563].state, "preparing");
+        let prepared = PreparedContributions {
+            curated,
+            ..Default::default()
+        };
+        assert!(prepared.targets.is_empty());
+        assert!(prepared.submitted.is_empty());
+        // Mutated immutable page data is refused, never read as a partial inventory.
+        github.responses.as_mut().unwrap().insert(
+            format!("/repos/{CURATION_REPOSITORY}/git/blobs/{page_sha}"),
+            blob(&vec![b'x'; page.len()], &page_sha),
+        );
+        assert!(
+            fetch_curation(&github)
+                .await
+                .unwrap_err()
+                .contains("digest mismatch")
+        );
+    }
+
+    #[test]
+    fn curation_is_bound_to_exact_issue_bytes_and_survives_claim_timestamp_changes() {
+        let title = "[Formalization] Coprime exponents";
+        let body = "All positive coprime exponents, including composites and one.";
+        let row: RequestCuration = serde_json::from_value(serde_json::json!({
+            "request":563,"request_kind":"formalization",
+            "source_digest":mathesis_verifier::digest(&format!("{title}\n{body}")),
+            "statement":body,"motivation":"Supplies an integral coefficient construction.",
+            "known_evidence":"A prime-only lemma is insufficient.","credit":"Original authors and sequence poser.",
+            "references":["https://example.invalid/pinned-source"],"state":"preparing","basis":"canonical_issue_text",
+            "gaps":[{"code":"source_audit","detail":"Independently inspect all clauses."}],"translations":{}
+        })).unwrap();
+        let mut prepared = PreparedContributions::default();
+        prepared.curated.insert(563, row);
+        assert!(current_curation(&prepared, 563, title, body).is_some());
+        assert!(
+            current_curation(
+                &prepared,
+                563,
+                title,
+                &format!("{body} An extra conclusion.")
+            )
+            .is_none()
+        );
+        assert!(current_curation(&prepared, 563, "Changed title", body).is_none());
+    }
+
     #[test]
     fn original_proof_attribution_requires_merged_source_exact_revision_and_request() {
         let revision = "a".repeat(40);
@@ -909,6 +1192,7 @@ mod tests {
     #[test]
     fn submitted_source_is_not_offered_again_and_incomplete_trees_fail_closed() {
         let target = PreparedRequestTarget {
+            request_source_digest: None,
             id: "request-97".into(),
             revision: "b".repeat(40),
             lean: String::new(),

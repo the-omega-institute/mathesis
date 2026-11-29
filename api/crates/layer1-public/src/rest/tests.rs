@@ -2610,6 +2610,61 @@ async fn shared_request_snapshot_requires_admin_and_conflicting_retries_do_not_r
     let (status, saved, _) = call(&router, "GET", "/formalization-requests", None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(saved, snapshot);
+    let discussion = "/formalization-requests/1/discussion";
+    let input = serde_json::json!({"nonce":"019aaaac-0123-7123-8123-0123456789ab", "body":"The endpoint coefficient is included: $j=N$."});
+    assert_eq!(
+        call(&router, "POST", discussion, None, Some(input.clone()))
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let (status, posted, _) = call(
+        &router,
+        "POST",
+        discussion,
+        Some("visitor"),
+        Some(input.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(posted["author"]["person"], "visitor");
+    assert!(posted["author"].get("email").is_none());
+    assert!(posted["author"].get("login").is_none());
+    assert_eq!(
+        call(
+            &router,
+            "POST",
+            discussion,
+            Some("visitor"),
+            Some(input.clone())
+        )
+        .await
+        .1,
+        posted
+    );
+    let mut forged = input.clone();
+    forged["author"] = serde_json::json!({"person":"admin"});
+    assert_eq!(
+        call(&router, "POST", discussion, Some("visitor"), Some(forged))
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    for body in ["", "/claim", "/unclaim"] {
+        let mut invalid = input.clone();
+        invalid["body"] = body.into();
+        assert_eq!(
+            call(&router, "POST", discussion, Some("visitor"), Some(invalid))
+                .await
+                .0,
+            StatusCode::UNPROCESSABLE_ENTITY
+        );
+    }
+    assert_eq!(
+        call(&router, "GET", discussion, None, None).await.1["items"][0],
+        posted
+    );
+
     let (status, board, _) = call(
         &router,
         "GET",

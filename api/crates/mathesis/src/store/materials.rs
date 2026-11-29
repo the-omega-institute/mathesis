@@ -1,8 +1,9 @@
 use async_trait::async_trait;
+use futures::TryStreamExt;
 use mathesis_core::{
     CoreError, CoreResult,
-    model::{MaterialsSidecar, SharedRequestsSnapshot},
-    ports::MaterialsStore,
+    model::{MaterialsSidecar, RequestDiscussionComment, SharedRequestsSnapshot},
+    ports::{Listing, MaterialsStore},
 };
 use mongodb::bson::doc;
 
@@ -13,6 +14,75 @@ const ID: &str = "index";
 
 #[async_trait]
 impl MaterialsStore for MongoStore {
+    async fn has_shared_request(&self, request: u64) -> CoreResult<bool> {
+        if request > i64::MAX as u64 {
+            return Ok(false);
+        }
+        Ok(self
+            .raw(COLLECTION)
+            .find_one(doc! {"_id":"shared-requests", "requests.number":request as i64})
+            .projection(doc! {"_id":1})
+            .await
+            .map_err(unavailable)?
+            .is_some())
+    }
+    async fn request_discussion(
+        &self,
+        request: u64,
+        before: Option<String>,
+    ) -> CoreResult<Listing<RequestDiscussionComment>> {
+        let mut filter = doc! {"request":request as i64};
+        if let Some(before) = before {
+            filter.insert("id", doc! {"$lt":before});
+        }
+        let docs = self
+            .raw("request_discussion")
+            .find(filter)
+            .sort(doc! {"id":-1})
+            .limit(51)
+            .await
+            .map_err(unavailable)?
+            .try_collect::<Vec<_>>()
+            .await
+            .map_err(unavailable)?;
+        let mut items: Vec<RequestDiscussionComment> = docs
+            .into_iter()
+            .map(from_document)
+            .collect::<CoreResult<_>>()?;
+        let next_before = if items.len() > 50 {
+            items.pop();
+            items.last().map(|c| c.id.clone())
+        } else {
+            None
+        };
+        Ok(Listing { items, next_before })
+    }
+    async fn post_request_discussion(
+        &self,
+        key: &str,
+        comment: &RequestDiscussionComment,
+    ) -> CoreResult<RequestDiscussionComment> {
+        let mut doc = to_document(comment)?;
+        doc.insert("_id", key);
+        match self.raw("request_discussion").insert_one(doc).await {
+            Ok(_) => Ok(comment.clone()),
+            Err(e) if is_duplicate_key(&e) => {
+                let saved: RequestDiscussionComment = from_document(
+                    self.raw("request_discussion")
+                        .find_one(doc! {"_id":key})
+                        .await
+                        .map_err(unavailable)?
+                        .ok_or_else(|| CoreError::conflict("discussion retry missing"))?,
+                )?;
+                if saved.body != comment.body {
+                    return Err(CoreError::conflict("discussion retry body changed"));
+                }
+                Ok(saved)
+            }
+            Err(e) => Err(unavailable(e)),
+        }
+    }
+
     async fn load_shared_requests(&self) -> CoreResult<SharedRequestsSnapshot> {
         self.raw(COLLECTION)
             .find_one(doc! {"_id":"shared-requests"})

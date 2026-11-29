@@ -270,7 +270,7 @@ fn ready_targets_cannot_publish_placeholder_reviews_or_reuse_a_review_after_a_ch
         "Rechecked the changed statement: zero is now the left summand; the domain is still Nat."
     );
     std::fs::write(&path, registry.to_string()).unwrap();
-    assert!(f.plan(f.commit()).unwrap().maintenance);
+    assert!(f.plan(f.commit()).unwrap_err().contains("preparation/"));
 }
 
 #[test]
@@ -413,4 +413,59 @@ async fn real_lean_proof_and_wrong_type_use_the_existing_independent_checker() {
     let r = checker.verify(&p.shards[0].verification).await;
     assert_eq!(r.verdict, Verdict::Rejected);
     assert_eq!(std::fs::read_dir(scratch.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn whole_measured_queue_registry_can_exceed_one_mib_without_unbounded_reads() {
+    let f = Fixture::new();
+    let path = f.root.path().join("targets.json");
+    let mut registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let target = registry["targets"]["request-1"].clone();
+    for number in 2..=742 {
+        let id = format!("request-{number}");
+        let mut row = target.clone();
+        row["request"] = json!(number);
+        row["review"]["correspondence"] =
+            json!("Synthetic transport stress fixture, not semantic admission. ".repeat(40));
+        registry["targets"][&id] = row;
+        f.file(
+            &format!("targets/{id}/Target.lean"),
+            target["lean"].as_str().unwrap(),
+        );
+    }
+    let bytes = registry.to_string();
+    assert!(bytes.len() > 1_048_576);
+    f.file("targets.json", &bytes);
+    let head = f.commit();
+    assert_eq!(
+        Tree::read(f.root.path(), &head)
+            .unwrap()
+            .registry()
+            .unwrap()
+            .targets
+            .len(),
+        742
+    );
+}
+
+#[test]
+fn new_ready_target_requires_separate_source_audit_in_protected_maintenance() {
+    let f = Fixture::new();
+    let path = f.root.path().join("targets.json");
+    let mut registry: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let mut row = registry["targets"]["request-1"].clone();
+    row["request"] = json!(2);
+    registry["targets"]["request-2"] = row.clone();
+    f.file(
+        "targets/request-2/Target.lean",
+        row["lean"].as_str().unwrap(),
+    );
+    f.file("targets.json", &registry.to_string());
+    assert!(
+        f.plan(f.commit())
+            .unwrap_err()
+            .contains("preparation/request-2/proposal.json")
+    );
 }

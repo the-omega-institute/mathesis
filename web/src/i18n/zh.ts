@@ -1,5 +1,77 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Share a mathematical question, argument or useful reference.':
+    '分享数学问题、论证或有用的参考文献。',
+  'No mathematical comments yet. Start the discussion.': '还没有数学讨论。欢迎发起讨论。',
+  'Your mathematical comment': '你的数学评论',
+  'Markdown and LaTeX supported. Your Mathesis profile is shown with your comment.':
+    '支持 Markdown 和 LaTeX。评论会显示你的 Mathesis 个人资料。',
+  'Sign in to join the discussion': '登录以参与讨论',
+  'Post comment': '发表评论',
+  'Posting…': '正在发表…',
+  'Comment posted.': '评论已发表。',
+  'Older comments': '更早的评论',
+  'Write a mathematical comment of 1–20000 UTF-8 bytes.':
+    '请撰写 1–20000 个 UTF-8 字节的数学评论。',
+
+  'All awaiting formalization': '全部待处理请求',
+  'Written proof source': '书面证明的来源',
+  'Prerequisite declaration search': '前置定义和引理检索',
+  '{ready} ready targets · {preparing} preparing · {contributed} proofs awaiting library review':
+    '{ready} 个目标可投稿 · {preparing} 个请求待准备 · {contributed} 份证明待入库核查',
+  'Verifier maintenance': '核验工具维护',
+  'Help review this request': '参与核查这个请求',
+  'Compare the cited earlier work and its exact scope, and preserve the original mathematical credit in the existing discussion.':
+    '核对所引先前工作及其准确范围，在原请求讨论中明确数学贡献的归属。',
+  'This request concerns the existing verifier. Discuss its evidence and validation requirements with the responsible maintainers in the original task.':
+    '这个请求涉及已有核验工具，请在原任务中与负责的维护者核对证据和验证要求。',
+  'Source attribution still needs review.': '原始来源与贡献署名仍需核查。',
+  'Original source credit': '原始来源的贡献署名',
+  'Source review corrections': '原文核查要求的修正',
+  'Changed request scope': '请求范围发生变化',
+  'Extract and verify the original source authors and earlier attribution from the cited work. The issue registrant is not automatically the mathematical author.':
+    '从所引文献中整理并核对原作者及先前工作的署名；登记请求的账号不自动成为数学结果的作者。',
+  'Curated target': '整理后的目标',
+  'Specialized dependency preparation': '专用依赖环境准备',
+  'This request depends on an existing specialized proof or verifier environment. The public contribution harness currently supports Mathlib only; source-specific dependency preparation and owner-scoped review are required before any fixed target can be offered.':
+    '这个请求依赖已有的专用证明或核验环境。公开投稿目前仅支持 Mathlib；需要先准备匹配原文的依赖并由相应维护者核查，才能提供固定目标。',
+  'The full queue includes ready targets and statements still being prepared. Only ready targets accept proof submissions.':
+    '这里列出全部请求，包括已准备好的目标和尚在整理的命题。只有准备完毕的目标开放证明投稿。',
+  'Prior-work and attribution review': '已有工作与学术署名核查',
+  'Why this result matters': '为什么需要这个结果',
+  'The specific mathematical use still needs source review.':
+    '这个结果的具体数学用途仍需结合原文核查。',
+  'What your proof contributes': '你的形式化证明将补充什么',
+  'Remaining preparation': '尚需完成的准备',
+  'Help by supplying the missing definitions, source argument or precise comparison in the existing task discussion.':
+    '可以在原请求的讨论中补充缺失的定义、原文论证或准确的形式化对照。',
+  'Reusable evidence and its limits': '可复用的证据及其范围',
+  'A source link alone does not establish complete formal coverage.':
+    '仅有 Lean 源码链接不能证明已完整形式化。',
+  'References and credit': '参考来源与贡献署名',
+  'Complete statement': '完整命题',
+  'Exact source': '准确来源',
+  'Source correspondence': '与原文逐项对照',
+  'Existing coverage': '已有形式化的覆盖范围',
+  'Independent review and admission': '独立核查与维护者确认',
+  'Prior credit': '先前工作的署名',
+  'This is a prior-work/attribution request. Audit the cited earlier result and credit; it is not a new proof target.':
+    '这是已有工作与署名核查请求，需要核对先前结果和贡献归属，不应生成新的证明任务。',
+  'Extract the complete source statement, including referenced definitions and every conclusion; the registration does not supply a self-contained statement.':
+    '从原文整理完整命题，补齐引用的定义及全部结论；目前登记文字尚不足以独立表述命题。',
+  'Explain the specific mathematical use and what an exact formal proof adds; no checked target-specific motivation is recorded.':
+    '说明这个结果的具体数学用途，以及严格形式化会补充什么；目前尚无经过核查的专门说明。',
+  'Supply an accessible exact-version mathematical source and statement locator.':
+    '提供可访问的准确版本数学原文及命题位置。',
+  'Read the exact-version source; resolve all symbols, dependencies, quantifiers, hypotheses and boundary cases against it. Issue text is unreviewed source evidence.':
+    '阅读准确版本的原文，逐项核对符号、依赖、量词、假设及边界情形。请求文字尚未经过原文核查。',
+  'Compare all clauses with exact pinned declarations and their joint hypotheses. A linked Lean file does not establish complete coverage.':
+    '把全部结论与固定版本的 Lean 声明及其共同假设逐项对照；源码链接本身不能证明完整覆盖。',
+  'Prepare a closed complete Lean proposition in the public Mathlib profile; preserve all clauses and exhibit consistent hypotheses.':
+    '使用公开 Mathlib 环境编写封闭且完整的 Lean 命题，保留全部结论并说明假设可以满足。',
+  'Obtain a separate source-correspondence and nonvacuity audit with clause-level evidence, then pinned elaboration and maintainer admission.':
+    '由独立核查步骤提供逐项原文对照及非空泛性证据，再完成固定环境下的编译与维护者确认。',
+
   'Contribute a Lean proof': '贡献 Lean 证明',
   'Choose a target': '选择一个目标',
   'Read the result, claim a target, and submit a Lean proof. You can work on it yourself or with an agent.':
@@ -17,7 +89,7 @@ export const zh: Record<string, string> = {
     '你需要一个 GitHub 账号。可以直接在浏览器里编写证明，也可以在本地安装 Lean。',
   'Coordinate with the contributors': '与现有贡献者协作',
   'Claim this target': '认领这个目标',
-  'Open the task discussion': '打开任务讨论',
+  'Open the canonical task on GitHub': '在 GitHub 打开原始任务',
   'Someone is working on this target. Discuss how to help before starting another proof.':
     '已有贡献者在处理这个目标，请先讨论如何协作。',
   Post: '留言',

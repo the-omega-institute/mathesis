@@ -48,3 +48,22 @@ Local real-Lean tests check the legacy compiler adapter's type boundary. The
 generated repository's mandatory Linux self-check additionally exercises native
 Comparator, Lean and NanoDa on a proof, disproof and mismatched theorem. macOS
 does not silently fall back to unsandboxed public-proof acceptance.
+
+New ready targets use the source-aware proposal and separate clause-level audit
+contract maintained in `mathesis-papers/catalog/docs/REQUEST_CURATION.md`. The
+protected maintenance planner requires the exact proposal, full source bytes,
+request binding, supported independent audit and complete-clause reasoning.
+Mechanical evidence checks never replace the maintainer's mathematical review.
+The fixed-target registry supports bounded 32 MiB Git-blob reads; full queue
+preparation uses separate digest-checked pages. `elaborate` writes a target-only
+`elaboration.json` after actual pinned elaboration and the closed-Prop guard.
+It issues no proof receipt, semantic admission or credit.
+
+The `preparation-check` stdin JSON command uses `mathesis.preparation-check.v1`
+with actions `request` (versioned request Markdown), `reading` (bounded bilingual
+reading) and `validate` (record/proposal/audit/exact UTF-8 source map). The same
+Rust validator enforces protected `preparation/<id>` admission; the producer has
+no independent Python semantic evidence policy. Inputs are capped at 40 MiB,
+sources at 16 documents of 2 MiB each. These are evidence/identity checks, not
+mathematical equivalence or proof decisions. Supported source reviews still need
+actual pinned elaboration and protected maintainer acceptance.
