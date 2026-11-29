@@ -83,6 +83,7 @@ function CuratedReading({ row }: { row: SharedFormalizationRequest }) {
   const motivation = translation?.motivation || curated?.motivation;
   const credit = translation?.credit || curated?.credit;
   const contribution = translation?.contribution || curated?.contribution || target?.review.scope;
+  const historicalPreparation = !!target || submittedProof(row);
   return (
     <section aria-label={t('Curated target')}>
       <h3>{t('Curated target')}</h3>
@@ -129,11 +130,32 @@ function CuratedReading({ row }: { row: SharedFormalizationRequest }) {
       {curated?.known_evidence ? (
         <details>
           <summary>{t('Reusable evidence and its limits')}</summary>
-          <Markdown text={curated.known_evidence} skipHtml />
+          {historicalPreparation ? (
+            <>
+              <p>
+                {t(
+                  target
+                    ? 'This fixed statement has been independently reviewed and admitted for proof contributions. A verified Lean proof is still needed.'
+                    : 'A proof has been contributed; shared-library review is still pending.',
+                )}
+              </p>
+              <details>
+                <summary>{t('Earlier preparation notes')}</summary>
+                <p>
+                  {t(
+                    'These notes record the earlier preparation stage. Any checks described as pending refer to that stage.',
+                  )}
+                </p>
+                <Markdown text={curated.known_evidence} skipHtml />
+              </details>
+            </>
+          ) : (
+            <Markdown text={curated.known_evidence} skipHtml />
+          )}
           <p>{t('A source link alone does not establish complete formal coverage.')}</p>
         </details>
       ) : null}
-      {credit || curated?.references.length ? (
+      {credit || target || curated?.references.length ? (
         <details>
           <summary>{t('References and credit')}</summary>
           {credit ? (
@@ -141,7 +163,11 @@ function CuratedReading({ row }: { row: SharedFormalizationRequest }) {
           ) : (
             <p>{t('Source attribution still needs review.')}</p>
           )}
-          {curated?.references.length ? (
+          {target ? (
+            <p>
+              <ExternalLink href={target.source_url}>{t('Mathematical source')}</ExternalLink>
+            </p>
+          ) : curated?.references.length ? (
             <ul>
               {curated.references.map((url) => (
                 <li key={url}>
@@ -149,6 +175,13 @@ function CuratedReading({ row }: { row: SharedFormalizationRequest }) {
                 </li>
               ))}
             </ul>
+          ) : null}
+          {target && curated?.references.some((url) => url !== target.source_url) ? (
+            <p>
+              <ExternalLink href={row.url}>
+                {t('Earlier references in the original request')}
+              </ExternalLink>
+            </p>
           ) : null}
         </details>
       ) : null}

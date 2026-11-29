@@ -83,6 +83,14 @@ export const zh: Record<string, string> = {
   'Help by supplying the missing definitions, source argument or precise comparison in the existing task discussion.':
     '可以在原请求的讨论中补充缺失的定义、原文论证或准确的形式化对照。',
   'Reusable evidence and its limits': '可复用的证据及其范围',
+  'This fixed statement has been independently reviewed and admitted for proof contributions. A verified Lean proof is still needed.':
+    '这个固定命题已经独立核查并获准开放证明投稿，仍需贡献并验证 Lean 证明。',
+  'A proof has been contributed; shared-library review is still pending.':
+    '已有证明提交，仍在等待共享库审查。',
+  'Earlier preparation notes': '早期准备记录',
+  'These notes record the earlier preparation stage. Any checks described as pending refer to that stage.':
+    '以下保留早期准备阶段的记录，其中尚待完成的检查指的是当时的状态。',
+  'Earlier references in the original request': '原始请求中的早期参考来源',
   'A source link alone does not establish complete formal coverage.':
     '仅有 Lean 源码链接不能证明已完整形式化。',
   'References and credit': '参考来源与贡献署名',

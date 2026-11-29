@@ -1107,19 +1107,7 @@ async fn fetch_from(
             "claimed"
         };
         requests.push(SharedFormalizationRequest {
-            priority: prepared
-                .priorities
-                .get(&number)
-                .filter(|p| {
-                    p.source_digest
-                        == mathesis_verifier::source_binding::canonical_digest(
-                            title,
-                            issue["body"].as_str().unwrap_or_default(),
-                        )
-                        && issue["state"] == "open"
-                        && prepared.targets.contains_key(&number)
-                })
-                .cloned(),
+            priority: None,
             source_digest: mathesis_verifier::digest(&format!(
                 "{title}\n{}",
                 issue["body"].as_str().unwrap_or_default()
@@ -1165,6 +1153,12 @@ async fn fetch_from(
                 None
             },
         });
+    }
+    // Protected guidance can change without updating the canonical issue.
+    // Refresh both cached and fresh rows against their current source and target.
+    for request in &mut requests {
+        request.priority = prepared.priorities.get(&request.number).cloned();
+        request.priority = request.current_priority().cloned();
     }
     requests.sort_by_key(|r| std::cmp::Reverse(r.number));
     Ok(SharedRequestsSnapshot {
@@ -1725,23 +1719,264 @@ mod tests {
         }
     }
 
+    fn priority_fixture(registry: &Value, evidence: &Value) -> Value {
+        let target = &registry["targets"]["request-563"];
+        let source = mathesis_verifier::source_binding::resolve(registry, Some(evidence)).unwrap()
+            ["request-563"]
+            .source_digest
+            .clone()
+            .unwrap();
+        json!({"schema":mathesis_verifier::priority::SCHEMA,"targets":{"request-563":{
+            "request":563,"target_digest":target["target_digest"],"canonical_source_digest":source,"priority":"start_here",
+            "why":{"en":"The coefficient congruence supplies the integral triangular construction.","zh":"系数同余为后续逐项构造提供整除基础，适合熟悉形式幂级数的贡献者。"},
+            "dependencies":[],"prerequisites":{"en":["Integer formal power series and coefficient extraction"],"zh":["整数形式幂级数、系数提取与整除证明"]},
+            "effort":{"en":"A complete coefficient proof including composite and endpoint cases.","zh":"完整系数同余证明，必须覆盖合数与两个端点；不是预计工时。"}
+        }}})
+    }
+
+    fn priority_github(
+        registry: &Value,
+        evidence: &Value,
+        issues: &[Value],
+        revision: &str,
+        sidecar: Option<&Value>,
+    ) -> GitHub {
+        let mut github = association_github(registry, Some(evidence), issues, false);
+        let responses = github.responses.as_mut().unwrap();
+        let mut tree = responses
+            .remove(&format!(
+                "/repos/{PROOF_REPOSITORY}/git/trees/{}?recursive=1",
+                "a".repeat(40)
+            ))
+            .unwrap();
+        if let Some(value) = sidecar {
+            let bytes = serde_json::to_vec(value).unwrap();
+            let sha =
+                mathesis_verifier::digest(std::str::from_utf8(&bytes).unwrap())[..40].to_owned();
+            tree["tree"].as_array_mut().unwrap().push(json!({"path":mathesis_verifier::priority::FILE,"type":"blob","mode":"100644","sha":sha,"size":bytes.len()}));
+            responses.insert(format!("/repos/{PROOF_REPOSITORY}/git/blobs/{sha}"), json!({"sha":sha,"size":bytes.len(),"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(&bytes)}));
+        }
+        responses.insert(
+            format!("/repos/{PROOF_REPOSITORY}/git/ref/heads/main"),
+            json!({"object":{"sha":revision}}),
+        );
+        responses.insert(
+            format!("/repos/{PROOF_REPOSITORY}/git/trees/{revision}?recursive=1"),
+            tree,
+        );
+        github
+    }
+
+    fn with_completed_proof(mut github: GitHub) -> GitHub {
+        let revision = "a".repeat(40);
+        let tag = format!("proof-pr-7-{revision}");
+        let responses = github.responses.as_mut().unwrap();
+        responses.insert(format!("/repos/{REQUEST_REPOSITORY}/issues/comments?sort=created&direction=asc&per_page=100&page=1"), json!([{
+            "id":735,"issue_url":format!("{API}/repos/{REQUEST_REPOSITORY}/issues/735"),
+            "user":{"login":"porting-bot","type":"Bot"},
+            "body":format!("https://github.com/{LIBRARY}/pull/1"),
+            "created_at":"2026-11-29T01:00:00Z","updated_at":"2026-11-29T01:00:00Z"
+        }]));
+        responses.insert(format!("/repos/{LIBRARY}/pulls/1"), json!({
+            "merged":true,"merge_commit_sha":"b".repeat(40),"merged_at":"2026-11-29T02:00:00Z",
+            "user":{"login":"porting-bot","id":43,"type":"Bot"},
+            "body":format!("Shared request: https://github.com/{REQUEST_REPOSITORY}/issues/735\nMathesis proof contribution: https://github.com/{PROOF_REPOSITORY}/pull/7\nMathesis proof revision: {revision}")
+        }));
+        responses.insert(format!("/repos/{PROOF_REPOSITORY}/pulls/7"), json!({
+            "merged":true,"head":{"sha":revision},"base":{"repo":{"full_name":PROOF_REPOSITORY}},
+            "body":format!("Shared request: https://github.com/{REQUEST_REPOSITORY}/issues/735"),
+            "user":{"login":"formalizer","id":42,"type":"User"}
+        }));
+        responses.insert(
+            format!("/repos/{PROOF_REPOSITORY}/releases/tags/{tag}"),
+            json!({
+                "author":{"login":"github-actions[bot]","type":"Bot"},"tag_name":tag,
+                "html_url":format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/{tag}"),
+                "body":accepted_proof_record(735).to_string()
+            }),
+        );
+        responses.insert(
+            format!("/repos/{PROOF_REPOSITORY}/actions/runs/8"),
+            json!({
+                "id":8,"workflow_id":9,"event":"pull_request_target","conclusion":"success",
+                "path":".github/workflows/proof.yml","head_sha":revision,
+                "repository":{"full_name":PROOF_REPOSITORY},
+                "html_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")
+            }),
+        );
+        github
+    }
+
+    #[tokio::test]
+    async fn durable_cached_refresh_publishes_edits_and_withdraws_optional_priorities() {
+        use mathesis_core::{memory::MemoryStores, policy::Policy, ports::SystemClock};
+        use std::sync::Arc;
+
+        let (registry, evidence, mut issues) = source_fixture();
+        issues.iter_mut().find(|i| i["number"] == 735).unwrap()["state"] = "closed".into();
+        let original_sources = serde_json::to_vec(&(&registry, &evidence, &issues)).unwrap();
+        let sidecar = priority_fixture(&registry, &evidence);
+        let mut edited = sidecar.clone();
+        let entry = &mut edited["targets"]["request-563"];
+        entry["priority"] = "next".into();
+        entry["why"] = json!({"en":"The coefficient lemma supports the integral recursive construction.","zh":"此系数引理为后续整系数递归构造提供基础。"});
+        entry["prerequisites"] = json!({"en":["Coefficient extraction and integer divisibility"],"zh":["系数提取以及整数整除的基础知识"]});
+        entry["effort"] = json!({"en":"Prove every coefficient case before applying the construction.","zh":"应用构造之前，需要证明每个系数情形。"});
+        let stores = Arc::new(MemoryStores::default());
+        let app = App::new(
+            stores.ports(Arc::new(SystemClock), Arc::new(crate::latex::LatexReader)),
+            Policy::default(),
+            BTreeSet::new(),
+        );
+        let set = BTreeSet::new();
+        let initial_revision = "a".repeat(40);
+        let github = with_completed_proof(priority_github(
+            &registry,
+            &evidence,
+            &issues,
+            &initial_revision,
+            None,
+        ));
+        refresh_from(&app, &github, &set, &set).await.unwrap();
+        let baseline = app.shared_formalization_requests().await.unwrap();
+        assert!(baseline.requests.iter().all(|r| r.priority.is_none()));
+        assert!(
+            baseline
+                .requests
+                .iter()
+                .find(|r| r.number == 563)
+                .unwrap()
+                .contribution_target
+                .is_some()
+        );
+        let completed = baseline.requests.iter().find(|r| r.number == 735).unwrap();
+        assert_eq!(completed.completions.len(), 1);
+        assert_eq!(completed.completions[0].contributor.id, Some(42));
+        assert!(completed.completions[0].ranked);
+        assert!(completed.completions[0].proof_origin.is_some());
+        assert!(completed.lean_source.is_some());
+        let mut previous_revision = baseline.revision;
+        // Restore guidance before each optional failure, so stale cached values
+        // must be removed, rather than merely staying absent from a fresh row.
+        for (step, variant) in [
+            "current",
+            "edited",
+            "missing",
+            "restore",
+            "target_drift",
+            "restore",
+            "source_drift",
+            "restore",
+            "malformed",
+            "restore",
+            "unavailable",
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let revision = format!("{:040x}", step + 1);
+            let mut value = if variant == "current" {
+                sidecar.clone()
+            } else {
+                edited.clone()
+            };
+            match variant {
+                "target_drift" => {
+                    value["targets"]["request-563"]["target_digest"] = json!("f".repeat(64))
+                }
+                "source_drift" => {
+                    value["targets"]["request-563"]["canonical_source_digest"] =
+                        json!("f".repeat(64))
+                }
+                "malformed" => value["schema"] = json!("unsupported"),
+                _ => (),
+            }
+            let mut github = with_completed_proof(priority_github(
+                &registry,
+                &evidence,
+                &issues,
+                &revision,
+                (variant != "missing").then_some(&value),
+            ));
+            if variant == "unavailable" {
+                let responses = github.responses.as_mut().unwrap();
+                let tree = &responses
+                    [&format!("/repos/{PROOF_REPOSITORY}/git/trees/{revision}?recursive=1")];
+                let sha = tree["tree"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|e| e["path"] == mathesis_verifier::priority::FILE)
+                    .unwrap()["sha"]
+                    .as_str()
+                    .unwrap();
+                let path = format!("/repos/{PROOF_REPOSITORY}/git/blobs/{sha}");
+                responses.insert(path, Value::Null);
+            }
+            refresh_from(&app, &github, &set, &set).await.unwrap();
+            let snapshot = app.shared_formalization_requests().await.unwrap();
+            assert_eq!(snapshot.revision, previous_revision + 1, "{variant}");
+            previous_revision = snapshot.revision;
+            let row = snapshot.requests.iter().find(|r| r.number == 563).unwrap();
+            assert_eq!(
+                row.priority.is_some(),
+                ["current", "edited", "restore"].contains(&variant),
+                "{variant}"
+            );
+            if let Some(priority) = &row.priority {
+                let expected = &value["targets"]["request-563"];
+                assert_eq!(
+                    priority.group,
+                    expected["priority"].as_str().unwrap(),
+                    "{variant}"
+                );
+                for (language, reading) in [
+                    ("en", &priority.reading),
+                    ("zh", &priority.translations["zh"]),
+                ] {
+                    assert_eq!(
+                        json!({"why":reading.why,"prerequisites":reading.prerequisites,"effort":reading.effort}),
+                        json!({"why":expected["why"][language],"prerequisites":expected["prerequisites"][language],"effort":expected["effort"][language]}),
+                        "{variant}, {language}"
+                    );
+                }
+            }
+            assert_eq!(snapshot.requests.len(), baseline.requests.len());
+            for row in &snapshot.requests {
+                let mut expected = baseline
+                    .requests
+                    .iter()
+                    .find(|r| r.number == row.number)
+                    .unwrap()
+                    .clone();
+                // Only immutable Git locators advance with the protected ref.
+                // The complete target, environment, source review, submitted
+                // proof, receipt and original contributor records stay intact.
+                if let Some(target) = &mut expected.contribution_target {
+                    target.revision = revision.clone();
+                }
+                if let Some(source) = &mut expected.lean_source {
+                    *source = source.replace(
+                        &format!("/blob/{initial_revision}/"),
+                        &format!("/blob/{revision}/"),
+                    );
+                }
+                expected.priority = row.priority.clone();
+                assert_eq!(row, &expected, "{variant}, request {}", row.number);
+            }
+        }
+        assert_eq!(
+            serde_json::to_vec(&(&registry, &evidence, &issues)).unwrap(),
+            original_sources
+        );
+    }
+
     #[tokio::test]
     async fn protected_priorities_bind_actual_sources_and_optional_failures_keep_targets_and_proofs()
      {
         let (registry, evidence, issues) = source_fixture();
         let original_registry = registry.clone();
-        let target = &registry["targets"]["request-563"];
-        let source = mathesis_verifier::source_binding::resolve(&registry, Some(&evidence))
-            .unwrap()["request-563"]
-            .source_digest
-            .clone()
-            .unwrap();
-        let sidecar = json!({"schema":mathesis_verifier::priority::SCHEMA,"targets":{"request-563":{
-            "request":563,"target_digest":target["target_digest"],"canonical_source_digest":source,"priority":"start_here",
-            "why":{"en":"The coefficient congruence supplies the integral triangular construction.","zh":"系数同余为后续逐项构造提供整除基础，适合熟悉形式幂级数的贡献者。"},
-            "dependencies":[],"prerequisites":{"en":["Integer formal power series and coefficient extraction"],"zh":["整数形式幂级数、系数提取与整除证明"]},
-            "effort":{"en":"A complete coefficient proof including composite and endpoint cases.","zh":"完整系数同余证明，必须覆盖合数与两个端点；不是预计工时。"}
-        }}});
+        let sidecar = priority_fixture(&registry, &evidence);
         let empty = SharedRequestsSnapshot::default();
         let set = BTreeSet::new();
         let baseline = fetch_from(
@@ -2031,12 +2266,10 @@ mod tests {
         assert!(original_contributor(&source, &revision, 97).is_none());
     }
 
-    #[test]
-    fn accepted_proof_requires_the_actual_target_receipt_and_correct_workflow_execution() {
+    fn accepted_proof_record(request: u64) -> Value {
         let revision = "a".repeat(40);
-        let source = json!({"user":{"login":"formalizer","id":42}});
         let mut record = json!({"schema":"mathesis.accepted-proof.v1","contribution":{
-            "schema":"mathesis.proof-contribution.v1","request":97,"input_digest":"b".repeat(64),
+            "schema":"mathesis.proof-contribution.v1","request":request,"input_digest":"b".repeat(64),
             "identity":{"repository":PROOF_REPOSITORY,"pull_request":7,"head":revision,"base":"c".repeat(40),"harness_revision":"d".repeat(40),"contributor":"formalizer","contributor_id":42},
             "receipt":{"target_digest":"e".repeat(64),"solution_digest":"f".repeat(64),"verdict":"proved","axioms":[],
                 "toolchain":format!("leanprover/lean4:v4.35.0, Mathlib {}","a".repeat(40))}},
@@ -2044,6 +2277,14 @@ mod tests {
         record["contribution"]["comparison"] = json!({"backend":"lean-lake-comparator.v1","sandboxed":true,"lean_kernel":true,"nanoda":true,
             "target_digest":"e".repeat(64),"solution_digest":"f".repeat(64),"toolchain":format!("leanprover/lean4:v4.35.0, Mathlib {}","a".repeat(40)),
             "permitted_axioms":mathesis_verifier::STANDARD_AXIOMS,"report_digest":"b".repeat(64)});
+        record
+    }
+
+    #[test]
+    fn accepted_proof_requires_the_actual_target_receipt_and_correct_workflow_execution() {
+        let revision = "a".repeat(40);
+        let source = json!({"user":{"login":"formalizer","id":42}});
+        let mut record = accepted_proof_record(97);
         let release = |record: &Value| json!({"author":{"login":"github-actions[bot]","type":"Bot"},"tag_name":format!("proof-pr-7-{revision}"),"html_url":format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/proof-pr-7-{revision}"),"body":record.to_string()});
         assert!(released_proof(&release(&record), &source, 7, &revision, 97).is_some());
         assert!(released_proof(&release(&record), &source, 7, &revision, 970).is_none());
