@@ -267,8 +267,8 @@ pub fn run(a: &Args) -> Result<()> {
         "explicit --authorize-publication required",
     )?;
     let date = a.get("published-on")?;
-    let fmt =
-        time::format_description::parse("[year]-[month]-[day]").map_err(|e| msg(e.to_string()))?;
+    let fmt = time::format_description::parse_borrowed::<1>("[year]-[month]-[day]")
+        .map_err(|e| msg(e.to_string()))?;
     time::Date::parse(date, &fmt).map_err(|_| msg("publication date must be YYYY-MM-DD"))?;
     require(date.len() == 10, "publication date must be YYYY-MM-DD")?;
     let web = Path::new(a.value_or("web", "web"));
@@ -473,6 +473,31 @@ mod tests {
         .unwrap();
         assert!(run(&f.args(true)).is_err());
         assert!(!f.root.path().join("web").exists());
+    }
+    #[test]
+    fn publication_date_requires_a_real_zero_padded_calendar_date_before_writes() {
+        let f = Fixture::new();
+        for date in [
+            "2026-02-29",
+            "2026-04-31",
+            "2026-00-01",
+            "2026-01-00",
+            "2026-1-04",
+            "2026-11-4",
+            "+2026-11-04",
+            "2026-11-04T00:00:00Z",
+        ] {
+            let mut args = f.args(true);
+            args.options.insert("published-on".into(), date.into());
+            assert!(run(&args).is_err(), "accepted invalid date {date}");
+            assert!(!f.root.path().join("web").exists());
+        }
+        let mut args = f.args(true);
+        args.options
+            .insert("published-on".into(), "2024-02-29".into());
+        run(&args).unwrap();
+        let output = read_json(&f.root.path().join("web/src/data/project-notes.json")).unwrap();
+        assert_eq!(output["works"][0]["published_on"], "2024-02-29");
     }
     #[test]
     fn unapproved_private_or_unbound_packages_are_refused() {

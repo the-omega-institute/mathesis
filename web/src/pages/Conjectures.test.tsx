@@ -70,7 +70,7 @@ describe('public conjectures', () => {
     expect(
       await within(reviewed).findByRole('link', { name: 'A reviewed conjecture' }),
     ).toBeVisible();
-    expect(within(reviewed).getByText('Target awaiting author confirmation')).toBeVisible();
+    expect(within(reviewed).getByText(/Target awaiting author confirmation$/)).toBeVisible();
     expect(
       within(collected).queryByRole('link', { name: 'A reviewed conjecture' }),
     ).not.toBeInTheDocument();

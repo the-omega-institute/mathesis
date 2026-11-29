@@ -1,13 +1,19 @@
 import { act, screen } from '@testing-library/react';
 import { setLocale } from '../i18n/locale';
 import userEvent from '@testing-library/user-event';
-import { it, expect, vi } from 'vitest';
+import { beforeEach, it, expect, vi } from 'vitest';
 import { SharedRequestLeaderboard } from '../components/SharedRequests';
 import { fakeApi, renderWithApp } from '../test/render';
 import { FormalizationsPage } from './Formalizations';
 import { SubmitPage } from './Submit';
 import type { SharedFormalizationRequest } from '../api/types';
 import { coefficientRequest } from '../test/priorityFixtures';
+
+beforeEach(() => {
+  // RouterProvider reads the real URL; a detail test must not select the next test's target.
+  window.history.replaceState(null, '', '/formalizations?view=list');
+});
+
 const url = 'https://github.com/the-omega-institute/trureturing-requests/issues/575';
 const request: SharedFormalizationRequest = {
   number: 575,

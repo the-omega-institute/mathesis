@@ -14,9 +14,8 @@ fn table(root: &Path) -> Result<(BTreeMap<String, String>, toml::Value)> {
             fs::read_to_string(root.join("infra/verifier").join(name))?,
         );
     }
-    let parsed = inputs["lakefile.toml"]
-        .parse::<toml::Value>()
-        .map_err(|e| msg(e.to_string()))?;
+    let parsed =
+        toml::from_str::<toml::Value>(&inputs["lakefile.toml"]).map_err(|e| msg(e.to_string()))?;
     Ok((inputs, parsed))
 }
 fn repo(dep: &toml::Value) -> Result<String> {
