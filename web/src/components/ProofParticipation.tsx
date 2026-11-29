@@ -63,7 +63,7 @@ export function ProofParticipation({ row }: { row: SharedFormalizationRequest })
           </strong>
           <p>
             <ExternalLink href={`${row.url}#new_comment_field`}>
-              {t('Open the task discussion')}
+              {t('Open the canonical task on GitHub')}
             </ExternalLink>
             {' — '}
             {row.claimants.length ? (

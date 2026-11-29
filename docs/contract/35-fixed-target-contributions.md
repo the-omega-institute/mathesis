@@ -101,3 +101,42 @@ as corroboration. RH's
 [shard planner](https://github.com/the-omega-institute/riemann-hypothesis/blob/c2dabc97dfe71bf83173b41e99e086af04b7ce11/ci/plan.py)
 informs independent build units and cache identity. Its fork-PR gate is not
 copied: community proofs must pass before intake acceptance.
+
+The source-aware periodic producer in `mathesis-papers/catalog` prepares the whole
+canonical queue through `mathesis.request-curation.v1`. `mathesis-papers/formalization/curation/index.json`
+contains bounded page paths, exact sizes, counts and SHA-256 values. Read all pages
+at one immutable publication revision before replacing the snapshot. A record's
+source digest is SHA-256 of the exact issue title, newline, and body; changed
+mathematics invalidates its reading independently of claim/comment timestamps.
+Preparation and prior-credit/engineering requests never become proof targets by
+formatting or automatic extraction. The public reader defaults to all active
+requests, with ready/preparing/contributed filters and target-specific value.
+
+New ready targets require exact proposal/source bytes and a separate clause-level
+source audit under `preparation/<id>/`; these are protected maintenance files.
+Their `request_source_digest` additionally fences the live canonical input. Audit
+arguments address complete source coverage and consistent hypotheses, including
+zero/empty/equality cases. Mechanical evidence checks are not semantic approval;
+maintainer review of those arguments and the existing actual elaboration gate
+remain admission. The producer shares existing operation handles, private ledger
+and author capacity with materials, without creating a proof/credit authority.
+Legacy admitted targets retain their exact statements and original review.
+They require an explicit reviewed canonical-input binding before any current
+reading, ready-target or submitted-proof association. A missing digest gives no
+compatibility waiver. Protected `source-bindings.json` records later association
+reviews against complete retained canonical title/body, exact admitted
+target/review and environment hashes, and opened mathematical sources, without
+rewriting the original artifacts or asserting past issue history. The shared Rust
+resolver fences producer preflight and both cached/refreshed imports. Missing or
+mismatched evidence and changed mathematical input leave a precise preparation
+gap, while preserving historical proof links and credit. Existing binding entries
+are immutable; this maintenance route supplies no proof/elaboration receipt.
+
+Derived inventory is owned by the existing formalization publication, independently
+of protected target/proof maintenance. Queue-only snapshots never change
+`contribute/main` or a proof plan's base identity. Old contribution-resident
+inventory remains a rollout fallback until the publication carries curation.
+Only `contribute` supplies accepted fixed targets, submitted proofs and their
+receipts. A supported proposal remains preparing until protected admission.
+The existing proof harness's Rust preparation validator is shared by producer
+preflight and protected source-audit admission; Python is a transport/source adapter.

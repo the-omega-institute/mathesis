@@ -7,7 +7,7 @@ snapshot. Users can filter open, claimed and merged requests and read each
 request's Markdown, mathematical notation, discussion and contribution evidence
 inside Mathesis. Task titles and leaderboard request numbers use stable in-site
 links. The original GitHub issue is a secondary source link; GitHub remains the
-authority for participation and Mathesis does not create a competing queue.
+authority for task actions and claims and Mathesis does not create a competing queue.
 Repository-wide paginated comment reads keep synchronization within the public
 API budget instead of making one request per discussion. Refreshes backfill old
 snapshots' missing descriptions and comments, and failed
@@ -26,3 +26,22 @@ solid verified library node. A missing request snapshot must not hide the
 available mathematical library. Historical confirmed-target/receipt APIs remain
 readable. The four public views are the existing DAG, awaiting formalization,
 the contribution leaderboard and the Lean learning guide.
+
+Each canonical request detail also offers first-party mathematical discussion in
+Mathesis, including with no existing comments. Signed-in people post through
+`POST /formalization-requests/{number}/discussion`; the server derives their
+Mathesis identity and public display name, exposing no email or invented GitHub
+login. Imported substantive GitHub comments retain their original identity.
+Standalone `/claim`, `/unclaim` and `/release` lines are omitted from discussion
+and its count; comments mixing a command and mathematics remain visible. Raw
+canonical snapshots, claim history, state and credit remain unchanged.
+
+First-party discussion is append-only in a separate Mongo collection, indexed by
+request and comment id. Imported snapshot replacement cannot delete it. A nonce
+scoped by request and authenticated person makes network retries idempotent;
+reusing it with another body conflicts. Text is bounded to 20,000 UTF-8 bytes;
+empty/control/operation-only posts and client-supplied authors are refused.
+Cookie-origin protection is unchanged. Public reads page 50 local comments at a
+time for one request; neither typing nor posting refetches the full queue. The
+existing safe Markdown/LaTeX reader renders both sources. Discussion uses no CMA,
+model quotas, proof attempts or credit.

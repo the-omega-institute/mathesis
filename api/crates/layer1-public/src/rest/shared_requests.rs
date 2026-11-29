@@ -6,6 +6,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/formalization-requests", get(requests))
         .route("/formalization-requests/leaderboard", get(leaderboard))
         .route(
+            "/formalization-requests/{number}/discussion",
+            get(discussion).post(post_discussion),
+        )
+        .route(
             "/staff/formalization-requests/snapshot",
             axum::routing::put(import_snapshot),
         )
@@ -59,4 +63,30 @@ async fn leaderboard(
         observed_at: snapshot.observed_at.map(|at| at.to_rfc3339()),
         rows: snapshot.leaderboard(query.period.as_deref() == Some("month")),
     }))
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct DiscussionQuery {
+    before: Option<String>,
+}
+
+async fn discussion(
+    State(app): AppState,
+    Path(number): Path<u64>,
+    Query(query): Query<DiscussionQuery>,
+) -> ApiResult<Json<mathesis_core::ports::Listing<mathesis_core::model::RequestDiscussionComment>>>
+{
+    Ok(Json(app.request_discussion(number, query.before).await?))
+}
+
+async fn post_discussion(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(number): Path<u64>,
+    Body(input): Body<mathesis_core::model::NewRequestDiscussionComment>,
+) -> ApiResult<Json<mathesis_core::model::RequestDiscussionComment>> {
+    Ok(Json(
+        app.post_request_discussion(&caller, number, input).await?,
+    ))
 }

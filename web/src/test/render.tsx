@@ -115,6 +115,8 @@ export function fakeApi(overrides: Partial<ApiClient> = {}, person?: Person): Ap
       observed_at: null,
       requests: [],
     })),
+    requestDiscussion: vi.fn(empty),
+    postRequestDiscussion: vi.fn(notFound),
     sharedRequestLeaderboard: vi.fn(async () => ({
       repository: 'the-omega-institute/trureturing-requests',
       observed_at: null,

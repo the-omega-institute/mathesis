@@ -161,7 +161,7 @@ jobs:
             --mount "type=bind,source=$RUNNER_TEMP/proof-output,target=/scratch" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/checker/sdk/proof-harness/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
             --env TMPDIR=/scratch mathesis-proof-environment \
-            elaborate /input /opt/lean-workspace
+            elaborate /input /opt/lean-workspace /scratch/elaboration.json
       - name: Preserve actual inputs and receipts
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -171,6 +171,7 @@ jobs:
             ${{ runner.temp }}/plan.json
             ${{ runner.temp }}/proof-output/receipt.json
             ${{ runner.temp }}/proof-output/kernel.log
+            ${{ runner.temp }}/proof-output/elaboration.json
           if-no-files-found: ignore
           retention-days: 90
       - name: Clean disposable sources and build scratch

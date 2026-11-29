@@ -275,6 +275,15 @@ export interface ApiClient {
   sharedFormalizationRequests(
     options?: RequestOptions,
   ): Promise<import('./types').SharedRequestsSnapshot>;
+  requestDiscussion(
+    number: number,
+    before?: string,
+    options?: RequestOptions,
+  ): Promise<Listing<import('./types').RequestDiscussionComment>>;
+  postRequestDiscussion(
+    number: number,
+    input: { nonce: string; body: string },
+  ): Promise<import('./types').RequestDiscussionComment>;
   sharedRequestLeaderboard(
     period: 'all' | 'month',
     options?: RequestOptions,
@@ -721,6 +730,15 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
       ),
     sharedFormalizationRequests: (o) =>
       request('GET', api('/formalization-requests'), undefined, o),
+    requestDiscussion: (number, before, o) =>
+      request(
+        'GET',
+        api(`/formalization-requests/${number}/discussion${buildQuery({ before })}`),
+        undefined,
+        o,
+      ),
+    postRequestDiscussion: (number, input) =>
+      request('POST', api(`/formalization-requests/${number}/discussion`), input),
     sharedRequestLeaderboard: (period, o) =>
       request(
         'GET',

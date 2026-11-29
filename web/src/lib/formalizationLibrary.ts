@@ -141,6 +141,12 @@ export function formalizationLibrary(
   }
   for (const request of requests) {
     if (!['open', 'claimed'].includes(request.state)) continue;
+    if (
+      ['attribution_review', 'verification_maintenance'].includes(
+        request.curated_target?.request_kind ?? '',
+      )
+    )
+      continue;
     const source = sharedLibraryFocus(request.lean_source ?? undefined)?.slice(7);
     const context = source ? byId.get(source) : undefined;
     const id = `request:${request.number}`;

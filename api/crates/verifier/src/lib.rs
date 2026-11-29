@@ -10,6 +10,8 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, process::Command};
 
+pub mod source_binding;
+
 pub const STANDARD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];
 pub const OUTPUT_CAP: usize = 64 * 1024;
 /// Workspace file declaring the prepared libraries, other than Mathlib, that a

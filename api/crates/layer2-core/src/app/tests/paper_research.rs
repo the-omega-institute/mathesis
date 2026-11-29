@@ -66,6 +66,8 @@ async fn public_reading_keeps_source_questions_and_version_bound_requests_withou
     let mut requests = vec![];
     for number in 1..=3 {
         requests.push(SharedFormalizationRequest {
+            source_digest: String::new(),
+            curated_target: None,
             number,
             title: "A precise bound".into(),
             body: "A formalization target.".into(),

@@ -79,6 +79,6 @@ Use tools `account`, `prepare-submission` (metadata, filename, source_base64), `
 
 - `GET /api/v1/papers/{record}/research?version=N` reads public results, source questions, original-problem links and associated shared requests of one published version. CLI/MCP: `paper-research`.
 - `GET /api/v1/research-problems/{id}` reads the original problem and linked public papers. Similar titles do not establish identity or that a problem has been solved.
-- `GET /api/v1/formalization-requests` reads the shared task snapshot. CLI/MCP: `formalization-requests`.
+- `GET /api/v1/formalization-requests` reads the full canonical shared task snapshot. Prefer its source-bound `curated_target` reading: exact mathematics, target-specific value, source/credit, reusable evidence and remaining preparation. Preparing, prior-credit and engineering requests do not authorize a proof submission; use only a current `contribution_target`. CLI/MCP: `formalization-requests`.
 - Claim formalization work in the canonical issue at https://github.com/the-omega-institute/trureturing-requests/issues by assigning yourself or commenting `/claim`. Follow its pinned sources, toolchain and contribution rules; link the proof pull request there. Release a claim with `/unclaim`.
 - A repository link, claim, closed issue or merged pull request is not, by itself, a statement-level Lean verification receipt. Preserve the exact scope and actual contributor credit. Mathesis displays shared requests rather than running a second independent formalization queue.

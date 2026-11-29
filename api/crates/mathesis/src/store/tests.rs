@@ -3730,3 +3730,74 @@ async fn shared_requests_survive_restart_and_retire_only_obsolete_unleased_jobs(
     );
     db.drop().await;
 }
+
+#[tokio::test]
+async fn request_discussion_survives_mongo_restart_snapshot_refresh_and_concurrent_retry() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let comment = RequestDiscussionComment {
+        id: mathesis_core::ids::new_uuid(),
+        request: 563,
+        body: "Composite exponents are included.".into(),
+        author: RequestDiscussionAuthor {
+            person: "real-mathesis-person".into(),
+            display_name: "Researcher".into(),
+        },
+        created_at: Utc::now(),
+    };
+    let (a, b) = tokio::join!(
+        db.store.post_request_discussion("retry", &comment),
+        db.store.post_request_discussion("retry", &comment)
+    );
+    assert_eq!(a.unwrap(), b.unwrap());
+    let mut changed = comment.clone();
+    changed.body.push('!');
+    assert!(matches!(
+        db.store.post_request_discussion("retry", &changed).await,
+        Err(CoreError::Conflict(_))
+    ));
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    reopened
+        .replace_shared_requests(
+            &SharedRequestsSnapshot {
+                revision: 1,
+                observed_at: Some(Utc::now()),
+                requests: vec![],
+            },
+            0,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        reopened.request_discussion(563, None).await.unwrap().items,
+        vec![comment]
+    );
+    for _ in 0..52 {
+        let c = RequestDiscussionComment {
+            id: mathesis_core::ids::new_uuid(),
+            ..changed.clone()
+        };
+        reopened.post_request_discussion(&c.id, &c).await.unwrap();
+    }
+    let first = reopened.request_discussion(563, None).await.unwrap();
+    assert_eq!(first.items.len(), 50);
+    let next = reopened
+        .request_discussion(563, first.next_before)
+        .await
+        .unwrap();
+    assert_eq!(next.items.len(), 3);
+    assert!(next.next_before.is_none());
+    assert!(
+        first
+            .items
+            .iter()
+            .all(|c| !next.items.iter().any(|d| d.id == c.id))
+    );
+    db.drop().await;
+}

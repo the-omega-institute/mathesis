@@ -187,6 +187,9 @@ impl MongoStore {
         self.raw("lean_deposits")
             .create_indexes([unique(doc! {"id": 1}), plain(doc! {"owner": 1, "id": -1})])
             .await?;
+        self.raw("request_discussion")
+            .create_index(plain(doc! {"request":1,"id":-1}))
+            .await?;
         self.raw(SESSIONS).create_index(ttl("expires_at")).await?;
         self.raw(LOGIN_ATTEMPTS)
             .create_index(ttl("expires_at"))
