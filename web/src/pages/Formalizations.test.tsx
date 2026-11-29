@@ -145,6 +145,15 @@ it('offers the complete fixed statement only for a prepared target and filters t
   await user.click(screen.getByText('Complete Lean statement and assumptions'));
   expect(screen.getByText(/def wishpool_target_prop/)).toBeVisible();
   expect(screen.getByText('All assumptions are explicit.')).toBeVisible();
+  await user.click(screen.getByRole('link', { name: 'Back to awaiting formalization' }));
+  await user.selectOptions(screen.getByLabelText('Status'), 'preparing');
+  await user.type(screen.getByRole('searchbox', { name: 'Search requests' }), 'Text-only');
+  await user.click(screen.getByRole('link', { name: 'Text-only request' }));
+  await user.click(screen.getByRole('link', { name: 'Choose a ready target' }));
+  expect(screen.getByLabelText('Status')).toHaveValue('ready');
+  expect(screen.getByRole('searchbox', { name: 'Search requests' })).toHaveValue('');
+  expect(screen.getByRole('link', { name: /A sharp density bound/ })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Text-only request' })).not.toBeInTheDocument();
 });
 it('lean entry uses shared requests publicly instead of creating another local proof job', async () => {
   const create = vi.fn();

@@ -26,6 +26,11 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
   const [query, setQuery] = useState(initialQuery);
   const [status, setStatus] = useState('ready');
   const [limit, setLimit] = useState(30);
+  const chooseReady = () => {
+    setStatus('ready');
+    setQuery('');
+    setLimit(30);
+  };
   return (
     <section aria-label={t('Shared formalization requests')}>
       {selected ? (
@@ -202,7 +207,10 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 {t('Discuss this result')}
                               </ExternalLink>
                               {' · '}
-                              <Link to={{ kind: 'formalizations', view: 'list' }}>
+                              <Link
+                                to={{ kind: 'formalizations', view: 'list' }}
+                                onClick={chooseReady}
+                              >
                                 {t('Choose a ready target')}
                               </Link>
                             </p>
@@ -220,7 +228,10 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 {t('Discuss this result')}
                               </ExternalLink>
                               {' · '}
-                              <Link to={{ kind: 'formalizations', view: 'list' }}>
+                              <Link
+                                to={{ kind: 'formalizations', view: 'list' }}
+                                onClick={chooseReady}
+                              >
                                 {t('Choose a ready target')}
                               </Link>
                             </p>
