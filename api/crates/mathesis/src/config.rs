@@ -720,8 +720,9 @@ impl Config {
             knowledge_index,
             archive_index_url,
             materials_index_url,
+            // Preserve raw input so the transport parser can reject noncanonical bases.
             requests_github_api_base: RequestsGitHubApiBase::parse(
-                get("WISHPOOL_REQUESTS_GITHUB_API_BASE").as_deref(),
+                lookup("WISHPOOL_REQUESTS_GITHUB_API_BASE").as_deref(),
             )?,
             requests_github_token_file: get("WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE")
                 .filter(|s| !s.trim().is_empty()),
@@ -844,6 +845,7 @@ mod tests {
         assert!(direct.requests_github_token_file.is_none());
         for raw in [
             "",
+            " \t\n",
             "https://api.github.com",
             "https://api.nyxid.ai/api/v1/proxy/s/api-github",
             "https://api.nyxid.ai/api/v1/proxy/s/api-github/",
@@ -867,7 +869,7 @@ mod tests {
                     .url()
                     .as_str()
                     .trim_end_matches('/'),
-                if raw.is_empty() {
+                if raw.trim().is_empty() {
                     "https://api.github.com"
                 } else {
                     raw.trim_end_matches('/')
