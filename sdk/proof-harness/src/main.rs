@@ -64,6 +64,14 @@ async fn run() -> Result<()> {
         return Ok(());
     }
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["prepare-candidate", packet, audit, canonical, environment, output] => {
+            mathesis_proof_harness::preparation::stage_candidate(Path::new(packet), Path::new(audit), Path::new(canonical), Path::new(environment), Path::new(output))?;
+        },
+        ["prepare", repo, id] => { mathesis_proof_harness::workspace::prepare(Path::new(repo), id)?; },
+        ["publish-receipt", event] => {
+            let event = read(event)?;
+            mathesis_proof_harness::publisher::run(&mut mathesis_proof_harness::publisher::Gh, &event)?;
+        },
         ["scaffold", destination, revision, maintainer] => mathesis_proof_harness::scaffold::scaffold(Path::new(destination),revision,maintainer)?,
         ["plan", repo, event, harness, output] => {
             let event:serde_json::Value=read(event)?;
@@ -107,7 +115,7 @@ async fn run() -> Result<()> {
             write(output, &receipt)?;
         },
         ["self-test", workspace] => mathesis_proof_harness::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness plan <git-repo> <GitHub-event.json> <harness-sha> <plan.json> | verify <plan.json> <prepared-workspace> <receipt.json> | aggregate <plan.json> <receipt.json> | targets <git-repo> <revision> <output-directory>".into()),
+        _ => return Err("usage: mathesis-proof-harness prepare <contribute-repo> <target-id> | publish-receipt <GitHub-event.json> | prepare-candidate <packet-dir> <audit.json> <canonical-issue.json> <environment-dir> <output-dir> | plan <git-repo> <GitHub-event.json> <harness-sha> <plan.json> | verify <plan.json> <prepared-workspace> <receipt.json> | aggregate <plan.json> <receipt.json> | targets <git-repo> <revision> <output-directory>".into()),
     }
     Ok(())
 }

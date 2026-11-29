@@ -40,5 +40,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          export MATHESIS_PROOF_HARNESS="$PWD/sdk/proof-harness/target/release/mathesis-proof-harness"
-          python3 sdk/proof-harness/templates/publish-receipt.py
+          sdk/proof-harness/target/release/mathesis-proof-harness publish-receipt "$GITHUB_EVENT_PATH"

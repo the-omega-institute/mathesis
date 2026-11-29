@@ -421,6 +421,53 @@ struct PreparedContributions {
     targets: BTreeMap<u64, PreparedRequestTarget>,
     submitted: BTreeMap<u64, String>,
     curated: BTreeMap<u64, RequestCuration>,
+    priorities: BTreeMap<u64, RequestPriority>,
+}
+
+/// Consume the same validator as protected maintenance. Editorial metadata
+/// cannot modify historical target records or acquire admission authority.
+fn priority_projection(
+    registry: &Value,
+    evidence: Option<&Value>,
+    sidecar: &Value,
+) -> Result<BTreeMap<u64, RequestPriority>, String> {
+    use mathesis_verifier::priority::{Tier, validate};
+    let validated = validate(registry, evidence, sidecar)?;
+    Ok(validated
+        .targets
+        .into_iter()
+        .map(|(id, entry)| {
+            let (group, en, zh) = match entry.priority {
+                Tier::StartHere => ("start_here", "Start here", "建议从这里开始"),
+                Tier::Next => ("next", "Build on related results", "承接已有基础"),
+                Tier::Deep => ("deep", "Choose by specialist background", "按专业背景选择"),
+            };
+            let reading = RequestPriorityReading {
+                label: en.into(),
+                why: entry.why.en,
+                prerequisites: entry.prerequisites.en,
+                effort: entry.effort.en,
+            };
+            let translated = RequestPriorityReading {
+                label: zh.into(),
+                why: entry.why.zh,
+                prerequisites: entry.prerequisites.zh,
+                effort: entry.effort.zh,
+            };
+            (
+                entry.request,
+                RequestPriority {
+                    target_id: id,
+                    target_digest: entry.target_digest,
+                    source_digest: entry.canonical_source_digest,
+                    group: group.into(),
+                    dependencies: entry.dependencies,
+                    reading,
+                    translations: BTreeMap::from([("zh".into(), translated)]),
+                },
+            )
+        })
+        .collect())
 }
 
 fn available_targets(
@@ -503,12 +550,37 @@ async fn fetch_prepared_targets(github: &GitHub) -> Result<PreparedContributions
     } else {
         None
     };
-    let targets = prepared_targets(
-        &serde_json::from_slice(&bytes).map_err(|_| "invalid target catalog JSON")?,
-        revision,
-        evidence.as_ref(),
-    )?;
+    let registry = serde_json::from_slice(&bytes).map_err(|_| "invalid target catalog JSON")?;
+    let targets = prepared_targets(&registry, revision, evidence.as_ref())?;
     let mut result = available_targets(targets, &tree, revision)?;
+    let priority_path = mathesis_verifier::priority::FILE;
+    if tree["tree"]
+        .as_array()
+        .is_some_and(|entries| entries.iter().any(|e| e["path"] == priority_path))
+    {
+        // Failure of an optional reading must not discard a current target,
+        // submitted proof, source review or real completion receipt.
+        let priority = async {
+            let bytes = tree_blob(
+                github,
+                PROOF_REPOSITORY,
+                &tree,
+                priority_path,
+                4 * 1024 * 1024,
+            )
+            .await?;
+            let value =
+                serde_json::from_slice(&bytes).map_err(|_| "invalid priority sidecar JSON")?;
+            priority_projection(&registry, evidence.as_ref(), &value)
+        }
+        .await;
+        match priority {
+            Ok(rows) => result.priorities = rows,
+            Err(error) => {
+                tracing::warn!(%error, "optional target recommendations withheld; authoritative contribution records retained")
+            }
+        }
+    }
     // Derived queue discoveries live in the existing publication repository.
     // Only the protected contribute tree can supply actual fixed targets.
     if let Some(curated) = fetch_curation(github).await? {
@@ -1035,6 +1107,19 @@ async fn fetch_from(
             "claimed"
         };
         requests.push(SharedFormalizationRequest {
+            priority: prepared
+                .priorities
+                .get(&number)
+                .filter(|p| {
+                    p.source_digest
+                        == mathesis_verifier::source_binding::canonical_digest(
+                            title,
+                            issue["body"].as_str().unwrap_or_default(),
+                        )
+                        && issue["state"] == "open"
+                        && prepared.targets.contains_key(&number)
+                })
+                .cloned(),
             source_digest: mathesis_verifier::digest(&format!(
                 "{title}\n{}",
                 issue["body"].as_str().unwrap_or_default()
@@ -1555,7 +1640,8 @@ mod tests {
             "../../../verifier/tests/fixtures/source-bindings/candidate-563.json"
         ))
         .unwrap();
-        // Source-bound transport control only. Actual #563 remains unadmitted.
+        // Source-bound transport fixture only. Admission of the real #563
+        // fixed statement is separate from proving it; this fixture is neither.
         registry["targets"]["request-563"] = candidate["target"].clone();
         registry["targets"]["request-563"]["state"] = "ready".into();
         let mut issues: Vec<Value> = evidence["bindings"].as_object().unwrap().values().map(|b| {
@@ -1637,6 +1723,92 @@ mod tests {
             responses: Some(responses),
             ..GitHub::new(&RequestsGitHubApiBase::parse(None).unwrap(), None).unwrap()
         }
+    }
+
+    #[tokio::test]
+    async fn protected_priorities_bind_actual_sources_and_optional_failures_keep_targets_and_proofs()
+     {
+        let (registry, evidence, issues) = source_fixture();
+        let original_registry = registry.clone();
+        let target = &registry["targets"]["request-563"];
+        let source = mathesis_verifier::source_binding::resolve(&registry, Some(&evidence))
+            .unwrap()["request-563"]
+            .source_digest
+            .clone()
+            .unwrap();
+        let sidecar = json!({"schema":mathesis_verifier::priority::SCHEMA,"targets":{"request-563":{
+            "request":563,"target_digest":target["target_digest"],"canonical_source_digest":source,"priority":"start_here",
+            "why":{"en":"The coefficient congruence supplies the integral triangular construction.","zh":"系数同余为后续逐项构造提供整除基础，适合熟悉形式幂级数的贡献者。"},
+            "dependencies":[],"prerequisites":{"en":["Integer formal power series and coefficient extraction"],"zh":["整数形式幂级数、系数提取与整除证明"]},
+            "effort":{"en":"A complete coefficient proof including composite and endpoint cases.","zh":"完整系数同余证明，必须覆盖合数与两个端点；不是预计工时。"}
+        }}});
+        let empty = SharedRequestsSnapshot::default();
+        let set = BTreeSet::new();
+        let baseline = fetch_from(
+            &association_github(&registry, Some(&evidence), &issues, false),
+            &empty,
+            &set,
+            &set,
+        )
+        .await
+        .unwrap();
+        for variant in [
+            "current",
+            "target_drift",
+            "source_drift",
+            "malformed",
+            "unavailable",
+            "changed_request",
+        ] {
+            let mut current_issues = issues.clone();
+            if variant == "changed_request" {
+                let issue = current_issues
+                    .iter_mut()
+                    .find(|i| i["number"] == 563)
+                    .unwrap();
+                issue["body"] = json!(format!(
+                    "{}\nA changed source clause.",
+                    issue["body"].as_str().unwrap()
+                ));
+            }
+            let mut github = association_github(&registry, Some(&evidence), &current_issues, false);
+            let mut value = sidecar.clone();
+            match variant {
+                "target_drift" => {
+                    value["targets"]["request-563"]["target_digest"] = json!("f".repeat(64))
+                }
+                "source_drift" => {
+                    value["targets"]["request-563"]["canonical_source_digest"] =
+                        json!("f".repeat(64))
+                }
+                "malformed" => value["schema"] = json!("unsupported"),
+                _ => (),
+            }
+            let bytes = serde_json::to_vec(&value).unwrap();
+            let sha = "e".repeat(40);
+            let responses = github.responses.as_mut().unwrap();
+            responses.get_mut(&format!("/repos/{PROOF_REPOSITORY}/git/trees/{}?recursive=1", "a".repeat(40))).unwrap()["tree"].as_array_mut().unwrap().push(json!({"path":mathesis_verifier::priority::FILE,"type":"blob","mode":"100644","sha":sha,"size":bytes.len()}));
+            responses.insert(format!("/repos/{PROOF_REPOSITORY}/git/blobs/{sha}"), if variant == "unavailable" { Value::Null } else { json!({"sha":sha,"size":bytes.len(),"encoding":"base64","content":base64::engine::general_purpose::STANDARD.encode(&bytes)}) });
+            let snapshot = fetch_from(&github, &empty, &set, &set).await.unwrap();
+            let row = snapshot.requests.iter().find(|r| r.number == 563).unwrap();
+            assert_eq!(row.priority.is_some(), variant == "current", "{variant}");
+            for row in &snapshot.requests {
+                let before = baseline
+                    .requests
+                    .iter()
+                    .find(|r| r.number == row.number)
+                    .unwrap();
+                if row.number != 563 || variant != "changed_request" {
+                    assert_eq!(
+                        row.contribution_target, before.contribution_target,
+                        "{variant}"
+                    );
+                }
+                assert_eq!(row.lean_source, before.lean_source, "{variant}");
+                assert_eq!(row.completions, before.completions, "{variant}");
+            }
+        }
+        assert_eq!(registry, original_registry);
     }
 
     #[tokio::test]

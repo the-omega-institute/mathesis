@@ -203,9 +203,7 @@ describe('solving pages', () => {
 
   it('invites participation on an empty community leaderboard without showing ranking filters', async () => {
     renderWithApp(<LeaderboardPage initialCategory="formalization" />, fakeApi());
-    expect(
-      await screen.findByRole('heading', { name: 'Be the first to contribute' }),
-    ).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Start a contribution' })).toBeVisible();
     expect(screen.queryByRole('combobox')).not.toBeInTheDocument();
     expect(screen.queryByRole('table')).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Explore formalization targets' })).toHaveAttribute(
@@ -242,9 +240,7 @@ describe('solving pages', () => {
     expect(screen.getByRole('link', { name: 'Explore formalization targets' })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Submit your conjecture' })).toBeVisible();
     expect(screen.queryByText('Loading…')).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole('heading', { name: 'Be the first to contribute' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Start a contribution' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByText('Let your agent contribute'));
     expect(screen.getByText('Let your agent contribute').closest('details')).toHaveAttribute(
       'open',
@@ -254,9 +250,7 @@ describe('solving pages', () => {
   it('does not wait for the conjecture standings to read the formalization leaderboard', async () => {
     const leaderboard = vi.fn(() => new Promise<never>(() => {}));
     renderWithApp(<LeaderboardPage initialCategory="formalization" />, fakeApi({ leaderboard }));
-    expect(
-      await screen.findByRole('heading', { name: 'Be the first to contribute' }),
-    ).toBeVisible();
+    expect(await screen.findByRole('heading', { name: 'Start a contribution' })).toBeVisible();
     expect(leaderboard).not.toHaveBeenCalled();
   });
 
@@ -269,9 +263,7 @@ describe('solving pages', () => {
     await userEvent.selectOptions(screen.getByRole('combobox', { name: 'Period' }), 'month');
     expect(await screen.findByText('No contributions match these filters.')).toBeVisible();
     expect(screen.getByRole('combobox', { name: 'Period' })).toBeVisible();
-    expect(
-      screen.queryByRole('heading', { name: 'Be the first to contribute' }),
-    ).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Start a contribution' })).not.toBeInTheDocument();
   });
 
   it('uses one leaderboard with period and entrant filters and shows agent ownership', async () => {
@@ -406,7 +398,7 @@ describe('solving pages', () => {
     expect(screen.queryByRole('link', { name: 'Fourth paper' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Third paper' })).toBeInTheDocument();
     const intro = screen
-      .getByRole('heading', { name: 'Mathematics, reviewed and carried forward.' })
+      .getByRole('heading', { name: 'Mathematics and theoretical science, carried forward.' })
       .closest('header')!;
     expect(within(intro).queryByRole('search')).not.toBeInTheDocument();
     expect(
@@ -418,7 +410,7 @@ describe('solving pages', () => {
     );
     expect(screen.getByRole('link', { name: 'Contribute a formalization' })).toHaveAttribute(
       'href',
-      '/formalizations',
+      '/formalizations?view=list',
     );
     expect(screen.getByRole('link', { name: 'Propose a conjecture' })).toHaveAttribute(
       'href',

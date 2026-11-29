@@ -39,10 +39,10 @@ export function HomePage() {
       <header className="home-hero">
         <div className="home-introduction">
           <p className="eyebrow">{t('Human questions. Shared mathematical knowledge.')}</p>
-          <h1>{t('Mathematics, reviewed and carried forward.')}</h1>
+          <h1>{t('Mathematics and theoretical science, carried forward.')}</h1>
           <p className="lede">
             {t(
-              'Bring a paper, a conjecture or a formal proof. Mathesis brings people and AI together to review new mathematics and build a connected body of knowledge, grounded in Lean.',
+              'Bring a paper, a short note or a conjecture in mathematics and the theoretical sciences. Receive research review, or choose a precise result and contribute a Lean proof with your own GitHub account.',
             )}
           </p>
           <p className="home-primary-action">
@@ -100,11 +100,13 @@ export function HomePage() {
           </article>
           <article>
             <h3>
-              <Link to={{ kind: 'formalizations' }}>{t('Contribute a formalization')}</Link>
+              <Link to={{ kind: 'formalizations', view: 'list' }}>
+                {t('Contribute a formalization')}
+              </Link>
             </h3>
             <p>
               {t(
-                'Formalize a result or a useful intermediate lemma. Share Lean sources, including a link to existing code, with credit for the mathematics and its formalization.',
+                'Choose a ready target by its mathematical use and prerequisites. Read the fixed statement, claim the task on GitHub, and open a proof pull request. GitHub runs the checks; local Lean installation is optional.',
               )}
             </p>
           </article>

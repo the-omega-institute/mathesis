@@ -1394,6 +1394,49 @@ contribution repository contains its solution, the target is no longer offered;
 `lean_source` points to that immutable proof while shared-library review is
 pending. This does not change the request to `merged`.
 
+A ready request may additionally expose `priority`, projected only from the protected
+`mathesis-papers/contribute` tree at the **same immutable revision** as its target.
+`target-priorities.json` uses the native proof-harness contract
+`mathesis.target-priorities.v1` and its shared validator. The sidecar binds the
+request number, target ID, exact target digest and resolved canonical source digest;
+it never adds fields to the immutable target record. The API projection is:
+
+```json
+{
+  "target_id": "request-563",
+  "target_digest": "<exact Target.lean SHA-256>",
+  "source_digest": "<reviewed canonical title/newline/body SHA-256>",
+  "group": "start_here",
+  "dependencies": [],
+  "reading": {
+    "label": "Start here",
+    "why": "Source-specific mathematical use and contribution reason",
+    "prerequisites": ["Required mathematics and Lean background"],
+    "effort": "What proving the complete target involves; no invented time estimate"
+  },
+  "translations": { "zh": { "label": "建议从这里开始", "why": "…", "prerequisites": ["…"], "effort": "…" } }
+}
+```
+
+Groups are `start_here`, `next` and `deep`. They are editorial participation routes,
+not importance scores, proof status or difficulty guarantees. Dependency IDs link
+to reusable work; they do not add CI/import/admission requirements. Public API and
+web order available targets first, unclaimed before claimed, then these editorial
+groups, then ascending request number as a deterministic tie-break. Ready targets
+without current guidance follow the guided groups; no editorial data is required
+for their existing proof intake. The web list initially shows ready targets and
+retains filters for the complete queue, preparation, submitted proofs and history.
+
+A missing, unreadable, invalid or stale optional sidecar withholds recommendations
+and retains target, proof, source and credit records. A canonical source change
+still invokes the existing source-binding fence independently of priority. A
+submitted or integrated proof is never reopened by editorial data. Reviewers must
+publish sidecar entries only after their target IDs and source bindings exist in
+the protected registry. Candidate drafts or their priority plan do not become
+ready through this projection. Source-bound checked translations, when available,
+supply the fixed-target reading in the selected locale; the source title, original
+links, exact Lean bytes and English review remain unchanged.
+
 A shared-library completion imported from the fixed-target route includes
 `proof_origin: {url, revision, receipt_url, integrator}`. Its `contributor` is the
 original proof author, not the porting account. The importer validates the original

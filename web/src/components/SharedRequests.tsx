@@ -8,6 +8,66 @@ import { t, useLocale } from '../i18n/locale';
 import { Link, useRouter } from '../routing/router';
 import { ProofParticipation } from './ProofParticipation';
 import { RequestDiscussion } from './RequestDiscussion';
+import {
+  compareRequests,
+  currentPriority,
+  requestSearchText,
+  requestStatement,
+} from '../lib/requestPriority';
+
+function PriorityReading({
+  row,
+  compact = false,
+}: {
+  row: SharedFormalizationRequest;
+  compact?: boolean;
+}) {
+  const locale = useLocale();
+  const priority = currentPriority(row);
+  if (!priority) return null;
+  const reading = priority.translations[locale] || priority.reading;
+  return (
+    <div className="target-guidance">
+      <p className="entry-meta">{reading.label}</p>
+      <Markdown text={reading.why} skipHtml />
+      {!compact ? (
+        <>
+          <h4>{t('Prerequisites')}</h4>
+          <ul>
+            {reading.prerequisites.map((item) => (
+              <li key={item}>{item}</li>
+            ))}
+          </ul>
+          <h4>{t('What the work involves')}</h4>
+          <Markdown text={reading.effort} skipHtml />
+          {priority.dependencies.length ? (
+            <>
+              <h4>{t('Results to build on')}</h4>
+              <ul>
+                {priority.dependencies.map((id) => (
+                  <li key={id}>
+                    {/^request-[1-9]\d*$/.test(id) ? (
+                      <Link
+                        to={{ kind: 'formalizations', view: 'list', request: Number(id.slice(8)) }}
+                      >
+                        {id}
+                      </Link>
+                    ) : (
+                      id
+                    )}
+                  </li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+          <p className="small muted">
+            {t('Submit a proof of the complete fixed target, including its boundary cases.')}
+          </p>
+        </>
+      ) : null}
+    </div>
+  );
+}
 
 function CuratedReading({ row }: { row: SharedFormalizationRequest }) {
   const locale = useLocale();
@@ -134,7 +194,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
     useCallback((signal: AbortSignal) => api.sharedFormalizationRequests({ signal }), [api]),
   );
   const [query, setQuery] = useState(initialQuery);
-  const [status, setStatus] = useState('active');
+  const [status, setStatus] = useState('ready');
   const [limit, setLimit] = useState(30);
   const chooseReady = () => {
     setStatus('ready');
@@ -212,11 +272,9 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                           : status === 'contributed'
                             ? submittedProof(row)
                             : row.state === status)) &&
-                  `${row.title}\n${row.body ?? ''}`
-                    .toLowerCase()
-                    .includes(query.trim().toLowerCase()),
+                  requestSearchText(row).toLowerCase().includes(query.trim().toLowerCase()),
             )
-            .sort((a, b) => Number(!!b.contribution_target) - Number(!!a.contribution_target));
+            .sort(compareRequests);
           return (
             <>
               {snapshot.observed_at && !selected ? (
@@ -229,23 +287,30 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                 </p>
               ) : null}
               {!selected ? (
-                <p>
-                  {t(
-                    '{ready} ready targets · {preparing} preparing · {contributed} proofs awaiting library review',
-                    {
-                      ready: snapshot.requests.filter(
-                        (r) => ['open', 'claimed'].includes(r.state) && !!r.contribution_target,
-                      ).length,
-                      preparing: snapshot.requests.filter(
-                        (r) =>
-                          ['open', 'claimed'].includes(r.state) &&
-                          !r.contribution_target &&
-                          !submittedProof(r),
-                      ).length,
-                      contributed: snapshot.requests.filter(submittedProof).length,
-                    },
-                  )}
-                </p>
+                <>
+                  <p>
+                    {t(
+                      '{ready} ready targets · {preparing} preparing · {contributed} proofs awaiting library review',
+                      {
+                        ready: snapshot.requests.filter(
+                          (r) => ['open', 'claimed'].includes(r.state) && !!r.contribution_target,
+                        ).length,
+                        preparing: snapshot.requests.filter(
+                          (r) =>
+                            ['open', 'claimed'].includes(r.state) &&
+                            !r.contribution_target &&
+                            !submittedProof(r),
+                        ).length,
+                        contributed: snapshot.requests.filter(submittedProof).length,
+                      },
+                    )}
+                  </p>
+                  <p className="small muted">
+                    {t(
+                      'Recommendations explain source use and prerequisites. Choose by your background; the order is not a ranking of mathematical importance.',
+                    )}
+                  </p>
+                </>
               ) : null}
               <div className="formalization-request-list">
                 {rows.slice(0, limit).map((row) => (
@@ -310,6 +375,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                         </Link>
                       </p>
                     ) : null}
+                    <PriorityReading row={row} compact={!selected} />
                     {!selected && row.curated_target?.motivation ? (
                       <Markdown
                         text={
@@ -325,10 +391,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                         {row.contribution_target ? (
                           <section aria-label={t('Fixed proof target')}>
                             <h3>{t('The result to formalize')}</h3>
-                            <Markdown
-                              text={row.contribution_target.review.source_statement}
-                              skipHtml
-                            />
+                            <Markdown text={requestStatement(row, locale)} skipHtml />
                             <p>
                               <ExternalLink href={row.contribution_target.source_url}>
                                 {t('Mathematical source')}

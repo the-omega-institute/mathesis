@@ -5,6 +5,7 @@ fn request(number: u64, ranked: bool) -> SharedFormalizationRequest {
     SharedFormalizationRequest {
         source_digest: String::new(),
         curated_target: None,
+        priority: None,
         number,
         title: "A precise lemma".into(),
         body: "A formalization target.".into(),
@@ -42,7 +43,105 @@ fn old_request_snapshots_load_without_body_or_discussion() {
     assert!(restored.body.is_empty());
     assert!(restored.comments.is_empty());
     assert!(restored.contribution_target.is_none());
+    assert!(restored.priority.is_none());
     assert!(restored.completions[0].proof_origin.is_none());
+}
+
+#[tokio::test]
+async fn optional_priority_order_is_bound_and_never_changes_target_or_credit() {
+    let w = World::new().await;
+    let make_ready = |number: u64, group: &str| {
+        let mut row = request(number, false);
+        row.state = "open".into();
+        row.completions.clear();
+        row.source_digest = "c".repeat(64);
+        let lean = "import Mathlib\ndef wishpool_target_prop : Prop := True\n";
+        row.contribution_target = Some(PreparedRequestTarget {
+            request_source_digest: Some(row.source_digest.clone()),
+            id: format!("request-{number}"),
+            revision: "a".repeat(40),
+            lean: lean.into(),
+            target_digest: format!("{:x}", sha2::Sha256::digest(lean.as_bytes())),
+            toolchain: format!("leanprover/lean4:v4.35.0, Mathlib {}", "b".repeat(40)),
+            source_url: "https://example.invalid/test-only-source".into(),
+            review: RequestTargetReview {
+                reviewer: "maintainer".into(),
+                source_statement: "Fixture only.".into(),
+                definitions: "None for this fixture.".into(),
+                hypotheses: "None for this fixture.".into(),
+                conclusion: "True in a test fixture.".into(),
+                correspondence: "No real mathematical claim.".into(),
+                scope: "Test fixture; no credit.".into(),
+            },
+        });
+        row.priority = Some(RequestPriority {
+            target_id: format!("request-{number}"),
+            target_digest: row
+                .contribution_target
+                .as_ref()
+                .unwrap()
+                .target_digest
+                .clone(),
+            source_digest: row.source_digest.clone(),
+            group: group.into(),
+            dependencies: vec![],
+            reading: RequestPriorityReading {
+                label: "A focused entry".into(),
+                why: "A source-specific result supplies the next construction.".into(),
+                prerequisites: vec!["Finite arithmetic".into()],
+                effort: "Complete the fixed statement and all its boundaries.".into(),
+            },
+            translations: Default::default(),
+        });
+        row
+    };
+    use sha2::Digest;
+    let mut stale = make_ready(1, "start_here");
+    stale.priority.as_mut().unwrap().source_digest = "d".repeat(64);
+    let snapshot = SharedRequestsSnapshot {
+        revision: 1,
+        observed_at: Some(chrono::Utc::now()),
+        requests: vec![
+            make_ready(20, "deep"),
+            make_ready(8, "start_here"),
+            make_ready(5, "start_here"),
+            stale,
+            request(2, false),
+        ],
+    };
+    w.app
+        .replace_shared_formalization_requests(&snapshot, 0)
+        .await
+        .unwrap();
+    let public = w.app.shared_formalization_requests().await.unwrap();
+    assert_eq!(
+        public.requests.iter().map(|r| r.number).collect::<Vec<_>>(),
+        [5, 8, 20, 1, 2]
+    );
+    assert!(
+        public
+            .requests
+            .iter()
+            .find(|r| r.number == 1)
+            .unwrap()
+            .priority
+            .is_none()
+    );
+    for row in &public.requests {
+        let original = snapshot
+            .requests
+            .iter()
+            .find(|r| r.number == row.number)
+            .unwrap();
+        assert_eq!(row.contribution_target, original.contribution_target);
+        assert_eq!(row.completions, original.completions);
+    }
+    assert!(public.leaderboard(false).is_empty());
+    assert_eq!(
+        w.stores.load_shared_requests().await.unwrap(),
+        snapshot,
+        "read projection preserves stored historical records"
+    );
 }
 
 #[tokio::test]

@@ -13,8 +13,11 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
       - name: Check generated hashes, exact sources and indexes
-        run: python3 scripts/check.py
+        run: sh scripts/check.sh
       - name: Install the pinned Lean toolchain in this job
         shell: bash
         run: |
@@ -28,7 +31,7 @@ jobs:
         working-directory: ci/mathlib
         run: lake exe cache get
       - name: Compile each compatible target separately
-        run: python3 scripts/build.py targets
+        run: sh scripts/build.sh targets
       - name: State the checks performed
         if: always()
         shell: bash

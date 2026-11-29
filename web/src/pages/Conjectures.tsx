@@ -66,26 +66,46 @@ export function ConjecturesPage() {
           <p>
             <Link to={{ kind: 'submit', intake: 'conjecture' }}>{t('Propose a conjecture')}</Link>
             {' · '}
-            <Link to={{ kind: 'formalizations' }}>{t('Contribute a formalization')}</Link>
+            <Link to={{ kind: 'formalizations', view: 'list' }}>
+              {t('Contribute a formalization')}
+            </Link>
           </p>
         </div>
       </header>
-      <ResearchProblems />
-      <Async state={paged.state} onRetry={paged.reload}>
-        {(listing) => {
-          const items = listing.items.filter((c) => (c.status ?? 'open') === 'open');
-          return items.length ? (
-            <ul className="entry-list">
-              {items.map((c) => (
-                <li key={`${c.record}:${c.claim}`}>
-                  <ConjectureEntry conjecture={c} />
-                </li>
-              ))}
-            </ul>
-          ) : null;
-        }}
-      </Async>
-      <Pager paged={paged} />
+      <section aria-labelledby="collected-questions">
+        <h2 id="collected-questions">{t('Collected open questions')}</h2>
+        <p>
+          {t(
+            'These dated source readings identify open questions or remaining cases of partially resolved problems. Collection is not a Mathesis acceptance decision or a verified proof.',
+          )}
+        </p>
+        <ResearchProblems />
+      </section>
+      <section aria-labelledby="reviewed-conjectures">
+        <h2 id="reviewed-conjectures">{t('Reviewed Mathesis conjectures')}</h2>
+        <p>
+          {t(
+            'These conjectures entered the Mathesis review process. Each entry states whether its exact Lean target has been confirmed by the author.',
+          )}
+        </p>
+        <Async state={paged.state} onRetry={paged.reload}>
+          {(listing) => {
+            const items = listing.items.filter((c) => (c.status ?? 'open') === 'open');
+            return items.length ? (
+              <ul className="entry-list">
+                {items.map((c) => (
+                  <li key={`${c.record}:${c.claim}`}>
+                    <ConjectureEntry conjecture={c} />
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="muted">{t('No reviewed open conjectures are currently listed.')}</p>
+            );
+          }}
+        </Async>
+        <Pager paged={paged} />
+      </section>
     </div>
   );
 }

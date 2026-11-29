@@ -11,7 +11,15 @@ publish = false
 name = "mathesis-catalog"
 path = "src/main.rs"
 
+[[bin]]
+name = "mathesis-ops"
+path = "src/ops_main.rs"
+
 [dependencies]
+crc32fast = "1"
+tempfile = "3"
+toml = "0.9"
+mathesis-core = { path = "../../api/crates/layer2-core" }
 flate2 = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }

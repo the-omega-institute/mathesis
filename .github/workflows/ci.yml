@@ -67,7 +67,9 @@ jobs:
                 api/*)
                   api=true images=true api_image=true
                   case "$path" in
-                    api/crates/verifier/*) verifier=true ;;
+                    # The SDK proof harness consumes this shared verifier,
+                    # including the canonical priority validator.
+                    api/crates/verifier/*) verifier=true sdk=true ;;
                     api/crates/*/src/* | api/crates/*/tests/*) [ "$verifier_alone" = true ] || verifier=true ;;
                     *) verifier=true ;;
                   esac
@@ -187,24 +189,26 @@ jobs:
           workspaces: |
             sdk/contribute
             sdk/catalog
+            sdk/catalog/projection
       - name: Format every SDK package
         run: |
           set -euo pipefail
-          for package in sdk/*; do
+          # The projection checker is also bundled into generated repositories.
+          for package in sdk/* sdk/catalog/projection; do
             [ -f "$package/Cargo.toml" ] || continue
             (cd "$package" && cargo fmt --check)
           done
       - name: Lint every SDK package
         run: |
           set -euo pipefail
-          for package in sdk/*; do
+          for package in sdk/* sdk/catalog/projection; do
             [ -f "$package/Cargo.toml" ] || continue
             (cd "$package" && cargo clippy --locked --all-targets -- -D warnings)
           done
       - name: Test every SDK package
         run: |
           set -euo pipefail
-          for package in sdk/*; do
+          for package in sdk/* sdk/catalog/projection; do
             [ -f "$package/Cargo.toml" ] || continue
             (cd "$package" && cargo test --locked)
           done

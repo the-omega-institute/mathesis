@@ -146,7 +146,7 @@ last-solve time; the JSON retains every field.
 
 ## Verifier pins and compilation
 
-`sdk/catalog/scripts/refresh-verifier-pins.py` reads `infra/verifier/` in the same
+`mathesis-ops refresh-verifier-pins --root .` reads `infra/verifier/` in the same
 Mathesis checkout. It performs anonymous GETs of dependency manifests at the
 exact direct revisions, checks conflicts, discovers the packages' Lake config
 filenames, and generates `sdk/catalog/verifier-pins.json`. No Lean source tree
@@ -172,10 +172,10 @@ pinned toolchain installed, a clone prepares Mathlib with:
 cd ci/mathlib
 lake exe cache get
 cd ../..
-python3 scripts/check.py
-python3 scripts/build.py targets
+sh scripts/check.sh
+sh scripts/build.sh targets
 # Or choose one exact target path from index/modules.json:
-python3 scripts/build.py curated/<id>/v<version>/Target.lean
+sh scripts/build.sh curated/<id>/v<version>/Target.lean
 ```
 
 The target command compiles all compatible confirmed and curated target files,
@@ -191,9 +191,9 @@ the recorded revisions. The reference module list is included in
 87 minutes. Then run:
 
 ```sh
-python3 scripts/build.py proofs/<work>/v<version>/<claim>/<attempt> --workspace .
+sh scripts/build.sh proofs/<work>/v<version>/<claim>/<attempt> --workspace .
 # An existing matching prepared workspace avoids rebuilding dependencies:
-python3 scripts/build.py disproofs/<work>/v<version>/<claim>/<attempt> \
+sh scripts/build.sh disproofs/<work>/v<version>/<claim>/<attempt> \
   --workspace /path/to/prepared/workspace
 ```
 
@@ -233,7 +233,7 @@ as a passed compile. Hosted execution of the workflow remains to be observed.
 
 The external catalog publisher stages snapshot → fetch → render → check, then
 rerenders/checks with its publication plan. It additionally runs the clone's
-`formalization/scripts/check.py` and validates the projection schema before
+`formalization/scripts/check.sh` and validates the projection schema before
 sealing the stage. A source pin predating this renderer fails before any remote
 write. Formalization output enters the same stage seal as catalog/profile/site.
 
@@ -282,7 +282,7 @@ The following command compiled the exact version-2 curator target for
 Alekseyev's conjecture on the last two base-p digits successfully:
 
 ```sh
-python3 scripts/build.py \
+sh scripts/build.sh \
   curated/e727ed23b6a60bf721ed035c9e8e8f02fcda77fe1376b972fab384fe732619f3/v2/Target.lean \
   --workspace /Users/lexa/Desktop/lexa/omega/trureturing
 ```

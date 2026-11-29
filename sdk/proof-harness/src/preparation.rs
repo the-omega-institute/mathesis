@@ -199,7 +199,7 @@ pub fn validate(
         }
     }
     Ok(
-        json!({"state":"awaiting_pinned_elaboration_and_owner_review", "proposal_digest":digest(&packed(proposal)?), "audit_digest":digest(&packed(audit)?), "target_digest":proposal["target"]["target_digest"]}),
+        json!({"state":if audit["disposition"] == "supported" { "awaiting_pinned_elaboration_and_owner_review" } else { "requires_source_revision" }, "proposal_digest":digest(&packed(proposal)?), "audit_digest":digest(&packed(audit)?), "target_digest":proposal["target"]["target_digest"]}),
     )
 }
 
@@ -309,6 +309,14 @@ pub fn decide(input: &Value) -> Result<Value> {
             reading(&input["proposal"])?;
             Ok(json!({"validated":true}))
         }
+        "priority" => {
+            crate::priority::validate(
+                &input["registry"],
+                input.get("evidence").filter(|v| !v.is_null()),
+                &input["priority"],
+            )?;
+            Ok(json!({"validated":true}))
+        }
         "validate" => {
             let record = &input["record"];
             require(
@@ -332,7 +340,7 @@ pub fn decide(input: &Value) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn fixture() -> (Value, Value, BTreeMap<String, String>) {
+    pub(super) fn fixture() -> (Value, Value, BTreeMap<String, String>) {
         let source =
             "A bounded transport fixture; this is not mathematical correspondence evidence.";
         let lean = "import Mathlib\ndef wishpool_target_prop : Prop := True\n";
@@ -374,7 +382,7 @@ mod tests {
             "author",
             "unanchored",
             "omitted",
-            "vacuity",
+            "stale_target_digest",
             "reason",
             "unsupported",
             "duplicate",
@@ -389,7 +397,7 @@ mod tests {
                     a["proposal_digest"] = digest(&packed(&p).unwrap()).into();
                 }
                 "omitted" => a["omitted_source_clauses"] = json!(["extra conclusion"]),
-                "vacuity" => {
+                "stale_target_digest" => {
                     p["target"]["lean"] =
                         "import Mathlib\ndef wishpool_target_prop : Prop := False → True".into()
                 }
@@ -408,5 +416,236 @@ mod tests {
         a["clauses"][0]["verdict"] = "gap".into();
         a["omitted_source_clauses"] = json!(["unresolved clause"]);
         assert!(validate(&p, &a, &s).is_ok());
+    }
+}
+
+/// Stage already authored/audited source packets for the existing pinned
+/// elaborator. Reads canonical GitHub issue JSON as data; caller owns freshness.
+/// No registry, target admission, source review or proof receipt is created.
+pub fn stage_candidate(
+    packet: &std::path::Path,
+    audit_file: &std::path::Path,
+    canonical_file: &std::path::Path,
+    environment_dir: &std::path::Path,
+    destination: &std::path::Path,
+) -> Result<()> {
+    use std::fs;
+    fn load(path: &std::path::Path, cap: usize) -> Result<Value> {
+        let metadata = fs::symlink_metadata(path).map_err(|e| e.to_string())?;
+        require(
+            metadata.is_file()
+                && !metadata.file_type().is_symlink()
+                && metadata.len() <= cap as u64,
+            "unsafe or oversized candidate artifact",
+        )?;
+        serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())
+    }
+    let proposal = load(&packet.join("proposal.json"), 512 * 1024)?;
+    let audit = load(audit_file, 512 * 1024)?;
+    let canonical = load(canonical_file, 128 * 1024)?;
+    require(
+        canonical["state"] == "open"
+            && canonical.get("pull_request").is_none()
+            && canonical["number"] == proposal["request"]
+            && canonical["title"]
+                .as_str()
+                .is_some_and(|s| s.starts_with("[Formalization]")),
+        "candidate does not match an open canonical formalization issue",
+    )?;
+    let canonical_digest = mathesis_verifier::source_binding::canonical_digest(
+        string(&canonical, "title")?,
+        canonical["body"].as_str().ok_or("missing canonical body")?,
+    );
+    require(
+        proposal["source_digest"] == canonical_digest,
+        "candidate binds stale canonical issue bytes",
+    )?;
+    let mut sources = BTreeMap::new();
+    for name in source_names(&proposal)? {
+        let path = packet.join("sources").join(&name);
+        let meta = fs::symlink_metadata(&path).map_err(|e| e.to_string())?;
+        require(
+            meta.is_file() && !meta.file_type().is_symlink() && meta.len() <= 2 * 1024 * 1024,
+            "unsafe candidate source",
+        )?;
+        sources.insert(name, fs::read_to_string(path).map_err(|e| e.to_string())?);
+    }
+    validate(&proposal, &audit, &sources)?;
+    require(
+        audit["disposition"] == "supported",
+        "source review requires revision; do not elaborate as supported candidate",
+    )?;
+    let environment = mathesis_verifier::Environment::read(environment_dir)?;
+    require(
+        environment.lean_toolchain == proposal["environment"]["lean_toolchain"]
+            && environment.mathlib_revision == proposal["environment"]["mathlib_revision"]
+            && environment.libraries.is_empty(),
+        "candidate environment differs from protected Mathlib profile",
+    )?;
+    let mut files = BTreeMap::new();
+    for name in crate::ENVIRONMENT_FILES {
+        let source = fs::read_to_string(environment_dir.join(name)).map_err(|e| e.to_string())?;
+        let expected = digest(&source);
+        if let Some(recorded) = proposal["environment_files"].get(name) {
+            require(
+                *recorded == expected,
+                "candidate environment-file binding differs",
+            )?;
+        }
+        files.insert(name.to_string(), expected);
+    }
+    let lean = string(&proposal["target"], "lean")?;
+    mathesis_verifier::validate_target(lean)?;
+    require(
+        !destination.exists(),
+        "candidate staging destination must be absent",
+    )?;
+    fs::create_dir_all(destination).map_err(|e| e.to_string())?;
+    let id = string(&proposal, "target_id")?;
+    for (name, value) in [
+        (
+            "environment.json",
+            serde_json::to_value(environment).map_err(|e| e.to_string())?,
+        ),
+        (
+            "environment-files.json",
+            serde_json::to_value(files).map_err(|e| e.to_string())?,
+        ),
+        (
+            "candidate.json",
+            json!({"schema":"mathesis.target-candidate.v1","target_id":id,"proposal_digest":digest(&packed(&proposal)?),"audit_digest":digest(&packed(&audit)?),"canonical_source_digest":canonical_digest,"state":"awaiting_pinned_elaboration_and_owner_review"}),
+        ),
+    ] {
+        fs::write(destination.join(name), packed(&value)?).map_err(|e| e.to_string())?;
+    }
+    fs::write(destination.join(format!("{id}.lean")), lean).map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod semantic_refusal_tests {
+    use super::*;
+    #[test]
+    fn consistently_rehashed_semantic_mismatch_still_needs_source_review() {
+        // This test models a real review refusal, not an English/Lean oracle.
+        // All bytes/hashes are mutually consistent; the independent reviewer
+        // records the omitted source conclusion and refuses supported status.
+        let source = "For every natural number n, n + 0 = n. This requires the complete quantified equality, including zero.";
+        for (lean, reason) in [
+            (
+                "import Mathlib\ndef wishpool_target_prop : Prop := False → True\n",
+                "The added False antecedent makes the implication vacuous and omits the requested universal equality.",
+            ),
+            (
+                "import Mathlib\ndef wishpool_target_prop : Prop := ∃ n : ℕ, n + 0 = n\n",
+                "An existential witness weakens the requested universal quantifier; arbitrary natural n is omitted.",
+            ),
+            (
+                "import Mathlib\ndef wishpool_target_prop : Prop := ∀ n : ℕ, 0 < n → n + 0 = n\n",
+                "The positive-only restriction omits the source's zero boundary case, so the requested domain is incomplete.",
+            ),
+        ] {
+            let mut p = json!({"schema":"mathesis.target-proposal.v1","request":1,"target_id":"request-1","source_digest":"a".repeat(64),"producer_operation":"author","target":{"request":1,"request_source_digest":"a".repeat(64),"state":"preparing","lean":lean,"target_digest":digest(lean)},"environment":{"lean_toolchain":"leanprover/lean4:v4.35.0","mathlib_revision":"56a005855ea17e0b0958f73ec801ae140b0a1679"},"sources":{"source.txt":{"sha256":digest(source)}},"clauses":[{"id":"whole","source":"source.txt","excerpt":source,"lean_fragment":"wishpool_target_prop"}]});
+            for locale in ["en", "zh"] {
+                for field in ["statement", "motivation", "credit", "contribution"] {
+                    p["reading"][locale][field] = source.into();
+                }
+            }
+            let mut a = json!({"schema":"mathesis.target-audit.v1","request":1,"source_digest":p["source_digest"],"proposal_digest":digest(&packed(&p).unwrap()),"reviewer_operation":"independent-review","disposition":"revise","omitted_source_clauses":["complete requested universal equality"],"source_completeness_argument":format!("The reviewer checked the complete source statement, definitions and boundary cases. {reason}"),"clauses":[{"clause":"whole","verdict":"gap"}]});
+            for key in [
+                "quantifiers",
+                "definitions",
+                "hypotheses",
+                "conclusion",
+                "boundary_cases",
+                "nonvacuity",
+                "dependencies",
+                "scope_and_credit",
+            ] {
+                a["clauses"][0][key] = reason.into();
+            }
+            let decision = validate(
+                &p,
+                &a,
+                &BTreeMap::from([("source.txt".into(), source.into())]),
+            )
+            .unwrap();
+            assert_eq!(decision["state"], "requires_source_revision");
+            a["disposition"] = "supported".into();
+            assert!(
+                validate(
+                    &p,
+                    &a,
+                    &BTreeMap::from([("source.txt".into(), source.into())])
+                )
+                .is_err()
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod staging_tests {
+    use super::*;
+    use std::fs;
+    #[test]
+    fn candidate_staging_fences_fresh_source_audit_and_environment_without_admission() {
+        let (mut p, mut a, sources) = super::tests::fixture();
+        let canonical = json!({"number":1,"title":"[Formalization] Synthetic statement","body":"Complete synthetic canonical source fixture.","state":"open"});
+        let d = mathesis_verifier::source_binding::canonical_digest(
+            canonical["title"].as_str().unwrap(),
+            canonical["body"].as_str().unwrap(),
+        );
+        p["source_digest"] = d.clone().into();
+        p["target"]["request_source_digest"] = d.clone().into();
+        a["source_digest"] = d.into();
+        a["proposal_digest"] = digest(&packed(&p).unwrap()).into();
+        let t = tempfile::tempdir().unwrap();
+        let packet = t.path().join("packet");
+        let env = t.path().join("environment");
+        fs::create_dir_all(packet.join("sources")).unwrap();
+        fs::create_dir(&env).unwrap();
+        fs::write(packet.join("proposal.json"), packed(&p).unwrap()).unwrap();
+        for (name, source) in sources {
+            fs::write(packet.join("sources").join(name), source).unwrap();
+        }
+        let audit = t.path().join("audit.json");
+        let current = t.path().join("current.json");
+        fs::write(&audit, packed(&a).unwrap()).unwrap();
+        fs::write(&current, packed(&canonical).unwrap()).unwrap();
+        let pins: Value =
+            serde_json::from_str(include_str!("../../catalog/verifier-pins.json")).unwrap();
+        fs::write(env.join("lean-toolchain"), "leanprover/lean4:v4.35.0\n").unwrap();
+        fs::write(
+            env.join("lakefile.toml"),
+            pins["mathlib_lakefile"].as_str().unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            env.join("lake-manifest.json"),
+            packed(&pins["mathlib_manifest"]).unwrap(),
+        )
+        .unwrap();
+        let out = t.path().join("staged");
+        stage_candidate(&packet, &audit, &current, &env, &out).unwrap();
+        assert_eq!(
+            fs::read_to_string(out.join("request-1.lean")).unwrap(),
+            p["target"]["lean"].as_str().unwrap()
+        );
+        assert!(!out.join("receipt.json").exists() && !out.join("targets.json").exists());
+        assert!(stage_candidate(&packet, &audit, &current, &env, &out).is_err());
+        let mut stale = canonical.clone();
+        stale["body"] = "changed source".into();
+        fs::write(&current, packed(&stale).unwrap()).unwrap();
+        let missing = t.path().join("never-staged");
+        assert!(stage_candidate(&packet, &audit, &current, &env, &missing).is_err());
+        assert!(!missing.exists());
+        fs::write(&current, packed(&canonical).unwrap()).unwrap();
+        a["disposition"] = "revise".into();
+        a["clauses"][0]["verdict"] = "gap".into();
+        fs::write(&audit, packed(&a).unwrap()).unwrap();
+        assert!(stage_candidate(&packet, &audit, &current, &env, &missing).is_err());
+        assert!(!missing.exists());
     }
 }

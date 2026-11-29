@@ -40,12 +40,12 @@ the public snapshot.
 An operator must authorize public collection inclusion. Run from the repository:
 
 ```sh
-python3 docs/operations/import_project_notes.py \
+mathesis-ops import-project-notes \
   --selections /private/path/to/intake \
   --artifacts /private/path/to/scientific-artifacts \
   --published-on YYYY-MM-DD \
   --authorize-publication
-python3 -m unittest discover -s docs/operations -v
+cargo test --locked --manifest-path sdk/catalog/Cargo.toml operations::notes
 ```
 
 The importer checks upstream PASS/result binding, work identity and revision,

@@ -299,3 +299,95 @@ There is no dedicated collected-proof CMA sandbox or proof-generation queue.
 Startup supersedes only obsolete `collected_formalization` jobs that are waiting,
 failed or whose leases expired; proofs, receipts, active leases, exposition and
 review histories are retained.
+
+## Native SDK pipeline controls and caller inventory
+
+Build the exact reviewed Mathesis revision with the existing locked SDK checks:
+
+```sh
+cargo build --locked --release --manifest-path sdk/proof-harness/Cargo.toml
+cargo build --locked --release --manifest-path sdk/catalog/Cargo.toml --bin mathesis-ops
+cargo test --locked --manifest-path sdk/proof-harness/Cargo.toml
+cargo test --locked --manifest-path sdk/catalog/Cargo.toml
+```
+
+`mathesis-contribute` and `mathesis-catalog` keep their existing Rust commands.
+The new `mathesis-ops` binary is an operator entry point in the same catalog SDK;
+it adds no service, ledger, scheduler, paid operation or publication authority.
+All owned Python production paths and their runtime callers are replaced below.
+Removed Python tests are carried forward as native transport/evidence fixtures;
+they are not a second production policy engine.
+
+| Former production path | Native replacement | Actual caller and boundary |
+|---|---|---|
+| `sdk/proof-harness/templates/prepare-proof.py`, generated `tools/prepare-proof.py` | `mathesis-proof-harness prepare REPO ID`, generated `tools/prepare-proof.sh` | Scaffold README/contributor workspace; preserves existing authored Solution and links, no proof receipt |
+| `sdk/proof-harness/templates/publish-receipt.py` | `mathesis-proof-harness publish-receipt EVENT.json` | Pinned generated `publish-receipt.yml`; trusted workflow/run/artifact/exact-head intake, protected merge, immutable release and recovery |
+| `sdk/catalog/template/formalization/scripts/check.py` | Generated `sh scripts/check.sh`, bundled locked `mathesis-projection check ROOT` | Generated projection CI and producer consumers; offline exact sources/index/hash checks only |
+| `sdk/catalog/template/formalization/scripts/build.py` | Generated `sh scripts/build.sh UNIT [--workspace PATH]` | Generated projection CI and clone operators; separately compiled units using existing Lean/Lake, no verification or credit |
+| `sdk/catalog/scripts/refresh-verifier-pins.py` | `mathesis-ops refresh-verifier-pins --root .` | Explicit verifier-input maintenance; published JSON/config GETs at exact revisions only |
+| `sdk/collection/deliver_collected_paper.py` | `mathesis-ops deliver REPO [existing delivery options]` | `docs/templates/deliver-methodology-paper.yml` and operator delivery; server/domain validation and existing trusted account authority |
+| `docs/operations/import_project_notes.py` | `mathesis-ops import-project-notes --selections PATH --artifacts PATH --published-on DATE --authorize-publication [--web web]` | Explicit selected-package import; complete batch checked before public writes, original credit and immutable artifacts retained |
+| `docs/operations/update_theory_catalog.py` | `mathesis-ops update-theory-catalog --root . --tree TREE.json` | Explicit read-only upstream tree consumption; validates full exact Mathlib tree and area coverage before updating downstream data |
+| `.github/scripts/deploy_display.py` | `mathesis-ops display-prepare --run-id ID --plan PLAN`, `display-apply --plan PLAN [--dry-run]` | `display-rollout.yml`; exact CI/image/source receipts, Web-only delta, one optimistic write and actual readiness/public readback |
+| Embedded Python image-receipt snippets | `mathesis-ops image-receipts --kind app\|verifier --output PATH` | Existing `publish-images.yml` app/verifier jobs; same exact source/image/run fields and artifact names |
+
+The proof scaffold and generated formalization tree emit native controls only.
+A projection includes its Rust tool sources, manifest and lockfile inside the
+existing generated hash manifest; `scripts/check.sh` and `scripts/build.sh` invoke
+that exact local source. Bundle validation is shared with the catalog producer,
+not independently reimplemented in a generated Python policy. Dependency caches
+and toolchain installation remain the existing CI's execution details.
+
+The canonical pure priority validator lives in `api/crates/verifier/src/priority.rs`,
+beside its existing canonical source-binding resolver. Protected maintenance uses
+the SDK's compatibility re-export; API refresh uses the verifier directly. The API
+workspace and API/worker image retain their existing verifier dependency and need
+no SDK source, templates or operational dependency in their build context.
+
+The workflow blast radius is limited to existing SDK callers: the SDK CI job
+formats/lints/tests every `sdk/*` Cargo package and the independently bundled
+`sdk/catalog/projection` on SDK-changing Mathesis PRs and pushes to `develop`/`main`;
+PR changes in the shared `api/crates/verifier/` dependency also select that SDK
+job so verifier/priority interface changes check the existing harness caller;
+the existing proof scaffold changes only consumer proof/receipt jobs; generated
+projection CI retains integrity and actual pinned target compilation; the optional
+collection template builds/tests its exact reviewed Rust helper; image publication
+adds native receipt generation after its existing source/CI gate; display rollout
+builds/tests its Rust control and retains the existing scoped CD credential.
+No required check, branch protection, runner default, upstream workflow or automatic
+API/worker deployment authority changes. A source delta outside Web/display
+maintenance still needs the existing explicit operator deployment path.
+
+Proof receipt recovery retains the original `proof-pr-N-HEAD` identity and exact
+plan/receipt/kernel assets. HTTP 404 alone establishes release absence; a failed
+lookup or lost publication result stays uncertain and must recover under the same
+tag. Python-era record formatting does not require rewriting old releases. Each required
+release asset is read back against its original bytes (record JSON is compared
+semantically). A partial original release receives only missing original assets,
+without clobbering existing assets or changing its notes; an interrupted draft
+is published only after complete evidence readback.
+ZIP receipts are bounded before and after decompression, and duplicate original
+central entries fail even if an archive library indexes names uniquely. Ordinary
+maintenance never auto-merges as a proof or produces proof credit.
+
+Collection packaging retains the legacy ZIP_STORED timestamp, mode, filename order
+and header bytes, preserving source digests and immutable version retries. Its
+local envelope validation calls the existing API domain implementation. The server
+continues to authenticate the operator and enforce predecessor/version identity.
+No redirect or blind POST retry forwards private credentials or duplicates work.
+
+For source preparation, use the harness `preparation-check` contract and
+`prepare-candidate PACKET AUDIT CURRENT_ISSUE ENVIRONMENT OUTPUT` described in
+[sdk/proof-harness](../sdk/proof-harness/README.md). The output feeds the existing
+pinned `elaborate` path and its closed-Prop guard. It does not issue a proof or
+admit a target. Fresh canonical inputs, independent whole-source review, actual
+pinned elaboration and protected owner admission remain separate necessary gates.
+The priority wire contract is [§29](contract/29-formalization-pool.md); it binds
+editorial metadata to existing target/source identities without editing historical
+records. Existing proof/environment/source-binding and release bytes stay intact.
+
+Downstream catalog/template publishers and already installed contribution controls
+must pin this reviewed SDK revision and regenerate/synchronize their owned callers
+before cutover. Their release order belongs to the caller; no removed Python
+entrypoint is retained as an automatic fallback. External Lean, Lake, tbook, TeX,
+media engines, GitHub, NyxID and CD remain their existing interfaces.

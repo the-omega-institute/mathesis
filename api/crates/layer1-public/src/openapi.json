@@ -11091,6 +11091,9 @@
           },
           "contribution_target": {
             "$ref": "#/components/schemas/PreparedRequestTarget"
+          },
+          "priority": {
+            "$ref": "#/components/schemas/RequestPriority"
           }
         }
       },
@@ -11643,6 +11646,79 @@
             "type": "object",
             "additionalProperties": {
               "$ref": "#/components/schemas/RequestCurationTranslation"
+            }
+          }
+        }
+      },
+      "RequestPriorityReading": {
+        "type": "object",
+        "required": [
+          "label",
+          "why",
+          "prerequisites",
+          "effort"
+        ],
+        "properties": {
+          "label": {
+            "type": "string"
+          },
+          "why": {
+            "type": "string"
+          },
+          "prerequisites": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "effort": {
+            "type": "string"
+          }
+        }
+      },
+      "RequestPriority": {
+        "type": "object",
+        "description": "Optional protected editorial guidance bound to the exact available target and canonical source. Never admission, proof verification or credit.",
+        "required": [
+          "target_id",
+          "target_digest",
+          "source_digest",
+          "group",
+          "dependencies",
+          "reading",
+          "translations"
+        ],
+        "properties": {
+          "target_id": {
+            "type": "string"
+          },
+          "target_digest": {
+            "type": "string"
+          },
+          "source_digest": {
+            "type": "string"
+          },
+          "group": {
+            "type": "string",
+            "enum": [
+              "start_here",
+              "next",
+              "deep"
+            ]
+          },
+          "dependencies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "reading": {
+            "$ref": "#/components/schemas/RequestPriorityReading"
+          },
+          "translations": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/RequestPriorityReading"
             }
           }
         }

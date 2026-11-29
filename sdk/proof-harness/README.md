@@ -67,3 +67,41 @@ no independent Python semantic evidence policy. Inputs are capped at 40 MiB,
 sources at 16 documents of 2 MiB each. These are evidence/identity checks, not
 mathematical equivalence or proof decisions. Supported source reviews still need
 actual pinned elaboration and protected maintainer acceptance.
+
+Native contributor and publisher commands are:
+
+```sh
+mathesis-proof-harness prepare /path/to/contribute request-563
+mathesis-proof-harness publish-receipt /path/to/GITHUB_EVENT.json
+mathesis-proof-harness prepare-candidate PACKET_DIR AUDIT.json CURRENT_ISSUE.json ENVIRONMENT_DIR OUTPUT_DIR
+```
+
+`prepare` preserves authored solutions and helpers and links them into the local
+workspace; reruns never replace a regular edited workspace module. `publish-receipt`
+uses the installed `gh` interface only from the pinned trusted workflow. It binds
+workflow ID/path/event/repository, run attempt and candidate SHA, artifact digest,
+bounded ZIP inventory, original contributor, complete aggregate receipt and kernel
+log before merge/publication. A confirmed missing release is distinct from an
+uncertain GitHub failure. Publication recovery reuses the original tag and raw
+assets; existing Python-era release bodies are compared as JSON without rewriting
+their bytes. Required release assets are read back; partial uploads recover only
+missing original assets under the same tag and never replace differing bytes. An
+interrupted draft becomes public only after complete evidence readback. Maintenance
+cannot enter proof admission or receive proof credit.
+
+`prepare-candidate` validates complete source bytes and independent supported audit,
+current canonical title/body digest and exact protected environment, then stages
+inputs for the existing `elaborate` command. It requires an absent output directory.
+The current issue file is raw canonical GitHub JSON (`number`, `title`, `body`,
+`state`); the caller obtains a fresh snapshot. The packet is never normalized or
+silently repaired: author drafts with extra fields in their eventual strict Target
+record still need an explicitly reviewed schema adaptation before owner admission.
+The original packets and all audit/proposal digests remain available to that review.
+Staging, successful compilation and supported model review confer no readiness.
+
+The protected priority sidecar and `preparation-check` action `priority` share
+[§29](../../docs/contract/29-formalization-pool.md). Existing target/registry strict
+schemas and whole-record source binding hashes are unchanged. Source audits with
+`disposition: revise` return `requires_source_revision`; fully rehashed source
+weakening/vacuity examples remain refused because of the recorded source review,
+not because a syntactic checker establishes semantic equivalence.

@@ -10,6 +10,7 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, process::Command};
 
+pub mod priority;
 pub mod source_binding;
 
 pub const STANDARD_AXIOMS: [&str; 3] = ["propext", "Classical.choice", "Quot.sound"];

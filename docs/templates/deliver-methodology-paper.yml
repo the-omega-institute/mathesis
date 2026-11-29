@@ -31,16 +31,17 @@ jobs:
           ref: ${{ vars.MATHESIS_DELIVERY_REVISION }}
           path: mathesis
           persist-credentials: false
-          sparse-checkout: sdk/collection
-      - uses: actions/setup-python@v5
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
         with:
-          python-version: '3.12'
-      - name: Test the pinned helper
-        run: python3 -m unittest discover -s mathesis/sdk/collection -v
+          toolchain: 1.95.0
+      - name: Test and build the pinned native helper
+        run: |
+          cargo test --locked --manifest-path mathesis/sdk/catalog/Cargo.toml operations::collection
+          cargo build --locked --release --manifest-path mathesis/sdk/catalog/Cargo.toml --bin mathesis-ops
       - name: Validate and deliver immutable version
         env:
           MATHESIS_URL: ${{ vars.MATHESIS_URL }}
           MATHESIS_TOKEN: ${{ secrets.MATHESIS_TOKEN }}
         run: |
-          python3 mathesis/sdk/collection/deliver_collected_paper.py paper --dry-run > /dev/null
-          python3 mathesis/sdk/collection/deliver_collected_paper.py paper --auto-previous-version
+          mathesis/sdk/catalog/target/release/mathesis-ops deliver paper --dry-run > /dev/null
+          mathesis/sdk/catalog/target/release/mathesis-ops deliver paper --auto-previous-version

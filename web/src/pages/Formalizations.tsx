@@ -33,7 +33,7 @@ export function FormalizationsPage({
           <p className="lede">
             {t(
               view === 'list'
-                ? 'Read the result, claim a target, and submit a Lean proof. You can work on it yourself or with an agent.'
+                ? 'Choose a ready result by its mathematical use and prerequisites. Read the statement, claim the task on GitHub, and open a proof pull request. A GitHub account is sufficient; local Lean installation is optional.'
                 : 'Lean is free, open-source software that checks mathematical proofs step by step. Explore how results build on one another, find a proof to contribute, and receive credit for your work.',
             )}
           </p>

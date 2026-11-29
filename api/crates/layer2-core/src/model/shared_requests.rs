@@ -40,6 +40,78 @@ pub struct RequestCurationTranslation {
     pub contribution: String,
 }
 
+/// Optional protected editorial guidance. This never grants target or proof admission.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestPriority {
+    pub target_id: String,
+    pub target_digest: String,
+    pub source_digest: String,
+    pub group: String,
+    pub dependencies: Vec<String>,
+    pub reading: RequestPriorityReading,
+    #[serde(default)]
+    pub translations: std::collections::BTreeMap<String, RequestPriorityReading>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RequestPriorityReading {
+    pub label: String,
+    pub why: String,
+    pub prerequisites: Vec<String>,
+    pub effort: String,
+}
+
+impl SharedFormalizationRequest {
+    /// A stale optional projection must not affect any authoritative record.
+    pub fn current_priority(&self) -> Option<&RequestPriority> {
+        let priority = self.priority.as_ref()?;
+        let target = self.contribution_target.as_ref()?;
+        (["open", "claimed"].contains(&self.state.as_str())
+            && ["start_here", "next", "deep"].contains(&priority.group.as_str())
+            && priority.source_digest.len() == 64
+            && priority.target_id == target.id
+            && priority.target_digest == target.target_digest
+            && priority.source_digest == self.source_digest
+            && target.request_source_digest.as_deref() == Some(priority.source_digest.as_str()))
+        .then_some(priority)
+    }
+}
+
+/// Ready work first; protected editorial order within it; stable request order
+/// when guidance is unavailable. No score or inference of mathematical importance.
+pub fn compare_shared_requests(
+    a: &SharedFormalizationRequest,
+    b: &SharedFormalizationRequest,
+) -> std::cmp::Ordering {
+    b.contribution_target
+        .is_some()
+        .cmp(&a.contribution_target.is_some())
+        .then_with(|| {
+            if a.contribution_target.is_some() {
+                (a.state == "claimed").cmp(&(b.state == "claimed"))
+            } else {
+                std::cmp::Ordering::Equal
+            }
+        })
+        .then_with(|| match (a.current_priority(), b.current_priority()) {
+            (Some(a), Some(b)) => {
+                priority_group_order(&a.group).cmp(&priority_group_order(&b.group))
+            }
+            (Some(_), None) => std::cmp::Ordering::Less,
+            (None, Some(_)) => std::cmp::Ordering::Greater,
+            (None, None) => std::cmp::Ordering::Equal,
+        })
+        .then_with(|| a.number.cmp(&b.number))
+}
+
+pub fn priority_group_order(group: &str) -> u8 {
+    match group {
+        "start_here" => 0,
+        "next" => 1,
+        _ => 2,
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct RequestTargetReview {
@@ -130,6 +202,8 @@ pub struct SharedFormalizationRequest {
     pub curated_target: Option<RequestCuration>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub contribution_target: Option<PreparedRequestTarget>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub priority: Option<RequestPriority>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

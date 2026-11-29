@@ -388,7 +388,7 @@ existing confirmed-target and independent-verifier services; this page creates n
 review, proof, credit or model jobs.
 
 To refresh the catalogue after an authorized verifier pin change, run
-`python3 docs/operations/update_theory_catalog.py --tree /path/to/github-tree.json`
+`mathesis-ops update-theory-catalog --root . --tree /path/to/github-tree.json`
 with a complete recursive GitHub tree response for that exact commit. The script
 checks source identity, path validity and exhaustive area coverage before writing.
 Tests reject a stale verifier pin, missing/duplicated resource roots, missing

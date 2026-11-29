@@ -389,7 +389,8 @@ API: `cargo fmt --all --check`, `cargo clippy --all-targets --all-features --
 -D warnings`, `cargo test --workspace` (with `WISHPOOL_TEST_MONGODB_URI` for
 the MongoDB tests and `WISHPOOL_TEST_TEX_BIN` for the compile tests),
 `cargo deny check`. SDK: the same fmt, clippy and test gates inside each
-`sdk/*` package. Web: `npm ci`, `format:check`, `lint`, `typecheck`, `test`,
+`sdk/*` package and the independently bundled `sdk/catalog/projection` package.
+Web: `npm ci`, `format:check`, `lint`, `typecheck`, `test`,
 `build`, `npm audit --audit-level=high`. Cross-cutting: gitleaks, image
 builds, kubeconform.
 

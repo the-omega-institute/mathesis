@@ -133,16 +133,16 @@ remain null until public authority supplies them. Curator targets are explicitly
 not open for submission. Empty source areas still have explanatory READMEs.
 
 `verifier-pins.json` is generated, never edited by hand. After changing verifier
-inputs, run `python3 sdk/catalog/scripts/refresh-verifier-pins.py` from the
+inputs, run `mathesis-ops refresh-verifier-pins --root .` from the
 Mathesis root. It obtains only small dependency locks/config metadata via
 anonymous GET and never downloads Mathlib sources. The SDK checks these pins
 against the source verifier files, and renders both a complete root Lake
 workspace and a Mathlib-only target workspace from them.
 
-From a generated clone, `python3 scripts/check.py` checks integrity without
+From a generated clone, `sh scripts/check.sh` checks integrity without
 Lean. Prepare `ci/mathlib` with `lake exe cache get`, then use
-`python3 scripts/build.py targets` for compatible targets, separately.
-`python3 scripts/build.py <bundle-path> --workspace <prepared-workspace>`
+`sh scripts/build.sh targets` for compatible targets, separately.
+`sh scripts/build.sh <bundle-path> --workspace <prepared-workspace>`
 compiles one exact proof/disproof bundle with its recorded library pins. No
 aggregate import exists. CI checks integrity and compiles compatible targets;
 it does not build the prepared library, compile bundles or run the independent

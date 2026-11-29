@@ -310,7 +310,13 @@ export function ResearchProblems() {
               </li>
             ))}
           </ul>
-        ) : null
+        ) : (
+          <p className="muted">
+            {t(
+              'No source-curated open questions are currently listed. You can propose a conjecture with its original source and exact remaining question.',
+            )}
+          </p>
+        )
       }
     </Async>
   );

@@ -7,6 +7,21 @@ import { fakeApi, renderWithApp } from '../test/render';
 import { ContributePage, GrantView } from './Contribute';
 
 describe('ContributePage', () => {
+  it('gives a public GitHub proof route alongside manuscript review', async () => {
+    renderWithApp(<ContributePage />, fakeApi());
+    expect(screen.getByText(/A GitHub account is sufficient for this proof route/)).toBeVisible();
+    for (const link of screen.getAllByRole('link', { name: 'Find a request to contribute to' })) {
+      expect(link).toHaveAttribute('href', '/formalizations?view=list');
+    }
+    expect(screen.getByRole('link', { name: 'Submit a paper or note' })).toHaveAttribute(
+      'href',
+      '/submit',
+    );
+    expect(screen.getByRole('link', { name: 'Propose a conjecture' })).toHaveAttribute(
+      'href',
+      '/submit?type=conjecture',
+    );
+  });
   it('shows the MCP setup for this origin and the four task kinds', async () => {
     renderWithApp(<ContributePage />, fakeApi());
     const tools = screen

@@ -83,7 +83,11 @@ impl App {
         let mut snapshot = self.ports.materials.load_shared_requests().await?;
         for row in &mut snapshot.requests {
             row.comments.retain(|c| !request_command_only(&c.body));
+            if row.current_priority().is_none() {
+                row.priority = None;
+            }
         }
+        snapshot.requests.sort_by(compare_shared_requests);
         Ok(snapshot)
     }
 
