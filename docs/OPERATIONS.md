@@ -257,9 +257,28 @@ After a push to `develop` or `main` passes the required `CI` workflow, `Publish 
 
 The Rust worker reads canonical `trureturing-requests` hourly and keeps the last
 complete snapshot on failure. Bootstrap/import routes and the read-only CLI are
-in [API.md](API.md#shared-formalization-requests). Supply a mounted public-read
-GitHub token via `WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE` if traffic exceeds the
-anonymous quota. The token is never sent to a source-provided URL.
+in [API.md](API.md#shared-formalization-requests). The transport defaults to
+`WISHPOOL_REQUESTS_GITHUB_API_BASE=https://api.github.com` and anonymous access
+unless `WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE` names a mounted Bearer credential.
+That file may contain a direct public-read GitHub token or the credential for
+an operator-selected proxy base; it is never sent to a source-provided URL.
+
+To reuse the existing authenticated NyxID GitHub connection, configure:
+
+```text
+WISHPOOL_REQUESTS_GITHUB_API_BASE=https://api.nyxid.ai/api/v1/proxy/s/api-github
+WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE=/run/secrets/github-requests-proxy
+```
+
+The caller provisions the service-scoped proxy credential and read-only file
+mount out of band. Keep it separate from CMA credentials. Mathesis does not
+create keys, change NyxID providers, or obtain the underlying GitHub token.
+The same `/repos/...` paths and complete pagination queries are appended to the
+configured service prefix. Bases require HTTPS without user information, query,
+fragment, escaped paths or dot segments. All redirects are refused, including
+within the selected origin, and errors trigger no origin or anonymous fallback.
+A configured missing, empty or invalid credential fails closed and preserves
+the prior snapshot. Original GitHub URLs and source/proof checks are unchanged.
 
 All merged contributors keep attribution. A fixed-target contribution becomes
 rank-eligible after shared-library admission verifies its original contribution

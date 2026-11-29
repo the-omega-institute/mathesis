@@ -18,6 +18,19 @@ formalization leaderboard uses eligible linked merged contributions, deduplicate
 per contributor/request, with completion-month filtering. It does not derive
 new Mathesis kernel receipts or add to the historical local proof leaderboard.
 
+The one read-only adapter defaults to direct GitHub. Operators may select a
+trusted HTTPS origin and service prefix with `WISHPOOL_REQUESTS_GITHUB_API_BASE`,
+using the existing `WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE` for its Bearer credential.
+All canonical repository paths and query parameters stay intact beneath that
+prefix; source-provided URLs never choose the credential destination. Reject
+unsafe bases and path traversal. Follow no redirects, retry no request against
+another origin, and never fall back to anonymous access after credential or
+transport failure. A configured unreadable, empty or invalid credential fails
+the refresh, retaining the prior snapshot. Canonical GitHub URLs, immutable
+source/receipt checks, pagination and all queue/target/credit authorities remain
+independent of transport. NyxID's existing GitHub connection can supply this
+transport without exporting its underlying GitHub token or creating a broker.
+
 The subject DAG retains the published formalized library. Open/claimed shared
 requests add hollow nodes, located by their exact linked source module where
 available; otherwise their subject stays unclassified. Context links are not

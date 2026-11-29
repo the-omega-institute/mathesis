@@ -1414,8 +1414,18 @@ revision. Conflicting imports return 409; invalid source URLs, contributor links
 or evidence states return 422. Bootstrap with the read-only Rust command
 `mathesis --requests-snapshot PREVIOUS.json UNRANKED_LOGINS`; optionally supply
 `MATHESIS_PUBLIC_GITHUB_TOKEN` in the process environment. Never commit tokens.
-The worker optionally reads a mounted `WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE`.
-The runtime uses read-only fixed GitHub endpoints and refreshes hourly.
+The worker optionally reads a mounted `WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE`;
+the CLI also uses that file when configured, taking precedence over its legacy
+token environment variable. Both use `WISHPOOL_REQUESTS_GITHUB_API_BASE`
+(default `https://api.github.com`) for read-only canonical GitHub API paths.
+An operator may select the existing NyxID GitHub proxy at
+`https://api.nyxid.ai/api/v1/proxy/s/api-github` and its service-scoped Bearer
+credential file. This reuses the connection without another GitHub token.
+HTTPS origin/prefix validation confines credentials to the selected transport;
+no redirects, cross-origin retries or anonymous error fallback are permitted.
+Missing/empty/invalid configured credentials and incomplete or failed reads
+retain the last snapshot. Canonical GitHub identities and all source, target,
+proof and credit checks are independent of transport. The worker refreshes hourly.
 
 The legacy collected-result formalization POST now returns 200 with
 `{"status":"shared_request_queue","url":"https://github.com/the-omega-institute/trureturing-requests/issues"}`.

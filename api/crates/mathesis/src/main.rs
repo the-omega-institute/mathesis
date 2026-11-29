@@ -52,14 +52,25 @@ async fn main() -> anyhow::Result<()> {
             .map(|s| s.trim().to_lowercase())
             .filter(|s| !s.is_empty())
             .collect();
-        let snapshot = review::shared_requests::fetch(
-            &previous,
-            std::env::var("MATHESIS_PUBLIC_GITHUB_TOKEN").ok(),
-            &excluded,
-            &eligible,
-        )
-        .await
-        .map_err(anyhow::Error::msg)?;
+        let base = config::RequestsGitHubApiBase::parse(
+            std::env::var("WISHPOOL_REQUESTS_GITHUB_API_BASE")
+                .ok()
+                .as_deref(),
+        )?;
+        let token_file = std::env::var("WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE")
+            .ok()
+            .filter(|s| !s.trim().is_empty());
+        let token = if token_file.is_some() {
+            review::shared_requests::read_token(token_file.as_deref())
+                .await
+                .map_err(anyhow::Error::msg)?
+        } else {
+            std::env::var("MATHESIS_PUBLIC_GITHUB_TOKEN").ok()
+        };
+        let snapshot =
+            review::shared_requests::fetch(&previous, &base, token, &excluded, &eligible)
+                .await
+                .map_err(anyhow::Error::msg)?;
         println!("{}", serde_json::to_string(&snapshot)?);
         return Ok(());
     }
@@ -150,6 +161,7 @@ async fn main() -> anyhow::Result<()> {
         background.push(tokio::spawn(review::shared_requests::run(
             composition.app.clone(),
             shutdown_rx.clone(),
+            config.requests_github_api_base.clone(),
             config.requests_github_token_file.clone(),
             config.requests_unranked_logins.clone(),
             config.requests_ranked_logins.clone(),
