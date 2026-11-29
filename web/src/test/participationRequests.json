@@ -1,0 +1,143 @@
+{
+  "observed_at": "2026-11-29T20:25:40.015438129Z",
+  "requests": [
+    {
+      "source_digest": "bcdbce5a579b1d02b652d024985509dd8256b605e059085e2a8f91803c411045",
+      "number": 563,
+      "title": "Low coefficients of a power with a coprime exponent | DOI:10.5281/zenodo.24406600 | Lemma 1, Section 2",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/563",
+      "state": "open",
+      "updated_at": "2026-11-23T21:02:36Z",
+      "requested_by": "AlyciaBHZ",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": "https://github.com/mathesis-papers/hanna-a381355",
+      "lean_source": null,
+      "curated_target": {
+        "request": 563,
+        "request_kind": "formalization",
+        "source_digest": "bcdbce5a579b1d02b652d024985509dd8256b605e059085e2a8f91803c411045",
+        "statement": "For N≥1 and m≥1 with gcd(m,N!)=1 and every B∈1+xℤ[[x]], m divides the coefficient of xʲ in Bᵐ for every 1≤j≤N. This includes m=1 and composite coprime m.",
+        "motivation": "The coefficient congruence makes each division in the recursive construction of Hanna’s integral generating series exact. Coprimality with the factorial is the mechanism, so a prime-only statement misses the useful generality.",
+        "contribution": "Prove every low-degree coefficient divisibility uniformly for all positive coprime exponents, including one and composites. The proof should connect integer binomial divisibility to formal power-series coefficients without analytic convergence assumptions.",
+        "known_evidence": "Preparation reading of version 2, Section 2, Lemma 1 and its complete binomial proof at the immutable source attached here. The source reduces k*choose(m,k)=m*choose(m-1,k-1) using coprimality for 1≤k≤N, then expands B=1+U. Terms of degree >N vanish in the requested coefficient range. m=1, k>m (zero binomial coefficient), j=N, and N=1 are retained. This is an author-side preparation, awaiting a separate correspondence audit and real pinned elaboration; it is not an independent semantic approval.",
+        "credit": "Lemma 1 of version 2 is a written result of Haobo Ma and Wenlin Zhang. Paul D. Hanna posed the related sequence questions. Existing Mathlib and Lean contributors retain their authorship; no new mathematical novelty is claimed.",
+        "references": [
+          "https://doi.org/10.5281/zenodo.24406600",
+          "https://github.com/mathesis-papers/hanna-a381355",
+          "https://mathesis-omega-research.apps.chrono-ai.fun/papers/hanna-a381355?version=2",
+          "https://papers.trureturing.org/hanna-a381355/en/README.html"
+        ],
+        "state": "fixed_target",
+        "basis": "existing_admitted_target",
+        "gaps": [],
+        "translations": {
+          "zh": {
+            "statement": "设自然数 N≥1、m≥1，且 gcd(m,N!)=1。对任意常数项为 1 的整系数形式幂级数 B，以及每个 1≤j≤N，m 都整除 B 的 m 次幂中 xʲ 的系数。这里包含 m=1，也包含与 N! 互素的合数指数。",
+            "motivation": "这个系数同余保证递推构造 Hanna 生成函数时的除法总能得到整数。起作用的是指数与阶乘互素，而不仅是指数为素数，因此只证明素数情形还不足以覆盖原文的通用构造。",
+            "credit": "这是 Haobo Ma 和 Wenlin Zhang 的论文第二版引理 1 中已有的书面结果；相关数列问题由 Paul D. Hanna 提出。保留 Mathlib 及已有 Lean 代码贡献者的署名，不将形式化任务宣传为新的数学发现。",
+            "contribution": "形式化证明应统一处理全部互素正整数指数，包括 1 和合数，并将二项式系数的整除性准确传递到形式幂级数的各个低次系数。这里不需要解析收敛假设。"
+          }
+        }
+      },
+      "contribution_target": {
+        "request_source_digest": "bcdbce5a579b1d02b652d024985509dd8256b605e059085e2a8f91803c411045",
+        "id": "request-563",
+        "revision": "f9c4ee251128630367ea9a7f816b6633d3fee833",
+        "lean": "import Mathlib.RingTheory.PowerSeries.Basic\nimport Mathlib.Data.Nat.Factorial.Basic\nimport Mathlib.Data.Nat.GCD.Basic\n\n/-- Lemma 1 of the cited paper: all coprime positive exponents, not only primes. -/\ndef wishpool_target_prop : Prop :=\n  ∀ (N m : ℕ), 1 ≤ N → 0 < m → Nat.Coprime m (Nat.factorial N) →\n    ∀ (B : PowerSeries ℤ), PowerSeries.constantCoeff B = 1 →\n      ∀ (j : ℕ), 1 ≤ j → j ≤ N →\n        (m : ℤ) ∣ PowerSeries.coeff j (B ^ m)\n",
+        "target_digest": "669eec3f275db0c5fcff5dd1107741693a47cf2a30ed2ed8c32ab70cd910f2a3",
+        "toolchain": "leanprover/lean4:v4.35.0, Mathlib 56a005855ea17e0b0958f73ec801ae140b0a1679",
+        "source_url": "https://github.com/mathesis-papers/hanna-a381355/blob/2a3346045b10b69a52bb55af331d6c54b3f68ec0/versions/v2/manuscript/note.tex#L67",
+        "review": {
+          "reviewer": "Mathesis-preparation",
+          "source_statement": "For N≥1 and m≥1 with gcd(m,N!)=1 and every B∈1+xℤ[[x]], m divides the coefficient of xʲ in Bᵐ for every 1≤j≤N. This includes m=1 and composite coprime m.",
+          "definitions": "N, m and j are natural numbers; positive natural parameters represent the positive integer ranges in Lemma 1. B is a formal power series over the integers. Its constant coefficient equals one exactly when B belongs to 1+xℤ[[x]]. Nat.Coprime is the gcd-one condition. The coefficient and divisibility conclusion live in ℤ; the natural exponent is cast only for divisibility.",
+          "hypotheses": "The complete closed proposition binds N, m, B and j internally. It assumes N≥1, m>0, coprimality with N!, constant coefficient one and 1≤j≤N. No primality, convergence or extra coefficient hypotheses are added. For every N, m=1 and B=1 satisfy the assumptions. Composite m=25,N=2 is also allowed.",
+          "conclusion": "Every nonconstant coefficient through degree N is divisible by the positive integer m. The coefficient formulation is the lemma’s stated equivalent formulation of B^m≡1 mod (m,x^(N+1)); the constant coefficient is already one. No statement about higher coefficients is requested.",
+          "correspondence": "Preparation reading of version 2, Section 2, Lemma 1 and its complete binomial proof at the immutable source attached here. The source reduces k*choose(m,k)=m*choose(m-1,k-1) using coprimality for 1≤k≤N, then expands B=1+U. Terms of degree >N vanish in the requested coefficient range. m=1, k>m (zero binomial coefficient), j=N, and N=1 are retained. This is an author-side preparation, awaiting a separate correspondence audit and real pinned elaboration; it is not an independent semantic approval.",
+          "scope": "Formalize the written coefficient-congruence lemma of Haobo Ma and Wenlin Zhang, not a new theorem claim. It supplies the integral coefficient construction and logarithmic divisibility argument for Hanna’s sequences. Preserve Paul D. Hanna’s credit for the sequence questions and all existing Lean contributors. The prime-only private lemma named in request #563 is related evidence, not verified complete coverage."
+        }
+      }
+    },
+    {
+      "source_digest": "2c2ce895a9bce65a8634bb9b9a05b74c172d4b173f859c029e1a5a09f498abfb",
+      "number": 7,
+      "title": "Arithmetic of odd-row alternating sums at steps -4 and -5 | DOI:10.5281/zenodo.23957560 | Corollary 6 (cor:odd)",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/7",
+      "state": "open",
+      "updated_at": "2026-11-15T04:27:43Z",
+      "requested_by": "AlyciaBHZ",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": "https://github.com/mathesis-papers/chen-chen-step-m-eulerian-parity-positivity",
+      "lean_source": null,
+      "curated_target": {
+        "request": 7,
+        "request_kind": "formalization",
+        "source_digest": "2c2ce895a9bce65a8634bb9b9a05b74c172d4b173f859c029e1a5a09f498abfb",
+        "statement": "For every integer $q\\geq1$,\n\n$$\nA_q(-4)/8^q\\ \\text{is an odd integer},\\qquad A_q(-5)\\equiv1\\pmod3.\n$$\n\nMore generally, the first conclusion holds with $-4,8$ replaced by $-r,2r$ for every positive integer $r$ divisible by $4$; the second holds for every integer $m\\equiv1\\pmod3$. In particular $A_q(-4)\\neq0$ and $A_q(-5)\\neq0$ for all $q\\geq1$.",
+        "motivation": "proves the nonvanishing of odd-row alternating sums asserted in the OEIS COMMENTS for steps $-4$ and $-5$.\nthis request formalizes the source result identified above; the complete statement, library comparison and original Chen–Chen/OEIS attribution remain in the existing registration.",
+        "contribution": "",
+        "known_evidence": "frozen state of `the-omega-institute/trureturing` at the repository's pinned commit `2a8e85703420116c8f07e1eebebd34fa221c8d55`; module `D5/S1/Recurrence/Algebraic/ChenChenParityPositivity` read in full; digest search for Eulerian, Chen/Chen, Eneström–Kakeya, alternating row sum and root modulus terms. A keyword search does not exclude a differently named declaration.",
+        "credit": "*Proof of Chen and Chen's parity-positivity conjectures: OEIS A392664–A392666, COMMENTS, and Conjecture 2 (p. 1)*, by Haobo Ma and Wenlin Zhang.",
+        "references": [
+          "https://doi.org/10.5281/zenodo.23957560",
+          "https://github.com/mathesis-papers/10.5281-zenodo.23957559",
+          "https://github.com/mathesis-papers/chen-chen-step-m-eulerian-parity-positivity/blob/main/books/chen-chen-step-m-eulerian-parity-positivity/en/ch04-alternating-sums.md",
+          "https://github.com/mathesis-papers/chen-chen-step-m-eulerian-parity-positivity/blob/main/books/chen-chen-step-m-eulerian-parity-positivity/zh/ch04-alternating-sums.md",
+          "https://mathesis-omega-research.apps.chrono-ai.fun/papers/chen-chen-step-m-eulerian-parity-positivity?version=2",
+          "https://papers.trureturing.org/chen-chen-step-m-eulerian-parity-positivity/)"
+        ],
+        "state": "preparing",
+        "basis": "canonical_issue_text",
+        "gaps": [
+          {
+            "code": "source_audit",
+            "detail": "Verify the supplied source locators against exact-version source bytes; obtain an accessible version and exact statement locator if needed. Resolve all symbols, dependencies, quantifiers, hypotheses and boundary cases against that source. Issue text and links are unreviewed source evidence."
+          },
+          {
+            "code": "coverage",
+            "detail": "Compare all clauses with exact pinned declarations and their joint hypotheses. A linked Lean file does not establish complete coverage."
+          },
+          {
+            "code": "target",
+            "detail": "Prepare a closed complete Lean proposition in the public Mathlib profile; preserve all clauses and exhibit consistent hypotheses."
+          },
+          {
+            "code": "independent_review",
+            "detail": "Obtain a separate source-correspondence and nonvacuity audit with clause-level evidence, then pinned elaboration and maintainer admission."
+          }
+        ],
+        "translations": {}
+      }
+    },
+    {
+      "source_digest": "927aab98fb3c0953fe15001d97190cf20dc528315baf1e5c9374a6d4a083ecad",
+      "number": 735,
+      "title": "The Euler form n = 5 satisfies Ω(n) ≥ 4ω(n) − 3 but does not satisfy Ω(n) ≥ 3ω(n). | No DOI | §7, p. 48, Conjecture 1 inclusion clause",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/735",
+      "state": "open",
+      "updated_at": "2026-11-28T19:55:23Z",
+      "requested_by": "AlyciaBHZ",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": "https://github.com/mathesis-papers/contribute/blob/f9c4ee251128630367ea9a7f816b6633d3fee833/proofs/request-735/Solution.lean",
+      "curated_target": {
+        "request": 735,
+        "request_kind": "formalization",
+        "source_digest": "927aab98fb3c0953fe15001d97190cf20dc528315baf1e5c9374a6d4a083ecad",
+        "statement": "The integer $5$ is of Euler form and satisfies $\\Omega(5)\\ge 4\\omega(5)-3$ but not $\\Omega(5)\\ge 3\\omega(5)$, where $\\Omega$ counts prime factors with multiplicity and $\\omega$ counts distinct prime factors.",
+        "motivation": "This finite Euler-form witness tests the universal inclusion claim with arbitrary intercepts. Checking membership and both inequalities exposes the precise failed implication while preserving the separate asymptotic-density question.",
+        "contribution": "Formalize this explicit counterexample to universal inclusion with arbitrary intercepts. Preserve Joshua Zelinsky’s attribution for the original formulation and Mathlib’s authorship for the reused arithmetic functions. This finite witness does not assert that 5 is perfect or settle an asymptotic-density statement.",
+        "known_evidence": "Compared against canonical shared request #735. Zelinsky, On the Total Number of Prime Factors of an Odd Perfect Number, Integers 21 (2021), A76, defines Euler form on page 47 and the universal inclusion clause on page 48. Inspected both complete pages; PDF SHA-256 367a6af0956c4e69564d506c306dddc837f97bfd6effa02934e5c89d6b090e03. The explicit counterexample comes from the registered request, not a theorem attributed to Zelinsky. The fixed integer comparisons are equivalent to the real comparisons for these integral parameters. Reuses the pinned Mathlib prime-factor-count lemmas; a scoped read of related available Euler-density modules did not identify this exact explicit witness theorem. Boundary audit: both prime-factor counts at 5 are exactly 1. The first weak inequality is equality, 1=4·1−3, while the second fails strictly, 1<3·1. The slopes 4>3>2 satisfy the source Conjecture 1 condition and the intercepts −3,0 are allowed. This addresses the universal-inclusion clause only; it does not assert a density counterexample.",
+        "credit": "Formalize this explicit counterexample to universal inclusion with arbitrary intercepts. Preserve Joshua Zelinsky’s attribution for the original formulation and Mathlib’s authorship for the reused arithmetic functions. This finite witness does not assert that 5 is perfect or settle an asymptotic-density statement.",
+        "references": ["https://math.colgate.edu/~integers/v76/v76.pdf#page=48"],
+        "state": "proof_submitted",
+        "basis": "existing_admitted_target",
+        "gaps": [],
+        "translations": {}
+      }
+    }
+  ]
+}
