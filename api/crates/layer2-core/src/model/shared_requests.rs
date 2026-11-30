@@ -460,7 +460,7 @@ impl SharedRequestsSnapshot {
                 .then_with(|| x.url.cmp(&y.url))
         });
         for (request, completed) in completions {
-            credited_requests.insert(request.number);
+            let first_request = credited_requests.insert(request.number);
             // A canonical merge and its original contribution are reserved even
             // when the contributor is excluded or outside the selected month.
             credited_urls.insert(completed.url.as_str());
@@ -469,6 +469,12 @@ impl SharedRequestsSnapshot {
             }
 
             let (contributor, checked_at, ranked) = if let Some(export) = &completed.paper_export {
+                // An export cannot replace an earlier canonical winner (or a
+                // submitted original), even when that winner earns no ranking
+                // point. Non-export legacy completions retain their semantics.
+                if !first_request {
+                    continue;
+                }
                 let Some((paper, proof)) = paper_targets
                     .iter()
                     .filter(|paper| request.matches_paper_export(paper))

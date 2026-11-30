@@ -374,6 +374,45 @@ fn paper_proof_publishes_before_merge_and_recovers_original_assets() {
     }
 }
 #[test]
+fn paper_publication_and_recovery_use_durable_author_id_after_rename() {
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    let run =
+        |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
+    let mut mock = paper_fixture(false);
+    let plan = mock.plan_raw.clone();
+    let receipt = mock.receipt_raw.clone();
+    mock.pr["user"]["login"] = "renamed-author".into();
+    mock.uncertain_create = true;
+    assert!(run(&mut mock).is_err());
+    let record = mock.saved.as_ref().unwrap()["body"].clone();
+    mock.pr["user"]["login"] = "renamed-again-before-recovery".into();
+    mock.assets.remove(&4);
+    run(&mut mock).unwrap();
+    assert_eq!(mock.creates(), 1);
+    assert_eq!(mock.saved.as_ref().unwrap()["body"], record);
+    for (name, original) in [("plan.json", plan), ("receipt.json", receipt)] {
+        assert!(
+            mock.assets
+                .values()
+                .any(|(n, bytes)| n == name && bytes == &original)
+        );
+    }
+    let accepted: Value = serde_json::from_str(record.as_str().unwrap()).unwrap();
+    assert_eq!(
+        accepted["contribution"]["identity"]["contributor"],
+        "original-author"
+    );
+    for login in ["original-author", "renamed-author"] {
+        let mut other = paper_fixture(false);
+        other.pr["user"]["id"] = 99.into();
+        other.pr["user"]["login"] = login.into();
+        run(&mut other).unwrap();
+        assert_eq!(other.creates(), 0);
+        assert!(other.saved.is_none());
+    }
+}
+
+#[test]
 fn paper_elaboration_preserves_the_original_record_and_recovers_without_credit() {
     let mut mock = paper_fixture(false);
     let registry: Value =

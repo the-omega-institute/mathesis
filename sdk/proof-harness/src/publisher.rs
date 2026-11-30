@@ -239,6 +239,8 @@ fn checked_route_evidence(
         "kernel execution report checksum mismatch",
     )?;
     let id = &plan["identity"];
+    // The numeric provider ID authenticates the author; preserve the original
+    // login in accepted evidence even if the account is renamed before recovery.
     if id["repository"] != route.repo
         || id["pull_request"] != number
         || id["head"] != pr["head"]["sha"]
@@ -251,7 +253,6 @@ fn checked_route_evidence(
         require(
             id["harness_revision"] == revision
                 && plan["branch"] == pr["base"]["ref"]
-                && id["contributor"] == pr["user"]["login"]
                 && pr["number"] == number
                 && artifact["workflow_run"]["id"] == run["id"],
             "paper artifact does not match its trusted PR, checker and run identity",

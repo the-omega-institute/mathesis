@@ -413,6 +413,55 @@ fn aliased_paper_routes_preserve_one_global_request_credit() {
     assert_eq!(rows[0].contributor.login, "paper-proof-author");
     assert_eq!(rows[0].requests, [563]);
     assert_eq!(board.requests[0].completions, [historical_export]);
+
+    // A later ordinary export must not replace an excluded or out-of-month
+    // canonical original, including one attributed through proof_origin.
+    let export = board.requests[0].completions[0].clone();
+    let mut original = request(563, false).completions.remove(0);
+    original.merged_at = "2026-10-01T00:00:00Z".parse().unwrap();
+    original.contributor.login = "canonical-original".into();
+    original.proof_origin = Some(RequestProofOrigin {
+        url: "https://github.com/mathesis-papers/contribute/pull/1".into(),
+        revision: "f".repeat(40),
+        receipt_url: "https://github.com/mathesis-papers/contribute/releases/tag/original".into(),
+        integrator: original.contributor.clone(),
+    });
+    for ranked in [false, true] {
+        original.ranked = ranked;
+        // Reverse input order to exercise chronological winner selection.
+        board.requests[0].completions = vec![export.clone(), original.clone()];
+        assert!(
+            board
+                .contribution_leaderboard(&aliases, true, board.observed_at)
+                .is_empty()
+        );
+        let all = board.contribution_leaderboard(&aliases, false, board.observed_at);
+        if ranked {
+            assert_eq!(all.len(), 1);
+            assert_eq!(all[0].contributor.login, "canonical-original");
+        } else {
+            assert!(all.is_empty());
+        }
+    }
+    // A submitted canonical proof reserves the same family before export.
+    board.requests[0].completions = vec![export];
+    board.requests[0].lean_source =
+        Some("https://github.com/mathesis-papers/contribute/blob/original/Solution.lean".into());
+    assert!(
+        board
+            .contribution_leaderboard(&aliases, false, board.observed_at)
+            .is_empty()
+    );
+
+    // Legitimate historical per-contributor/request completion credit stays.
+    board.requests[0].lean_source = None;
+    let mut second = original.clone();
+    second.contributor.login = "second-legacy-prover".into();
+    second.url.push_str("-second");
+    board.requests[0].completions = vec![original, second];
+    let legacy = board.contribution_leaderboard(&[], false, board.observed_at);
+    assert_eq!(legacy.len(), 2);
+    assert!(legacy.iter().all(|row| row.requests == [563]));
 }
 
 #[tokio::test]
