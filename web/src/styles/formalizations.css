@@ -1,7 +1,10 @@
 .formalizations-head {
   border: 0;
   padding-bottom: 0;
-  margin-bottom: 1.5rem;
+  margin-bottom: 1rem;
+}
+.formalizations-head h1 {
+  margin-bottom: 0;
 }
 .formalizations-head > div > p:last-child {
   max-width: 76ch;
@@ -16,13 +19,16 @@
   font-size: 0.9rem;
 }
 .proof-participation {
-  margin-block: 2rem;
+  margin-block: 1.25rem;
 }
 .proof-participation-actions {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 0.75rem 1.25rem;
+}
+.proof-participation > [role='status']:empty {
+  margin: 0;
 }
 .proof-participation-steps {
   padding-left: 1.5rem;
@@ -41,10 +47,10 @@
   color: var(--ink-soft);
 }
 .proof-agent-guide {
-  margin-block: 1.5rem;
+  margin-block: 0.5rem;
 }
-.formalization-request-entry {
-  margin: 0.5rem 0 0;
+.proof-submission-guide {
+  margin-top: 1rem;
 }
 .formalization-actions {
   display: flex;
@@ -56,6 +62,16 @@
   display: flex;
   gap: 1.75rem;
   border-bottom: 1px solid var(--rule);
+}
+.formalization-requests > h2 {
+  margin: 1.5rem 0 1rem;
+  font-size: 1.25rem;
+}
+.formalization-queue-counts {
+  margin-bottom: 0.25rem;
+}
+.formalization-queue-notes {
+  max-width: 76ch;
 }
 .section-tabs > a {
   padding: 0.65rem 0;
@@ -104,7 +120,7 @@
 .formalization-request-list {
   display: grid;
   gap: 1px;
-  margin-top: 1.5rem;
+  margin-top: 1rem;
   border-top: 1px solid var(--rule);
 }
 .formalization-request-card {
@@ -127,17 +143,34 @@
 .formalization-request-heading:focus-visible .inline-latex {
   color: var(--accent);
 }
-h2.formalization-request-heading {
+h1.formalization-request-heading {
   font-family: var(--font-serif);
   font-size: 1.5rem;
   line-height: 1.4;
+  margin: 0 0 0.35rem;
+  letter-spacing: normal;
 }
 .formalization-request-card > .entry-meta {
-  margin: 0.45rem 0 0;
+  margin: 0.3rem 0 0;
+}
+.formalization-request-value {
+  max-width: 85ch;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+.formalization-request-value .prose {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 0.35rem;
+}
+.formalization-request-value .prose > p {
+  margin: 0;
 }
 .formalization-request-detail {
-  max-width: 90ch;
-  margin: 1.5rem 0;
+  max-width: 76ch;
+  margin: 1rem 0;
   overflow-wrap: anywhere;
 }
 .formalization-request-detail pre {
@@ -158,6 +191,13 @@ h2.formalization-request-heading {
 .formalization-request-detail h3 {
   margin-top: 1.25rem;
   font-size: 0.95rem;
+}
+.formalization-request-detail details {
+  margin-block: 0.65rem;
+}
+.formalization-request-detail summary,
+.formalization-queue-notes summary {
+  cursor: pointer;
 }
 .formalization-request-detail .proof-participation > h3 {
   font-size: 1.1rem;
@@ -194,6 +234,19 @@ h2.formalization-request-heading {
   font-size: 0.95rem;
 }
 @media (max-width: 760px) {
+  .section-tabs {
+    flex-wrap: wrap;
+    column-gap: 1.25rem;
+    row-gap: 0;
+  }
+  .formalization-requests .filter-row {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  }
+  .formalization-requests .filter-row :is(input, select) {
+    width: 100%;
+    min-width: 0;
+  }
   .formalization-actions {
     flex-direction: row;
     flex-wrap: wrap;

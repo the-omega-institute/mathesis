@@ -39,94 +39,90 @@ export function ProofParticipation({ row }: { row: SharedFormalizationRequest })
     <section className="proof-participation" aria-labelledby={`participate-${row.number}`}>
       <h3 id={`participate-${row.number}`}>{t('How to contribute this proof')}</h3>
       <p>
-        {t(
-          'You need a GitHub account. You can write the proof in your browser; installing Lean locally is optional.',
+        <ExternalLink href={`${row.url}#new_comment_field`}>
+          {t(row.claimants.length ? 'Coordinate with the contributors' : 'Claim this target')}
+        </ExternalLink>
+        {' — '}
+        {row.claimants.length ? (
+          t('Someone is working on this target. Discuss how to help before starting another proof.')
+        ) : (
+          <>
+            {t('Post')} <code>/claim</code> {t('to let others know you are working on it.')}
+          </>
         )}
       </p>
       <div className="proof-participation-actions">
         <a href={create.href} className="button" target="_blank" rel="noopener noreferrer">
           {t('Write a proof on GitHub')}
         </a>
-        <button type="button" className="text-button" onClick={copyPrompt}>
-          {t(copyState === 'copied' ? 'Copied' : 'Copy instructions for this target')}
-        </button>
       </div>
       <p role="status">
         {copyState === 'failed'
           ? t('Copy is unavailable. Select and copy the instruction below.')
           : ''}
       </p>
-      <ol className="proof-participation-steps">
-        <li>
-          <strong>
-            {t(row.claimants.length ? 'Coordinate with the contributors' : 'Claim this target')}
-          </strong>
-          <p>
-            <ExternalLink href={`${row.url}#new_comment_field`}>
-              {t('Open the canonical task on GitHub')}
-            </ExternalLink>
-            {' — '}
-            {row.claimants.length ? (
-              t(
-                'Someone is working on this target. Discuss how to help before starting another proof.',
-              )
-            ) : (
-              <>
-                {t('Post')} <code>/claim</code> {t('to let others know you are working on it.')}
-              </>
-            )}
-          </p>
-        </li>
-        <li>
-          <strong>{t('Write the Lean proof')}</strong>
-          <p>
-            {t(
-              '“Write a proof on GitHub” opens the correct file. Fork the repository when prompted, then replace the comment with your proof.',
-            )}
-          </p>
-          <p>
-            <code>{path}</code>
-          </p>
-          <details>
-            <summary>{t('Proof starter code')}</summary>
-            <pre className="lean-source">
-              <code>{starter}</code>
-            </pre>
-          </details>
-        </li>
-        <li>
-          <strong>{t('Open a pull request')}</strong>
-          <p>
-            {t('Save your changes and open a pull request to')}{' '}
-            <code>mathesis-papers/contribute:main</code>.{' '}
-            {t('Include the task link. Change only this target’s proof and helper files.')}
-          </p>
-          <p>
-            {t(
-              'The checks run automatically. Open the PR’s checks to see the result; if a proof fails, read the Lean error and update the same PR.',
-            )}
-          </p>
-        </li>
-      </ol>
-      <p className="proof-participation-outcome">
-        {t(
-          'Your proof and authorship are preserved after verification. Once admitted to the shared library, it appears in the knowledge graph and eligible contributions enter the leaderboard.',
-        )}
-      </p>
+      <details className="proof-submission-guide">
+        <summary>{t('Proof submission steps')}</summary>
+        <p>
+          {t(
+            'You need a GitHub account. You can write the proof in your browser; installing Lean locally is optional.',
+          )}
+        </p>
+        <ol className="proof-participation-steps">
+          <li>
+            <strong>{t('Write the Lean proof')}</strong>
+            <p>
+              {t(
+                '“Write a proof on GitHub” opens the correct file. Fork the repository when prompted, then replace the comment with your proof.',
+              )}
+            </p>
+            <p>
+              <code>{path}</code>
+            </p>
+            <details>
+              <summary>{t('Proof starter code')}</summary>
+              <pre className="lean-source">
+                <code>{starter}</code>
+              </pre>
+            </details>
+          </li>
+          <li>
+            <strong>{t('Open a pull request')}</strong>
+            <p>
+              {t('Save your changes and open a pull request to')}{' '}
+              <code>mathesis-papers/contribute:main</code>.{' '}
+              {t('Include the task link. Change only this target’s proof and helper files.')}
+            </p>
+            <p>
+              {t(
+                'The checks run automatically. Open the PR’s checks to see the result; if a proof fails, read the Lean error and update the same PR.',
+              )}
+            </p>
+          </li>
+        </ol>
+        <p className="proof-participation-outcome">
+          {t(
+            'Your proof and authorship are preserved after verification. Once admitted to the shared library, it appears in the knowledge graph and eligible contributions enter the leaderboard.',
+          )}
+        </p>
+        <p className="small">
+          <ExternalLink href={`${REPOSITORY}/blob/${target.revision}/CONTRIBUTING.md`}>
+            {t('Contribution guide')}
+          </ExternalLink>
+          {' · '}
+          <ExternalLink href={`${REPOSITORY}/tree/${target.revision}/targets/${target.id}`}>
+            {t('Target files')}
+          </ExternalLink>
+        </p>
+      </details>
       <details className="proof-agent-guide" open={copyState === 'failed' || undefined}>
         <summary>{t('Let your agent work on this target')}</summary>
         <p>{t('Give this instruction to your coding agent with access to your GitHub account.')}</p>
+        <button type="button" className="text-button" onClick={copyPrompt}>
+          {t(copyState === 'copied' ? 'Copied' : 'Copy instructions for this target')}
+        </button>
         <pre className="community-agent-prompt">{prompt}</pre>
       </details>
-      <p className="small">
-        <ExternalLink href={`${REPOSITORY}/blob/${target.revision}/CONTRIBUTING.md`}>
-          {t('Contribution guide')}
-        </ExternalLink>
-        {' · '}
-        <ExternalLink href={`${REPOSITORY}/tree/${target.revision}/targets/${target.id}`}>
-          {t('Target files')}
-        </ExternalLink>
-      </p>
     </section>
   );
 }
