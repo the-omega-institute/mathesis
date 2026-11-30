@@ -67,6 +67,7 @@ pub fn display_name(identity: &VerifiedIdentity) -> String {
 pub struct MemoryStores {
     materials: Mutex<MaterialsSidecar>,
     shared_requests: Mutex<SharedRequestsSnapshot>,
+    paper_targets: Mutex<PaperTargetsSnapshot>,
     request_discussion: Mutex<BTreeMap<String, RequestDiscussionComment>>,
     binding_admissions: Mutex<BTreeMap<PersonId, Vec<crate::model::BindingAdmission>>>,
     collected: Mutex<BTreeMap<String, CollectedVersion>>,
@@ -1144,6 +1145,24 @@ impl MaterialsStore for MemoryStores {
 
     async fn load_shared_requests(&self) -> CoreResult<SharedRequestsSnapshot> {
         Ok(self.shared_requests.lock().await.clone())
+    }
+    async fn load_paper_targets(&self) -> CoreResult<PaperTargetsSnapshot> {
+        Ok(self.paper_targets.lock().await.clone())
+    }
+    async fn replace_paper_targets(
+        &self,
+        snapshot: &PaperTargetsSnapshot,
+        expected: u64,
+    ) -> CoreResult<()> {
+        let mut saved = self.paper_targets.lock().await;
+        if snapshot.revision != expected + 1 || saved.revision != expected {
+            return Err(CoreError::StaleRevision {
+                kind: "paper proof targets",
+                id: "index".into(),
+            });
+        }
+        *saved = snapshot.clone();
+        Ok(())
     }
     async fn replace_shared_requests(
         &self,

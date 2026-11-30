@@ -150,6 +150,113 @@ fn public_sources_bundles_curated_and_boards_survive_offline_render() {
 }
 
 #[test]
+fn paper_alias_and_global_board_survive_the_sdk_snapshot_and_render() {
+    let mut feed: Value = serde_json::from_str(include_str!(
+        "../../../api/fixtures/paper-targets-catalog-feed.json"
+    ))
+    .unwrap();
+    let target = &mut feed["targets"][0];
+    target["request_alias"] = json!({
+        "request": 563,
+        "request_source_digest": "a".repeat(64),
+        "target_digest": target["target_sha256"],
+    });
+    // Exercise the public parser and real core board before the HTTP snapshot:
+    // historical evidence and all three eligibility readings survive unchanged.
+    // These are synthetic transport inputs, not proof verification or credit.
+    let template = target.clone();
+    for (index, eligibility) in ["eligible", "excluded", "unknown"].into_iter().enumerate() {
+        let mut row = template.clone();
+        row.as_object_mut().unwrap().remove("request_alias");
+        row["id"] = json!(eligibility);
+        row["identity"] = json!(format!("fixture-owner/example/{eligibility}"));
+        row["state"] = json!("verified");
+        row["proofs"] = json!([{
+            "contributor": {"id": index + 42, "login": format!("fixture-{eligibility}"),
+                "url": format!("https://github.com/fixture-{eligibility}"), "agent": false},
+            "pull_url": format!("https://github.com/fixture-owner/example/pull/{}", index + 1),
+            "proof_url": "https://github.com/fixture-owner/example/blob/fixture/Solution.lean",
+            "receipt_url": "https://github.com/fixture-owner/example/releases/tag/fixture",
+            "receipt_sha256": "1".repeat(64), "run_url": "https://github.com/fixture-owner/example/actions/runs/7",
+            "checked_at": "2026-10-01T00:00:00Z", "outcome": "proved",
+            "ranked": eligibility == "eligible", "ranking_eligibility": eligibility,
+            "original_receipt": {"schema": "mathesis.paper-contribution.v1",
+                "identity": {"harness_revision": "b".repeat(40)},
+                "receipt": {"toolchain": "original historical environment", "reason": "synthetic transport only"}},
+            "original_plan_sha256": "2".repeat(64), "original_record_sha256": "3".repeat(64),
+            "original_kernel_sha256": "4".repeat(64), "execution": {"run_id": 7, "run_attempt": 2},
+            "github_user": {"id": index + 42, "type": "User"},
+            "original_registry_revision": "a".repeat(40), "original_harness_revision": "b".repeat(40),
+            "original_environment": {"historical": true}
+        }]);
+        feed["targets"].as_array_mut().unwrap().push(row);
+    }
+    let parsed: Vec<mathesis_core::model::PaperProofTarget> =
+        serde_json::from_value(feed["targets"].clone()).unwrap();
+    let ranks = mathesis_core::model::SharedRequestsSnapshot::default()
+        .contribution_leaderboard(&parsed, false, None);
+    assert_eq!(ranks.len(), 1);
+    assert_eq!(ranks[0].contributor.login, "fixture-eligible");
+    assert_eq!(ranks[0].completed, 1);
+    let projected = serde_json::to_value(&parsed).unwrap();
+    for field in [
+        "github_user",
+        "original_registry_revision",
+        "original_harness_revision",
+        "original_environment",
+        "original_receipt",
+        "ranking_eligibility",
+    ] {
+        assert_eq!(
+            projected[1]["proofs"][0][field], feed["targets"][1]["proofs"][0][field],
+            "{field}"
+        );
+    }
+    let mut invalid = feed["targets"][1].clone();
+    invalid["proofs"][0]["ranking_eligibility"] = json!("unverified-label");
+    assert!(serde_json::from_value::<mathesis_core::model::PaperProofTarget>(invalid).is_err());
+    let pool = json!({"requests":[{"number":563}],"paper_targets":projected});
+    let board = json!({"rows": ranks});
+    let expected_pool = pool.clone();
+    let expected_board = board.clone();
+    let legacy = fixture(false);
+    let (base, stop, join) = mock_server(move |path| {
+        let value = match path {
+            "/api/v1/formalization-requests" => &pool,
+            "/api/v1/formalization-requests/leaderboard?period=all&include_paper_targets=true" => {
+                &board
+            }
+            _ => return legacy(path),
+        };
+        (200, serde_json::to_vec(value).unwrap())
+    });
+    let input = temp("paper-task-pool-snapshot");
+    let output = temp("paper-task-pool-output");
+    snapshot(&base, &input).unwrap();
+    stop.send(()).unwrap();
+    join.join().unwrap();
+    render(
+        &input,
+        &output,
+        "mathesis-papers",
+        "Mathesis",
+        "https://site",
+        None,
+    )
+    .unwrap();
+    check(&output).unwrap();
+    let index = output.join("formalization/index");
+    assert_eq!(
+        read_json(&index.join("paper-targets.json")).unwrap(),
+        expected_pool["paper_targets"]
+    );
+    assert_eq!(
+        read_json(&index.join("contribution-leaderboard.json")).unwrap(),
+        expected_board
+    );
+}
+
+#[test]
 fn exact_target_failure_preserves_previous_snapshot() {
     let (base, stop, join) = mock_server(fixture(true));
     let root = temp("formalization-mismatch");

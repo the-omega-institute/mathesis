@@ -129,6 +129,7 @@ pub fn snapshot(api_base: &str, output: &Path) -> Result<SnapshotMeta> {
             )));
         }
         super::formalization::collect(&client, &api_base, &temp, &opportunities, &mut listings)?;
+        super::paper_targets::collect(&client, &api_base, &temp)?;
         let captured_at = chrono_like_now();
         let meta = SnapshotMeta {
             schema_version: SNAPSHOT_SCHEMA.into(),

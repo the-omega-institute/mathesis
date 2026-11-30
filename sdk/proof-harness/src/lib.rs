@@ -12,6 +12,7 @@ const CAP: usize = 12 * 1024 * 1024;
 pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
 pub mod kernel;
+pub mod paper;
 pub mod preparation;
 pub mod priority;
 pub mod publisher;
@@ -39,7 +40,7 @@ pub struct Registry {
 /// Semantic review is a maintainer judgment, distinct from elaboration.
 /// Each part must explicitly describe the original mathematics, including
 /// absent hypotheses and definitions. The digest binds it to the actual file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct FaithfulnessReview {
     pub reviewer: String,
@@ -281,9 +282,9 @@ impl<'a> Tree<'a> {
     }
 }
 
-pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Identity> {
+fn event_identity(event: &serde_json::Value, harness_revision: &str) -> Identity {
     let pr = &event["pull_request"];
-    let value = Identity {
+    Identity {
         repository: pr["base"]["repo"]["full_name"]
             .as_str()
             .unwrap_or_default()
@@ -294,7 +295,11 @@ pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Ide
         base: pr["base"]["sha"].as_str().unwrap_or_default().into(),
         head: pr["head"]["sha"].as_str().unwrap_or_default().into(),
         harness_revision: harness_revision.into(),
-    };
+    }
+}
+
+pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Identity> {
+    let value = event_identity(event, harness_revision);
     if value.repository != "mathesis-papers/contribute"
         || value.pull_request == 0
         || !github_login(&value.contributor)
@@ -311,20 +316,10 @@ pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Ide
 pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     let base = Tree::read(repo, &identity.base)?;
     let head = Tree::read(repo, &identity.head)?;
-    let ancestor = String::from_utf8(git(
-        repo,
-        &["merge-base", &identity.base, &identity.head],
-        1024,
-    )?)
-    .map_err(|_| "invalid merge base")?;
-    let original = Tree::read(repo, ancestor.trim())?;
+    let original = Tree::read(repo, &merge_base(repo, &identity)?)?;
     let registry = base.registry()?;
     let environment_files = environment_files(&base)?;
-    let paths: BTreeSet<_> = original.entries.keys().chain(head.entries.keys()).collect();
-    let changed: Vec<_> = paths
-        .into_iter()
-        .filter(|p| original.entries.get(*p) != head.entries.get(*p))
-        .collect();
+    let changed = changed_paths(&original, &head);
     if changed.is_empty() {
         return Err("empty contribution".into());
     }
@@ -425,10 +420,71 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     if base.entries.contains_key(&solution_path) {
         return Err("this target already has an accepted proof; follow its shared-library integration instead of replacing the contribution".into());
     }
+    let verification = proof_project(
+        &head,
+        &changed,
+        &prefix,
+        base.source(&format!("targets/{id}/Target.lean"), 800_000)?,
+        target.target_digest.clone(),
+        &registry.environment,
+    )?;
+    let input_digest = hash(&(
+        SCHEMA,
+        &identity.harness_revision,
+        &registry.environment,
+        &environment_files,
+        target,
+        &verification,
+    ));
+    let shard = Shard {
+        id: id.into(),
+        request: target.request,
+        title: target.title.clone(),
+        source_url: target.source_url.clone(),
+        environment: registry.environment,
+        environment_files,
+        input_digest,
+        verification,
+    };
+    Ok(Plan {
+        schema: SCHEMA.into(),
+        identity,
+        maintenance: false,
+        shards: vec![shard],
+    })
+}
+
+fn merge_base(repo: &Path, identity: &Identity) -> Result<String> {
+    let ancestor = String::from_utf8(git(
+        repo,
+        &["merge-base", &identity.base, &identity.head],
+        1024,
+    )?)
+    .map_err(|_| "invalid merge base")?;
+    Ok(ancestor.trim().into())
+}
+
+fn changed_paths<'a>(original: &'a Tree<'_>, head: &'a Tree<'_>) -> Vec<&'a String> {
+    let paths: BTreeSet<_> = original.entries.keys().chain(head.entries.keys()).collect();
+    paths
+        .into_iter()
+        .filter(|p| original.entries.get(*p) != head.entries.get(*p))
+        .collect()
+}
+
+fn proof_project(
+    head: &Tree<'_>,
+    changed: &[&String],
+    prefix: &str,
+    target: String,
+    target_digest: String,
+    environment: &Environment,
+) -> Result<Request> {
+    let solution_path = format!("{prefix}Solution.lean");
     let mut modules = BTreeMap::new();
     // Check the entire target project, not just its changed files. Thus an
     // unchanged malicious helper or a removed Solution cannot escape admission.
-    for path in head.entries.keys().filter(|p| p.starts_with(&prefix)) {
+    for path in head.entries.keys().filter(|p| p.starts_with(prefix)) {
         if path == &solution_path {
             continue;
         }
@@ -458,7 +514,7 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
         }
     }
     // Reject deletion/rename of an unrelated or forbidden file too.
-    for path in &changed {
+    for path in changed {
         if *path != &solution_path
             && !(path.starts_with(&format!("{prefix}Modules/")) && path.ends_with(".lean"))
         {
@@ -469,38 +525,14 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     if solution.len() + modules.values().map(String::len).sum::<usize>() > 8 * 1_048_576 {
         return Err("proof source exceeds 8 MiB".into());
     }
-    let verification = Request {
+    Ok(Request {
         required_declaration: None,
         inspect_constants: vec![],
         modules,
-        target: base.source(&format!("targets/{id}/Target.lean"), 800_000)?,
-        target_digest: target.target_digest.clone(),
-        toolchain: registry.environment.label(),
-        solution,
-    };
-    let input_digest = hash(&(
-        SCHEMA,
-        &identity.harness_revision,
-        &registry.environment,
-        &environment_files,
         target,
-        &verification,
-    ));
-    let shard = Shard {
-        id: id.into(),
-        request: target.request,
-        title: target.title.clone(),
-        source_url: target.source_url.clone(),
-        environment: registry.environment,
-        environment_files,
-        input_digest,
-        verification,
-    };
-    Ok(Plan {
-        schema: SCHEMA.into(),
-        identity,
-        maintenance: false,
-        shards: vec![shard],
+        target_digest,
+        toolchain: environment.label(),
+        solution,
     })
 }
 
@@ -546,29 +578,8 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         return Err("prepared environment differs from the admitted target environment".into());
     }
     check_environment_files(&checker.workspace, &shard.environment_files)?;
-    let start = std::time::Instant::now();
     let (receipt, comparison) =
-        match kernel::check(shard, &checker.workspace, &checker.scratch).await {
-            Ok(comparison) => (checker.verify(&shard.verification).await, Some(comparison)),
-            Err(reason) => (
-                Receipt {
-                    verdict: Verdict::Rejected,
-                    reason,
-                    target_digest: shard.verification.target_digest.clone(),
-                    solution_digest: solution_digest(
-                        &shard.verification.solution,
-                        &shard.verification.modules,
-                    ),
-                    toolchain: shard.environment.label(),
-                    axioms: vec![],
-                    checked_at: chrono::Utc::now(),
-                    duration: start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
-                    used_constants: vec![],
-                    library_use: None,
-                },
-                None,
-            ),
-        };
+        verify_project(&shard.verification, &shard.environment, checker).await;
     Ok(ContributionReceipt {
         schema: SCHEMA.into(),
         identity: plan.identity.clone(),
@@ -578,6 +589,40 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         receipt,
         comparison,
     })
+}
+
+async fn verify_project(
+    verification: &Request,
+    environment: &Environment,
+    checker: &Checker,
+) -> (Receipt, Option<kernel::KernelCheck>) {
+    let start = std::time::Instant::now();
+    let (receipt, comparison) = match kernel::check_project(
+        verification,
+        environment,
+        &checker.workspace,
+        &checker.scratch,
+    )
+    .await
+    {
+        Ok(comparison) => (checker.verify(verification).await, Some(comparison)),
+        Err(reason) => (
+            Receipt {
+                verdict: Verdict::Rejected,
+                reason,
+                target_digest: verification.target_digest.clone(),
+                solution_digest: solution_digest(&verification.solution, &verification.modules),
+                toolchain: environment.label(),
+                axioms: vec![],
+                checked_at: chrono::Utc::now(),
+                duration: start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64,
+                used_constants: vec![],
+                library_use: None,
+            },
+            None,
+        ),
+    };
+    (receipt, comparison)
 }
 
 pub fn aggregate(plan: &Plan, receipts: &[ContributionReceipt]) -> Result<()> {
@@ -594,25 +639,34 @@ pub fn aggregate(plan: &Plan, receipts: &[ContributionReceipt]) -> Result<()> {
             || result.target != shard.id
             || result.request != shard.request
             || result.input_digest != shard.input_digest
-            || result.receipt.target_digest != shard.verification.target_digest
-            || result.receipt.solution_digest
-                != solution_digest(&shard.verification.solution, &shard.verification.modules)
-            || result.receipt.toolchain != shard.environment.label()
-            || ![Verdict::Proved, Verdict::Disproved].contains(&result.receipt.verdict)
-            || result
-                .receipt
-                .axioms
-                .iter()
-                .any(|a| !mathesis_verifier::STANDARD_AXIOMS.contains(&a.as_str()))
-            || result
-                .comparison
-                .as_ref()
-                .is_none_or(|check| !check.matches(shard))
+            || !proof_receipt_matches(
+                &shard.verification,
+                &shard.environment,
+                &result.receipt,
+                result.comparison.as_ref(),
+            )
         {
             return Err("missing, failed, stale or mismatched independent proof receipt".into());
         }
     }
     Ok(())
+}
+
+fn proof_receipt_matches(
+    request: &Request,
+    environment: &Environment,
+    receipt: &Receipt,
+    comparison: Option<&kernel::KernelCheck>,
+) -> bool {
+    receipt.target_digest == request.target_digest
+        && receipt.solution_digest == solution_digest(&request.solution, &request.modules)
+        && receipt.toolchain == environment.label()
+        && [Verdict::Proved, Verdict::Disproved].contains(&receipt.verdict)
+        && receipt
+            .axioms
+            .iter()
+            .all(|a| mathesis_verifier::STANDARD_AXIOMS.contains(&a.as_str()))
+        && comparison.is_some_and(|check| check.matches_project(request, environment))
 }
 
 pub fn request_backlink(plan: &Plan, body: &str) -> Result<()> {
@@ -694,10 +748,24 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<serde_json:
         &std::fs::read(directory.join("environment-files.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    elaborate_project(directory, workspace, environment, files, false).await
+}
+
+async fn elaborate_project(
+    directory: &Path,
+    workspace: &Path,
+    environment: Environment,
+    files: BTreeMap<String, String>,
+    allow_empty: bool,
+) -> Result<serde_json::Value> {
     if Environment::read(workspace)? != environment {
         return Err("target elaboration environment mismatch".into());
     }
-    check_environment_files(workspace, &files)?;
+    if allow_empty {
+        paper::check_environment_files(workspace, &environment, &files)?;
+    } else {
+        check_environment_files(workspace, &files)?;
+    }
     let home = std::env::var_os("HOME").ok_or("missing Lean installation")?;
     let bin = std::path::PathBuf::from(&home)
         .join(".elan/toolchains")
@@ -778,7 +846,7 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<serde_json:
         }
         count += 1;
     }
-    if count == 0 {
+    if count == 0 && !allow_empty {
         return Err("no targets were elaborated".into());
     }
     let receipt = serde_json::json!({"schema":"mathesis.target-elaboration.v1", "environment":environment,

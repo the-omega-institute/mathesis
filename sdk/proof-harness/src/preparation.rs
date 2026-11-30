@@ -67,31 +67,48 @@ pub fn validate(
     audit: &Value,
     opened: &BTreeMap<String, String>,
 ) -> Result<Value> {
+    let paper = proposal["schema"] == "mathesis.paper-target-proposal.v1";
     require(
-        proposal["schema"] == "mathesis.target-proposal.v1"
-            && audit["schema"] == "mathesis.target-audit.v1",
+        (proposal["schema"] == "mathesis.target-proposal.v1"
+            && audit["schema"] == "mathesis.target-audit.v1")
+            || (paper && audit["schema"] == "mathesis.paper-target-audit.v1"),
         "unsupported preparation contract",
     )?;
-    let request = proposal["request"]
-        .as_u64()
-        .filter(|n| *n > 0)
-        .ok_or("invalid request")?;
     require(
         packed(proposal)?.len() <= 512 * 1024 && packed(audit)?.len() <= 512 * 1024,
         "preparation artifact exceeds bound",
     )?;
     let source_digest = string(proposal, "source_digest")?;
+    if paper {
+        require(
+            crate::paper::repository_name(string(proposal, "repository")?)
+                && crate::component(string(proposal, "target_id")?)
+                && proposal["request"].is_null()
+                && audit["request"].is_null()
+                && proposal["source"]["sha256"] == source_digest
+                && audit["repository"] == proposal["repository"]
+                && audit["target_id"] == proposal["target_id"],
+            "stale paper preparation identity",
+        )?;
+    } else {
+        let request = proposal["request"]
+            .as_u64()
+            .filter(|n| *n > 0)
+            .ok_or("invalid request")?;
+        require(
+            audit["request"] == proposal["request"]
+                && proposal["target"]["request"] == proposal["request"]
+                && proposal["target"]["request_source_digest"] == proposal["source_digest"]
+                && proposal["target_id"] == format!("request-{request}"),
+            "stale canonical input",
+        )?;
+    }
     require(
-        hex(source_digest, 64)
-            && audit["request"] == proposal["request"]
-            && audit["source_digest"] == proposal["source_digest"]
-            && proposal["target"]["request"] == proposal["request"]
-            && proposal["target"]["request_source_digest"] == proposal["source_digest"],
+        hex(source_digest, 64) && audit["source_digest"] == proposal["source_digest"],
         "stale canonical input",
     )?;
     require(
-        proposal["target_id"] == format!("request-{request}")
-            && proposal["target"]["state"] == "preparing",
+        proposal["target"]["state"] == "preparing",
         "unsafe target ID or state",
     )?;
     let lean = string(&proposal["target"], "lean")?;

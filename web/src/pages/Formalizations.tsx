@@ -21,7 +21,7 @@ export function FormalizationsPage({
   view?: 'list';
 }) {
   const { route, navigate } = useRouter();
-  const selected = route.kind === 'formalizations' && route.request;
+  const selected = route.kind === 'formalizations' && (route.request || route.target);
   useEffect(() => {
     if (route.kind === 'research_graph')
       navigate({ kind: 'formalizations', focus, q, before }, { replace: true });

@@ -1,7 +1,7 @@
 //! Native Lean Comparator: source compilation stays inside its sandbox;
 //! exported proof terms are compared and replayed by Lean and NanoDa.
 use crate::{Result, Shard};
-use mathesis_verifier::{Verdict, digest, solution_digest};
+use mathesis_verifier::{Environment, Request, Verdict, digest, solution_digest};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path, process::Stdio, time::Duration};
 use tokio::io::AsyncReadExt;
@@ -36,14 +36,17 @@ pub struct KernelCheck {
 }
 impl KernelCheck {
     pub fn matches(&self, shard: &Shard) -> bool {
+        self.matches_project(&shard.verification, &shard.environment)
+    }
+
+    pub(crate) fn matches_project(&self, request: &Request, environment: &Environment) -> bool {
         self.backend == "lean-lake-comparator.v1"
             && self.sandboxed
             && self.lean_kernel
             && self.nanoda
-            && self.target_digest == shard.verification.target_digest
-            && self.solution_digest
-                == solution_digest(&shard.verification.solution, &shard.verification.modules)
-            && self.toolchain == shard.environment.label()
+            && self.target_digest == request.target_digest
+            && self.solution_digest == solution_digest(&request.solution, &request.modules)
+            && self.toolchain == environment.label()
             && self.permitted_axioms == mathesis_verifier::STANDARD_AXIOMS.map(str::to_owned)
             && self.report_digest.len() == 64
             && self.report_digest.bytes().all(|b| b.is_ascii_hexdigit())
@@ -51,12 +54,51 @@ impl KernelCheck {
 }
 
 pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<KernelCheck> {
+    check_project(&shard.verification, &shard.environment, workspace, scratch).await
+}
+
+pub(crate) async fn check_project(
+    request: &Request,
+    environment: &Environment,
+    workspace: &Path,
+    scratch: &Path,
+) -> Result<KernelCheck> {
     if !cfg!(target_os = "linux") {
         return Err("public proof verification requires the Linux Comparator sandbox; local target elaboration remains available".into());
     }
-    let request = &shard.verification;
     mathesis_verifier::validate_target(&request.target)?;
-    let verdict = mathesis_verifier::preflight_project(&request.solution, &request.modules)?;
+    let verdict = if environment.libraries.is_empty() {
+        mathesis_verifier::preflight_project(&request.solution, &request.modules)?
+    } else {
+        let verdict = mathesis_verifier::preflight_prepared_project(
+            &request.solution,
+            &request.modules,
+            &environment.libraries,
+        )?;
+        for source in std::iter::once(&request.solution).chain(request.modules.values()) {
+            for module in source
+                .lines()
+                .filter_map(|line| line.trim_start().strip_prefix("import "))
+            {
+                let module = module.trim();
+                let root = module.split('.').next().unwrap_or_default();
+                if let Some(library) = environment
+                    .libraries
+                    .iter()
+                    .find(|lib| lib.roots.iter().any(|r| r == root))
+                    && !workspace
+                        .join(".lake/packages")
+                        .join(&library.name)
+                        .join(".lake/build/lib/lean")
+                        .join(format!("{}.olean", module.replace('.', "/")))
+                        .is_file()
+                {
+                    return Err(format!("missing prepared dependency: {module}"));
+                }
+            }
+        }
+        verdict
+    };
     if digest(&request.target) != request.target_digest {
         return Err("target digest mismatch".into());
     }
@@ -64,8 +106,7 @@ pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<Ke
     let sysroot = std::path::PathBuf::from(home)
         .join(".elan/toolchains")
         .join(
-            shard
-                .environment
+            environment
                 .lean_toolchain
                 .replace('/', "--")
                 .replace(':', "---"),
@@ -181,7 +222,7 @@ pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<Ke
         nanoda: true,
         target_digest: request.target_digest.clone(),
         solution_digest: solution_digest(&request.solution, &request.modules),
-        toolchain: shard.environment.label(),
+        toolchain: environment.label(),
         permitted_axioms: mathesis_verifier::STANDARD_AXIOMS
             .map(str::to_owned)
             .to_vec(),

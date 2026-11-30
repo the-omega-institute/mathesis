@@ -338,6 +338,7 @@ fn completion(
         ranked: ranked(&person, requester, excluded, eligible),
         contributor: person,
         proof_origin: None,
+        paper_export: None,
     })
 }
 
@@ -814,6 +815,34 @@ fn proof_origin_reference(body: &str) -> Option<(u64, String)> {
     Some((number, revision.clone()))
 }
 
+/// Paper repositories use the same reviewed PR provenance lines as the
+/// existing contribution repository, plus the exact original receipt digest.
+/// This is only a reference until Mathesis joins the validated paper feed.
+fn paper_export_reference(body: &str) -> Option<PaperExportReference> {
+    let line = |prefix: &str| {
+        let mut lines = body.lines().filter_map(|line| line.strip_prefix(prefix));
+        let value = lines.next()?.trim().to_owned();
+        lines.next().is_none().then_some(value)
+    };
+    let url = line("Mathesis proof contribution:")?;
+    let (repository, number) = url
+        .strip_prefix("https://github.com/")?
+        .split_once("/pull/")?;
+    let reference = PaperExportReference {
+        repository: repository.into(),
+        pull_request: number.parse().ok()?,
+        revision: line("Mathesis proof revision:")?,
+        receipt_sha256: line("Mathesis proof receipt SHA-256:")?,
+    };
+    (reference.valid()
+        && url
+            == format!(
+                "https://github.com/{}/pull/{}",
+                reference.repository, reference.pull_request
+            ))
+    .then_some(reference)
+}
+
 fn original_contributor(
     source: &Value,
     revision: &str,
@@ -920,7 +949,10 @@ fn completion_ranked(
     excluded: &BTreeSet<String>,
     eligible: &BTreeSet<String>,
 ) -> bool {
-    if done.proof_origin.is_some() {
+    if done.paper_export.is_some() {
+        // Eligibility and original attribution come from the paper projection.
+        false
+    } else if done.proof_origin.is_some() {
         !excluded.contains(&done.contributor.login.to_lowercase())
             && !done.contributor.login.eq_ignore_ascii_case(requester)
     } else {
@@ -990,6 +1022,10 @@ async fn fetch_from(
             saved.body = issue["body"].as_str().unwrap_or_default().into();
             saved.source_digest = mathesis_verifier::digest(&format!("{title}\n{}", saved.body));
             saved.curated_target = current_curation(&prepared, number, title, &saved.body);
+            saved.admitted_target = prepared
+                .admitted
+                .get(&number)
+                .and_then(|target| target.current_binding(&saved.source_digest));
             saved.comments = discussion(&comments)?;
             saved.claimants = claimants(&issue, &comments);
             saved.contribution_target = if issue["state"] == "open" {
@@ -1051,7 +1087,10 @@ async fn fetch_from(
                     completion(pr, candidate, number, &requested_by, excluded, eligible)
                 {
                     let body = pr["body"].as_str().unwrap_or_default();
-                    if body.contains("Mathesis proof contribution:") {
+                    if let Some(reference) = paper_export_reference(body) {
+                        done.paper_export = Some(reference);
+                        done.ranked = false;
+                    } else if body.contains("Mathesis proof contribution:") {
                         let Some((original, revision)) = proof_origin_reference(body) else {
                             continue;
                         };
@@ -1108,6 +1147,9 @@ async fn fetch_from(
         };
         requests.push(SharedFormalizationRequest {
             priority: None,
+            admitted_target: prepared.admitted.get(&number).and_then(|target| {
+                target.current_binding(&mathesis_verifier::digest(&format!("{title}\n{body}")))
+            }),
             source_digest: mathesis_verifier::digest(&format!(
                 "{title}\n{}",
                 issue["body"].as_str().unwrap_or_default()
@@ -1808,6 +1850,68 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn reviewed_paper_export_reference_survives_production_refresh_without_integrator_credit()
+    {
+        let (registry, evidence, mut issues) = source_fixture();
+        issues.iter_mut().find(|i| i["number"] == 735).unwrap()["state"] = "closed".into();
+        let revision = "a".repeat(40);
+        let digest = "c".repeat(64);
+        let mut github = with_completed_proof(priority_github(
+            &registry, &evidence, &issues, &revision, None,
+        ));
+        let key = format!("/repos/{LIBRARY}/pulls/1");
+        let body = format!(
+            "Shared request: https://github.com/{REQUEST_REPOSITORY}/issues/735\nMathesis proof contribution: https://github.com/fixture-owner/example/pull/55\nMathesis proof revision: {revision}\nMathesis proof receipt SHA-256: {digest}"
+        );
+        github.responses.as_mut().unwrap().get_mut(&key).unwrap()["body"] = json!(body);
+        let excluded = BTreeSet::new();
+        let eligible = BTreeSet::from(["porting-bot".into()]);
+        let snapshot = fetch_from(
+            &github,
+            &SharedRequestsSnapshot::default(),
+            &excluded,
+            &eligible,
+        )
+        .await
+        .unwrap();
+        let completed = &snapshot
+            .requests
+            .iter()
+            .find(|row| row.number == 735)
+            .unwrap()
+            .completions[0];
+        assert_eq!(completed.contributor.login, "porting-bot");
+        assert!(!completed.ranked);
+        assert!(completed.proof_origin.is_none());
+        let reference = completed.paper_export.as_ref().unwrap();
+        assert_eq!(reference.repository, "fixture-owner/example");
+        assert_eq!(reference.pull_request, 55);
+        assert_eq!(reference.revision, revision);
+        assert_eq!(reference.receipt_sha256, digest);
+        assert!(snapshot.leaderboard(false).is_empty());
+        let replay = fetch_from(&github, &snapshot, &excluded, &eligible)
+            .await
+            .unwrap();
+        assert_eq!(
+            replay
+                .requests
+                .iter()
+                .find(|row| row.number == 735)
+                .unwrap()
+                .completions,
+            std::slice::from_ref(completed)
+        );
+        assert!(
+            paper_export_reference(&body.replace("receipt SHA-256:", "receipt link:")).is_none()
+        );
+        assert!(paper_export_reference(&body.replace("/pull/55", "/pull/55?untrusted")).is_none());
+        assert!(paper_export_reference(&format!("{body}\n{body}")).is_none());
+        assert!(
+            paper_export_reference("https://github.com/fixture-owner/example/pull/55").is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn durable_cached_refresh_publishes_edits_and_withdraws_optional_priorities() {
         use mathesis_core::{memory::MemoryStores, policy::Policy, ports::SystemClock};
         use std::sync::Arc;
@@ -2127,6 +2231,24 @@ mod tests {
                         row.number,
                         previous.revision > 0
                     );
+                    assert_eq!(
+                        row.admitted_target
+                            .as_ref()
+                            .and_then(|binding| binding.toolchain.as_deref()),
+                        associated.then(|| baseline
+                            .requests
+                            .iter()
+                            .find(|original| original.number == row.number)
+                            .unwrap()
+                            .admitted_target
+                            .as_ref()
+                            .unwrap()
+                            .toolchain
+                            .as_deref()
+                            .unwrap()),
+                        "pin retention: {mutation}, {}",
+                        row.number
+                    );
                     let curated = row.curated_target.as_ref().unwrap();
                     assert_eq!(
                         curated.gaps.is_empty(),
@@ -2321,6 +2443,7 @@ mod tests {
                     agent: true,
                 },
             }),
+            paper_export: None,
         };
         assert!(
             completion_ranked(&done, "author", &BTreeSet::new(), &BTreeSet::new()),

@@ -22,6 +22,7 @@ mod materials;
 #[cfg(test)]
 mod methodology_tests;
 mod open_problems;
+pub(crate) mod paper_targets;
 mod referee;
 mod research;
 pub(crate) mod shared_requests;

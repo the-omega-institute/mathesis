@@ -134,6 +134,14 @@ fn http_client() -> Result<Client> {
     Ok(Client::builder().timeout(Duration::from_secs(90)).build()?)
 }
 fn request_bytes(client: &Client, url: &str) -> Result<Vec<u8>> {
+    request_optional_bytes(client, url, false)?
+        .ok_or_else(|| msg(format!("GET {url}: missing response")))
+}
+fn request_optional_bytes(
+    client: &Client,
+    url: &str,
+    allow_missing: bool,
+) -> Result<Option<Vec<u8>>> {
     let mut last = String::new();
     for attempt in 0..4u64 {
         let response = client
@@ -151,7 +159,10 @@ fn request_bytes(client: &Client, url: &str) -> Result<Vec<u8>> {
                         MAX_DOWNLOAD_BYTES
                     )));
                 }
-                return Ok(out);
+                return Ok(Some(out));
+            }
+            Ok(r) if allow_missing && r.status() == reqwest::StatusCode::NOT_FOUND => {
+                return Ok(None);
             }
             Ok(r) if r.status().as_u16() == 429 || r.status().is_server_error() => {
                 last = format!("HTTP {}", r.status());
@@ -306,6 +317,7 @@ mod fetch;
 mod formalization;
 pub mod material_policy;
 mod model;
+mod paper_targets;
 #[path = "../projection/src/lib.rs"]
 pub mod projection;
 mod publishing;

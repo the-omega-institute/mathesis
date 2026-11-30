@@ -245,10 +245,18 @@ See `docs/RESEARCH_OBLIGATIONS.md`.
 
 ## 2. Repository layout
 
-The root contains exactly: `.github/ api/ web/ sdk/ infra/ docs/ CLAUDE.md
-README.md .gitignore .dockerignore`. Tooling config lives inside `api/`,
-`web/` or the SDK package it governs. `sdk/` holds self-contained client
-packages (each with its own manifest and lockfile). CI rejects anything else.
+The root contains `.github/ api/ web/ sdk/ infra/ docs/ .chrono-harness/
+.config/ AGENTS.md CLAUDE.md README.md .gitignore .dockerignore`. CI enforces
+this list. Package tooling lives inside `api/`, `web/` or the SDK package it
+governs. Each package under `sdk/` has its own manifest and lockfile.
+`AGENTS.md` links to this guide. Repository-wide engineering tools use
+`.chrono-harness/` and `.config/mise/conf.d/`.
+
+Implement Mathesis-owned pipeline orchestration, state, queues, provider
+integration, retry and recovery, validation, and publication controls in Rust.
+Workflow and command entry points delegate pipeline behavior to the native
+tools in `api/` and `sdk/`. See the local tool setup and SDK format example.
+[Chrono Harness](docs/CHRONO_HARNESS.md)
 
 ## 3. Layers
 
@@ -444,3 +452,28 @@ one row here.
 | §33 | Paper materials on public pages | [`docs/contract/33-paper-materials.md`](docs/contract/33-paper-materials.md) | materials index, worker discovery, exact-version sidecar and public paper readers |
 | §34 | Public formalization content repository | [`docs/contract/34-formalization-repository.md`](docs/contract/34-formalization-repository.md) | `sdk/catalog` formalization snapshot/rendering, formalization publisher and build projections |
 | §35 | Fixed-target community proof contributions | [`docs/contract/35-fixed-target-contributions.md`](docs/contract/35-fixed-target-contributions.md) | `sdk/proof-harness`, prepared shared-request targets, original proof provenance and contribution entry |
+| §36 | Paper-owned proof targets | [`docs/contract/36-paper-target-contributions.md`](docs/contract/36-paper-target-contributions.md) | paper target registry/admission, original paper proof evidence, catalog discovery and global contribution credit |
+
+<!-- chrono-instructions:begin -->
+本文件由登记规则生成。请修改登记源后重新生成，不要单独编辑本文件。生成成功不代表规则已被遵守或检查已执行。
+
+<!-- 默认指令含修改、泛化和翻译的派生文本。原作 Copyright 2026 The Omega Institute；Apache-2.0。随分发提供的许可与来源说明是可选阅读资料，不是执行政策。 -->
+
+## evidence.failure
+
+先看实际失败。遇到失败、超时或没有结果时，先读取授权范围内已有的错误、输入、输出、退出状态和必要日志，再判断原因、选择修法。同时核对实际收到的输入是否符合派发任务的本意。没有输出、保持静默、CPU 使用率低或超时，都不能单独证明任务没在工作、已经卡死或很困难。证据不足时，就保留“尚未验证”的结论，不猜原因。
+
+## job.wait
+
+等待任务，并核对原始结果。每项任务优先使用一个实际可用的宿主完成通知，或原生、真正阻塞的等待通道。完成后一次收取并核对原 stdout、stderr、退出码或 signal，以及任务身份。产生结果的程序必须等待自己的子孙进程和后台工作结束，才发布最终状态；调用方也须等待自己另行启动的任务。
+
+禁止短周期反复查询状态、进程或产物，也不能用反复空写会话、sleep 后查询，或改名为 wait/watch 的短周期循环代替等待。允许在授权内对原任务作长周期核实，不另开同时运行的完成通道，也不新增确认关卡。真正阻塞的原生工具可以内部查询，但名称、默认间隔或包装程序退出为零，都不能证明符合等待要求或任务成功。
+
+等待超时、暂缺通知、通道丢失或无法取得结果时，保留原句柄、已有结果和保护，状态保持未知，不重复启动。继续独立且已授权的工作，说明缺少的能力，不另造轮询器或伪造完成。
+
+## artifact.cleanup
+
+及时清理，并保全工作。按宿主登记的生命周期入口保护正在使用的对象，等待全部自有任务和后台任务，核对完成与落地情况，并做好交接。已经采用且验证的自动恢复或清理路径，应在保留条件满足、使用方结束后，及时回收可重建临时产物，包括会话中断后的产物；不能只靠记得执行 finish，回收缓存也不代表工作完成。
+
+删除前，核对实际归属、是否仍在使用、必要使用方和保留条件，保护源码、尚未保全的独有工作与提交，以及仍需保留的证据。失败原件保留到调试和验收义务完成，不默认永久留存。明确删除资格并检查活跃使用后，可以采用普通 TTL 保留策略；年龄、目录名或空闲本身，都不能证明任意文件可删。具体操作、兼容部署和恢复边界，由宿主上下文及生命周期负责方维护。
+<!-- chrono-instructions:end -->

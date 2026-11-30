@@ -106,7 +106,7 @@ export function HomePage() {
             </h3>
             <p>
               {t(
-                'Choose a ready target by its mathematical use and prerequisites. Read the fixed statement, claim the task on GitHub, and open a proof pull request. GitHub runs the checks; local Lean installation is optional.',
+                'Choose a ready target, read its fixed statement, and follow its GitHub proof instructions. GitHub runs the checks.',
               )}
             </p>
           </article>

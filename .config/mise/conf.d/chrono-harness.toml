@@ -1,0 +1,29 @@
+# Resolve and verify the selected tools before task execution installs anything.
+[settings.task]
+run_auto_install = false
+
+[tools."http:chrono-harness"]
+version = "0.1.29"
+bin = "chrono-harness"
+[tools."http:chrono-harness".platforms]
+linux-x64 = { url = "https://github.com/chrono-harness/chrono-harness-runner/releases/download/v0.1.29/chrono-harness-linux-x86_64", checksum = "sha256:37d3161911a95cc8b59ac07f9fe4440e1452d97a60383bab96b532c318fda550" }
+macos-arm64 = { url = "https://github.com/chrono-harness/chrono-harness-runner/releases/download/v0.1.29/chrono-harness-macos-aarch64", checksum = "sha256:8a7a65d2bcfc352d075ffbb4059f4f5ec385fe187572c2d9002d35490c02beb5" }
+
+[tools."http:chrono-instructions"]
+version = "0.1.12"
+bin = "chrono-instructions"
+[tools."http:chrono-instructions".platforms]
+linux-x64 = { url = "https://github.com/chrono-harness/chrono-harness-instructions/releases/download/v0.1.12/chrono-instructions-linux-x86_64", checksum = "sha256:4dfe46a663ee613fed3737533ab8c784092b765795d194d5492d41271cf42666" }
+macos-arm64 = { url = "https://github.com/chrono-harness/chrono-harness-instructions/releases/download/v0.1.12/chrono-instructions-macos-aarch64", checksum = "sha256:2d5fa9892be521467446601e73f02b14fd3123bf3c5e54bda76b78f4b8d5af5a" }
+
+
+
+
+
+
+
+[tasks.harness-setup]
+description = "Install this repository's selected tools"
+
+
+run = ["sh .chrono-harness/install-tools.sh", "mise exec -- chrono-instructions sync-rules --host-root ."]

@@ -166,6 +166,13 @@ async fn main() -> anyhow::Result<()> {
             config.requests_unranked_logins.clone(),
             config.requests_ranked_logins.clone(),
         )));
+        if let Some(url) = config.paper_targets_index_url.clone() {
+            background.push(tokio::spawn(review::paper_targets::run(
+                composition.app.clone(),
+                shutdown_rx.clone(),
+                url,
+            )));
+        }
         if let Some(hosted) = composition.hosted {
             background.push(tokio::spawn(hosted.run(shutdown_rx.clone())));
         }

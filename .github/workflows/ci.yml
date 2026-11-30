@@ -105,7 +105,7 @@ jobs:
       - uses: actions/checkout@v4
       - name: Root contains only the allowed entries
         run: |
-          allowed=".git .github .gitignore .dockerignore CLAUDE.md README.md api web sdk infra docs"
+          allowed=".git .github .gitignore .dockerignore .chrono-harness .config AGENTS.md CLAUDE.md README.md api web sdk infra docs"
           for entry in $(ls -A); do
             case " $allowed " in *" $entry "*) ;; *) echo "::error::unexpected root entry: $entry"; exit 1 ;; esac
           done

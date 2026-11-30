@@ -6,7 +6,7 @@ import { SharedRequestLeaderboard } from '../components/SharedRequests';
 import { fakeApi, renderWithApp } from '../test/render';
 import { FormalizationsPage } from './Formalizations';
 import { SubmitPage } from './Submit';
-import type { SharedFormalizationRequest } from '../api/types';
+import type { PaperProofTarget, SharedFormalizationRequest } from '../api/types';
 import { coefficientRequest } from '../test/priorityFixtures';
 
 beforeEach(() => {
@@ -37,6 +37,194 @@ const request: SharedFormalizationRequest = {
   paper_repository: 'https://github.com/mathesis-papers/paper',
   lean_source: null,
 };
+
+it('opens a paper-owned target from the same ready pool and keeps paper evidence at target scope', async () => {
+  const repo = 'https://github.com/example/paper';
+  const revision = 'a'.repeat(40);
+  const target: PaperProofTarget = {
+    identity: 'example/paper:finite-bound',
+    id: 'finite-bound',
+    work: 'a-note',
+    version: 1,
+    paper_title: 'Fixture paper',
+    authors: ['Original Author'],
+    source_authors: ['Original Author'],
+    prior_credit: 'Fixture-only attribution.',
+    primary: true,
+    kind: 'written_result',
+    state: 'ready',
+    reading: {
+      title: 'The finite bound',
+      statement: 'The source has a written proof.',
+      value: 'Useful for a later estimate.',
+    },
+    translations: {
+      zh: { title: '有限界', statement: '原文给出了证明。', value: '用于后续估计。' },
+    },
+    source_url: `${repo}/blob/${revision}/note.tex`,
+    source_location: 'Theorem 2',
+    repository_url: repo,
+    target_url: `${repo}/blob/${revision}/lean/targets/finite-bound/Target.lean`,
+    solution_path: 'lean/proofs/finite-bound/Solution.lean',
+    contribution_url: `${repo}/tree/main/lean`,
+  };
+  const conflict: PaperProofTarget = {
+    ...target,
+    identity: 'example/paper:second',
+    id: 'second',
+    primary: false,
+    state: 'source_conflict',
+    reading: { ...target.reading, title: 'The second bound' },
+    proofs: [
+      {
+        contributor: { login: 'external', url: 'https://github.com/external', agent: false },
+        pull_url: `${repo}/pull/2`,
+        proof_url: `${repo}/blob/${revision}/lean/proofs/second/Solution.lean`,
+        receipt_url: `${repo}/releases/download/proof/receipt.json`,
+        run_url: `${repo}/actions/runs/7`,
+        outcome: 'disproved',
+      },
+    ],
+  };
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [coefficientRequest],
+        paper_targets: [target, conflict],
+      }),
+    }),
+  );
+  expect(await screen.findByRole('link', { name: coefficientRequest.title })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'The second bound' })).toBeNull();
+  const detail = screen.getByRole('link', { name: 'The finite bound' });
+  expect(
+    new URL(detail.getAttribute('href')!, window.location.origin).searchParams.has('request'),
+  ).toBe(false);
+  await userEvent.click(detail);
+  expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toHaveAttribute(
+    'href',
+    `${repo}/new/main?filename=lean%2Fproofs%2Ffinite-bound%2FSolution.lean`,
+  );
+  expect(screen.getByText(/Written result · Main target/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Fixture paper' })).toHaveAttribute(
+    'href',
+    target.source_url,
+  );
+  act(() => setLocale('zh'));
+  expect(screen.getByRole('heading', { name: '有限界' })).toBeVisible();
+  expect(screen.getByRole('link', { name: '在论文仓库提交证明' })).toBeVisible();
+  act(() => setLocale('en'));
+  await userEvent.click(screen.getByRole('link', { name: 'Back to awaiting formalization' }));
+  await userEvent.selectOptions(screen.getByLabelText('Status'), 'checked');
+  await userEvent.click(screen.getByRole('link', { name: 'The second bound' }));
+  expect(screen.getByText(/Lean checked the negation · source conflict/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Original verification receipt' })).toHaveAttribute(
+    'href',
+    conflict.proofs![0]!.receipt_url,
+  );
+  expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
+});
+
+it('joins explicit paper aliases to the existing request and counts each ready target once', async () => {
+  const repo = 'https://github.com/example/paper';
+  const target: PaperProofTarget = {
+    identity: 'example/paper/low-coefficients',
+    id: 'low-coefficients',
+    request_alias: {
+      request: coefficientRequest.number,
+      request_source_digest: coefficientRequest.source_digest!,
+      target_digest: coefficientRequest.contribution_target!.target_digest,
+    },
+    target_sha256: coefficientRequest.contribution_target!.target_digest,
+    work: 'a-note',
+    version: 2,
+    paper_title: 'Fixture paper',
+    authors: ['Original Author'],
+    source_authors: ['Original Author'],
+    prior_credit: 'Fixture attribution.',
+    primary: false,
+    kind: 'written_result',
+    state: 'ready',
+    reading: {
+      title: 'Paper coefficient target',
+      statement: 'The original coefficient statement.',
+      value: 'The paper route uses the fixed statement.',
+    },
+    source_url: `${repo}/blob/${'a'.repeat(40)}/note.tex`,
+    source_location: 'Lemma 1',
+    repository_url: repo,
+    target_url: `${repo}/blob/${'a'.repeat(40)}/lean/targets/low-coefficients/Target.lean`,
+    solution_path: 'lean/proofs/low-coefficients/Solution.lean',
+    contribution_url: `${repo}/tree/main/lean`,
+  };
+  const proof = {
+    contributor: { login: 'external', url: 'https://github.com/external', agent: false },
+    pull_url: `${repo}/pull/2`,
+    proof_url: `${repo}/blob/${'a'.repeat(40)}/lean/proofs/checked/Solution.lean`,
+    receipt_url: `${repo}/releases/tag/paper-proof-pr-2-${'a'.repeat(40)}`,
+    run_url: `${repo}/actions/runs/7`,
+    outcome: 'disproved' as const,
+  };
+  const checkedRequest = {
+    ...coefficientRequest,
+    number: 565,
+    title: 'Coprime schedules',
+  };
+  const conflict: PaperProofTarget = {
+    ...target,
+    identity: 'example/paper/checked',
+    id: 'checked',
+    request_alias: { ...target.request_alias!, request: checkedRequest.number },
+    state: 'source_conflict',
+    proofs: [proof],
+  };
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [coefficientRequest, checkedRequest],
+        paper_targets: [target, conflict],
+      }),
+    }),
+  );
+  const canonical = await screen.findByRole('link', { name: coefficientRequest.title });
+  expect(screen.getByText(/1 ready targets · 0 preparing/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: target.reading.title })).toBeNull();
+  expect(screen.queryByRole('link', { name: checkedRequest.title })).toBeNull();
+  await userEvent.type(screen.getByRole('searchbox'), target.reading.title);
+  expect(canonical).toBeVisible();
+  await userEvent.click(canonical);
+  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toHaveAttribute(
+    'href',
+    `${repo}/new/main?filename=lean%2Fproofs%2Flow-coefficients%2FSolution.lean`,
+  );
+  act(() => {
+    window.history.pushState(
+      null,
+      '',
+      `/formalizations?view=list&target=${encodeURIComponent(target.identity)}`,
+    );
+    window.dispatchEvent(new PopStateEvent('popstate'));
+  });
+  expect(screen.getByRole('heading', { name: coefficientRequest.title, level: 1 })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toBeVisible();
+  await userEvent.click(screen.getByRole('link', { name: 'Back to awaiting formalization' }));
+  await userEvent.clear(screen.getByRole('searchbox'));
+  await userEvent.selectOptions(screen.getByLabelText('Status'), 'checked');
+  await userEvent.click(screen.getByRole('link', { name: checkedRequest.title }));
+  expect(screen.getByRole('link', { name: 'Original verification receipt' })).toHaveAttribute(
+    'href',
+    proof.receipt_url,
+  );
+  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
+});
 
 it('starts with prioritized ready targets and exposes source-specific guidance without a site login', async () => {
   const deep = structuredClone(coefficientRequest);

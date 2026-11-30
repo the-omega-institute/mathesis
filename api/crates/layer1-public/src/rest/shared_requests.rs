@@ -1,5 +1,7 @@
 use super::*;
-use mathesis_core::model::{REQUEST_REPOSITORY, SharedRequestRank, SharedRequestsSnapshot};
+use mathesis_core::model::{
+    PaperProofTarget, REQUEST_REPOSITORY, SharedRequestRank, SharedRequestsSnapshot,
+};
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -15,8 +17,23 @@ pub(super) fn routes() -> Router<Arc<App>> {
         )
 }
 
-async fn requests(State(app): AppState) -> ApiResult<Json<SharedRequestsSnapshot>> {
-    Ok(Json(app.shared_formalization_requests().await?))
+#[derive(Serialize)]
+struct TaskPool {
+    #[serde(flatten)]
+    requests: SharedRequestsSnapshot,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    paper_targets: Vec<PaperProofTarget>,
+}
+
+async fn requests(State(app): AppState) -> ApiResult<Json<TaskPool>> {
+    let requests = app.shared_formalization_requests().await?;
+    let paper = app
+        .public_paper_targets_with_requests(None, &requests)
+        .await?;
+    Ok(Json(TaskPool {
+        requests,
+        paper_targets: paper.targets,
+    }))
 }
 
 async fn import_snapshot(
@@ -37,6 +54,8 @@ async fn import_snapshot(
 #[serde(deny_unknown_fields)]
 struct BoardQuery {
     period: Option<String>,
+    #[serde(default)]
+    include_paper_targets: bool,
 }
 
 #[derive(Serialize)]
@@ -58,10 +77,23 @@ async fn leaderboard(
         return Err(mathesis_core::CoreError::invalid("invalid request leaderboard period").into());
     }
     let snapshot = app.shared_formalization_requests().await?;
+    let month = query.period.as_deref() == Some("month");
+    let (observed_at, rows) = if query.include_paper_targets {
+        let paper = app
+            .public_paper_targets_with_requests(None, &snapshot)
+            .await?;
+        let observed_at = snapshot.observed_at.max(paper.observed_at);
+        (
+            observed_at,
+            snapshot.contribution_leaderboard(&paper.targets, month, observed_at),
+        )
+    } else {
+        (snapshot.observed_at, snapshot.leaderboard(month))
+    };
     Ok(Json(Board {
         repository: REQUEST_REPOSITORY,
-        observed_at: snapshot.observed_at.map(|at| at.to_rfc3339()),
-        rows: snapshot.leaderboard(query.period.as_deref() == Some("month")),
+        observed_at: observed_at.map(|at| at.to_rfc3339()),
+        rows,
     }))
 }
 

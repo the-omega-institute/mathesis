@@ -4573,15 +4573,30 @@
     "/api/v1/formalization-requests": {
       "get": {
         "operationId": "shared_formalization_requests",
-        "summary": "Read canonical Trureturing requests, claims and linked merged contributions. No local proof work is admitted.",
+        "summary": "Read the global formalization task pool with canonical request records and public paper targets.",
         "security": [],
         "responses": {
           "200": {
-            "description": "Last complete canonical request projection; a failed refresh preserves this snapshot.",
+            "description": "Latest synchronized task pool.",
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/SharedRequestsSnapshot"
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/SharedRequestsSnapshot"
+                    },
+                    {
+                      "type": "object",
+                      "properties": {
+                        "paper_targets": {
+                          "type": "array",
+                          "items": {
+                            "$ref": "#/components/schemas/PaperProofTarget"
+                          }
+                        }
+                      }
+                    }
+                  ]
                 }
               }
             }
@@ -4592,7 +4607,7 @@
     "/api/v1/formalization-requests/leaderboard": {
       "get": {
         "operationId": "shared_request_leaderboard",
-        "summary": "Rank eligible merged contributions once per request and contributor; a claim or issue closure alone earns no credit.",
+        "summary": "Rank eligible formalization contributions, with optional paper-owned targets.",
         "security": [],
         "parameters": [
           {
@@ -4606,6 +4621,15 @@
               ],
               "default": "all"
             }
+          },
+          {
+            "name": "include_paper_targets",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Include paper-owned contributions in the same standings."
           }
         ],
         "responses": {
@@ -4674,7 +4698,7 @@
       "get": {
         "operationId": "paper_research",
         "summary": "Read public mathematical results, source questions and shared follow-up work of one exact published version.",
-        "description": "Private referee advice is excluded. Exact published material links and repository associations locate shared requests; a repository or merged PR never certifies a statement-level Lean proof.",
+        "description": "Private referee advice is excluded. Exact published material links, repository associations and validated exact-target paper aliases locate shared requests. One canonical snapshot governs aliases and exports; repository links or merged PRs alone never certify a statement-level Lean proof.",
         "security": [],
         "parameters": [
           {
@@ -11000,6 +11024,16 @@
           },
           "ranked": {
             "type": "boolean"
+          },
+          "paper_export": {
+            "type": "object",
+            "required": ["repository", "pull_request", "revision", "receipt_sha256"],
+            "properties": {
+              "repository": {"type": "string"},
+              "pull_request": {"type": "integer", "minimum": 1},
+              "revision": {"type": "string", "pattern": "^[a-fA-F0-9]{40}$"},
+              "receipt_sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"}
+            }
           }
         }
       },
@@ -11092,6 +11126,19 @@
           "contribution_target": {
             "$ref": "#/components/schemas/PreparedRequestTarget"
           },
+          "admitted_target": {
+            "type": "object",
+            "required": ["request_source_digest", "target_digest", "source_url"],
+            "properties": {
+              "request_source_digest": {"type": "string"},
+              "target_digest": {"type": "string"},
+              "source_url": {"type": "string"},
+              "toolchain": {
+                "type": "string",
+                "description": "Validated verifier Environment label (Lean and Mathlib pins), retained after proof submission. Absent on historical bindings; aliases fail closed until ordinary refresh."
+              }
+            }
+          },
           "priority": {
             "$ref": "#/components/schemas/RequestPriority"
           }
@@ -11167,6 +11214,24 @@
                   "type": "array",
                   "items": {
                     "type": "integer"
+                  }
+                },
+                "paper_targets": {
+                  "type": "array",
+                  "items": {
+                    "type": "object",
+                    "required": [
+                      "identity",
+                      "title"
+                    ],
+                    "properties": {
+                      "identity": {
+                        "type": "string"
+                      },
+                      "title": {
+                        "type": "string"
+                      }
+                    }
                   }
                 }
               }
@@ -11262,7 +11327,8 @@
                   "type": "string",
                   "enum": [
                     "paper_link",
-                    "repository"
+                    "repository",
+                    "paper_alias"
                   ]
                 },
                 "request": {
@@ -11293,6 +11359,12 @@
               "null"
             ],
             "format": "date-time"
+          },
+          "paper_targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaperProofTarget"
+            }
           }
         },
         "required": [
@@ -11720,6 +11792,277 @@
             "additionalProperties": {
               "$ref": "#/components/schemas/RequestPriorityReading"
             }
+          }
+        }
+      },
+      "PaperProofTarget": {
+        "type": "object",
+        "required": [
+          "identity",
+          "id",
+          "work",
+          "paper_title",
+          "prior_credit",
+          "source_url",
+          "source_location",
+          "source_sha256",
+          "source_blob_sha256",
+          "repository_url",
+          "registry_revision",
+          "registry_sha256",
+          "harness_revision",
+          "target_url",
+          "target_sha256",
+          "version",
+          "authors",
+          "source_authors",
+          "primary",
+          "kind",
+          "state",
+          "reading",
+          "translations",
+          "environment",
+          "proofs"
+        ],
+        "properties": {
+          "identity": {
+            "type": "string"
+          },
+          "id": {
+            "type": "string"
+          },
+          "work": {
+            "type": "string"
+          },
+          "paper_title": {
+            "type": "string"
+          },
+          "prior_credit": {
+            "type": "string"
+          },
+          "source_url": {
+            "type": "string"
+          },
+          "source_location": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": "string"
+          },
+          "source_blob_sha256": {
+            "type": "string"
+          },
+          "repository_url": {
+            "type": "string"
+          },
+          "registry_revision": {
+            "type": "string"
+          },
+          "registry_sha256": {
+            "type": "string"
+          },
+          "harness_revision": {
+            "type": "string"
+          },
+          "target_url": {
+            "type": "string"
+          },
+          "target_sha256": {
+            "type": "string"
+          },
+          "solution_path": {
+            "type": "string"
+          },
+          "contribution_url": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "source_authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "primary": {
+            "type": "boolean"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "written_result",
+              "open_question"
+            ]
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "preparing",
+              "ready",
+              "verified",
+              "disproved",
+              "source_conflict"
+            ]
+          },
+          "reading": {
+            "type": "object",
+            "required": [
+              "title",
+              "statement",
+              "value"
+            ],
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "statement": {
+                "type": "string"
+              },
+              "value": {
+                "type": "string"
+              }
+            }
+          },
+          "translations": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "object",
+              "required": [
+                "title",
+                "statement",
+                "value"
+              ],
+              "properties": {
+                "title": {
+                  "type": "string"
+                },
+                "statement": {
+                  "type": "string"
+                },
+                "value": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "environment": {
+            "type": "object"
+          },
+          "admission": {
+            "type": "object"
+          },
+          "elaboration": {
+            "type": "object"
+          },
+          "request_alias": {
+            "type": "object",
+            "required": ["request", "request_source_digest", "target_digest"],
+            "properties": {
+              "request": {"type": "integer", "minimum": 1},
+              "request_source_digest": {"type": "string"},
+              "target_digest": {"type": "string"}
+            }
+          },
+          "proofs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PaperTargetProof"
+            }
+          }
+        }
+      },
+      "PaperTargetProof": {
+        "type": "object",
+        "required": [
+          "pull_url",
+          "proof_url",
+          "receipt_url",
+          "receipt_sha256",
+          "run_url",
+          "original_plan_sha256",
+          "original_record_sha256",
+          "original_kernel_sha256",
+          "contributor",
+          "checked_at",
+          "outcome",
+          "ranked",
+          "original_receipt",
+          "execution"
+        ],
+        "properties": {
+          "pull_url": {
+            "type": "string"
+          },
+          "proof_url": {
+            "type": "string"
+          },
+          "receipt_url": {
+            "type": "string"
+          },
+          "receipt_sha256": {
+            "type": "string"
+          },
+          "run_url": {
+            "type": "string"
+          },
+          "original_plan_sha256": {
+            "type": "string"
+          },
+          "original_record_sha256": {
+            "type": "string"
+          },
+          "original_kernel_sha256": {
+            "type": "string"
+          },
+          "library_url": {
+            "type": "string"
+          },
+          "contributor": {
+            "$ref": "#/components/schemas/RequestContributor"
+          },
+          "checked_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "outcome": {
+            "type": "string",
+            "enum": [
+              "proved",
+              "disproved"
+            ]
+          },
+          "ranked": {
+            "type": "boolean"
+          },
+          "ranking_eligibility": {
+            "type": "string",
+            "enum": ["eligible", "excluded", "unknown"]
+          },
+          "original_receipt": {
+            "type": "object"
+          },
+          "github_user": {
+            "type": "object"
+          },
+          "original_registry_revision": {
+            "type": "string"
+          },
+          "original_harness_revision": {
+            "type": "string"
+          },
+          "original_environment": {
+            "type": "object"
+          },
+          "execution": {
+            "type": "object"
           }
         }
       }

@@ -1490,16 +1490,63 @@ export type SharedFormalizationRequest = {
       scope: string;
     };
   } | null;
+  admitted_target?: {
+    request_source_digest: string;
+    target_digest: string;
+    source_url: string;
+    toolchain?: string | null;
+  } | null;
 };
 export type SharedRequestsSnapshot = {
   revision: number;
   observed_at: string | null;
   requests: SharedFormalizationRequest[];
+  paper_targets?: PaperProofTarget[];
 };
+export type PaperProofTarget = {
+  identity: string;
+  request_alias?: { request: number; request_source_digest: string; target_digest: string };
+  id: string;
+  work: string;
+  version: number;
+  paper_title: string;
+  authors: string[];
+  source_authors: string[];
+  prior_credit: string;
+  primary: boolean;
+  kind: 'written_result' | 'open_question';
+  state: 'preparing' | 'ready' | 'verified' | 'disproved' | 'source_conflict';
+  reading: PaperTargetReading;
+  translations?: Record<string, PaperTargetReading>;
+  source_url: string;
+  source_location: string;
+  repository_url: string;
+  target_url?: string;
+  target_sha256?: string;
+  solution_path?: string;
+  contribution_url?: string;
+  proofs?: {
+    contributor: RequestContributor;
+    pull_url: string;
+    proof_url: string;
+    receipt_url: string;
+    receipt_sha256?: string;
+    run_url: string;
+    outcome: 'proved' | 'disproved';
+    library_url?: string;
+  }[];
+};
+export type PaperTargetReading = { title: string; statement: string; value: string };
 export type SharedRequestBoard = {
   repository: string;
   observed_at: string | null;
-  rows: { rank: number; contributor: RequestContributor; completed: number; requests: number[] }[];
+  rows: {
+    rank: number;
+    contributor: RequestContributor;
+    completed: number;
+    requests: number[];
+    paper_targets?: { identity: string; title: string }[];
+  }[];
 };
 export type BindingTarget = {
   subject: CoverageSubject;
@@ -2002,7 +2049,11 @@ export type PaperResearch = {
   problems: ResearchProblemLink[];
   results: ResearchResult[];
   questions: ResearchResult[];
-  requests: { association: 'paper_link' | 'repository'; request: SharedFormalizationRequest }[];
+  requests: {
+    association: 'paper_link' | 'repository' | 'paper_alias';
+    request: SharedFormalizationRequest;
+  }[];
+  paper_targets?: PaperProofTarget[];
   lean_source: string | null;
   macros: Record<string, string>;
   requests_observed_at: string | null;

@@ -273,6 +273,7 @@ pub(crate) fn render(
         &pins["mathlib_manifest"],
     )?;
     write_json(&root.join("environment/verifier-pins.json"), pins)?;
+    super::paper_targets::render(&snapshot.root, root)?;
     for (name, source) in INPUTS {
         write_source(root, &format!("environment/verifier/{name}"), source)?;
     }

@@ -416,6 +416,12 @@ pub trait MaterialsStore: Send + Sync {
     ) -> CoreResult<crate::model::RequestDiscussionComment>;
 
     async fn load_shared_requests(&self) -> CoreResult<crate::model::SharedRequestsSnapshot>;
+    async fn load_paper_targets(&self) -> CoreResult<crate::model::PaperTargetsSnapshot>;
+    async fn replace_paper_targets(
+        &self,
+        snapshot: &crate::model::PaperTargetsSnapshot,
+        expected: u64,
+    ) -> CoreResult<()>;
     async fn replace_shared_requests(
         &self,
         snapshot: &crate::model::SharedRequestsSnapshot,
