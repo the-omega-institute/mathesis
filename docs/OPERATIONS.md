@@ -316,6 +316,11 @@ The `mathesis-ops` binary is built independently from `sdk/operations`;
 `mathesis-catalog` owns public projection and does not compile operator controls.
 Both consume the venue domain contract where needed; neither executes the other.
 The operations SDK adds no service, ledger, scheduler, paid operation or publication authority.
+Image publication and the methodology delivery template build `mathesis-ops`
+from the selected source revision. Reviewed revisions before the extraction
+use `sdk/catalog/Cargo.toml` and its native operations binary. Revisions with
+neither native layout require selecting a ref or reviewed helper pin that
+contains `mathesis-ops`.
 All owned Python production paths and their runtime callers are replaced below.
 Removed Python tests are carried forward as native transport/evidence fixtures;
 they are not a second production policy engine.
