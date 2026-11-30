@@ -91,7 +91,21 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Build native immutable image receipt control
-        run: cargo build --locked --release --manifest-path sdk/operations/Cargo.toml --bin mathesis-ops
+        id: ops
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The selected source may predate the operations SDK extraction.
+          if [[ -f sdk/operations/Cargo.toml && -f sdk/operations/src/main.rs ]]; then
+            ops_dir=sdk/operations
+          elif [[ -f sdk/catalog/Cargo.toml && -f sdk/catalog/src/ops_main.rs ]]; then
+            ops_dir=sdk/catalog
+          else
+            echo 'Selected ref has no native mathesis-ops helper. Select a ref containing the operations SDK or its legacy catalog helper.' >&2
+            exit 1
+          fi
+          cargo build --locked --release --manifest-path "$ops_dir/Cargo.toml" --target-dir "$ops_dir/target" --bin mathesis-ops
+          echo "binary=$ops_dir/target/release/mathesis-ops" >> "$GITHUB_OUTPUT"
       - name: Resolve source identity
         id: source
         env:
@@ -151,6 +165,7 @@ jobs:
           cache-to: type=gha,scope=mathesis-api,mode=max
       - name: Record immutable image receipts
         env:
+          OPS_BINARY: ${{ steps.ops.outputs.binary }}
           SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
           SOURCE_REF: ${{ steps.source.outputs.branch }}
           WEB_DIGEST: ${{ steps.web.outputs.digest }}
@@ -159,7 +174,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mathesis-image-receipts"
-          sdk/operations/target/release/mathesis-ops image-receipts --kind app --output "$RUNNER_TEMP/mathesis-image-receipts"
+          "$OPS_BINARY" image-receipts --kind app --output "$RUNNER_TEMP/mathesis-image-receipts"
       - uses: actions/upload-artifact@v4
         with:
           name: mathesis-app-image-receipts-${{ steps.source.outputs.short }}
@@ -189,7 +204,21 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Build native immutable image receipt control
-        run: cargo build --locked --release --manifest-path sdk/operations/Cargo.toml --bin mathesis-ops
+        id: ops
+        shell: bash
+        run: |
+          set -euo pipefail
+          # The selected source may predate the operations SDK extraction.
+          if [[ -f sdk/operations/Cargo.toml && -f sdk/operations/src/main.rs ]]; then
+            ops_dir=sdk/operations
+          elif [[ -f sdk/catalog/Cargo.toml && -f sdk/catalog/src/ops_main.rs ]]; then
+            ops_dir=sdk/catalog
+          else
+            echo 'Selected ref has no native mathesis-ops helper. Select a ref containing the operations SDK or its legacy catalog helper.' >&2
+            exit 1
+          fi
+          cargo build --locked --release --manifest-path "$ops_dir/Cargo.toml" --target-dir "$ops_dir/target" --bin mathesis-ops
+          echo "binary=$ops_dir/target/release/mathesis-ops" >> "$GITHUB_OUTPUT"
       - name: Resolve source identity and Lean pin
         id: source
         env:
@@ -273,6 +302,7 @@ jobs:
           cache-to: type=gha,scope=mathesis-verifier,mode=max
       - name: Record immutable image receipts
         env:
+          OPS_BINARY: ${{ steps.ops.outputs.binary }}
           SOURCE_COMMIT: ${{ steps.source.outputs.commit }}
           SOURCE_REF: ${{ steps.source.outputs.branch }}
           LEAN_PIN: ${{ steps.source.outputs.pin }}
@@ -282,7 +312,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mathesis-image-receipts"
-          sdk/operations/target/release/mathesis-ops image-receipts --kind verifier --output "$RUNNER_TEMP/mathesis-image-receipts"
+          "$OPS_BINARY" image-receipts --kind verifier --output "$RUNNER_TEMP/mathesis-image-receipts"
       - uses: actions/upload-artifact@v4
         with:
           name: mathesis-verifier-image-receipts-${{ steps.source.outputs.short }}

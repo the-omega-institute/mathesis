@@ -35,13 +35,30 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Test and build the pinned native helper
+        id: ops
+        shell: bash
         run: |
-          cargo test --locked --manifest-path mathesis/sdk/operations/Cargo.toml collection
-          cargo build --locked --release --manifest-path mathesis/sdk/operations/Cargo.toml --bin mathesis-ops
+          set -euo pipefail
+          if [[ -f mathesis/sdk/operations/Cargo.toml && -f mathesis/sdk/operations/src/main.rs ]]; then
+            ops_dir=mathesis/sdk/operations
+            collection_tests=collection
+          elif [[ -f mathesis/sdk/catalog/Cargo.toml && -f mathesis/sdk/catalog/src/ops_main.rs ]]; then
+            ops_dir=mathesis/sdk/catalog
+            collection_tests=operations::collection
+          else
+            echo 'MATHESIS_DELIVERY_REVISION has no native mathesis-ops helper. Pin a reviewed revision containing the operations SDK or its legacy catalog helper.' >&2
+            exit 1
+          fi
+          cargo test --locked --manifest-path "$ops_dir/Cargo.toml" "$collection_tests"
+          cargo build --locked --release --manifest-path "$ops_dir/Cargo.toml" --target-dir "$ops_dir/target" --bin mathesis-ops
+          echo "binary=$ops_dir/target/release/mathesis-ops" >> "$GITHUB_OUTPUT"
       - name: Validate and deliver immutable version
         env:
+          OPS_BINARY: ${{ steps.ops.outputs.binary }}
           MATHESIS_URL: ${{ vars.MATHESIS_URL }}
           MATHESIS_TOKEN: ${{ secrets.MATHESIS_TOKEN }}
+        shell: bash
         run: |
-          mathesis/sdk/operations/target/release/mathesis-ops deliver paper --dry-run > /dev/null
-          mathesis/sdk/operations/target/release/mathesis-ops deliver paper --auto-previous-version
+          set -euo pipefail
+          "$OPS_BINARY" deliver paper --dry-run > /dev/null
+          "$OPS_BINARY" deliver paper --auto-previous-version
