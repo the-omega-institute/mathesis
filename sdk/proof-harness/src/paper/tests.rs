@@ -436,6 +436,25 @@ fn optional_profile_binds_proof_helpers_and_excludes_library_targets() {
 fn prepare_and_reinstall_preserve_authored_bytes() {
     let (root, _) = fixture();
     let repo = root.path();
+    let workflow = fs::read_to_string(repo.join(PROOF_WORKFLOW)).unwrap();
+    let restore = workflow
+        .split("\n      - ")
+        .find(|step| step.contains("uses: actions/cache/restore@"))
+        .unwrap();
+    assert!(
+        restore.lines().any(|line| line.trim()
+            == "if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'"),
+        "installed paper workflows must skip cache restore on pull-request events"
+    );
+    let fresh = workflow
+        .split("\n      - ")
+        .find(|step| step.starts_with("name: Prepare the pinned offline environment\n"))
+        .unwrap();
+    assert!(
+        fresh.contains("if: steps.cache.outputs.cache-hit != 'true'")
+            && fresh.contains("docker build"),
+        "a skipped restore must retain the fresh pinned foundation build"
+    );
     let workspace = prepare(repo, "add-zero").unwrap();
     let solution = "lean/proofs/add-zero/Solution.lean";
     save(repo, solution, PROOF);

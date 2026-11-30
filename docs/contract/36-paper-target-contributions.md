@@ -144,6 +144,11 @@ digest. A dispatch by PR number can recover the same receipt. Mathesis
 projects the paper evidence and applies its existing contribution policy.
 Shared-library export is optional.
 
+The generated paper workflow restores exact foundation caches only on
+default-branch `push` and `workflow_dispatch` runs. Pull-request runs build the pinned
+foundation afresh, which adds execution cost. Only default-branch pushes save
+foundation caches.
+
 Every source path denotes a manuscript **member** of the exact published
 ZIP edition, including preparing rows. `source_sha256` is the archive hash;
 `source_blob_sha256` is the manuscript-member hash. Even equal declared

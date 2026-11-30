@@ -89,6 +89,7 @@ jobs:
           echo "key=paper-proof-foundation-linux-amd64-$key" >> "$GITHUB_OUTPUT"
       - name: Restore only an exact trusted foundation cache
         id: cache
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
         uses: actions/cache/restore@5a3ec84eff668545956fd18022155c47e93e2684
         with:
           path: ${{ runner.temp }}/proof-environment.tar
