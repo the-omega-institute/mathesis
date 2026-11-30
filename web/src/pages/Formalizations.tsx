@@ -21,36 +21,32 @@ export function FormalizationsPage({
   view?: 'list';
 }) {
   const { route, navigate } = useRouter();
+  const selected = route.kind === 'formalizations' && route.request;
   useEffect(() => {
     if (route.kind === 'research_graph')
       navigate({ kind: 'formalizations', focus, q, before }, { replace: true });
   }, [route.kind, navigate, focus, q, before]);
   return (
     <div className="page formalizations-page">
-      <header className="page-head formalizations-head">
-        <div>
-          <h1>{t(view === 'list' ? 'Contribute a Lean proof' : 'Formalizations')}</h1>
-          <p className="lede">
-            {t(
-              view === 'list'
-                ? 'Choose a ready result by its mathematical use and prerequisites. Read the statement, claim the task on GitHub, and open a proof pull request. A GitHub account is sufficient; local Lean installation is optional.'
-                : 'Lean is free, open-source software that checks mathematical proofs step by step. Explore how results build on one another, find a proof to contribute, and receive credit for your work.',
-            )}
-          </p>
-          {view !== 'list' ? (
-            <p className="formalization-invitation">
-              <Link className="button" to={{ kind: 'formalizations', view: 'list' }}>
-                {t('Contribute a Lean proof')}
-              </Link>
-              <span>
-                {t(
-                  'Choose a target and follow the submission steps. People and agents are welcome.',
-                )}
-              </span>
-            </p>
-          ) : null}
-        </div>
-      </header>
+      {!selected ? (
+        <header className="page-head formalizations-head">
+          <div>
+            <h1>{t(view === 'list' ? 'Contribute a Lean proof' : 'Formalizations')}</h1>
+            {view !== 'list' ? (
+              <>
+                <p className="lede">
+                  {t('Explore checked results and contribute a missing proof.')}
+                </p>
+                <p className="formalization-invitation">
+                  <Link className="button" to={{ kind: 'formalizations', view: 'list' }}>
+                    {t('Contribute a Lean proof')}
+                  </Link>
+                </p>
+              </>
+            ) : null}
+          </div>
+        </header>
+      ) : null}
       <FormalizationNav active={view === 'list' ? 'requests' : 'graph'} />
       {view === 'list' ? (
         <SharedRequests initialQuery={q} />

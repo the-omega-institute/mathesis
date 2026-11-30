@@ -70,6 +70,10 @@ it('starts with prioritized ready targets and exposes source-specific guidance w
     'formal power series',
   );
   await userEvent.click(screen.getByRole('link', { name: coefficientRequest.title }));
+  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
+  expect(screen.getByText(/supplies the integral construction in request 565/)).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Prerequisites', hidden: true })).not.toBeVisible();
+  await userEvent.click(screen.getByText('Prerequisites and proof plan'));
   expect(screen.getByText(/supplies the integral construction in request 565/)).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Prerequisites' })).toBeVisible();
   expect(screen.getByText(/retain m = 1, composite m and j = N/)).toBeVisible();
@@ -132,7 +136,7 @@ it.each([
     const link = await screen.findByRole('link', { name: display });
     expect(link).toHaveTextContent(display);
     await userEvent.click(link);
-    expect(await screen.findByRole('heading', { name: display })).toBeVisible();
+    expect(await screen.findByRole('heading', { name: display, level: 1 })).toBeVisible();
     expect(screen.getByRole('link', { name: 'Original on GitHub' })).toHaveAttribute(
       'href',
       row.url,
@@ -184,6 +188,8 @@ it('shows reviewed Chinese in the fixed target panel while preserving source tit
     screen.queryByText(row.contribution_target!.review.source_statement),
   ).not.toBeInTheDocument();
   expect(screen.getByRole('heading', { name: row.title })).toBeVisible();
+  expect(screen.getByText(/它直接供应565的整系数构造/)).not.toBeVisible();
+  await userEvent.click(screen.getByText('预备知识与证明思路'));
   expect(screen.getByText(/它直接供应565的整系数构造/)).toBeVisible();
   await userEvent.click(screen.getByText('完整 Lean 命题与假设'));
   expect(screen.getByText(row.contribution_target!.lean)).toBeVisible();
@@ -205,6 +211,8 @@ it('takes requests and their claimants from the shared queue, without calling th
   await user.selectOptions(screen.getByLabelText('Status'), 'active');
   await screen.findByRole('link', { name: /A sharp density bound/ });
   expect(screen.getByLabelText('Status')).toHaveValue('active');
+  expect(screen.getByText(/Choose a ready target for its exact statement/)).not.toBeVisible();
+  await user.click(screen.getByText('About the queue and priorities'));
   expect(screen.getByText(/Choose a ready target for its exact statement/)).toBeVisible();
   expect(
     screen.getByText(/For requests still being prepared, discuss the mathematics/),
@@ -295,10 +303,12 @@ it('offers the complete fixed statement only for a prepared target and filters t
   expect(submit.searchParams.get('value')).toContain(
     'theorem wishpool_solution : wishpool_target_prop',
   );
-  expect(screen.getByRole('link', { name: 'Open the canonical task on GitHub' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Coordinate with the contributors' })).toHaveAttribute(
     'href',
     url + '#new_comment_field',
   );
+  expect(screen.getByText('mathesis-papers/contribute:main')).not.toBeVisible();
+  await user.click(screen.getByText('Proof submission steps'));
   expect(screen.getByText('mathesis-papers/contribute:main')).toBeVisible();
   expect(screen.getByText(/The checks run automatically/)).toBeVisible();
   await user.click(screen.getByText('Let your agent work on this target'));
@@ -443,6 +453,8 @@ it('gives an unclaimed target the exact claim command and a usable browser proof
     await screen.findByRole('heading', { name: 'How to contribute this proof' }),
   ).toBeVisible();
   expect(screen.getByText('/claim')).toBeVisible();
+  expect(screen.getByText(/installing Lean locally is optional/)).not.toBeVisible();
+  await userEvent.click(screen.getByText('Proof submission steps'));
   expect(screen.getByText(/installing Lean locally is optional/)).toBeVisible();
   expect(screen.queryByText('Statement being prepared')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
@@ -531,6 +543,8 @@ it('invites Chinese readers to ready proof submission and preparation discussion
   );
   await userEvent.selectOptions(screen.getByLabelText('状态'), 'active');
   await screen.findByRole('link', { name: 'A sharp density bound' });
+  expect(screen.getByText(/选择已就绪的目标，阅读精确陈述和证明提交指引/)).not.toBeVisible();
+  await userEvent.click(screen.getByText('任务状态与优先次序'));
   expect(screen.getByText(/选择已就绪的目标，阅读精确陈述和证明提交指引/)).toBeVisible();
   expect(screen.getByText(/对于仍在准备的请求，可以参与数学讨论/)).toBeVisible();
 });

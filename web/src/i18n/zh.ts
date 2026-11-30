@@ -1,5 +1,10 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Explore checked results and contribute a missing proof.':
+    '浏览已核验的结果，参与尚待完成的证明。',
+  'About the queue and priorities': '任务状态与优先次序',
+  'Prerequisites and proof plan': '预备知识与证明思路',
+  'Proof submission steps': '证明提交步骤',
   'Mathematics and theoretical science, carried forward.':
     '让数学与理论科学成果得到审阅，成为下一步的起点。',
   'Bring a paper, a short note or a conjecture in mathematics and the theoretical sciences. Receive research review, or choose a precise result and contribute a Lean proof with your own GitHub account.':
