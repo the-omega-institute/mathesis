@@ -45,7 +45,7 @@ mathesis-ops import-project-notes \
   --artifacts /private/path/to/scientific-artifacts \
   --published-on YYYY-MM-DD \
   --authorize-publication
-cargo test --locked --manifest-path sdk/catalog/Cargo.toml operations::notes
+cargo test --locked --manifest-path sdk/operations/Cargo.toml notes
 ```
 
 The importer checks upstream PASS/result binding, work identity and revision,

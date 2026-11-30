@@ -306,14 +306,16 @@ Build the exact reviewed Mathesis revision with the existing locked SDK checks:
 
 ```sh
 cargo build --locked --release --manifest-path sdk/proof-harness/Cargo.toml
-cargo build --locked --release --manifest-path sdk/catalog/Cargo.toml --bin mathesis-ops
+cargo build --locked --release --manifest-path sdk/operations/Cargo.toml --bin mathesis-ops
 cargo test --locked --manifest-path sdk/proof-harness/Cargo.toml
 cargo test --locked --manifest-path sdk/catalog/Cargo.toml
 ```
 
 `mathesis-contribute` and `mathesis-catalog` keep their existing Rust commands.
-The new `mathesis-ops` binary is an operator entry point in the same catalog SDK;
-it adds no service, ledger, scheduler, paid operation or publication authority.
+The `mathesis-ops` binary is built independently from `sdk/operations`;
+`mathesis-catalog` owns public projection and does not compile operator controls.
+Both consume the venue domain contract where needed; neither executes the other.
+The operations SDK adds no service, ledger, scheduler, paid operation or publication authority.
 All owned Python production paths and their runtime callers are replaced below.
 Removed Python tests are carried forward as native transport/evidence fixtures;
 they are not a second production policy engine.

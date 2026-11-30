@@ -1,14 +1,14 @@
 # Trusted collection delivery
 
-The production helper is native Rust in `sdk/catalog/src/operations/collection.rs`.
+The production helper is native Rust in `sdk/operations/src/collection.rs`.
 It reuses the API's `PreReviewedDelivery::validate` implementation and keeps the
 server as publication and authorization authority. Install/build the exact
 reviewed Mathesis revision; no Python helper is emitted or invoked.
 
 ```sh
-cargo build --locked --release --manifest-path sdk/catalog/Cargo.toml --bin mathesis-ops
-sdk/catalog/target/release/mathesis-ops deliver /path/to/paper-repo --dry-run
-cargo test --locked --manifest-path sdk/catalog/Cargo.toml operations::collection
+cargo build --locked --release --manifest-path sdk/operations/Cargo.toml --bin mathesis-ops
+sdk/operations/target/release/mathesis-ops deliver /path/to/paper-repo --dry-run
+cargo test --locked --manifest-path sdk/operations/Cargo.toml collection
 ```
 
 `deliver REPO` retains `--metadata`, `--pdf`, `--source-dir`, `--kind`, `--verdict`,

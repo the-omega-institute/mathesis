@@ -538,3 +538,37 @@ for recovery without provider retries or payer fallback. Terminal progress
 comparison normalizes absent wire defaults, so pre-BYOK results replay without
 loosening answer immutability. Setup refusals include `workspace_not_found`,
 `connections_required` and `trust_confirmation_required`.
+
+## Independent automation build boundaries
+
+The venue API, public catalog generator, proof harness and operator controls have
+different users and release conditions. They retain separate Cargo manifests:
+
+| Owner | Entry | Consumer and completed result |
+|---|---|---|
+| Venue domain and worker | `api/Cargo.toml` | submissions and reviews; persisted domain decision and exact public version |
+| Public projection | `sdk/catalog/Cargo.toml` | mathesis-papers/catalog; deterministic snapshot, archive and generated formalization inputs |
+| Contributor proof protocol | `sdk/proof-harness/Cargo.toml` | per-paper proof repositories; exact source and verified receipt |
+| Operator delivery and release | `sdk/operations/Cargo.toml` | delivery templates and display/image workflows; immutable package or image receipt and readback |
+| Material production and publishing | mathesis-papers/catalog | public paper repositories; checked authored source, deployed material and exact manifest readback |
+
+Operator controls no longer compile inside the catalog generator. The shared
+pre-reviewed-delivery validator remains in the pure venue domain contract, so
+separating builds does not create a second submission policy. The existing
+verifier remains an independently built binary with no publication credentials.
+
+Repository extraction should follow a real independently released contract.
+The useful next shared package is the versioned public delivery/proof contract,
+not a duplicate queue or generic scheduler: it must first have an independent
+producer, fixed release identity and an actual receiving acceptance. Until then,
+API and contracts can change in one PR and these manifests provide independent
+builds. Material production already has its own repository and authority.
+Splitting the API's MongoDB adapters or worker into separate repositories before
+its domain contract is stable would create synchronized releases without
+removing their shared state. Keep that boundary local.
+
+Long-running operations must persist intent before effects, keep the original
+provider operation when a result is unknown, and reconcile against an exact
+receipt. Display health, operation execution and manuscript/material completion
+are distinct program states. A successful workflow alone must not claim a paper
+is reviewed, published, formalized or equipped with reader materials.

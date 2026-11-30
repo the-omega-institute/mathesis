@@ -44,7 +44,7 @@ fn native_dry_run_is_offline_and_emits_no_credential() {
 #[test]
 fn multipart_post_carries_exact_pdf_source_and_metadata() {
     let t = fixture();
-    let expected = mathesis_catalog::operations::collection::package(
+    let expected = mathesis_operations::collection::package(
         t.path(),
         "mathesis.json",
         "paper.pdf",
@@ -53,8 +53,7 @@ fn multipart_post_carries_exact_pdf_source_and_metadata() {
     )
     .unwrap();
     let (body, kind) =
-        mathesis_catalog::operations::collection::multipart(&expected.0, &expected.1, &expected.2)
-            .unwrap();
+        mathesis_operations::collection::multipart(&expected.0, &expected.1, &expected.2).unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let server = std::thread::spawn(move || {

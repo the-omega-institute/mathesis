@@ -91,7 +91,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Build native immutable image receipt control
-        run: cargo build --locked --release --manifest-path sdk/catalog/Cargo.toml --bin mathesis-ops
+        run: cargo build --locked --release --manifest-path sdk/operations/Cargo.toml --bin mathesis-ops
       - name: Resolve source identity
         id: source
         env:
@@ -159,7 +159,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mathesis-image-receipts"
-          sdk/catalog/target/release/mathesis-ops image-receipts --kind app --output "$RUNNER_TEMP/mathesis-image-receipts"
+          sdk/operations/target/release/mathesis-ops image-receipts --kind app --output "$RUNNER_TEMP/mathesis-image-receipts"
       - uses: actions/upload-artifact@v4
         with:
           name: mathesis-app-image-receipts-${{ steps.source.outputs.short }}
@@ -189,7 +189,7 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Build native immutable image receipt control
-        run: cargo build --locked --release --manifest-path sdk/catalog/Cargo.toml --bin mathesis-ops
+        run: cargo build --locked --release --manifest-path sdk/operations/Cargo.toml --bin mathesis-ops
       - name: Resolve source identity and Lean pin
         id: source
         env:
@@ -282,7 +282,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/mathesis-image-receipts"
-          sdk/catalog/target/release/mathesis-ops image-receipts --kind verifier --output "$RUNNER_TEMP/mathesis-image-receipts"
+          sdk/operations/target/release/mathesis-ops image-receipts --kind verifier --output "$RUNNER_TEMP/mathesis-image-receipts"
       - uses: actions/upload-artifact@v4
         with:
           name: mathesis-verifier-image-receipts-${{ steps.source.outputs.short }}

@@ -241,23 +241,23 @@ mod tests {
         for (name, text) in [
             (
                 "lean-toolchain",
-                include_str!("../../../../infra/verifier/lean-toolchain"),
+                include_str!("../../../infra/verifier/lean-toolchain"),
             ),
             (
                 "lakefile.toml",
-                include_str!("../../../../infra/verifier/lakefile.toml"),
+                include_str!("../../../infra/verifier/lakefile.toml"),
             ),
             (
                 "mathesis-libraries.json",
-                include_str!("../../../../infra/verifier/mathesis-libraries.json"),
+                include_str!("../../../infra/verifier/mathesis-libraries.json"),
             ),
             (
                 "library-modules.txt",
-                include_str!("../../../../infra/verifier/library-modules.txt"),
+                include_str!("../../../infra/verifier/library-modules.txt"),
             ),
             (
                 "Lean.Dockerfile",
-                include_str!("../../../../infra/verifier/Lean.Dockerfile"),
+                include_str!("../../../infra/verifier/Lean.Dockerfile"),
             ),
         ] {
             fs::write(root.path().join("infra/verifier").join(name), text).unwrap();
