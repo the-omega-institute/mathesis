@@ -1,9 +1,10 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { it, expect, vi } from 'vitest';
-import type { PaperResearch as Research } from '../api/types';
+import type { PaperProofTarget, PaperResearch as Research } from '../api/types';
 import { fakeApi, renderWithApp } from '../test/render';
 import { PaperResearch } from './PaperResearch';
+import { request737, paper737, originalProof737 } from '../test/paper737Fixture';
 
 const reading: Research = {
   work: 'a-note',
@@ -130,6 +131,63 @@ it('keeps the existing reading and declared request links available if enrichmen
   );
   expect(screen.queryByText('Merged contribution')).toBeNull();
 });
+
+it('keeps the paper reader on one task for a declared shared-request alias', async () => {
+  const target: PaperProofTarget = {
+    identity: 'example/paper/finite-case',
+    id: 'finite-case',
+    request_alias: {
+      request: 5,
+      request_source_digest: 'a'.repeat(64),
+      target_digest: 'b'.repeat(64),
+    },
+    target_sha256: 'b'.repeat(64),
+    work: 'a-note',
+    version: 2,
+    paper_title: 'Fixture paper',
+    authors: ['Original Author'],
+    source_authors: ['Original Author'],
+    prior_credit: 'Fixture attribution.',
+    primary: false,
+    kind: 'written_result',
+    state: 'verified',
+    reading: {
+      title: 'Paper alias of the finite case',
+      statement: 'The source proposition.',
+      value: 'Useful for a later estimate.',
+    },
+    source_url: `https://github.com/example/paper/blob/${'a'.repeat(40)}/note.tex`,
+    source_location: 'Theorem 2',
+    repository_url: 'https://github.com/example/paper',
+  };
+  renderWithApp(
+    <PaperResearch work="a-note" version={2} origin="source" />,
+    fakeApi({
+      paperResearch: vi.fn(async () => ({
+        ...reading,
+        requests: reading.requests.map((row) => ({
+          ...row,
+          request: {
+            ...row.request,
+            source_digest: 'a'.repeat(64),
+            admitted_target: {
+              request_source_digest: 'a'.repeat(64),
+              target_digest: 'b'.repeat(64),
+              source_url: target.source_url,
+            },
+          },
+        })),
+        paper_targets: [target],
+      })),
+    }),
+  );
+  const canonical = await screen.findByRole('link', { name: 'Formalize the finite case' });
+  expect(canonical).toHaveAttribute('href', '/formalizations?view=list&request=5');
+  expect(screen.queryByRole('link', { name: target.reading.title })).toBeNull();
+  expect(screen.getByText('Merged contribution')).toBeVisible();
+  expect(screen.getByText(/Verified in Lean/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Read the contribution' })).toBeVisible();
+});
 it('does not attach another paper or version to this manuscript', async () => {
   const api = fakeApi({ paperResearch: vi.fn(async () => ({ ...reading, version: 3 })) });
   renderWithApp(
@@ -144,6 +202,33 @@ it('does not attach another paper or version to this manuscript', async () => {
   await screen.findByText('Existing public results');
   expect(screen.queryByRole('link', { name: 'A sharp bound' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Read the contribution' })).toBeNull();
+});
+
+it('reads actual 737 through its validated alias without a materials link and preserves the original receipt', async () => {
+  const response: Research = {
+    ...reading,
+    work: paper737.work,
+    version: 2,
+    requests: [{ association: 'paper_alias', request: request737 }],
+    paper_targets: [{ ...paper737, state: 'verified', proofs: [originalProof737] }],
+  };
+  renderWithApp(
+    <PaperResearch work={paper737.work} version={2} origin="source" />,
+    fakeApi({ paperResearch: vi.fn(async () => response) }),
+  );
+  expect(await screen.findByText('Proof contributed · awaiting library review')).toBeVisible();
+  expect(screen.queryByText('Open for contribution')).toBeNull();
+  expect(screen.getByRole('link', { name: request737.title })).toHaveAttribute(
+    'href',
+    '/formalizations?view=list&request=737',
+  );
+  expect(screen.queryByRole('link', { name: paper737.reading.title })).toBeNull();
+  expect(screen.getByRole('link', { name: 'Original verification receipt' })).toHaveAttribute(
+    'href',
+    originalProof737.receipt_url,
+  );
+  expect(screen.queryByText('Merged contribution')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
 });
 
 it('keeps public questions separate from results when there is no proved source result', async () => {

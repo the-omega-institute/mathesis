@@ -1,4 +1,4 @@
-use mathesis_proof_harness::{ContributionReceipt, Plan, Result};
+use mathesis_proof_harness::{ContributionReceipt, Plan, Result, paper};
 use std::{path::Path, time::Duration};
 
 fn read<T: serde::de::DeserializeOwned>(path: &str) -> Result<T> {
@@ -64,6 +64,12 @@ async fn run() -> Result<()> {
         return Ok(());
     }
     match args.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["paper-source-review", repo, revision, id] => {
+            paper::source_review(Path::new(repo), revision, id)?;
+        },
+        ["paper-history-plan", repo, event, harness, output] => {
+            write(output, &paper::historical_plan(Path::new(repo), &read(event)?, harness)?)?;
+        },
         ["prepare-candidate", packet, audit, canonical, environment, output] => {
             mathesis_proof_harness::preparation::stage_candidate(Path::new(packet), Path::new(audit), Path::new(canonical), Path::new(environment), Path::new(output))?;
         },
@@ -115,7 +121,52 @@ async fn run() -> Result<()> {
             write(output, &receipt)?;
         },
         ["self-test", workspace] => mathesis_proof_harness::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness prepare <contribute-repo> <target-id> | publish-receipt <GitHub-event.json> | prepare-candidate <packet-dir> <audit.json> <canonical-issue.json> <environment-dir> <output-dir> | plan <git-repo> <GitHub-event.json> <harness-sha> <plan.json> | verify <plan.json> <prepared-workspace> <receipt.json> | aggregate <plan.json> <receipt.json> | targets <git-repo> <revision> <output-directory>".into()),
+        ["paper-init", destination, repository, branch, revision] => paper::install::init(
+            Path::new(destination), repository, branch, revision, paper::install::Profile::Mathlib,
+        )?,
+        ["paper-init", destination, repository, branch, revision, profile] => paper::install::init(
+            Path::new(destination), repository, branch, revision, profile.parse()?,
+        )?,
+        ["paper-prepare", repo, id] => { paper::prepare(Path::new(repo), id)?; },
+        ["paper-plan", repo, event, revision, output] => {
+            let plan = paper::plan(Path::new(repo), &read(event)?, revision)?;
+            write(output, &plan)?;
+        },
+        ["paper-foundation", repo, revision, output] => {
+            paper::foundation(Path::new(repo), revision, Path::new(output))?;
+        },
+        ["paper-targets", repo, revision, output] => {
+            paper::targets(Path::new(repo), revision, Path::new(output))?;
+        },
+        ["paper-elaborate", directory, workspace, output] => {
+            write(output, &paper::elaborate(Path::new(directory), Path::new(workspace)).await?)?;
+        },
+        ["paper-verify", plan, workspace, output] => {
+            let plan: paper::Plan = read(plan)?;
+            let checker = mathesis_verifier::Checker { workspace: workspace.into(),
+                scratch: std::env::temp_dir(), timeout: Duration::from_secs(1200) };
+            let receipt = paper::verify(&plan, &checker).await?;
+            if let Some(check) = &receipt.comparison {
+                let path = Path::new(output).with_file_name("kernel.log");
+                std::fs::write(path, &check.report).map_err(|e| e.to_string())?;
+            }
+            write(output, &receipt)?;
+            paper::aggregate(&plan, &receipt)
+                .map_err(|error| proof_check_failure(&error, &receipt.receipt.reason))?;
+        },
+        ["paper-aggregate", plan, receipt] => {
+            let receipt: paper::ContributionReceipt = read(receipt)?;
+            let outcome = paper::aggregate(&read(plan)?, &receipt)
+                .map_err(|error| proof_check_failure(&error, &receipt.receipt.reason))?;
+            println!("{}", outcome.as_str());
+        },
+        ["paper-publish", event, repository, revision] => {
+            mathesis_proof_harness::publisher::run_paper(
+                &mut mathesis_proof_harness::publisher::Gh, &read(event)?, repository, revision,
+            )?;
+        },
+        ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
+        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing], paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
     }
     Ok(())
 }

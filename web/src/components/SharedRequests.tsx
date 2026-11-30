@@ -1,6 +1,10 @@
 import { useCallback, useState, type ReactNode } from 'react';
 import { useApi } from '../api/context';
-import type { SharedFormalizationRequest, SharedRequestBoard } from '../api/types';
+import type {
+  PaperProofTarget,
+  SharedFormalizationRequest,
+  SharedRequestBoard,
+} from '../api/types';
 import { useAsync } from '../api/useAsync';
 import { Async, DateText, ExternalLink } from './ui';
 import { InlineLatex, Markdown } from './Markdown';
@@ -8,6 +12,13 @@ import { t, useLocale } from '../i18n/locale';
 import { Link, useRouter } from '../routing/router';
 import { ProofParticipation } from './ProofParticipation';
 import { RequestDiscussion } from './RequestDiscussion';
+import { currentPaperAlias, submittedProof } from '../lib/paperRequestAlias';
+import {
+  PaperProofTargetDetails,
+  PaperProofTargetEntry,
+  paperTargetRoute,
+  paperTargetStatus,
+} from './PaperProofTarget';
 import {
   compareRequests,
   currentPriority,
@@ -75,9 +86,11 @@ function RequestValue({ row }: { row: SharedFormalizationRequest }) {
 
 function CuratedReading({
   row,
+  checkedPaper = false,
   children,
 }: {
   row: SharedFormalizationRequest;
+  checkedPaper?: boolean;
   children?: ReactNode;
 }) {
   const locale = useLocale();
@@ -88,7 +101,7 @@ function CuratedReading({
   const statement = translation?.statement || curated?.statement;
   const credit = translation?.credit || curated?.credit;
   const contribution = translation?.contribution || curated?.contribution || target?.review.scope;
-  const historicalPreparation = !!target || submittedProof(row);
+  const historicalPreparation = !!target || submittedProof(row) || checkedPaper;
   return (
     <section aria-label={t('Curated target')}>
       {!target ? <h3>{t('Curated target')}</h3> : null}
@@ -146,9 +159,11 @@ function CuratedReading({
             <>
               <p>
                 {t(
-                  target
-                    ? 'This fixed statement has been independently reviewed and admitted for proof contributions. A verified Lean proof is still needed.'
-                    : 'A proof has been contributed; shared-library review is still pending.',
+                  checkedPaper
+                    ? 'This fixed statement has been checked by the paper repository CI. The original shared request records its library completion separately.'
+                    : target
+                      ? 'This fixed statement has been independently reviewed and admitted for proof contributions. A verified Lean proof is still needed.'
+                      : 'A proof has been contributed; shared-library review is still pending.',
                 )}
               </p>
               <details>
@@ -225,13 +240,19 @@ function preparationLabel(code: string): string {
   );
 }
 
-function submittedProof(row: SharedFormalizationRequest): boolean {
-  return (
-    ['open', 'claimed'].includes(row.state) &&
-    row.curated_target?.request_kind !== 'fixed_target_revision' &&
-    !row.contribution_target &&
-    !!row.lean_source?.startsWith('https://github.com/mathesis-papers/contribute/blob/')
-  );
+function checkedPaperTarget(target: PaperProofTarget): boolean {
+  return ['verified', 'disproved', 'source_conflict'].includes(target.state);
+}
+
+function paperSearchText(target: PaperProofTarget): string {
+  return [
+    target.paper_title,
+    target.source_location,
+    ...target.authors,
+    ...[target.reading, ...Object.values(target.translations ?? {})].flatMap((reading) =>
+      Object.values(reading),
+    ),
+  ].join('\n');
 }
 
 export function SharedRequests({ initialQuery = '' }: { initialQuery?: string }) {
@@ -239,6 +260,8 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
   const locale = useLocale();
   const { route } = useRouter();
   const selected = route.kind === 'formalizations' ? route.request : undefined;
+  const selectedTarget = route.kind === 'formalizations' ? route.target : undefined;
+  const detail = selected || selectedTarget;
   const data = useAsync(
     useCallback((signal: AbortSignal) => api.sharedFormalizationRequests({ signal }), [api]),
   );
@@ -252,7 +275,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
   };
   return (
     <section className="formalization-requests" aria-label={t('Shared formalization requests')}>
-      {selected ? (
+      {detail ? (
         <p>
           <Link to={{ kind: 'formalizations', view: 'list' }}>
             {t('Back to awaiting formalization')}
@@ -286,6 +309,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                 <option value="ready">{t('Ready to contribute')}</option>
                 <option value="preparing">{t('Statements being prepared')}</option>
                 <option value="contributed">{t('Proofs awaiting library review')}</option>
+                <option value="checked">{t('Checked paper targets')}</option>
                 <option value="merged">{t('Merged contributions')}</option>
                 <option value="all">{t('All')}</option>
               </select>
@@ -295,47 +319,94 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
       )}
       <Async state={data.state} onRetry={data.reload}>
         {(snapshot) => {
-          const rows = snapshot.requests
-            .filter((row) =>
-              selected
-                ? row.number === selected
-                : (status === 'all' ||
-                    (status === 'active'
-                      ? ['open', 'claimed'].includes(row.state)
-                      : status === 'ready'
-                        ? ['open', 'claimed'].includes(row.state) && !!row.contribution_target
-                        : status === 'preparing'
-                          ? ['open', 'claimed'].includes(row.state) &&
-                            !row.contribution_target &&
-                            !submittedProof(row)
-                          : status === 'contributed'
-                            ? submittedProof(row)
-                            : row.state === status)) &&
-                  requestSearchText(row).toLowerCase().includes(query.trim().toLowerCase()),
-            )
-            .sort(compareRequests);
+          // The API supplies explicit source- and target-digest-validated aliases.
+          const aliases = new Map<number, PaperProofTarget[]>();
+          const independentTargets = (snapshot.paper_targets ?? []).filter((target) => {
+            const number = target.request_alias?.request;
+            if (number === undefined) return true;
+            const request = snapshot.requests.find((row) => row.number === number);
+            if (!request || !currentPaperAlias(target, request)) return false;
+            const entries = aliases.get(number) ?? [];
+            entries.push(target);
+            aliases.set(number, entries);
+            return false;
+          });
+          const selectedRequest =
+            selected ??
+            [...aliases.entries()].find(([, targets]) =>
+              targets.some((target) => target.identity === selectedTarget),
+            )?.[0];
+          const allRequests = snapshot.requests.map((request) => {
+            const paperTargets = aliases.get(request.number) ?? [];
+            const checked = paperTargets.find(checkedPaperTarget);
+            const contributed = submittedProof(request);
+            const completed = (!!checked && !contributed) || request.state === 'merged';
+            const legacyActive = ['open', 'claimed'].includes(request.state);
+            const paperActive = paperTargets.some((target) => target.state === 'ready');
+            const active = (legacyActive || paperActive) && !completed;
+            const ready =
+              active &&
+              !contributed &&
+              (paperActive || (legacyActive && !!request.contribution_target));
+            return { request, paperTargets, checked, active, legacyActive, ready, contributed };
+          });
+          const requests = allRequests
+            .filter((entry) => {
+              if (detail) return entry.request.number === selectedRequest;
+              const matchesState =
+                status === 'all' ||
+                (status === 'active' && entry.active) ||
+                (status === 'ready' && entry.ready) ||
+                (status === 'preparing' && entry.active && !entry.ready && !entry.contributed) ||
+                (status === 'contributed' && entry.contributed) ||
+                (status === 'checked' && !!entry.checked) ||
+                entry.request.state === status;
+              const search = [
+                requestSearchText(entry.request),
+                ...entry.paperTargets.map(paperSearchText),
+              ]
+                .join('\n')
+                .toLowerCase();
+              return matchesState && search.includes(query.trim().toLowerCase());
+            })
+            .sort((a, b) => compareRequests(a.request, b.request));
+          const targets = independentTargets.filter((target) => {
+            if (selectedTarget) return target.identity === selectedTarget;
+            if (selected) return false;
+            const matchesState =
+              status === 'all' ||
+              target.state === status ||
+              (status === 'active' && ['ready', 'preparing'].includes(target.state)) ||
+              (status === 'checked' && checkedPaperTarget(target));
+            const search = paperSearchText(target).toLowerCase();
+            return matchesState && search.includes(query.trim().toLowerCase());
+          });
+          const rows = [
+            ...requests,
+            ...targets.map((target) => ({ target, ready: target.state === 'ready' })),
+          ].sort((a, b) => Number(b.ready) - Number(a.ready));
           return (
             <>
-              {!snapshot.observed_at ? (
+              {!snapshot.observed_at && !selectedTarget ? (
                 <p>
                   {t('Formalization requests are being synchronized. Please check again shortly.')}
                 </p>
               ) : null}
-              {!selected ? (
+              {!detail ? (
                 <>
                   <p className="small muted formalization-queue-counts">
                     {t(
                       '{ready} ready targets · {preparing} preparing · {contributed} proofs awaiting library review',
                       {
-                        ready: snapshot.requests.filter(
-                          (r) => ['open', 'claimed'].includes(r.state) && !!r.contribution_target,
-                        ).length,
-                        preparing: snapshot.requests.filter(
-                          (r) =>
-                            ['open', 'claimed'].includes(r.state) &&
-                            !r.contribution_target &&
-                            !submittedProof(r),
-                        ).length,
+                        ready:
+                          allRequests.filter((entry) => entry.ready).length +
+                          independentTargets.filter((target) => target.state === 'ready').length,
+                        preparing:
+                          allRequests.filter(
+                            (entry) => entry.active && !entry.ready && !entry.contributed,
+                          ).length +
+                          independentTargets.filter((target) => target.state === 'preparing')
+                            .length,
                         contributed: snapshot.requests.filter(submittedProof).length,
                       },
                     )}
@@ -366,244 +437,282 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                 </>
               ) : null}
               <div className="formalization-request-list">
-                {rows.slice(0, limit).map((row) => (
-                  <article className="formalization-request-card" key={row.number}>
-                    {selected === row.number ? (
-                      <h1 className="formalization-request-heading">
-                        <InlineLatex source={requestDisplayTitle(row.title)} />
-                      </h1>
-                    ) : (
-                      <Link
-                        to={{ kind: 'formalizations', view: 'list', request: row.number }}
-                        className="formalization-request-heading"
-                      >
-                        <InlineLatex source={requestDisplayTitle(row.title)} />
-                      </Link>
-                    )}
-                    <p className="entry-meta">
-                      <span>
-                        {t(
-                          row.contribution_target && row.state !== 'claimed'
-                            ? 'Ready for a Lean proof'
-                            : submittedProof(row)
-                              ? 'Proof contributed · awaiting library review'
-                              : row.curated_target?.request_kind === 'attribution_review'
-                                ? 'Prior-work and attribution review'
-                                : row.curated_target?.request_kind === 'verification_maintenance'
-                                  ? 'Verifier maintenance'
-                                  : row.state === 'claimed'
-                                    ? 'Claimed'
-                                    : row.state === 'merged'
-                                      ? 'Merged contribution'
-                                      : row.state === 'closed'
-                                        ? 'Closed request'
-                                        : 'Statement being prepared',
-                        )}
-                      </span>
-                      {row.state === 'claimed' && !submittedProof(row) && row.claimants.length ? (
-                        <>
-                          {' '}
-                          ·{' '}
-                          {row.claimants.map((person, index) => (
-                            <span key={person.login}>
-                              {index ? ', ' : ''}
-                              <ExternalLink href={person.url}>{person.login}</ExternalLink>
-                            </span>
-                          ))}
-                        </>
-                      ) : null}
-                      {currentPriority(row) ? (
-                        <>
-                          {' · '}
-                          {
-                            (
-                              currentPriority(row)!.translations[locale] ||
-                              currentPriority(row)!.reading
-                            ).label
-                          }
-                        </>
-                      ) : null}
-                    </p>
-                    {!selected ? (
-                      <div className="formalization-request-value">
-                        <RequestValue row={row} />
-                      </div>
-                    ) : null}
-                    {selected === row.number ? (
-                      <div className="formalization-request-detail">
-                        {row.contribution_target ? (
-                          <section aria-label={t('Fixed proof target')}>
-                            <h3>{t('The result to formalize')}</h3>
-                            <Markdown text={requestStatement(row, locale)} skipHtml />
-                            <p>
-                              <ExternalLink href={row.contribution_target.source_url}>
-                                {t('Mathematical source')}
-                              </ExternalLink>
-                            </p>
-                          </section>
-                        ) : null}
-                        <CuratedReading row={row}>
-                          {row.contribution_target ? (
-                            <ProofParticipation key={row.contribution_target.id} row={row} />
-                          ) : submittedProof(row) ? (
-                            <div>
-                              <p>
-                                {t(
-                                  'A proof has been contributed. You can read it while it is reviewed for the shared library.',
-                                )}
-                              </p>
-                              <p>
-                                <a href={`#request-discussion-${row.number}`}>
-                                  {t('Discuss this result')}
-                                </a>
-                                {' · '}
-                                <Link
-                                  to={{ kind: 'formalizations', view: 'list' }}
-                                  onClick={chooseReady}
-                                >
-                                  {t('Choose a ready target')}
-                                </Link>
-                              </p>
-                            </div>
-                          ) : ['attribution_review', 'verification_maintenance'].includes(
-                              row.curated_target?.request_kind ?? '',
-                            ) ? (
-                            <div className="formalization-preparing">
-                              <h3>{t('Help review this request')}</h3>
-                              <p>
-                                {t(
-                                  row.curated_target?.request_kind === 'attribution_review'
-                                    ? 'Compare the cited earlier work and its exact scope, and preserve the original mathematical credit in the existing discussion.'
-                                    : 'This request concerns the existing verifier. Discuss its evidence and validation requirements with the responsible maintainers in the original task.',
-                                )}
-                              </p>
-                              <a href={`#request-discussion-${row.number}`}>
-                                {t('Discuss this result')}
-                              </a>
-                            </div>
-                          ) : ['open', 'claimed'].includes(row.state) ? (
-                            <div className="formalization-preparing">
-                              <h3>{t('This statement is being prepared')}</h3>
-                              <p>
-                                {t(
-                                  'The exact Lean target is being prepared. You can discuss the mathematics here; proof submissions open when the statement is ready.',
-                                )}
-                              </p>
-                              <p>
-                                <a href={`#request-discussion-${row.number}`}>
-                                  {t('Discuss this result')}
-                                </a>
-                                {' · '}
-                                <Link
-                                  to={{ kind: 'formalizations', view: 'list' }}
-                                  onClick={chooseReady}
-                                >
-                                  {t('Choose a ready target')}
-                                </Link>
-                              </p>
-                            </div>
-                          ) : null}
-                        </CuratedReading>
-                        {row.contribution_target ? (
-                          <details>
-                            <summary>{t('Complete Lean statement and assumptions')}</summary>
-                            <p>{row.contribution_target.review.definitions}</p>
-                            <p>{row.contribution_target.review.hypotheses}</p>
-                            <p>{row.contribution_target.review.scope}</p>
-                            <pre className="lean-source">
-                              <code>{row.contribution_target.lean}</code>
-                            </pre>
-                            <p className="small muted">{row.contribution_target.toolchain}</p>
-                          </details>
-                        ) : null}
-                        {row.body && !row.curated_target ? (
-                          <details>
-                            <summary>{t('Curated target')}</summary>
-                            <Markdown text={row.body} skipHtml />
-                          </details>
-                        ) : !row.curated_target && !row.contribution_target ? (
-                          <p className="muted">
-                            {t('The request description is being synchronized.')}
-                          </p>
-                        ) : null}
-                        <dl className="formalization-request-meta">
-                          <div>
-                            <dt>{t('Proposed by')}</dt>
-                            <dd>{row.requested_by}</dd>
-                          </div>
-                          {row.paper_repository ? (
-                            <div>
-                              <dt>{t('Source paper')}</dt>
-                              <dd>
-                                <ExternalLink href={row.paper_repository}>
-                                  {row.paper_repository.split('/').pop()}
-                                </ExternalLink>
-                              </dd>
-                            </div>
-                          ) : null}
-                          {row.lean_source ? (
-                            <div>
-                              <dt>{t('Existing Lean source')}</dt>
-                              <dd>
-                                <ExternalLink href={row.lean_source}>
-                                  {t(
-                                    submittedProof(row)
-                                      ? 'Read the contributed proof'
-                                      : 'Open source',
-                                  )}
-                                </ExternalLink>
-                              </dd>
-                            </div>
-                          ) : null}
-                        </dl>
-                        {row.completions.length ? (
-                          <div>
-                            <h3>{t('Merged proof contributions')}</h3>
-                            {row.completions.map((done) => (
-                              <p key={done.url}>
-                                <ExternalLink href={done.url}>
-                                  {t('Read the merged contribution')}
-                                </ExternalLink>
-                                {' · '}
-                                <ExternalLink href={done.contributor.url}>
-                                  {done.contributor.login}
-                                </ExternalLink>
-                                {' · '}
-                                <code>{done.revision.slice(0, 8)}</code>
-                                {done.proof_origin ? (
-                                  <>
-                                    {' · '}
-                                    <ExternalLink href={done.proof_origin.url}>
-                                      {t('Original proof contribution')}
-                                    </ExternalLink>
-                                  </>
-                                ) : null}
-                              </p>
+                {rows.slice(0, limit).map((entry) => {
+                  if ('target' in entry)
+                    return (
+                      <PaperProofTargetEntry
+                        key={entry.target.identity}
+                        target={entry.target}
+                        selected={!!selectedTarget}
+                      />
+                    );
+                  const row = entry.request;
+                  return (
+                    <article className="formalization-request-card" key={row.number}>
+                      {selectedRequest === row.number ? (
+                        <h1 className="formalization-request-heading">
+                          <InlineLatex source={requestDisplayTitle(row.title)} />
+                        </h1>
+                      ) : (
+                        <Link
+                          to={{ kind: 'formalizations', view: 'list', request: row.number }}
+                          className="formalization-request-heading"
+                        >
+                          <InlineLatex source={requestDisplayTitle(row.title)} />
+                        </Link>
+                      )}
+                      <p className="entry-meta">
+                        <span>
+                          {entry.checked && !entry.contributed
+                            ? paperTargetStatus(entry.checked)
+                            : t(
+                                entry.ready && row.state !== 'claimed'
+                                  ? 'Ready for a Lean proof'
+                                  : submittedProof(row)
+                                    ? 'Proof contributed · awaiting library review'
+                                    : row.curated_target?.request_kind === 'attribution_review'
+                                      ? 'Prior-work and attribution review'
+                                      : row.curated_target?.request_kind ===
+                                          'verification_maintenance'
+                                        ? 'Verifier maintenance'
+                                        : row.state === 'claimed'
+                                          ? 'Claimed'
+                                          : row.state === 'merged'
+                                            ? 'Merged contribution'
+                                            : row.state === 'closed'
+                                              ? 'Closed request'
+                                              : 'Statement being prepared',
+                              )}
+                        </span>
+                        {row.state === 'claimed' && !submittedProof(row) && row.claimants.length ? (
+                          <>
+                            {' '}
+                            ·{' '}
+                            {row.claimants.map((person, index) => (
+                              <span key={person.login}>
+                                {index ? ', ' : ''}
+                                <ExternalLink href={person.url}>{person.login}</ExternalLink>
+                              </span>
                             ))}
-                          </div>
+                          </>
                         ) : null}
-                        <RequestDiscussion key={row.number} row={row} />
-                        <p className="small formalization-request-source">
-                          <ExternalLink href={row.url}>{t('Original on GitHub')}</ExternalLink>
-                        </p>
-                      </div>
-                    ) : null}
-                  </article>
-                ))}
+                        {currentPriority(row) ? (
+                          <>
+                            {' · '}
+                            {
+                              (
+                                currentPriority(row)!.translations[locale] ||
+                                currentPriority(row)!.reading
+                              ).label
+                            }
+                          </>
+                        ) : null}
+                      </p>
+                      {!detail ? (
+                        <div className="formalization-request-value">
+                          <RequestValue row={row} />
+                        </div>
+                      ) : null}
+                      {selectedRequest === row.number ? (
+                        <div className="formalization-request-detail">
+                          {row.contribution_target ? (
+                            <section aria-label={t('Fixed proof target')}>
+                              <h3>{t('The result to formalize')}</h3>
+                              <Markdown text={requestStatement(row, locale)} skipHtml />
+                              <p>
+                                <ExternalLink href={row.contribution_target.source_url}>
+                                  {t('Mathematical source')}
+                                </ExternalLink>
+                              </p>
+                            </section>
+                          ) : null}
+                          <CuratedReading row={row} checkedPaper={!!entry.checked}>
+                            {entry.paperTargets.map((target) => (
+                              <section key={target.identity}>
+                                <h3>{t('Paper proof target')}</h3>
+                                <p className="entry-meta">{paperTargetStatus(target)}</p>
+                                {!row.contribution_target ? (
+                                  <Markdown
+                                    text={
+                                      (target.translations?.[locale] ?? target.reading).statement
+                                    }
+                                    skipHtml
+                                  />
+                                ) : null}
+                                <PaperProofTargetDetails
+                                  target={target}
+                                  allowContribution={entry.ready}
+                                />
+                              </section>
+                            ))}
+                            {entry.ready && entry.legacyActive && row.contribution_target ? (
+                              <ProofParticipation key={row.contribution_target.id} row={row} />
+                            ) : submittedProof(row) ? (
+                              <div>
+                                <p>
+                                  {t(
+                                    'A proof has been contributed. You can read it while it is reviewed for the shared library.',
+                                  )}
+                                </p>
+                                <p>
+                                  <a href={`#request-discussion-${row.number}`}>
+                                    {t('Discuss this result')}
+                                  </a>
+                                  {' · '}
+                                  <Link
+                                    to={{ kind: 'formalizations', view: 'list' }}
+                                    onClick={chooseReady}
+                                  >
+                                    {t('Choose a ready target')}
+                                  </Link>
+                                </p>
+                              </div>
+                            ) : ['attribution_review', 'verification_maintenance'].includes(
+                                row.curated_target?.request_kind ?? '',
+                              ) ? (
+                              <div className="formalization-preparing">
+                                <h3>{t('Help review this request')}</h3>
+                                <p>
+                                  {t(
+                                    row.curated_target?.request_kind === 'attribution_review'
+                                      ? 'Compare the cited earlier work and its exact scope, and preserve the original mathematical credit in the existing discussion.'
+                                      : 'This request concerns the existing verifier. Discuss its evidence and validation requirements with the responsible maintainers in the original task.',
+                                  )}
+                                </p>
+                                <a href={`#request-discussion-${row.number}`}>
+                                  {t('Discuss this result')}
+                                </a>
+                              </div>
+                            ) : entry.active && !entry.ready ? (
+                              <div className="formalization-preparing">
+                                <h3>{t('This statement is being prepared')}</h3>
+                                <p>
+                                  {t(
+                                    'The exact Lean target is being prepared. You can discuss the mathematics here; proof submissions open when the statement is ready.',
+                                  )}
+                                </p>
+                                <p>
+                                  <a href={`#request-discussion-${row.number}`}>
+                                    {t('Discuss this result')}
+                                  </a>
+                                  {' · '}
+                                  <Link
+                                    to={{ kind: 'formalizations', view: 'list' }}
+                                    onClick={chooseReady}
+                                  >
+                                    {t('Choose a ready target')}
+                                  </Link>
+                                </p>
+                              </div>
+                            ) : null}
+                          </CuratedReading>
+                          {row.contribution_target ? (
+                            <details>
+                              <summary>{t('Complete Lean statement and assumptions')}</summary>
+                              <p>{row.contribution_target.review.definitions}</p>
+                              <p>{row.contribution_target.review.hypotheses}</p>
+                              <p>{row.contribution_target.review.scope}</p>
+                              <pre className="lean-source">
+                                <code>{row.contribution_target.lean}</code>
+                              </pre>
+                              <p className="small muted">{row.contribution_target.toolchain}</p>
+                            </details>
+                          ) : null}
+                          {row.body && !row.curated_target ? (
+                            <details>
+                              <summary>{t('Curated target')}</summary>
+                              <Markdown text={row.body} skipHtml />
+                            </details>
+                          ) : !row.curated_target && !row.contribution_target ? (
+                            <p className="muted">
+                              {t('The request description is being synchronized.')}
+                            </p>
+                          ) : null}
+                          <dl className="formalization-request-meta">
+                            <div>
+                              <dt>{t('Proposed by')}</dt>
+                              <dd>{row.requested_by}</dd>
+                            </div>
+                            {row.paper_repository ? (
+                              <div>
+                                <dt>{t('Source paper')}</dt>
+                                <dd>
+                                  <ExternalLink href={row.paper_repository}>
+                                    {row.paper_repository.split('/').pop()}
+                                  </ExternalLink>
+                                </dd>
+                              </div>
+                            ) : null}
+                            {row.lean_source ? (
+                              <div>
+                                <dt>{t('Existing Lean source')}</dt>
+                                <dd>
+                                  <ExternalLink href={row.lean_source}>
+                                    {t(
+                                      submittedProof(row)
+                                        ? 'Read the contributed proof'
+                                        : 'Open source',
+                                    )}
+                                  </ExternalLink>
+                                </dd>
+                              </div>
+                            ) : null}
+                          </dl>
+                          {row.completions.length ? (
+                            <div>
+                              <h3>{t('Merged proof contributions')}</h3>
+                              {row.completions.map((done) => (
+                                <p key={done.url}>
+                                  <ExternalLink href={done.url}>
+                                    {t('Read the merged contribution')}
+                                  </ExternalLink>
+                                  {' · '}
+                                  <ExternalLink href={done.contributor.url}>
+                                    {done.contributor.login}
+                                  </ExternalLink>
+                                  {' · '}
+                                  <code>{done.revision.slice(0, 8)}</code>
+                                  {done.proof_origin ? (
+                                    <>
+                                      {' · '}
+                                      <ExternalLink href={done.proof_origin.url}>
+                                        {t('Original proof contribution')}
+                                      </ExternalLink>
+                                      {' · '}
+                                      <ExternalLink href={done.proof_origin.receipt_url}>
+                                        {t('Original verification receipt')}
+                                      </ExternalLink>
+                                    </>
+                                  ) : null}
+                                </p>
+                              ))}
+                            </div>
+                          ) : null}
+                          <RequestDiscussion key={row.number} row={row} />
+                          <p className="small formalization-request-source">
+                            <ExternalLink href={row.url}>{t('Original on GitHub')}</ExternalLink>
+                          </p>
+                        </div>
+                      ) : null}
+                    </article>
+                  );
+                })}
               </div>
               {rows.length > limit ? (
                 <button className="text-button" onClick={() => setLimit(limit + 30)}>
                   {t('Show more')}
                 </button>
               ) : null}
-              {snapshot.observed_at && !rows.length ? (
+              {(snapshot.observed_at || selectedTarget) && !rows.length ? (
                 <p>
                   {t(
-                    selected
-                      ? 'This request is not in the latest synchronized list.'
-                      : 'No requests match these filters.',
+                    selectedTarget
+                      ? 'This paper target is unavailable.'
+                      : selected
+                        ? 'This request is not in the latest synchronized list.'
+                        : 'No requests match these filters.',
                   )}
-                  {!selected && status === 'ready' ? (
+                  {!detail && status === 'ready' ? (
                     <>
                       {' '}
                       <button className="text-button" onClick={() => setStatus('preparing')}>
@@ -630,7 +739,7 @@ export function SharedRequestLeaderboard({ rows }: { rows: SharedRequestBoard['r
           <tr>
             <th scope="col">{t('Rank')}</th>
             <th scope="col">{t('Contributor')}</th>
-            <th scope="col">{t('Completed requests')}</th>
+            <th scope="col">{t('Completed targets')}</th>
           </tr>
         </thead>
         <tbody>
@@ -648,6 +757,14 @@ export function SharedRequestLeaderboard({ rows }: { rows: SharedRequestBoard['r
                       {' '}
                       <Link to={{ kind: 'formalizations', view: 'list', request: number }}>
                         #{number}
+                      </Link>
+                    </span>
+                  ))}
+                  {row.paper_targets?.map((target) => (
+                    <span key={target.identity}>
+                      {' '}
+                      <Link to={paperTargetRoute(target.identity)}>
+                        <InlineLatex source={target.title} />
                       </Link>
                     </span>
                   ))}

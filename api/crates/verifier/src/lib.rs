@@ -64,19 +64,23 @@ pub fn libraries(workspace: &Path) -> Result<Vec<Library>, String> {
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(_) => return Err("library declaration is unreadable".into()),
     };
+    let manifest = std::fs::read(workspace.join("lake-manifest.json"))
+        .map_err(|_| "dependency manifest is missing")?;
+    let manifest =
+        serde_json::from_slice(&manifest).map_err(|_| "dependency manifest is invalid")?;
+    parse_libraries(&bytes, &manifest)
+}
+
+/// Resolve an operator's declaration against an already pinned Lake manifest.
+pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec<Library>, String> {
     if bytes.len() > 16 * 1024 {
         return Err("library declaration is too large".into());
     }
     let declared: LibraryDeclarations =
-        serde_json::from_slice(&bytes).map_err(|_| "library declaration is invalid")?;
+        serde_json::from_slice(bytes).map_err(|_| "library declaration is invalid")?;
     if declared.libraries.len() > 8 {
         return Err("at most eight prepared libraries are supported".into());
     }
-    let manifest: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(workspace.join("lake-manifest.json"))
-            .map_err(|_| "dependency manifest is missing")?,
-    )
-    .map_err(|_| "dependency manifest is invalid")?;
     let mut names = BTreeSet::new();
     let mut roots = BTreeSet::new();
     let mut libraries = vec![];
@@ -1034,6 +1038,18 @@ pub fn preflight_project(
     modules: &BTreeMap<String, String>,
 ) -> Result<Verdict, String> {
     validate_project_with(solution, modules, &[]).map(|(verdict, _)| verdict)
+}
+/// Apply the compiler's import and helper policy before independent kernel replay.
+pub fn preflight_prepared_project(
+    solution: &str,
+    modules: &BTreeMap<String, String>,
+    libraries: &[Library],
+) -> Result<Verdict, String> {
+    let roots: Vec<_> = libraries
+        .iter()
+        .flat_map(|library| library.roots.iter().map(String::as_str))
+        .collect();
+    validate_project_with(solution, modules, &roots).map(|(verdict, _)| verdict)
 }
 #[cfg(test)]
 fn validate_project(

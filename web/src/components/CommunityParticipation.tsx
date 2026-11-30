@@ -7,7 +7,7 @@ import { InlineLatex } from './Markdown';
 import { ExternalLink } from './ui';
 
 export function formalizationPrompt(origin: string): string {
-  return `Help me contribute a Lean formalization to Mathesis at ${origin}. Read ${origin}/formalize.md, then choose one open, unclaimed request with a contribution_target from ${origin}/api/v1/formalization-requests. Read its fixed complete statement, definitions, hypotheses, sources and scope. Use my existing GitHub connection to claim the shared request and open one proof PR in mathesis-papers/contribute. Change only that target's solution and helpers; preserve the target, dependencies and checks. Use the pinned Lean environment. Preserve authorship and licenses. Return the request link, proof contribution and actual verification results. A passing proof check and admission to the shared library are separate. If no ready target is available or the proof remains incomplete, explain the exact remaining gap.`;
+  return `Help me contribute a Lean formalization to Mathesis at ${origin}. Read ${origin}/formalize.md and choose one ready target from ${origin}/api/v1/formalization-requests. Read its fixed statement, source and scope. For a paper target, use its contribution_url and solution_path. For an unclaimed shared request with a contribution_target, use my existing GitHub connection to claim the request and open one proof PR in mathesis-papers/contribute. Edit only the chosen solution and allowed helpers. Preserve authorship and licenses. Return the target, PR and actual verification results from fixed-target CI. If a proof remains incomplete, explain the exact remaining gap.`;
 }
 
 export function CommunityParticipation({ pending = false }: { pending?: boolean }) {

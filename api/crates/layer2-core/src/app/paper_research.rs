@@ -18,7 +18,8 @@ pub struct ResearchResult {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PaperRequest {
     /// paper_link is bound by the paper's published material version. repository
-    /// locates related work only; it does not certify a statement/version correspondence.
+    /// locates related work only; paper_alias binds an independently admitted
+    /// exact target in this published edition to the current canonical request.
     pub association: String,
     pub request: SharedFormalizationRequest,
 }
@@ -30,6 +31,8 @@ pub struct PaperResearch {
     pub results: Vec<ResearchResult>,
     pub questions: Vec<ResearchResult>,
     pub requests: Vec<PaperRequest>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub paper_targets: Vec<PaperProofTarget>,
     pub lean_source: Option<String>,
     pub macros: std::collections::BTreeMap<String, String>,
     pub requests_observed_at: Option<chrono::DateTime<chrono::Utc>>,
@@ -128,6 +131,7 @@ impl App {
                     .collect(),
                 questions: vec![],
                 requests: requests(paper.materials.as_ref(), &snapshot),
+                paper_targets: vec![],
                 lean_source: None,
                 macros: paper.macros,
                 requests_observed_at: snapshot.observed_at,
@@ -185,6 +189,7 @@ impl App {
                     .collect(),
                 questions: vec![],
                 requests: requests(paper.materials.as_ref(), &snapshot),
+                paper_targets: vec![],
                 lean_source: paper.paper.lean.map(|lean| lean.url),
                 macros: knowledge.results.macros,
                 requests_observed_at: snapshot.observed_at,
@@ -196,6 +201,32 @@ impl App {
             .partition(|result| result.kind.is_open());
         view.results = results;
         view.questions = questions;
+        view.paper_targets = self
+            .public_paper_targets_with_requests(Some((work, view.version)), &snapshot)
+            .await?
+            .targets;
+        for target in &view.paper_targets {
+            let Some(alias) = &target.request_alias else {
+                continue;
+            };
+            if view
+                .requests
+                .iter()
+                .any(|row| row.request.number == alias.request)
+            {
+                continue;
+            }
+            if let Some(request) = snapshot
+                .requests
+                .iter()
+                .find(|row| row.number == alias.request)
+            {
+                view.requests.push(PaperRequest {
+                    association: "paper_alias".into(),
+                    request: request.clone(),
+                });
+            }
+        }
         Ok(view)
     }
 }

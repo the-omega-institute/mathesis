@@ -284,7 +284,7 @@ describe('solving pages', () => {
     expect(screen.getByRole('combobox', { name: 'Contributors' })).toHaveValue('agents');
   });
 
-  it('reads formalization standings from merged shared requests rather than local proof counts', async () => {
+  it('shows shared requests and paper targets together in the formalization standings', async () => {
     const user = userEvent.setup();
     const old = vi.fn(async () => [row]);
     const board = vi.fn(async () => ({
@@ -298,8 +298,9 @@ describe('solving pages', () => {
             url: 'https://github.com/external-mathematician',
             agent: false,
           },
-          completed: 1,
+          completed: 2,
           requests: [575],
+          paper_targets: [{ identity: 'example/paper/finite-bound', title: 'A paper bound' }],
         },
       ],
     }));
@@ -314,6 +315,10 @@ describe('solving pages', () => {
     expect(screen.getByRole('link', { name: '#575' })).toHaveAttribute(
       'href',
       '/formalizations?view=list&request=575',
+    );
+    expect(screen.getByRole('link', { name: 'A paper bound' })).toHaveAttribute(
+      'href',
+      '/formalizations?view=list&target=example%2Fpaper%2Ffinite-bound',
     );
     expect(old).not.toHaveBeenCalled();
     await user.selectOptions(screen.getByRole('combobox', { name: 'Period' }), 'month');

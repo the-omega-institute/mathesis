@@ -2,7 +2,9 @@ use async_trait::async_trait;
 use futures::TryStreamExt;
 use mathesis_core::{
     CoreError, CoreResult,
-    model::{MaterialsSidecar, RequestDiscussionComment, SharedRequestsSnapshot},
+    model::{
+        MaterialsSidecar, PaperTargetsSnapshot, RequestDiscussionComment, SharedRequestsSnapshot,
+    },
     ports::{Listing, MaterialsStore},
 };
 use mongodb::bson::doc;
@@ -11,9 +13,62 @@ use super::{MongoStore, from_document, is_duplicate_key, to_document, unavailabl
 
 const COLLECTION: &str = "paper_materials";
 const ID: &str = "index";
+const PAPER_TARGETS: &str = "paper-targets";
 
 #[async_trait]
 impl MaterialsStore for MongoStore {
+    async fn load_paper_targets(&self) -> CoreResult<PaperTargetsSnapshot> {
+        self.raw(COLLECTION)
+            .find_one(doc! {"_id": PAPER_TARGETS})
+            .await
+            .map_err(unavailable)?
+            .map(from_document)
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+
+    async fn replace_paper_targets(
+        &self,
+        snapshot: &PaperTargetsSnapshot,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if snapshot.revision != expected + 1 {
+            return Err(CoreError::invalid("invalid paper target revision"));
+        }
+        let stale = || CoreError::StaleRevision {
+            kind: "paper proof targets",
+            id: PAPER_TARGETS.into(),
+        };
+        let mut document = to_document(snapshot)?;
+        document.insert("_id", PAPER_TARGETS);
+        if expected == 0 {
+            return self
+                .raw(COLLECTION)
+                .insert_one(document)
+                .await
+                .map(|_| ())
+                .map_err(|e| {
+                    if is_duplicate_key(&e) {
+                        stale()
+                    } else {
+                        unavailable(e)
+                    }
+                });
+        }
+        let result = self
+            .raw(COLLECTION)
+            .replace_one(
+                doc! {"_id": PAPER_TARGETS, "revision": expected as i64},
+                document,
+            )
+            .await
+            .map_err(unavailable)?;
+        if result.matched_count != 1 {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     async fn has_shared_request(&self, request: u64) -> CoreResult<bool> {
         if request > i64::MAX as u64 {
             return Ok(false);

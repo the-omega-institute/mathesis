@@ -98,6 +98,12 @@ data:
   WISHPOOL_ARCHIVE_INDEX_URL: ""
   # Optional anonymous public materials catalog; empty disables discovery.
   WISHPOOL_MATERIALS_INDEX_URL: ""
+  # Optional public evidence feed for paper-owned exact targets.
+  WISHPOOL_PAPER_TARGETS_INDEX_URL: ""
+  # Operator-verified identity inputs: contributors maps numeric GitHub IDs to
+  # existing Mathesis entrant IDs. collected_authors may bind a complete author
+  # person set to work, version and source_sha256. Missing bindings stay unknown.
+  WISHPOOL_PAPER_CREDIT_IDENTITIES: "{}"
   # Read-only canonical request transport. HTTPS origin and optional service prefix.
   # For the existing NyxID connection use https://api.nyxid.ai/api/v1/proxy/s/api-github.
   WISHPOOL_REQUESTS_GITHUB_API_BASE: "https://api.github.com"

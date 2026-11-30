@@ -1,5 +1,6 @@
 //! Synthetic transport/evidence fixtures. No Lean execution or credit is asserted.
 use mathesis_proof_harness::Result;
+use mathesis_proof_harness::paper;
 use mathesis_proof_harness::publisher::{self, Github, REPO};
 use mathesis_verifier::{STANDARD_AXIOMS, digest};
 use serde_json::{Value, json};
@@ -22,6 +23,8 @@ struct Mock {
     closed_request: bool,
     uncertain_create: bool,
     fail_lookup: bool,
+    elaboration: Option<Vec<u8>>,
+    registry: Option<Value>,
 }
 fn fixture() -> Mock {
     let identity = json!({"repository":REPO,"pull_request":7,"contributor":"original-author","contributor_id":42,"base":"b".repeat(40),"head":"a".repeat(40),"harness_revision":"c".repeat(40)});
@@ -45,11 +48,17 @@ fn fixture() -> Mock {
         closed_request: false,
         uncertain_create: false,
         fail_lookup: false,
+        elaboration: None,
+        registry: None,
     };
     m.repack(false);
     m
 }
 impl Mock {
+    fn paper(&self) -> bool {
+        self.run["path"] == paper::PROOF_WORKFLOW
+    }
+
     fn repack(&mut self, duplicate: bool) {
         let mut z = zip::ZipWriter::new(Cursor::new(vec![]));
         for (name, bytes) in [
@@ -60,6 +69,14 @@ impl Mock {
             z.start_file(name, zip::write::SimpleFileOptions::default())
                 .unwrap();
             z.write_all(bytes).unwrap();
+        }
+        if let Some(elaboration) = &self.elaboration {
+            z.start_file(
+                "proof-output/elaboration.json",
+                zip::write::SimpleFileOptions::default(),
+            )
+            .unwrap();
+            z.write_all(elaboration).unwrap();
         }
         if duplicate {
             z.start_file("copy.json", zip::write::SimpleFileOptions::default())
@@ -110,6 +127,10 @@ impl Mock {
 impl Github for Mock {
     fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
         self.calls.push(args.to_vec());
+        if args.get(2).is_some_and(|s| s == "PATCH") && self.paper() {
+            self.saved.as_mut().unwrap()["draft"] = false.into();
+            return Ok(Some(b"published".to_vec()));
+        }
         if args.first().is_some_and(|s| s == "release") && args.get(1).is_some_and(|s| s == "edit")
         {
             assert!(args.iter().any(|s| s == "--draft=false"));
@@ -134,21 +155,35 @@ impl Github for Mock {
             return Ok(Some(b"uploaded".to_vec()));
         }
         if args.first().is_some_and(|s| s == "release") {
-            for (offset, expected) in [
-                (3, self.receipt_raw.as_slice()),
-                (4, self.plan_raw.as_slice()),
-                (6, b"fixture kernel log".as_slice()),
-            ] {
-                assert_eq!(fs::read(&args[offset]).unwrap(), expected);
+            if self.elaboration.is_none() {
+                for (offset, expected) in [
+                    (3, self.receipt_raw.as_slice()),
+                    (4, self.plan_raw.as_slice()),
+                    (6, b"fixture kernel log".as_slice()),
+                ] {
+                    assert_eq!(fs::read(&args[offset]).unwrap(), expected);
+                }
             }
-            let record: Value =
-                serde_json::from_slice(&fs::read(args.last().unwrap()).unwrap()).unwrap();
-            assert_eq!(
-                record["contribution"]["identity"]["contributor"],
-                "original-author"
-            );
+            let record: Value = serde_json::from_slice(
+                &fs::read(&args[args.iter().position(|arg| arg == "--notes-file").unwrap() + 1])
+                    .unwrap(),
+            )
+            .unwrap();
+            if let Some(original) = &self.elaboration {
+                assert_eq!(record["schema"], "mathesis.paper-elaboration-evidence.v1");
+                assert_eq!(fs::read(&args[3]).unwrap(), *original);
+            } else {
+                assert_eq!(
+                    record["contribution"]["identity"]["contributor"],
+                    "original-author"
+                );
+            }
             assert_eq!(record["execution"]["run_id"], 8);
-            for (i, path) in args[3..7].iter().enumerate() {
+            for (i, path) in args[3..]
+                .iter()
+                .take_while(|s| s.as_str() != "--repo")
+                .enumerate()
+            {
                 let name = std::path::Path::new(path)
                     .file_name()
                     .unwrap()
@@ -159,7 +194,7 @@ impl Github for Mock {
                     .insert(i as u64 + 1, (name, fs::read(path).unwrap()));
             }
             self.saved = Some(
-                json!({"body":serde_json::to_string(&record).unwrap(),"html_url":"https://github.com/receipt","draft":false}),
+                json!({"body":serde_json::to_string(&record).unwrap(),"html_url":"https://github.com/receipt","tag_name":args[2],"id":11,"author":{"login":"github-actions[bot]"},"draft":self.paper()}),
             );
             if self.uncertain_create {
                 return Err("publication uncertain".into());
@@ -179,7 +214,7 @@ impl Github for Mock {
         if path.ends_with("/zip") {
             return Ok(Some(self.raw.clone()));
         }
-        if path.contains("/releases/tags/") {
+        if path.contains("/releases/tags/") || path.ends_with("/releases/11") {
             if self.fail_lookup {
                 return Err("lookup uncertain".into());
             }
@@ -194,16 +229,41 @@ impl Github for Mock {
                 serde_json::to_vec(&v).unwrap()
             }));
         }
-        let result = if path.ends_with("/pulls/7") {
+        if let Some(relative) = path.split("/contents/").nth(1) {
+            let (name, _) = relative.split_once('?').unwrap();
+            let bytes = match name {
+                paper::REGISTRY => serde_json::to_vec(self.registry.as_ref().unwrap()).unwrap(),
+                paper::PROOF_WORKFLOW => include_str!("../templates/paper/proof.yml")
+                    .replace("__HARNESS_REVISION__", &"c".repeat(40))
+                    .into_bytes(),
+                paper::PUBLISH_WORKFLOW => include_str!("../templates/paper/publish.yml")
+                    .replace("__HARNESS_REVISION__", &"c".repeat(40))
+                    .into_bytes(),
+                _ => return Err("unexpected Git content".into()),
+            };
+            return Ok(Some(bytes));
+        }
+        let result = if path.contains("/jobs?") {
+            json!({"jobs":[{"name":"Paper contribution checks","conclusion":"success","steps":[{"name":"Extract target statements for maintenance validation","conclusion":"success"},{"name":"Preserve actual inputs and receipts","conclusion":"success"}]}]})
+        } else if path.ends_with("/pulls/7") {
             self.pr.clone()
         } else if path.contains("/pulls/7/files?") {
             json!([{"filename":if self.maintenance{"README.md"}else{"proofs/request-97/Solution.lean"}}])
-        } else if path.ends_with("/workflows/proof.yml") {
+        } else if path.ends_with("/workflows/proof.yml")
+            || path.ends_with("/workflows/paper-proof.yml")
+        {
             json!({"id":9})
         } else if path.contains("/artifacts?") {
             json!({"artifacts":[self.artifact]})
-        } else if path.ends_with("/actions/runs/8") {
+        } else if path.ends_with("/actions/runs/8") || path.ends_with("/actions/runs/8/attempts/1")
+        {
             self.run.clone()
+        } else if path.contains("/releases?") {
+            json!([])
+        } else if path.ends_with("/branches/main") && !path.contains("/rules/") {
+            json!({"protected":true,"commit":{"sha":self.pr["base"]["sha"]}})
+        } else if path.ends_with("/rules/branches/main") {
+            json!([{"type":"required_status_checks","parameters":{"strict_required_status_checks_policy":true,"required_status_checks":[{"context":"Mathesis paper proof"}]}}])
         } else if path.ends_with("/trureturing-requests/issues/97") {
             json!({"state":if self.closed_request{"closed"}else{"open"},"title":"[Formalization] Synthetic"})
         } else {
@@ -212,6 +272,198 @@ impl Github for Mock {
         Ok(Some(serde_json::to_vec(&result).unwrap()))
     }
 }
+
+fn paper_fixture(auto_merge: bool) -> Mock {
+    let mut mock = fixture();
+    let mut plan: Value = serde_json::from_slice(&mock.plan_raw).unwrap();
+    let mut receipt: Value = serde_json::from_slice(&mock.receipt_raw).unwrap();
+    let registry: Value =
+        serde_json::from_str(include_str!("fixtures/paper/targets.json")).unwrap();
+    let repo = registry["repository"].as_str().unwrap();
+    let revision = registry["harness_revision"].as_str().unwrap();
+    let local = tempfile::tempdir().unwrap();
+    paper::install::init(
+        local.path(),
+        repo,
+        "main",
+        revision,
+        paper::install::Profile::Mathlib,
+    )
+    .unwrap();
+    let mut locks = std::collections::BTreeMap::new();
+    for name in ["lean-toolchain", "lakefile.toml", "lake-manifest.json"] {
+        locks.insert(
+            name.to_owned(),
+            digest(&fs::read_to_string(local.path().join("lean/environment").join(name)).unwrap()),
+        );
+    }
+    let target = include_str!("fixtures/paper/add-zero.lean");
+    let solution = include_str!("fixtures/paper/proof.lean");
+    let target_identity = &registry["targets"]["add-zero"];
+    plan["schema"] = paper::SCHEMA.into();
+    plan["identity"]["repository"] = repo.into();
+    plan["branch"] = "main".into();
+    plan["auto_merge"] = auto_merge.into();
+    plan["shards"][0] = json!({
+        "id":"add-zero","title":target_identity["reading"]["en"]["title"],"target":target_identity,
+        "environment":registry["environment"],"environment_files":locks,"input_digest":"",
+        "verification":{"target":target,"target_digest":digest(target),"solution":solution,"toolchain":receipt["receipt"]["toolchain"]}
+    });
+    let mut typed: paper::Plan = serde_json::from_value(plan).unwrap();
+    let s = &mut typed.shards[0];
+    s.input_digest = digest(
+        &serde_json::to_string(&(
+            paper::SCHEMA,
+            &typed.identity,
+            &typed.branch,
+            typed.auto_merge,
+            &s.id,
+            &s.target,
+            &s.environment,
+            &s.environment_files,
+            &s.verification,
+        ))
+        .unwrap(),
+    );
+    receipt["schema"] = paper::SCHEMA.into();
+    receipt["identity"]["repository"] = repo.into();
+    receipt["target"] = "add-zero".into();
+    receipt["kind"] = "written-result".into();
+    receipt["source"] = target_identity["source"].clone();
+    receipt["input_digest"] = s.input_digest.clone().into();
+    receipt.as_object_mut().unwrap().remove("request");
+    for part in ["comparison", "receipt"] {
+        receipt[part]["target_digest"] = digest(target).into();
+        receipt[part]["solution_digest"] = digest(solution).into();
+    }
+    mock.plan_raw = serde_json::to_vec_pretty(&typed).unwrap();
+    mock.receipt_raw = serde_json::to_vec_pretty(&receipt).unwrap();
+    mock.pr["number"] = 7.into();
+    mock.pr["merged"] = false.into();
+    mock.pr["base"]["repo"]["full_name"] = repo.into();
+    mock.run["path"] = paper::PROOF_WORKFLOW.into();
+    mock.run["status"] = "completed".into();
+    mock.run["repository"]["full_name"] = repo.into();
+    mock.run["html_url"] = format!("https://github.com/{repo}/actions/runs/8").into();
+    mock.artifact["name"] = "paper-proof-7-1".into();
+    mock.repack(false);
+    mock
+}
+
+#[test]
+fn paper_proof_publishes_before_merge_and_recovers_original_assets() {
+    for auto_merge in [false, true] {
+        let mut mock = paper_fixture(auto_merge);
+        let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+        let run =
+            |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
+        mock.uncertain_create = true;
+        assert!(run(&mut mock).is_err());
+        let original = mock.saved.as_ref().unwrap()["body"].clone();
+        mock.assets.remove(&4);
+        run(&mut mock).unwrap();
+        assert_eq!(mock.creates(), 1);
+        assert_eq!(mock.merges(), usize::from(auto_merge));
+        assert_eq!(mock.saved.as_ref().unwrap()["body"], original);
+        assert_eq!(mock.saved.as_ref().unwrap()["draft"], false);
+        assert!(
+            mock.assets
+                .values()
+                .any(|(name, bytes)| name == "receipt.json" && bytes == &mock.receipt_raw)
+        );
+    }
+}
+#[test]
+fn paper_publication_and_recovery_use_durable_author_id_after_rename() {
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    let run =
+        |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
+    let mut mock = paper_fixture(false);
+    let plan = mock.plan_raw.clone();
+    let receipt = mock.receipt_raw.clone();
+    mock.pr["user"]["login"] = "renamed-author".into();
+    mock.uncertain_create = true;
+    assert!(run(&mut mock).is_err());
+    let record = mock.saved.as_ref().unwrap()["body"].clone();
+    mock.pr["user"]["login"] = "renamed-again-before-recovery".into();
+    mock.assets.remove(&4);
+    run(&mut mock).unwrap();
+    assert_eq!(mock.creates(), 1);
+    assert_eq!(mock.saved.as_ref().unwrap()["body"], record);
+    for (name, original) in [("plan.json", plan), ("receipt.json", receipt)] {
+        assert!(
+            mock.assets
+                .values()
+                .any(|(n, bytes)| n == name && bytes == &original)
+        );
+    }
+    let accepted: Value = serde_json::from_str(record.as_str().unwrap()).unwrap();
+    assert_eq!(
+        accepted["contribution"]["identity"]["contributor"],
+        "original-author"
+    );
+    for login in ["original-author", "renamed-author"] {
+        let mut other = paper_fixture(false);
+        other.pr["user"]["id"] = 99.into();
+        other.pr["user"]["login"] = login.into();
+        run(&mut other).unwrap();
+        assert_eq!(other.creates(), 0);
+        assert!(other.saved.is_none());
+    }
+}
+
+#[test]
+fn paper_elaboration_preserves_the_original_record_and_recovers_without_credit() {
+    let mut mock = paper_fixture(false);
+    let registry: Value =
+        serde_json::from_str(include_str!("fixtures/paper/targets.json")).unwrap();
+    let plan: Value = serde_json::from_slice(&mock.plan_raw).unwrap();
+    let targets: serde_json::Map<String, Value> = registry["targets"]
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(id, target)| (id.clone(), target["target_digest"].clone()))
+        .collect();
+    let original = serde_json::to_vec_pretty(&json!({"schema":"mathesis.target-elaboration.v1","environment":registry["environment"],"environment_files":plan["shards"][0]["environment_files"],"targets":targets,"closed_prop_guard":true,"checked_at":"2026-11-30T00:00:00Z","scope":"target elaboration only; no semantic admission, proof receipt or credit"})).unwrap();
+    mock.run["event"] = "push".into();
+    mock.run["head_branch"] = "main".into();
+    mock.artifact["name"] = "paper-proof-catalog-1".into();
+    mock.elaboration = Some(original.clone());
+    mock.registry = Some(registry);
+    mock.repack(false);
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8,"run_attempt":1}});
+    let run =
+        |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
+    mock.uncertain_create = true;
+    assert!(run(&mut mock).is_err());
+    let saved = mock.saved.as_ref().unwrap()["body"].clone();
+    mock.assets.remove(&2);
+    run(&mut mock).unwrap();
+    assert_eq!(mock.creates(), 1);
+    assert_eq!(mock.merges(), 0);
+    assert_eq!(mock.saved.as_ref().unwrap()["body"], saved);
+    assert_eq!(mock.saved.as_ref().unwrap()["draft"], false);
+    assert!(
+        mock.assets
+            .values()
+            .any(|(name, bytes)| name == "elaboration.json" && *bytes == original)
+    );
+    assert_eq!(mock.assets.len(), 2);
+    mock.artifact["expired"] = true.into();
+    run(&mut mock).unwrap();
+    assert_eq!(mock.creates(), 1);
+    mock.saved = None;
+    mock.assets.clear();
+    mock.artifact["expired"] = false.into();
+    let mut invalid: Value = serde_json::from_slice(&original).unwrap();
+    invalid["closed_prop_guard"] = false.into();
+    mock.elaboration = Some(serde_json::to_vec(&invalid).unwrap());
+    mock.repack(false);
+    assert!(run(&mut mock).is_err());
+    assert_eq!(mock.creates(), 1);
+    assert_eq!(mock.merges(), 0);
+}
+
 #[test]
 fn publication_preserves_original_assets_and_idempotent_legacy_record() {
     let mut m = fixture();

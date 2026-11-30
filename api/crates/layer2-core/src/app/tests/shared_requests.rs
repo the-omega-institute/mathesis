@@ -27,11 +27,37 @@ fn request(number: u64, ranked: bool) -> SharedFormalizationRequest {
             },
             ranked,
             proof_origin: None,
+            paper_export: None,
         }],
         paper_repository: None,
         lean_source: None,
         contribution_target: None,
+        admitted_target: None,
     }
+}
+
+fn export_reference(proof: &mut PaperTargetProof) -> PaperExportReference {
+    let (repository, pull) = proof
+        .pull_url
+        .strip_prefix("https://github.com/")
+        .unwrap()
+        .split_once("/pull/")
+        .unwrap();
+    let reference = PaperExportReference {
+        repository: repository.into(),
+        pull_request: pull.parse().unwrap(),
+        revision: "d".repeat(40),
+        receipt_sha256: "e".repeat(64),
+    };
+    proof.original_receipt = serde_json::json!({
+        "identity": {"repository": reference.repository, "pull_request": reference.pull_request, "head": reference.revision}
+    });
+    proof.receipt_url = format!(
+        "https://github.com/{}/releases/tag/paper-proof-pr-{}-{}",
+        reference.repository, reference.pull_request, reference.revision
+    );
+    proof.receipt_sha256.clone_from(&reference.receipt_sha256);
+    reference
 }
 
 #[test]
@@ -45,6 +71,397 @@ fn old_request_snapshots_load_without_body_or_discussion() {
     assert!(restored.contribution_target.is_none());
     assert!(restored.priority.is_none());
     assert!(restored.completions[0].proof_origin.is_none());
+}
+
+#[test]
+fn actual_737_alias_joins_separate_reviewed_sources_only_at_the_current_pinned_target() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/request-737-alias.json"
+    )))
+    .unwrap();
+    let request: SharedFormalizationRequest =
+        serde_json::from_value(fixture["canonical"].clone()).unwrap();
+    let prepared: PreparedRequestTarget =
+        serde_json::from_value(fixture["prepared_target"].clone()).unwrap();
+    use sha2::Digest;
+    assert_eq!(
+        request.source_digest,
+        format!(
+            "{:x}",
+            sha2::Sha256::digest(format!("{}\n{}", request.title, request.body))
+        )
+    );
+    assert_eq!(
+        prepared.target_digest,
+        format!("{:x}", sha2::Sha256::digest(&prepared.lean))
+    );
+    assert_eq!(
+        prepared.current_binding(&request.source_digest).as_ref(),
+        request.admitted_target.as_ref()
+    );
+    let mut target: serde_json::Value =
+        serde_json::from_str::<serde_json::Value>(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/paper-targets-catalog-feed.json"
+        )))
+        .unwrap()["targets"][0]
+            .clone();
+    target
+        .as_object_mut()
+        .unwrap()
+        .extend(fixture["paper_source"].as_object().unwrap().clone());
+    target["request_alias"] = serde_json::json!({"request":737,"request_source_digest":request.source_digest,"target_digest":prepared.target_digest});
+    let paper: PaperProofTarget = serde_json::from_value(target.clone()).unwrap();
+    assert_ne!(
+        request.admitted_target.as_ref().unwrap().source_url,
+        paper.source_url
+    );
+    assert!(request.matches_paper_alias(&paper));
+    // The actual owner input is still preparing; joining an identity cannot
+    // create owner admission, elaboration or a new proof intake opportunity.
+    assert_eq!(paper.state, PaperTargetState::Preparing);
+    assert!(paper.admission.is_none() && paper.elaboration.is_none());
+    for (pointer, value) in [
+        (
+            "/environment/lean_toolchain",
+            serde_json::json!("leanprover/lean4:v4.34.0"),
+        ),
+        (
+            "/environment/mathlib_revision",
+            serde_json::json!("a".repeat(40)),
+        ),
+        (
+            "/environment/libraries",
+            serde_json::json!([{"name":"Trureturing"}]),
+        ),
+        ("/environment/libraries", serde_json::Value::Null),
+        ("/target_sha256", serde_json::json!("f".repeat(64))),
+        (
+            "/request_alias/target_digest",
+            serde_json::json!("f".repeat(64)),
+        ),
+        (
+            "/request_alias/request_source_digest",
+            serde_json::json!("f".repeat(64)),
+        ),
+        ("/request_alias/request", serde_json::json!(735)),
+    ] {
+        let mut changed = target.clone();
+        // libraries is optional in the actual default Mathlib Environment.
+        if pointer == "/environment/libraries" {
+            changed["environment"]["libraries"] = value;
+        } else {
+            *changed.pointer_mut(pointer).unwrap() = value;
+        }
+        let changed: PaperProofTarget = serde_json::from_value(changed).unwrap();
+        assert!(!request.matches_paper_alias(&changed), "{pointer}");
+    }
+    let mut changed = request.clone();
+    changed.source_digest = "e".repeat(64);
+    assert!(!changed.matches_paper_alias(&paper));
+    changed = request.clone();
+    changed.admitted_target.as_mut().unwrap().target_digest = "e".repeat(64);
+    assert!(!changed.matches_paper_alias(&paper));
+    let mut old = serde_json::to_value(&request).unwrap();
+    old["admitted_target"]
+        .as_object_mut()
+        .unwrap()
+        .remove("toolchain");
+    let old: SharedFormalizationRequest = serde_json::from_value(old).unwrap();
+    assert!(!old.matches_paper_alias(&paper));
+    let mut independent = paper.clone();
+    independent.request_alias = None;
+    assert!(!request.matches_paper_export(&independent));
+    independent.source_url = request.admitted_target.as_ref().unwrap().source_url.clone();
+    assert!(request.matches_paper_export(&independent));
+
+    // Model a later checked paper replay using the known original proof identity.
+    // This projection test performs no verification and earns no research credit.
+    let original = &fixture["original_proof"];
+    let mut replay = paper.clone();
+    replay.state = PaperTargetState::Verified;
+    replay.proofs = vec![PaperTargetProof {
+        contributor: RequestContributor {
+            id: Some(50111876),
+            login: "AlyciaBHZ".into(),
+            url: "https://github.com/AlyciaBHZ".into(),
+            agent: false,
+        },
+        pull_url: original["pull_url"].as_str().unwrap().into(),
+        proof_url: original["proof_url"].as_str().unwrap().into(),
+        receipt_url: original["receipt_url"].as_str().unwrap().into(),
+        receipt_sha256: original["receipt_sha256"].as_str().unwrap().into(),
+        run_url: original["run_url"].as_str().unwrap().into(),
+        checked_at: original["receipt"]["checked_at"]
+            .as_str()
+            .unwrap()
+            .parse()
+            .unwrap(),
+        outcome: PaperProofOutcome::Proved,
+        ranked: true,
+        ranking_eligibility: PaperProofEligibility::Eligible,
+        original_receipt: original.clone(),
+        github_user: None,
+        original_registry_revision: None,
+        original_harness_revision: None,
+        original_environment: None,
+        original_plan_sha256: String::new(),
+        original_record_sha256: String::new(),
+        original_kernel_sha256: String::new(),
+        execution: serde_json::Value::Null,
+        library_url: None,
+    }];
+    let before = request.clone();
+    let snapshot = SharedRequestsSnapshot {
+        requests: vec![request],
+        observed_at: Some("2026-12-01T00:00:00Z".parse().unwrap()),
+        ..Default::default()
+    };
+    for ranked in [true, false] {
+        replay.proofs[0].ranked = ranked;
+        for month in [true, false] {
+            assert!(
+                snapshot
+                    .contribution_leaderboard(&[replay.clone()], month, snapshot.observed_at)
+                    .is_empty()
+            );
+        }
+    }
+    assert_eq!(snapshot.requests, [before]);
+    assert_eq!(snapshot.requests[0].state, "open");
+    assert!(snapshot.requests[0].completions.is_empty());
+    assert!(snapshot.requests[0].contribution_target.is_none());
+}
+
+#[test]
+fn contribution_board_joins_known_contributors_and_counts_a_linked_export_once() {
+    let mut legacy = request(735, true);
+    let person = &mut legacy.completions[0].contributor;
+    person.id = Some(7);
+    let contributor = person.clone();
+    let mut board = SharedRequestsSnapshot {
+        observed_at: Some("2026-11-24T00:00:00Z".parse().unwrap()),
+        requests: vec![legacy],
+        ..Default::default()
+    };
+    let feed: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/paper-targets-catalog-feed.json"
+    )))
+    .unwrap();
+    let mut target: PaperProofTarget = serde_json::from_value(feed["targets"][0].clone()).unwrap();
+    target.state = PaperTargetState::Verified;
+    target.proofs.push(PaperTargetProof {
+        contributor,
+        pull_url: "https://github.com/fixture-owner/example/pull/55".into(),
+        proof_url: String::new(),
+        receipt_url: String::new(),
+        receipt_sha256: String::new(),
+        run_url: String::new(),
+        checked_at: "2026-11-22T00:00:00Z".parse().unwrap(),
+        outcome: PaperProofOutcome::Proved,
+        ranked: true,
+        ranking_eligibility: PaperProofEligibility::Eligible,
+        original_receipt: serde_json::Value::Null,
+        github_user: None,
+        original_registry_revision: None,
+        original_harness_revision: None,
+        original_environment: None,
+        original_plan_sha256: String::new(),
+        original_record_sha256: String::new(),
+        original_kernel_sha256: String::new(),
+        execution: serde_json::Value::Null,
+        library_url: None,
+    });
+    target.proofs.push(target.proofs[0].clone());
+    let combined = board.contribution_leaderboard(&[target.clone()], false, board.observed_at);
+    assert_eq!(combined.len(), 1);
+    assert_eq!(combined[0].completed, 2);
+    assert_eq!(combined[0].requests, [735]);
+    assert_eq!(combined[0].paper_targets[0].identity, target.identity);
+    let reference = export_reference(&mut target.proofs[0]);
+    let completed = &mut board.requests[0].completions[0];
+    completed.contributor = RequestContributor {
+        id: Some(222),
+        login: "library-integrator".into(),
+        url: "https://github.com/library-integrator".into(),
+        agent: false,
+    };
+    completed.paper_export = Some(reference.clone());
+    completed.ranked = false;
+    let mut invalid = target.clone();
+    invalid.proofs[0].receipt_sha256 = "f".repeat(64);
+    let unresolved = board.contribution_leaderboard(&[invalid], false, board.observed_at);
+    assert_eq!(unresolved[0].paper_targets.len(), 1);
+    assert!(unresolved[0].requests.is_empty());
+    let exported = board.contribution_leaderboard(&[target], false, board.observed_at);
+    assert_eq!(exported[0].completed, 1);
+    assert_eq!(exported[0].requests, [735]);
+    assert_eq!(exported[0].contributor.login, "external");
+    assert_eq!(
+        board.requests[0].completions[0].contributor.login,
+        "library-integrator"
+    );
+}
+
+#[test]
+fn aliased_paper_routes_preserve_one_global_request_credit() {
+    let feed: serde_json::Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/paper-targets-catalog-feed.json"
+    )))
+    .unwrap();
+    let mut target: PaperProofTarget = serde_json::from_value(feed["targets"][0].clone()).unwrap();
+    let mut shared = request(563, true);
+    target.environment = serde_json::json!({
+        "lean_toolchain":"leanprover/lean4:v4.35.0", "mathlib_revision":"b".repeat(40)
+    });
+    let completion = shared.completions.pop().unwrap();
+    shared.state = "open".into();
+    shared.source_digest = "a".repeat(64);
+    let binding = RequestTargetBinding {
+        request_source_digest: shared.source_digest.clone(),
+        target_digest: target.target_sha256.clone().unwrap(),
+        source_url: format!("{}#L67", target.source_url),
+        toolchain: Some(format!(
+            "leanprover/lean4:v4.35.0, Mathlib {}",
+            "b".repeat(40)
+        )),
+    };
+    shared.admitted_target = Some(binding.clone());
+    target.request_alias = Some(PaperRequestAlias {
+        request: shared.number,
+        request_source_digest: binding.request_source_digest,
+        target_digest: binding.target_digest,
+    });
+    target.state = PaperTargetState::Verified;
+    target.proofs.push(PaperTargetProof {
+        contributor: completion.contributor.clone(),
+        pull_url: "https://github.com/fixture-owner/example/pull/11".into(),
+        proof_url: String::new(),
+        receipt_url: String::new(),
+        receipt_sha256: String::new(),
+        run_url: String::new(),
+        checked_at: completion.merged_at - chrono::Duration::days(1),
+        outcome: PaperProofOutcome::Proved,
+        ranked: true,
+        ranking_eligibility: PaperProofEligibility::Eligible,
+        original_receipt: serde_json::Value::Null,
+        github_user: None,
+        original_registry_revision: None,
+        original_harness_revision: None,
+        original_environment: None,
+        original_plan_sha256: String::new(),
+        original_record_sha256: String::new(),
+        original_kernel_sha256: String::new(),
+        execution: serde_json::Value::Null,
+        library_url: None,
+    });
+    let mut duplicate = target.clone();
+    duplicate.identity = "fixture-owner/another/example".into();
+    duplicate.proofs[0].pull_url = "https://github.com/fixture-owner/another/pull/19".into();
+    let mut board = SharedRequestsSnapshot {
+        observed_at: Some(completion.merged_at),
+        requests: vec![shared],
+        ..Default::default()
+    };
+    let mut aliases = [target.clone(), duplicate];
+    let rows = board.contribution_leaderboard(&aliases, false, board.observed_at);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].completed, 1);
+    assert_eq!(rows[0].requests, [563]);
+    assert!(rows[0].paper_targets.is_empty());
+    let mut stale = target.clone();
+    stale.request_alias.as_mut().unwrap().request_source_digest = "b".repeat(64);
+    assert!(
+        board
+            .contribution_leaderboard(&[stale], false, board.observed_at)
+            .is_empty()
+    );
+    board.requests[0].completions.push(completion);
+    board.requests[0].state = "merged".into();
+    let rows = board.contribution_leaderboard(&aliases, false, board.observed_at);
+    assert_eq!(rows[0].completed, 1);
+    assert_eq!(rows[0].requests, [563]);
+    let historical = board.requests[0].completions[0].clone();
+    board.requests[0].completions[0].ranked = false;
+    assert!(
+        board
+            .contribution_leaderboard(&aliases, false, board.observed_at)
+            .is_empty()
+    );
+    assert!(
+        board
+            .contribution_leaderboard(&aliases, true, board.observed_at)
+            .is_empty()
+    );
+    board.requests[0].completions[0].ranked = true;
+    assert_eq!(board.requests[0].completions, [historical]);
+    aliases[0].proofs[0].contributor = RequestContributor {
+        id: Some(12),
+        login: "paper-proof-author".into(),
+        url: "https://github.com/paper-proof-author".into(),
+        agent: false,
+    };
+    let export = export_reference(&mut aliases[0].proofs[0]);
+    board.requests[0].completions[0].paper_export = Some(export);
+    board.requests[0].completions[0].ranked = false;
+    let historical_export = board.requests[0].completions[0].clone();
+    let rows = board.contribution_leaderboard(&aliases, false, board.observed_at);
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].contributor.login, "paper-proof-author");
+    assert_eq!(rows[0].requests, [563]);
+    assert_eq!(board.requests[0].completions, [historical_export]);
+
+    // A later ordinary export must not replace an excluded or out-of-month
+    // canonical original, including one attributed through proof_origin.
+    let export = board.requests[0].completions[0].clone();
+    let mut original = request(563, false).completions.remove(0);
+    original.merged_at = "2026-10-01T00:00:00Z".parse().unwrap();
+    original.contributor.login = "canonical-original".into();
+    original.proof_origin = Some(RequestProofOrigin {
+        url: "https://github.com/mathesis-papers/contribute/pull/1".into(),
+        revision: "f".repeat(40),
+        receipt_url: "https://github.com/mathesis-papers/contribute/releases/tag/original".into(),
+        integrator: original.contributor.clone(),
+    });
+    for ranked in [false, true] {
+        original.ranked = ranked;
+        // Reverse input order to exercise chronological winner selection.
+        board.requests[0].completions = vec![export.clone(), original.clone()];
+        assert!(
+            board
+                .contribution_leaderboard(&aliases, true, board.observed_at)
+                .is_empty()
+        );
+        let all = board.contribution_leaderboard(&aliases, false, board.observed_at);
+        if ranked {
+            assert_eq!(all.len(), 1);
+            assert_eq!(all[0].contributor.login, "canonical-original");
+        } else {
+            assert!(all.is_empty());
+        }
+    }
+    // A submitted canonical proof reserves the same family before export.
+    board.requests[0].completions = vec![export];
+    board.requests[0].lean_source =
+        Some("https://github.com/mathesis-papers/contribute/blob/original/Solution.lean".into());
+    assert!(
+        board
+            .contribution_leaderboard(&aliases, false, board.observed_at)
+            .is_empty()
+    );
+
+    // Legitimate historical per-contributor/request completion credit stays.
+    board.requests[0].lean_source = None;
+    let mut second = original.clone();
+    second.contributor.login = "second-legacy-prover".into();
+    second.url.push_str("-second");
+    board.requests[0].completions = vec![original, second];
+    let legacy = board.contribution_leaderboard(&[], false, board.observed_at);
+    assert_eq!(legacy.len(), 2);
+    assert!(legacy.iter().all(|row| row.requests == [563]));
 }
 
 #[tokio::test]

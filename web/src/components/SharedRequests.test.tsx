@@ -6,6 +6,12 @@ import { setLocale } from '../i18n/locale';
 import production from '../test/participationRequests.json';
 import { fakeApi, renderWithApp } from '../test/render';
 import { SharedRequests } from './SharedRequests';
+import {
+  request737,
+  paper737,
+  originalProof737,
+  legacyReadyRequests,
+} from '../test/paper737Fixture';
 
 // Public response observed 2026-11-29: source/admission evidence remains upstream.
 // Retain the exact curation, target and source identities; omit issue bodies/comments.
@@ -110,4 +116,88 @@ it('keeps a current contributed proof awaiting library review while preserving i
   expect(screen.queryByText(/A verified Lean proof is still needed/)).not.toBeInTheDocument();
   expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
   expect(screen.queryByText(/The exact Lean target is being prepared/)).not.toBeInTheDocument();
+});
+
+it('keeps actual 737 awaiting library review primary beside a checked paper replay with zero new intake', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=737');
+  const canonical = { ...requests.find((row) => row.number === 737)!, ...request737 };
+  renderWithApp(
+    <SharedRequests />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: canonical.updated_at,
+        requests: [canonical],
+        paper_targets: [{ ...paper737, state: 'verified', proofs: [originalProof737] }],
+      }),
+    }),
+  );
+  expect(await screen.findByText('Proof contributed · awaiting library review')).toBeVisible();
+  expect(screen.getByText('Verified in Lean')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Original verification receipt' })).toHaveAttribute(
+    'href',
+    originalProof737.receipt_url,
+  );
+  expect(screen.getByRole('link', { name: 'Original proof contribution' })).toHaveAttribute(
+    'href',
+    originalProof737.pull_url,
+  );
+  expect(screen.getByRole('link', { name: 'Read the contributed proof' })).toHaveAttribute(
+    'href',
+    request737.lean_source,
+  );
+  expect(screen.queryByText('Ready for a Lean proof')).toBeNull();
+  expect(screen.queryByText('Merged contribution')).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
+  act(() => setLocale('zh'));
+  expect(screen.getByText('已贡献证明 · 等待知识库收录')).toBeVisible();
+  expect(screen.getByRole('link', { name: '原始核验凭证' })).toHaveAttribute(
+    'href',
+    originalProof737.receipt_url,
+  );
+});
+
+it('retains all 22 legacy ready targets and order when the actual preparing alias is added', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list');
+  const rows = [...legacyReadyRequests, request737];
+  renderWithApp(
+    <SharedRequests />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request737.updated_at,
+        requests: rows,
+        paper_targets: [paper737],
+      }),
+    }),
+  );
+  expect(await screen.findByText(/22 ready targets/)).toBeVisible();
+  const expected = rows.filter((row) => row.contribution_target).map((row) => row.number);
+  const links = [...document.querySelectorAll('.formalization-request-heading')];
+  expect(
+    links.map((link) =>
+      Number(new URL((link as HTMLAnchorElement).href).searchParams.get('request')),
+    ),
+  ).toEqual(expected);
+  expect(screen.queryByRole('link', { name: paper737.reading.title })).toBeNull();
+});
+
+it('does not turn a stale explicit alias into an independent ready or checked task', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list');
+  renderWithApp(
+    <SharedRequests />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 2,
+        observed_at: request737.updated_at,
+        requests: [{ ...request737, source_digest: 'e'.repeat(64) }],
+        paper_targets: [{ ...paper737, state: 'verified', proofs: [originalProof737] }],
+      }),
+    }),
+  );
+  expect(await screen.findByText(/0 ready targets/)).toBeVisible();
+  await userEvent.selectOptions(screen.getByLabelText('Status'), 'checked');
+  expect(screen.queryByRole('link', { name: paper737.reading.title })).toBeNull();
+  expect(screen.queryByText('Verified in Lean')).toBeNull();
 });

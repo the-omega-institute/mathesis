@@ -15,6 +15,7 @@ mod formalization;
 mod manuscript;
 mod methodology;
 mod paper;
+mod paper_targets;
 mod person;
 mod record;
 pub use deposit::*;
@@ -36,6 +37,7 @@ pub use formalization::*;
 pub use manuscript::*;
 pub use methodology::*;
 pub use paper::*;
+pub use paper_targets::*;
 pub use person::*;
 pub use record::*;
 pub use referee::{

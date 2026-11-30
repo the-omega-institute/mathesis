@@ -16,7 +16,7 @@ fn regular(path: &Path) -> Result<()> {
     }
     Ok(())
 }
-fn ensure_directory(root: &Path, relative: &Path) -> Result<PathBuf> {
+pub(super) fn ensure_directory(root: &Path, relative: &Path) -> Result<PathBuf> {
     let mut path = root.to_path_buf();
     for part in relative.components() {
         if !matches!(part, std::path::Component::Normal(_)) {
@@ -64,8 +64,20 @@ pub fn prepare(root: &Path, id: &str) -> Result<PathBuf> {
     if source != target.lean || digest(&source) != target.target_digest {
         return Err("the registered target and source disagree".into());
     }
-    let proof = ensure_directory(&root, &Path::new("proofs").join(id))?;
-    let workspace = ensure_directory(&root, &Path::new(".proof-work").join(id))?;
+    prepare_project(&root, Path::new(""), id, source)
+}
+
+pub(super) fn prepare_project(
+    root: &Path,
+    namespace: &Path,
+    id: &str,
+    source: String,
+) -> Result<PathBuf> {
+    let proof_relative = namespace.join("proofs").join(id);
+    let workspace_relative = namespace.join(".proof-work").join(id);
+    let environment = root.join(namespace).join("environment");
+    let proof = ensure_directory(root, &proof_relative)?;
+    let workspace = ensure_directory(root, &workspace_relative)?;
     let solution = proof.join("Solution.lean");
     if !solution.exists() {
         use std::io::Write;
@@ -111,7 +123,7 @@ pub fn prepare(root: &Path, id: &str) -> Result<PathBuf> {
         }
     }
     let mut lakefile =
-        fs::read_to_string(root.join("environment/lakefile.toml")).map_err(|e| e.to_string())?;
+        fs::read_to_string(environment.join("lakefile.toml")).map_err(|e| e.to_string())?;
     for (name, path) in modules {
         let link = workspace.join(path.file_name().ok_or("missing module filename")?);
         match fs::symlink_metadata(&link) {
@@ -140,7 +152,7 @@ pub fn prepare(root: &Path, id: &str) -> Result<PathBuf> {
         if destination.symlink_metadata().is_ok() {
             regular(&destination)?;
         }
-        fs::copy(root.join("environment").join(name), destination).map_err(|e| e.to_string())?;
+        fs::copy(environment.join(name), destination).map_err(|e| e.to_string())?;
     }
     for (name, text) in [("Target.lean", source), ("lakefile.toml", lakefile)] {
         let p = workspace.join(name);
@@ -150,7 +162,9 @@ pub fn prepare(root: &Path, id: &str) -> Result<PathBuf> {
         fs::write(p, text).map_err(|e| e.to_string())?;
     }
     println!(
-        "Edit proofs/{id}/Solution.lean; workspace links preserve the same file.\ncd .proof-work/{id}\nlake exe cache get\nlake build Solution\nOpen this workspace in the Lean 4 editor. Rerun prepare after adding helper roots.\nCommit only Solution.lean and Modules helpers. Local compilation is not an independent CI receipt."
+        "Edit {}/Solution.lean; workspace links preserve the same file.\ncd {}\nlake exe cache get\nlake build Solution\nOpen this workspace in the Lean 4 editor. Rerun prepare after adding helper roots.\nCommit only Solution.lean and Modules helpers. Local compilation is not an independent CI receipt.",
+        proof_relative.display(),
+        workspace_relative.display()
     );
     Ok(workspace)
 }

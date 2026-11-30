@@ -66,14 +66,60 @@ fn call(g: &mut impl Github, args: &[&str]) -> Result<Vec<u8>> {
 fn api(g: &mut impl Github, path: &str) -> Result<Value> {
     serde_json::from_slice(&call(g, &["api", path])?).map_err(|e| e.to_string())
 }
+#[derive(Clone, Copy)]
+struct Route<'a> {
+    repo: &'a str,
+    paper_revision: Option<&'a str>,
+}
+const LEGACY: Route<'static> = Route {
+    repo: REPO,
+    paper_revision: None,
+};
+
+impl Route<'_> {
+    fn paper(self) -> bool {
+        self.paper_revision.is_some()
+    }
+    fn artifact_prefix(self) -> &'static str {
+        if self.paper() {
+            "paper-proof"
+        } else {
+            "contribution"
+        }
+    }
+    fn tag(self, number: u64, head: &str) -> String {
+        let prefix = if self.paper() { "paper-proof" } else { "proof" };
+        format!("{prefix}-pr-{number}-{head}")
+    }
+    fn workflow(self) -> &'static str {
+        if self.paper() {
+            crate::paper::PROOF_WORKFLOW
+        } else {
+            ".github/workflows/proof.yml"
+        }
+    }
+    fn proof_prefix(self) -> &'static str {
+        if self.paper() {
+            crate::paper::PROOF_PREFIX
+        } else {
+            "proofs/"
+        }
+    }
+}
+
 pub fn producer(run: &Value, workflow: &Value) -> bool {
+    trusted_producer(LEGACY, run, workflow)
+}
+
+fn trusted_producer(route: Route<'_>, run: &Value, workflow: &Value) -> bool {
     workflow.as_u64().is_some_and(|n| n > 0)
         && run["id"].as_u64().is_some_and(|n| n > 0)
         && run["workflow_id"] == *workflow
         && run["event"] == "pull_request_target"
-        && run["path"] == ".github/workflows/proof.yml"
-        && run["repository"]["full_name"] == REPO
+        && run["path"] == route.workflow()
+        && run["repository"]["full_name"] == route.repo
         && run["conclusion"] == "success"
+        && (!route.paper() || run["status"] == "completed")
 }
 pub struct Evidence {
     pub plan: Value,
@@ -90,9 +136,44 @@ pub fn checked_evidence(
     raw: &[u8],
     aggregate: impl FnOnce(&Value, &Value) -> Result<()>,
 ) -> Result<Option<Evidence>> {
+    checked_route_evidence(LEGACY, artifact, run, number, pr, raw, aggregate)
+}
+fn checked_zip(raw: &[u8]) -> Result<zip::ZipArchive<Cursor<&[u8]>>> {
+    let zip = zip::ZipArchive::new(Cursor::new(raw)).map_err(|e| e.to_string())?;
+    // zip 2 indexes by filename and coalesces duplicate central entries.
+    // Compare the original directory count before trusting by_name().
+    let footer = raw
+        .windows(4)
+        .enumerate()
+        .rev()
+        .find_map(|(i, sig)| {
+            if sig != b"PK\x05\x06" || i + 22 > raw.len() {
+                return None;
+            }
+            let comment = u16::from_le_bytes([raw[i + 20], raw[i + 21]]) as usize;
+            (i + 22 + comment == raw.len()).then_some(i)
+        })
+        .ok_or("missing ZIP directory footer")?;
+    let count = u16::from_le_bytes([raw[footer + 10], raw[footer + 11]]) as usize;
+    require(
+        count < 65535 && count == zip.len() && count <= 4096,
+        "duplicate or unsupported ZIP result inventory",
+    )?;
+    Ok(zip)
+}
+fn checked_route_evidence(
+    route: Route<'_>,
+    artifact: &Value,
+    run: &Value,
+    number: u64,
+    pr: &Value,
+    raw: &[u8],
+    aggregate: impl FnOnce(&Value, &Value) -> Result<()>,
+) -> Result<Option<Evidence>> {
     if artifact["name"]
         != format!(
-            "contribution-{number}-{}",
+            "{}-{number}-{}",
+            route.artifact_prefix(),
             run["run_attempt"].as_u64().ok_or("missing run attempt")?
         )
         || artifact["expired"] != false
@@ -117,26 +198,7 @@ pub fn checked_evidence(
         raw.len() <= CAP && expected == format!("sha256:{}", hash(raw)),
         "result artifact size or checksum mismatch",
     )?;
-    let mut zip = zip::ZipArchive::new(Cursor::new(raw)).map_err(|e| e.to_string())?;
-    // zip 2 indexes by filename and coalesces duplicate central entries.
-    // Compare the original directory count before trusting by_name().
-    let footer = raw
-        .windows(4)
-        .enumerate()
-        .rev()
-        .find_map(|(i, sig)| {
-            if sig != b"PK\x05\x06" || i + 22 > raw.len() {
-                return None;
-            }
-            let comment = u16::from_le_bytes([raw[i + 20], raw[i + 21]]) as usize;
-            (i + 22 + comment == raw.len()).then_some(i)
-        })
-        .ok_or("missing ZIP directory footer")?;
-    let count = u16::from_le_bytes([raw[footer + 10], raw[footer + 11]]) as usize;
-    require(
-        count < 65535 && count == zip.len() && count <= 4096,
-        "duplicate or unsupported ZIP result inventory",
-    )?;
+    let mut zip = checked_zip(raw)?;
     let names = [
         "plan.json",
         "proof-output/receipt.json",
@@ -177,7 +239,9 @@ pub fn checked_evidence(
         "kernel execution report checksum mismatch",
     )?;
     let id = &plan["identity"];
-    if id["repository"] != REPO
+    // The numeric provider ID authenticates the author; preserve the original
+    // login in accepted evidence even if the account is renamed before recovery.
+    if id["repository"] != route.repo
         || id["pull_request"] != number
         || id["head"] != pr["head"]["sha"]
         || id["contributor_id"] != pr["user"]["id"]
@@ -185,8 +249,48 @@ pub fn checked_evidence(
     {
         return Ok(None);
     }
-    aggregate(&plan, &receipt)?;
-    let record = json!({"schema":"mathesis.accepted-proof.v1","contribution":receipt,"execution":{"run_id":run["id"],"run_url":run["html_url"],"workflow_id":run["workflow_id"],"artifact_digest":expected}});
+    let record = if let Some(revision) = route.paper_revision {
+        require(
+            id["harness_revision"] == revision
+                && plan["branch"] == pr["base"]["ref"]
+                && pr["number"] == number
+                && artifact["workflow_run"]["id"] == run["id"],
+            "paper artifact does not match its trusted PR, checker and run identity",
+        )?;
+        let typed_plan: crate::paper::Plan =
+            serde_json::from_value(plan.clone()).map_err(|e| e.to_string())?;
+        let typed_receipt: crate::paper::ContributionReceipt =
+            serde_json::from_value(receipt).map_err(|e| e.to_string())?;
+        let outcome = crate::paper::aggregate(&typed_plan, &typed_receipt)?;
+        serde_json::to_value(crate::paper::AcceptedProof {
+            schema: crate::paper::RECORD_SCHEMA.into(),
+            contribution: typed_receipt,
+            outcome,
+            execution: crate::paper::Execution {
+                run_id: run["id"].as_u64().ok_or("missing run ID")?,
+                run_attempt: run["run_attempt"]
+                    .as_u64()
+                    .filter(|n| *n > 0)
+                    .ok_or("missing run attempt")?,
+                run_url: run["html_url"]
+                    .as_str()
+                    .filter(|s| {
+                        *s == format!(
+                            "https://github.com/{}/actions/runs/{}",
+                            route.repo, run["id"]
+                        )
+                    })
+                    .ok_or("invalid run URL")?
+                    .into(),
+                workflow_id: run["workflow_id"].as_u64().ok_or("missing workflow ID")?,
+                artifact_digest: expected.into(),
+            },
+        })
+        .map_err(|e| e.to_string())?
+    } else {
+        aggregate(&plan, &receipt)?;
+        json!({"schema":"mathesis.accepted-proof.v1","contribution":receipt,"execution":{"run_id":run["id"],"run_url":run["html_url"],"workflow_id":run["workflow_id"],"artifact_digest":expected}})
+    };
     Ok(Some(Evidence {
         plan,
         plan_raw,
@@ -197,6 +301,7 @@ pub fn checked_evidence(
 }
 fn evidence(
     g: &mut impl Github,
+    route: Route<'_>,
     a: &Value,
     r: &Value,
     n: u64,
@@ -204,7 +309,8 @@ fn evidence(
 ) -> Result<Option<Evidence>> {
     if a["name"]
         != format!(
-            "contribution-{n}-{}",
+            "{}-{n}-{}",
+            route.artifact_prefix(),
             r["run_attempt"].as_u64().ok_or("missing run attempt")?
         )
         || a["expired"] != false
@@ -212,36 +318,42 @@ fn evidence(
     {
         return Ok(None);
     }
-    let id = a["id"].as_u64().ok_or("invalid artifact identity")?;
+    let id = a["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("invalid artifact identity")?;
+    let repo = route.repo;
     let raw = call(
         g,
-        &["api", &format!("repos/{REPO}/actions/artifacts/{id}/zip")],
+        &["api", &format!("repos/{repo}/actions/artifacts/{id}/zip")],
     )?;
-    checked_evidence(a, r, n, p, &raw, |plan, receipt| {
+    checked_route_evidence(route, a, r, n, p, &raw, |plan, receipt| {
         let plan: Plan = serde_json::from_value(plan.clone()).map_err(|e| e.to_string())?;
         let receipt: ContributionReceipt =
             serde_json::from_value(receipt.clone()).map_err(|e| e.to_string())?;
         crate::aggregate(&plan, &[receipt])
     })
 }
-fn verify_release(g: &mut impl Github, saved: &Value, e: &Evidence) -> Result<Vec<String>> {
+fn verify_release(
+    g: &mut impl Github,
+    repo: &str,
+    saved: &Value,
+    record: &Value,
+    files: &[(&str, &[u8])],
+    record_name: &str,
+) -> Result<Vec<String>> {
     let body: Value =
         serde_json::from_str(saved["body"].as_str().ok_or("missing existing record")?)
             .map_err(|_| "existing proof record differs; refusing replacement")?;
     require(
-        body == e.record,
+        body == *record,
         "existing proof record differs; refusing replacement",
     )?;
     let assets = saved["assets"]
         .as_array()
         .ok_or("missing release asset inventory")?;
     let mut missing = vec![];
-    for (name, expected) in [
-        ("plan.json", e.plan_raw.as_slice()),
-        ("receipt.json", e.receipt_raw.as_slice()),
-        ("kernel.log", e.kernel.as_slice()),
-        ("record.json", &[][..]),
-    ] {
+    for &(name, expected) in files.iter().chain(std::iter::once(&(record_name, &[][..]))) {
         let matching = assets
             .iter()
             .filter(|a| a["name"] == name)
@@ -263,16 +375,16 @@ fn verify_release(g: &mut impl Github, saved: &Value, e: &Evidence) -> Result<Ve
             g,
             &[
                 "api",
-                &format!("repos/{REPO}/releases/assets/{id}"),
+                &format!("repos/{repo}/releases/assets/{id}"),
                 "-H",
                 "Accept: application/octet-stream",
             ],
         )?;
-        if name == "record.json" {
-            let record: Value = serde_json::from_slice(&raw)
+        if name == record_name {
+            let stored: Value = serde_json::from_slice(&raw)
                 .map_err(|_| "release record asset differs; refusing replacement")?;
             require(
-                record == e.record,
+                stored == *record,
                 "release record asset differs; refusing replacement",
             )?;
         } else {
@@ -285,24 +397,51 @@ fn verify_release(g: &mut impl Github, saved: &Value, e: &Evidence) -> Result<Ve
     Ok(missing)
 }
 
-fn finish_release(g: &mut impl Github, mut saved: Value, e: &Evidence, tag: &str) -> Result<()> {
+fn finish_release(
+    g: &mut impl Github,
+    route: Route<'_>,
+    mut saved: Value,
+    record: &Value,
+    files: &[(&str, &[u8])],
+    record_name: &str,
+    tag: &str,
+) -> Result<()> {
+    let repo = route.repo;
     require(
-        verify_release(g, &saved, e)?.is_empty(),
+        verify_release(g, repo, &saved, record, files, record_name)?.is_empty(),
         "release lacks original evidence assets; recover under the same tag",
     )?;
     if saved["draft"] == true {
-        g.call(&[
-            "release".into(),
-            "edit".into(),
-            tag.into(),
-            "--draft=false".into(),
-            "--repo".into(),
-            REPO.into(),
-        ])?
-        .ok_or("release publication outcome not confirmed")?;
-        saved = api(g, &format!("repos/{REPO}/releases/tags/{tag}"))?;
+        if route.paper() {
+            let id = saved["id"].as_u64().ok_or("missing draft release ID")?;
+            call(
+                g,
+                &[
+                    "api",
+                    "--method",
+                    "PATCH",
+                    &format!("repos/{repo}/releases/{id}"),
+                    "-F",
+                    "draft=false",
+                    "-f",
+                    "make_latest=false",
+                ],
+            )?;
+            saved = api(g, &format!("repos/{repo}/releases/{id}"))?;
+        } else {
+            g.call(&[
+                "release".into(),
+                "edit".into(),
+                tag.into(),
+                "--draft=false".into(),
+                "--repo".into(),
+                repo.into(),
+            ])?
+            .ok_or("release publication outcome not confirmed")?;
+            saved = api(g, &format!("repos/{repo}/releases/tags/{tag}"))?;
+        }
         require(
-            verify_release(g, &saved, e)?.is_empty(),
+            verify_release(g, repo, &saved, record, files, record_name)?.is_empty(),
             "published release lost original evidence assets",
         )?;
     }
@@ -315,113 +454,496 @@ fn finish_release(g: &mut impl Github, mut saved: Value, e: &Evidence, tag: &str
 }
 
 pub fn publish(g: &mut impl Github, number: u64, pr: &Value, e: &Evidence) -> Result<()> {
-    require(pr["merged"] == true, "the intake PR has not merged")?;
+    publish_route(g, LEGACY, number, pr, e)
+}
+
+fn find_release(g: &mut impl Github, route: Route<'_>, tag: &str) -> Result<Option<Value>> {
+    let repo = route.repo;
+    if let Some(bytes) = g.call(&["api".into(), format!("repos/{repo}/releases/tags/{tag}")])? {
+        return serde_json::from_slice(&bytes)
+            .map(Some)
+            .map_err(|e| e.to_string());
+    }
+    // The tag endpoint may not list unpublished drafts. Find the original
+    // draft by exact tag in the publisher's authenticated release inventory.
+    if route.paper() {
+        for page in 1..=20 {
+            let releases = api(
+                g,
+                &format!("repos/{repo}/releases?per_page=100&page={page}"),
+            )?;
+            let releases = releases.as_array().ok_or("missing release inventory")?;
+            if let Some(saved) = releases.iter().find(|release| release["tag_name"] == tag) {
+                return Ok(Some(saved.clone()));
+            }
+            if releases.len() < 100 {
+                return Ok(None);
+            }
+        }
+        return Err("paper release lookup exceeds its bounded inventory".into());
+    }
+    Ok(None)
+}
+
+fn publish_route(
+    g: &mut impl Github,
+    route: Route<'_>,
+    number: u64,
+    pr: &Value,
+    e: &Evidence,
+) -> Result<()> {
+    require(
+        route.paper() || pr["merged"] == true,
+        "the intake PR has not merged",
+    )?;
     let head = e.plan["identity"]["head"]
         .as_str()
         .ok_or("missing proof head")?;
     require(crate::sha(head), "invalid proof head")?;
-    let tag = format!("proof-pr-{number}-{head}");
-    let lookup = format!("repos/{REPO}/releases/tags/{tag}");
-    let existing = g
-        .call(&["api".into(), lookup.clone()])?
-        .map(|bytes| serde_json::from_slice::<Value>(&bytes).map_err(|e| e.to_string()))
-        .transpose()?;
-    let missing = if let Some(saved) = &existing {
-        verify_release(g, saved, e)?
-    } else {
-        vec![]
-    };
-    if let Some(saved) = existing.as_ref().filter(|_| missing.is_empty()) {
-        return finish_release(g, saved.clone(), e, &tag);
-    }
-    let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
-    for (name, bytes) in [
-        ("plan.json", e.plan_raw.as_slice()),
+    let tag = route.tag(number, head);
+    let files = [
         ("receipt.json", e.receipt_raw.as_slice()),
+        ("plan.json", e.plan_raw.as_slice()),
         ("kernel.log", e.kernel.as_slice()),
-    ] {
-        fs::write(folder.path().join(name), bytes).map_err(|e| e.to_string())?;
-    }
-    fs::write(
-        folder.path().join("record.json"),
-        format!(
-            "{}\n",
-            serde_json::to_string_pretty(&e.record).map_err(|e| e.to_string())?
-        ),
-    )
-    .map_err(|e| e.to_string())?;
-    if existing.is_some() {
-        // Recover a partially uploaded original release without overwriting any
-        // existing asset, changing its notes, or creating a second credit record.
-        let mut args = vec!["release".into(), "upload".into(), tag.clone()];
-        for name in missing {
-            args.push(folder.path().join(name).to_string_lossy().into_owned());
-        }
-        args.extend(["--repo".into(), REPO.into()]);
-        g.call(&args)?
-            .ok_or("release recovery upload not confirmed")?;
-        let saved = api(g, &lookup)?;
-        return finish_release(g, saved, e, &tag);
-    }
-    let merge = pr["merge_commit_sha"]
+    ];
+    // Paper evidence is tied to the exact checked PR revision in the assets.
+    // Anchor its release to the trusted base, which exists even for a fork PR.
+    let anchor = if route.paper() {
+        &e.plan["identity"]["base"]
+    } else {
+        &pr["merge_commit_sha"]
+    };
+    let anchor = anchor
         .as_str()
         .filter(|s| crate::sha(s))
-        .ok_or("missing merged revision")?;
+        .ok_or("missing release anchor revision")?;
     let title = format!(
         "Checked proof: {}",
         e.plan["shards"][0]["title"]
             .as_str()
             .ok_or("missing target title")?
     );
-    let mut args = vec!["release".into(), "create".into(), tag.clone()];
-    for name in ["receipt.json", "plan.json", "record.json", "kernel.log"] {
+    publish_assets(
+        g,
+        route,
+        &tag,
+        anchor,
+        &title,
+        &e.record,
+        "record.json",
+        &files,
+    )
+}
+
+// The same immutable release and partial-upload recovery path preserves both
+// proof receipts and target-only elaboration evidence.
+#[allow(clippy::too_many_arguments)]
+fn publish_assets(
+    g: &mut impl Github,
+    route: Route<'_>,
+    tag: &str,
+    anchor: &str,
+    title: &str,
+    record: &Value,
+    record_name: &str,
+    files: &[(&str, &[u8])],
+) -> Result<()> {
+    let repo = route.repo;
+    let existing = find_release(g, route, tag)?;
+    let missing = if let Some(saved) = &existing {
+        verify_release(g, repo, saved, record, files, record_name)?
+    } else {
+        vec![]
+    };
+    if let Some(saved) = existing.as_ref().filter(|_| missing.is_empty()) {
+        return finish_release(g, route, saved.clone(), record, files, record_name, tag);
+    }
+    let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
+    for (name, bytes) in files {
+        fs::write(folder.path().join(name), bytes).map_err(|e| e.to_string())?;
+    }
+    fs::write(
+        folder.path().join(record_name),
+        format!(
+            "{}\n",
+            serde_json::to_string_pretty(record).map_err(|e| e.to_string())?
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    if existing.is_some() {
+        let mut args = vec!["release".into(), "upload".into(), tag.into()];
+        for name in missing {
+            args.push(folder.path().join(name).to_string_lossy().into_owned());
+        }
+        args.extend(["--repo".into(), repo.into()]);
+        g.call(&args)?
+            .ok_or("release recovery upload not confirmed")?;
+        let saved = find_release(g, route, tag)?.ok_or("missing release after recovery")?;
+        return finish_release(g, route, saved, record, files, record_name, tag);
+    }
+    let mut args = vec!["release".into(), "create".into(), tag.into()];
+    // Keep the historical proof asset order.
+    for (index, (name, _)) in files.iter().enumerate() {
+        if record_name == "record.json" && index == 2 {
+            args.push(
+                folder
+                    .path()
+                    .join(record_name)
+                    .to_string_lossy()
+                    .into_owned(),
+            );
+        }
         args.push(folder.path().join(name).to_string_lossy().into_owned());
+    }
+    if record_name != "record.json" {
+        args.push(
+            folder
+                .path()
+                .join(record_name)
+                .to_string_lossy()
+                .into_owned(),
+        );
     }
     args.extend([
         "--repo".into(),
-        REPO.into(),
+        repo.into(),
         "--target".into(),
-        merge.into(),
+        anchor.into(),
         "--title".into(),
-        title,
+        title.into(),
         "--notes-file".into(),
         folder
             .path()
-            .join("record.json")
+            .join(record_name)
             .to_string_lossy()
             .into_owned(),
     ]);
+    if route.paper() {
+        args.extend(["--draft".into(), "--latest=false".into()]);
+    }
     g.call(&args)?.ok_or("release publication not confirmed")?;
-    let saved = api(g, &lookup)?;
-    finish_release(g, saved, e, &tag)
+    let saved = find_release(g, route, tag)?.ok_or("missing release after creation")?;
+    finish_release(g, route, saved, record, files, record_name, tag)
 }
 fn list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
     value[key]
         .as_array()
         .ok_or_else(|| format!("missing GitHub {key}"))
 }
-fn destination(pr: &Value) -> Result<()> {
+fn destination(route: Route<'_>, pr: &Value, branch: &Value) -> Result<()> {
     require(
-        pr["base"]["repo"]["full_name"] == REPO && pr["base"]["ref"] == "main",
+        pr["base"]["repo"]["full_name"] == route.repo && pr["base"]["ref"] == *branch,
         "unexpected proof repository or destination branch",
     )
 }
 pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
-    if let Some(run_id) = event["workflow_run"]["id"].as_u64() {
-        let run = api(g, &format!("repos/{REPO}/actions/runs/{run_id}"))?;
-        let workflow = api(g, &format!("repos/{REPO}/actions/workflows/proof.yml"))?["id"].clone();
+    run_route(g, LEGACY, event, &json!("main"))
+}
+
+pub fn run_paper(g: &mut impl Github, event: &Value, repo: &str, revision: &str) -> Result<()> {
+    let branch = &event["repository"]["default_branch"];
+    require(
+        crate::paper::repository_name(repo)
+            && crate::sha(revision)
+            && event["repository"]["full_name"] == repo
+            && branch.as_str().is_some_and(crate::paper::branch_name),
+        "invalid paper publisher repository, branch or checker identity",
+    )?;
+    run_route(
+        g,
+        Route {
+            repo,
+            paper_revision: Some(revision),
+        },
+        event,
+        branch,
+    )
+}
+
+fn elaboration_asset(
+    g: &mut impl Github,
+    route: Route<'_>,
+    run: &Value,
+    branch: &Value,
+    workflow: &Value,
+) -> Result<(Value, Vec<u8>)> {
+    let repo = route.repo;
+    let revision = route.paper_revision.ok_or("paper checker required")?;
+    let head = run["head_sha"]
+        .as_str()
+        .filter(|s| crate::sha(s))
+        .ok_or("missing elaboration head")?;
+    let run_id = run["id"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("missing elaboration run ID")?;
+    let attempt = run["run_attempt"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("missing elaboration attempt")?;
+    let run_url = format!("https://github.com/{repo}/actions/runs/{run_id}");
+    require(
+        workflow.as_u64().is_some_and(|n| n > 0)
+            && run["workflow_id"] == *workflow
+            && matches!(run["event"].as_str(), Some("push" | "workflow_dispatch"))
+            && run["repository"]["full_name"] == repo
+            && run["path"] == route.workflow()
+            && run["head_branch"] == *branch
+            && run["status"] == "completed"
+            && run["conclusion"] == "success"
+            && run["html_url"] == run_url,
+        "not a successful trusted default-branch elaboration workflow",
+    )?;
+    let read_git = |g: &mut dyn Github, path: &str| -> Result<Vec<u8>> {
+        g.call(&[
+            "api".into(),
+            format!("repos/{repo}/contents/{path}?ref={head}"),
+            "-H".into(),
+            "Accept: application/vnd.github.raw+json".into(),
+        ])?
+        .ok_or_else(|| "missing admitted paper Git source".into())
+    };
+    for (path, bytes) in crate::paper::install::workflows(revision) {
         require(
-            producer(&run, &workflow),
+            read_git(g, path)? == bytes.as_bytes(),
+            "elaboration workflow differs from pinned checker",
+        )?;
+    }
+    let registry: crate::paper::Registry =
+        serde_json::from_slice(&read_git(g, crate::paper::REGISTRY)?).map_err(|e| e.to_string())?;
+    require(
+        registry.repository == repo
+            && registry.branch == branch.as_str().unwrap_or_default()
+            && registry.harness_revision == revision,
+        "elaboration registry identity differs",
+    )?;
+    let jobs = api(
+        g,
+        &format!("repos/{repo}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100"),
+    )?;
+    require(
+        list(&jobs, "jobs")?.iter().any(|job| {
+            job["name"] == "Paper contribution checks"
+                && job["conclusion"] == "success"
+                && [
+                    "Extract target statements for maintenance validation",
+                    "Preserve actual inputs and receipts",
+                ]
+                .iter()
+                .all(|name| {
+                    job["steps"].as_array().is_some_and(|steps| {
+                        steps
+                            .iter()
+                            .any(|step| step["name"] == *name && step["conclusion"] == "success")
+                    })
+                })
+        }),
+        "actual pinned elaboration or preservation step did not succeed",
+    )?;
+    let artifacts = api(
+        g,
+        &format!("repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"),
+    )?;
+    let name = format!("paper-proof-catalog-{attempt}");
+    let matching: Vec<_> = list(&artifacts, "artifacts")?
+        .iter()
+        .filter(|a| a["name"] == name)
+        .collect();
+    let [artifact] = matching.as_slice() else {
+        return Err("missing unique original elaboration artifact".into());
+    };
+    require(
+        artifact["expired"] == false
+            && artifact["workflow_run"]["id"] == run_id
+            && artifact["size_in_bytes"]
+                .as_u64()
+                .is_some_and(|size| size <= CAP as u64),
+        "original elaboration artifact unavailable",
+    )?;
+    let id = artifact["id"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("missing elaboration artifact ID")?;
+    let raw = call(
+        g,
+        &["api", &format!("repos/{repo}/actions/artifacts/{id}/zip")],
+    )?;
+    let artifact_digest = format!("sha256:{}", hash(&raw));
+    require(
+        raw.len() <= CAP && artifact["digest"] == artifact_digest,
+        "elaboration artifact checksum mismatch",
+    )?;
+    let mut zip = checked_zip(&raw)?;
+    let names: Vec<_> = zip
+        .file_names()
+        .filter(|name| matches!(*name, "elaboration.json" | "proof-output/elaboration.json"))
+        .map(str::to_owned)
+        .collect();
+    let [name] = names.as_slice() else {
+        return Err("missing unique original elaboration record".into());
+    };
+    let mut bytes = Vec::new();
+    zip.by_name(name)
+        .map_err(|e| e.to_string())?
+        .take(CAP as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    require(bytes.len() <= CAP, "elaboration record exceeds bound")?;
+    let elaboration: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    crate::paper::validate_elaboration(&registry, &elaboration)?;
+    Ok((
+        json!({"schema":"mathesis.paper-elaboration-evidence.v1", "repository":repo,
+        "revision":head, "harness_revision":revision, "execution":{"run_id":run_id,"run_attempt":attempt,
+        "run_url":run_url,"workflow_id":workflow,"artifact_digest":artifact_digest},"elaboration_sha256":hash(&bytes)}),
+        bytes,
+    ))
+}
+
+fn preserve_elaboration(
+    g: &mut impl Github,
+    route: Route<'_>,
+    run: &Value,
+    branch: &Value,
+    workflow: &Value,
+) -> Result<()> {
+    let head = run["head_sha"]
+        .as_str()
+        .filter(|s| crate::sha(s))
+        .ok_or("missing elaboration head")?;
+    let tag = format!("paper-elaboration-{head}");
+    let repo = route.repo;
+    let mut original_run = run.clone();
+    if let Some(saved) = find_release(g, route, &tag)? {
+        let original: Value = serde_json::from_str(
+            saved["body"]
+                .as_str()
+                .ok_or("missing original elaboration metadata")?,
+        )
+        .map_err(|e| e.to_string())?;
+        require(
+            saved["author"]["login"] == "github-actions[bot]"
+                && saved["tag_name"] == tag
+                && original["schema"] == "mathesis.paper-elaboration-evidence.v1"
+                && original["repository"] == repo
+                && original["revision"] == head
+                && original["harness_revision"] == route.paper_revision.unwrap_or_default(),
+            "existing elaboration release has different authority or identity",
+        )?;
+        if saved["draft"] == false {
+            // A complete immutable release survives artifact expiry. Verify the stored original bytes.
+            let assets = list(&saved, "assets")?;
+            if let Some(asset) = assets.iter().find(|a| a["name"] == "elaboration.json") {
+                let id = asset["id"]
+                    .as_u64()
+                    .ok_or("missing original elaboration asset ID")?;
+                let bytes = call(
+                    g,
+                    &[
+                        "api",
+                        &format!("repos/{repo}/releases/assets/{id}"),
+                        "-H",
+                        "Accept: application/octet-stream",
+                    ],
+                )?;
+                require(
+                    original["elaboration_sha256"] == hash(&bytes),
+                    "original elaboration bytes differ",
+                )?;
+                if verify_release(
+                    g,
+                    repo,
+                    &saved,
+                    &original,
+                    &[("elaboration.json", &bytes)],
+                    "admission.json",
+                )?
+                .is_empty()
+                {
+                    return Ok(());
+                }
+            }
+        }
+        let id = original["execution"]["run_id"]
+            .as_u64()
+            .ok_or("missing original elaboration run")?;
+        let attempt = original["execution"]["run_attempt"]
+            .as_u64()
+            .ok_or("missing original elaboration attempt")?;
+        original_run = api(
+            g,
+            &format!("repos/{repo}/actions/runs/{id}/attempts/{attempt}"),
+        )?;
+    }
+    let (record, bytes) = elaboration_asset(g, route, &original_run, branch, workflow)?;
+    require(
+        record["revision"] == head,
+        "original elaboration revision differs",
+    )?;
+    publish_assets(
+        g,
+        route,
+        &tag,
+        head,
+        "Pinned target elaboration",
+        &record,
+        "admission.json",
+        &[("elaboration.json", &bytes)],
+    )
+}
+
+fn run_route(g: &mut impl Github, route: Route<'_>, event: &Value, branch: &Value) -> Result<()> {
+    let repo = route.repo;
+    let workflow_file = route.workflow().rsplit('/').next().unwrap();
+    let artifact_prefix = route.artifact_prefix();
+    if let Some(run_id) = event["workflow_run"]["id"].as_u64().or_else(|| {
+        route
+            .paper()
+            .then(|| {
+                event["inputs"]["elaboration_run"]
+                    .as_str()?
+                    .parse::<u64>()
+                    .ok()
+            })
+            .flatten()
+            .filter(|id| *id > 0)
+    }) {
+        let attempt = event["workflow_run"]["run_attempt"]
+            .as_u64()
+            .or_else(|| {
+                event["inputs"]["elaboration_attempt"]
+                    .as_str()?
+                    .parse()
+                    .ok()
+            })
+            .filter(|n| *n > 0);
+        let run_path = if route.paper()
+            && let Some(attempt) = attempt
+        {
+            format!("repos/{repo}/actions/runs/{run_id}/attempts/{attempt}")
+        } else {
+            format!("repos/{repo}/actions/runs/{run_id}")
+        };
+        let run = api(g, &run_path)?;
+        let workflow = api(
+            g,
+            &format!("repos/{repo}/actions/workflows/{workflow_file}"),
+        )?["id"]
+            .clone();
+        if route.paper() && matches!(run["event"].as_str(), Some("push" | "workflow_dispatch")) {
+            return preserve_elaboration(g, route, &run, branch, &workflow);
+        }
+        require(
+            trusted_producer(route, &run, &workflow),
             "not a successful trusted proof workflow",
         )?;
         let artifacts = api(
             g,
-            &format!("repos/{REPO}/actions/runs/{run_id}/artifacts?per_page=100"),
+            &format!("repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"),
         )?;
         for artifact in list(&artifacts, "artifacts")? {
             let name = artifact["name"].as_str().unwrap_or_default();
             let Some((number, attempt)) = name
-                .strip_prefix("contribution-")
+                .strip_prefix(&format!("{artifact_prefix}-"))
                 .and_then(|s| s.split_once('-'))
             else {
                 continue;
@@ -432,11 +954,18 @@ pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
             if number == 0 || attempt == 0 {
                 continue;
             }
-            let mut pr = api(g, &format!("repos/{REPO}/pulls/{number}"))?;
-            destination(&pr)?;
-            let Some(e) = evidence(g, artifact, &run, number, &pr)? else {
+            let mut pr = api(g, &format!("repos/{repo}/pulls/{number}"))?;
+            destination(route, &pr, branch)?;
+            let Some(e) = evidence(g, route, artifact, &run, number, &pr)? else {
                 continue;
             };
+            if route.paper() {
+                if pr["draft"] == true || pr["merged"] != true && pr["state"] != "open" {
+                    return Ok(());
+                }
+                preserve_paper(g, route, number, &pr, e)?;
+                return Ok(());
+            }
             if pr["merged"] != true {
                 require(
                     pr["state"] == "open"
@@ -463,7 +992,7 @@ pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
                         "api",
                         "--method",
                         "PUT",
-                        &format!("repos/{REPO}/pulls/{number}/merge"),
+                        &format!("repos/{repo}/pulls/{number}/merge"),
                         "-f",
                         &format!("sha={head}"),
                         "-f",
@@ -475,13 +1004,13 @@ pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
                     merged["merged"] == true,
                     "protected proof admission was refused",
                 )?;
-                pr = api(g, &format!("repos/{REPO}/pulls/{number}"))?;
+                pr = api(g, &format!("repos/{repo}/pulls/{number}"))?;
                 require(
                     pr["head"]["sha"] == head,
                     "merged proof revision differs from checked source",
                 )?;
             }
-            return publish(g, number, &pr, &e);
+            return publish_route(g, route, number, &pr, &e);
         }
         println!("No proof receipt: catalog or maintenance requires owner review");
         return Ok(());
@@ -494,21 +1023,32 @@ pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
                 .and_then(|s| s.parse().ok())
         })
         .filter(|n| *n > 0)
-        .ok_or("a merged proof PR is required")?;
-    let pr = api(g, &format!("repos/{REPO}/pulls/{number}"))?;
-    destination(&pr)?;
-    require(pr["merged"] == true, "the intake PR has not merged")?;
+        .ok_or(if route.paper() {
+            "a proof PR is required"
+        } else {
+            "a merged proof PR is required"
+        })?;
+    let pr = api(g, &format!("repos/{repo}/pulls/{number}"))?;
+    destination(route, &pr, branch)?;
+    require(
+        pr["merged"] == true || route.paper() && pr["state"] == "open" && pr["draft"] == false,
+        if route.paper() {
+            "a published proof needs an open ready or merged PR"
+        } else {
+            "the intake PR has not merged"
+        },
+    )?;
     let mut proof = false;
     for page in 1..=30 {
         let files = api(
             g,
-            &format!("repos/{REPO}/pulls/{number}/files?per_page=100&page={page}"),
+            &format!("repos/{repo}/pulls/{number}/files?per_page=100&page={page}"),
         )?;
         let rows = files.as_array().ok_or("missing PR files")?;
         proof |= rows.iter().any(|r| {
             r["filename"]
                 .as_str()
-                .is_some_and(|s| s.starts_with("proofs/"))
+                .is_some_and(|s| s.starts_with(route.proof_prefix()))
         });
         if rows.len() < 100 {
             break;
@@ -521,17 +1061,21 @@ pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
         println!("Maintenance merge; no proof receipt or credit issued");
         return Ok(());
     }
-    let workflow = api(g, &format!("repos/{REPO}/actions/workflows/proof.yml"))?["id"].clone();
+    let workflow = api(
+        g,
+        &format!("repos/{repo}/actions/workflows/{workflow_file}"),
+    )?["id"]
+        .clone();
     for page in 1..=10 {
         let artifacts = api(
             g,
-            &format!("repos/{REPO}/actions/artifacts?per_page=100&page={page}"),
+            &format!("repos/{repo}/actions/artifacts?per_page=100&page={page}"),
         )?;
         let rows = list(&artifacts, "artifacts")?;
         for a in rows {
             if !a["name"]
                 .as_str()
-                .is_some_and(|s| s.starts_with(&format!("contribution-{number}-")))
+                .is_some_and(|s| s.starts_with(&format!("{artifact_prefix}-{number}-")))
                 || a["expired"] != false
             {
                 continue;
@@ -539,16 +1083,287 @@ pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
             let run_id = a["workflow_run"]["id"]
                 .as_u64()
                 .ok_or("missing artifact run")?;
-            let run = api(g, &format!("repos/{REPO}/actions/runs/{run_id}"))?;
-            if producer(&run, &workflow)
-                && let Some(e) = evidence(g, a, &run, number, &pr)?
+            let attempt = a["name"]
+                .as_str()
+                .and_then(|name| name.rsplit_once('-'))
+                .and_then(|(_, attempt)| attempt.parse::<u64>().ok())
+                .filter(|attempt| *attempt > 0)
+                .ok_or("missing artifact run attempt")?;
+            let run_path = if route.paper() {
+                format!("repos/{repo}/actions/runs/{run_id}/attempts/{attempt}")
+            } else {
+                format!("repos/{repo}/actions/runs/{run_id}")
+            };
+            let run = api(g, &run_path)?;
+            if trusted_producer(route, &run, &workflow)
+                && let Some(e) = evidence(g, route, a, &run, number, &pr)?
             {
-                return publish(g, number, &pr, &e);
+                return if route.paper() {
+                    preserve_paper(g, route, number, &pr, e)
+                } else {
+                    publish_route(g, route, number, &pr, &e)
+                };
             }
         }
         if rows.len() < 100 {
             break;
         }
     }
-    Err("no successful trusted check for the exact merged proof; no record published".into())
+    Err(if route.paper() {
+        "no successful trusted check for this exact proof revision; no record published"
+    } else {
+        "no successful trusted check for the exact merged proof; no record published"
+    }
+    .into())
+}
+
+fn preserve_paper(
+    g: &mut impl Github,
+    route: Route<'_>,
+    number: u64,
+    pr: &Value,
+    evidence: Evidence,
+) -> Result<()> {
+    authenticate_paper_source(g, route, &evidence.plan)?;
+    let repo = route.repo;
+    let head = evidence.plan["identity"]["head"]
+        .as_str()
+        .ok_or("missing checked PR head")?;
+    let tag = route.tag(number, head);
+    if let Some(saved) = find_release(g, route, &tag)? {
+        let original: crate::paper::AcceptedProof = serde_json::from_str(
+            saved["body"]
+                .as_str()
+                .ok_or("missing original paper record")?,
+        )
+        .map_err(|error| error.to_string())?;
+        require(
+            saved["author"]["login"] == "github-actions[bot]"
+                && saved["tag_name"] == tag
+                && original.schema == crate::paper::RECORD_SCHEMA
+                && original.contribution.identity.repository == repo
+                && original.contribution.identity.pull_request == number
+                && original.contribution.identity.head == head,
+            "existing paper release has a different authority or proof identity",
+        )?;
+        let execution = original.execution;
+        let same_attempt = evidence.record["execution"]["run_id"] == execution.run_id
+            && evidence.record["execution"]["run_attempt"] == execution.run_attempt;
+        let complete = saved["draft"] == false
+            && saved["assets"].as_array().is_some_and(|assets| {
+                ["record.json", "plan.json", "receipt.json", "kernel.log"]
+                    .iter()
+                    .all(|name| assets.iter().filter(|asset| asset["name"] == *name).count() == 1)
+            });
+        if same_attempt {
+            publish_route(g, route, number, pr, &evidence)?;
+        } else if !complete {
+            let original_evidence = read_original_paper(g, route, number, pr, execution)?;
+            publish_route(g, route, number, pr, &original_evidence)?;
+        }
+    } else {
+        publish_route(g, route, number, pr, &evidence)?;
+    }
+    if pr["merged"] == true
+        || evidence.plan["auto_merge"] != true
+        || evidence.record["outcome"] == "source-conflict"
+        || pr["base"]["sha"] != evidence.plan["identity"]["base"]
+    {
+        return Ok(());
+    }
+    let branch = evidence.plan["branch"]
+        .as_str()
+        .ok_or("missing paper branch")?;
+    let encoded = branch.replace('/', "%2F");
+    let reference = api(g, &format!("repos/{repo}/branches/{encoded}"))?;
+    if reference["commit"]["sha"] != evidence.plan["identity"]["base"] {
+        return Ok(());
+    }
+    // The head precondition protects the checked solution. Required strict
+    // checks on the protected base protect against a concurrent base advance.
+    let rules = api(g, &format!("repos/{repo}/rules/branches/{encoded}"))?;
+    let strict_rule = rules.as_array().is_some_and(|rules| {
+        rules.iter().any(|rule| {
+            rule["type"] == "required_status_checks"
+                && rule["parameters"]["strict_required_status_checks_policy"] == true
+                && rule["parameters"]["required_status_checks"]
+                    .as_array()
+                    .is_some_and(|checks| {
+                        checks
+                            .iter()
+                            .any(|check| check["context"] == "Mathesis paper proof")
+                    })
+        })
+    });
+    let classic_protection = !strict_rule
+        && reference["protection"]["required_status_checks"]["contexts"]
+            .as_array()
+            .is_some_and(|contexts| contexts.iter().any(|name| name == "Mathesis paper proof"))
+        && api(
+            g,
+            &format!("repos/{repo}/branches/{encoded}/protection/required_status_checks"),
+        )
+        .is_ok_and(|protection| protection["strict"] == true);
+    if reference["protected"] != true || !(strict_rule || classic_protection) {
+        return Err("automatic paper merge requires provider-confirmed strict protection with the Mathesis paper proof check. Original proof evidence is already published.".into());
+    }
+    let merged: Value = serde_json::from_slice(&call(
+        g,
+        &[
+            "api",
+            "--method",
+            "PUT",
+            &format!("repos/{repo}/pulls/{number}/merge"),
+            "-f",
+            &format!("sha={head}"),
+            "-f",
+            "merge_method=squash",
+        ],
+    )?)
+    .map_err(|e| e.to_string())?;
+    require(
+        merged["merged"] == true,
+        "protected proof merge was refused; original proof evidence is already published",
+    )
+}
+
+fn authenticate_paper_source(g: &mut impl Github, route: Route<'_>, plan: &Value) -> Result<()> {
+    let target = &plan["shards"][0]["target"];
+    let admission = &target["review"]["evidence"];
+    // Original v1 evidence predating source packets remains recoverable. New
+    // paper-plan refuses a fresh proof without the packets; this compatibility
+    // path cannot create a new conforming plan at the updated checker.
+    if admission.is_null() {
+        return Ok(());
+    }
+    let repo = route.repo;
+    let number = admission["owner_pull_request"]
+        .as_u64()
+        .filter(|n| *n > 0)
+        .ok_or("missing owner source-admission PR")?;
+    let pr = api(g, &format!("repos/{repo}/pulls/{number}"))?;
+    let actor = pr["merged_by"]["login"]
+        .as_str()
+        .filter(|s| crate::github_login(s))
+        .ok_or("missing actual source-admission owner")?;
+    let permission = api(g, &format!("repos/{repo}/collaborators/{actor}/permission"))?;
+    require(
+        pr["merged"] == true
+            && pr["base"]["repo"]["full_name"] == repo
+            && pr["base"]["ref"] == plan["branch"]
+            && pr["merged_by"]["type"] == "User"
+            && pr["merged_by"]["id"].as_u64().is_some_and(|n| n > 0)
+            && permission["user"]["id"] == pr["merged_by"]["id"]
+            && permission["user"]["login"] == actor
+            && matches!(
+                permission["permission"].as_str(),
+                Some("admin" | "maintain")
+            ),
+        "source admission is not an authenticated protected owner maintenance merge",
+    )?;
+    let merge = pr["merge_commit_sha"]
+        .as_str()
+        .filter(|s| crate::sha(s))
+        .ok_or("missing admission merge")?;
+    let base = plan["identity"]["base"]
+        .as_str()
+        .ok_or("missing proof base")?;
+    let comparison = api(g, &format!("repos/{repo}/compare/{merge}...{base}"))?;
+    require(
+        comparison["merge_base_commit"]["sha"] == merge,
+        "source admission is outside the original proof base",
+    )?;
+    let head = pr["head"]["sha"]
+        .as_str()
+        .filter(|s| crate::sha(s))
+        .ok_or("missing source-admission head")?;
+    let id = plan["shards"][0]["id"].as_str().ok_or("missing target")?;
+    let raw = |g: &mut dyn Github, path: &str| -> Result<Vec<u8>> {
+        g.call(&[
+            "api".into(),
+            format!("repos/{repo}/contents/{path}?ref={head}"),
+            "-H".into(),
+            "Accept: application/vnd.github.raw+json".into(),
+        ])?
+        .ok_or_else(|| "missing admitted source artifact".into())
+    };
+    let registry: Value =
+        serde_json::from_slice(&raw(g, crate::paper::REGISTRY)?).map_err(|e| e.to_string())?;
+    let original = &registry["targets"][id];
+    require(
+        ["kind", "source", "target_digest", "review"]
+            .iter()
+            .all(|key| original[*key] == target[*key]),
+        "owner admission covers another target or source-review scope",
+    )?;
+    let (proposal_path, audit_path) = crate::paper::source_review::paths(id);
+    for (path, key) in [
+        (&proposal_path, "proposal_sha256"),
+        (&audit_path, "audit_sha256"),
+    ] {
+        require(
+            admission[key] == hash(&raw(g, path)?),
+            "source-admission artifacts differ",
+        )?;
+    }
+    let mut files = Vec::new();
+    for page in 1..=30 {
+        let batch = api(
+            g,
+            &format!("repos/{repo}/pulls/{number}/files?per_page=100&page={page}"),
+        )?;
+        let batch = batch.as_array().ok_or("missing source-admission files")?;
+        files.extend_from_slice(batch);
+        if batch.len() < 100 {
+            break;
+        }
+        require(page < 30, "source-admission file list exceeds bound")?;
+    }
+    require(
+        [proposal_path, audit_path].iter().all(|path| {
+            files.iter().any(|file| {
+                file["filename"] == *path
+                    && matches!(file["status"].as_str(), Some("added" | "modified"))
+            })
+        }),
+        "owner maintenance must admit the original proposal and independent source audit",
+    )
+}
+
+fn read_original_paper(
+    g: &mut impl Github,
+    route: Route<'_>,
+    number: u64,
+    pr: &Value,
+    execution: crate::paper::Execution,
+) -> Result<Evidence> {
+    let repo = route.repo;
+    let run_id = execution.run_id;
+    let attempt = execution.run_attempt;
+    let run = api(
+        g,
+        &format!("repos/{repo}/actions/runs/{run_id}/attempts/{attempt}"),
+    )?;
+    let workflow = api(
+        g,
+        &format!("repos/{repo}/actions/workflows/paper-proof.yml"),
+    )?;
+    require(
+        trusted_producer(route, &run, &workflow["id"]),
+        "original proof run is not a successful trusted execution",
+    )?;
+    let artifacts = api(
+        g,
+        &format!("repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"),
+    )?;
+    let name = format!("paper-proof-{number}-{attempt}");
+    let original = list(&artifacts, "artifacts")?
+        .iter()
+        .find(|artifact| {
+            artifact["name"] == name && artifact["digest"] == execution.artifact_digest
+        })
+        .ok_or("original proof artifact is unavailable; preserve the existing release identity")?;
+    evidence(g, route, original, &run, number, pr)?.ok_or_else(|| {
+        "original proof evidence is unavailable; preserve the existing release identity".into()
+    })
 }

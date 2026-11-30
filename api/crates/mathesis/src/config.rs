@@ -4,7 +4,7 @@
 use std::{collections::BTreeSet, net::SocketAddr};
 
 use anyhow::{Context, bail};
-use mathesis_core::ids::PersonId;
+use mathesis_core::{ids::PersonId, model::PaperCreditIdentities};
 use url::Url;
 
 /// Operator-selected transport only; canonical GitHub identities never use this base.
@@ -181,12 +181,14 @@ pub struct Config {
     pub archive_index_url: Option<String>,
     /// Optional public catalog of exact-version reading and media links.
     pub materials_index_url: Option<String>,
+    pub paper_targets_index_url: Option<String>,
     /// Trusted HTTPS origin/prefix for the existing read-only GitHub adapter.
     pub requests_github_api_base: RequestsGitHubApiBase,
     /// Optional file containing the Bearer credential for the selected API base.
     pub requests_github_token_file: Option<String>,
     pub requests_unranked_logins: std::collections::BTreeSet<String>,
     pub requests_ranked_logins: std::collections::BTreeSet<String>,
+    pub paper_credit_identities: PaperCreditIdentities,
     pub review_concurrency: usize,
     pub collection_concurrency: usize,
     pub cma_collection_workspace: Option<String>,
@@ -700,26 +702,29 @@ impl Config {
                 Ok::<_, anyhow::Error>(value)
             })
             .transpose()?;
-        let materials_index_url = get("WISHPOOL_MATERIALS_INDEX_URL")
-            .filter(|value| !value.trim().is_empty())
-            .map(|value| {
-                let url = Url::parse(&value).context("invalid WISHPOOL_MATERIALS_INDEX_URL")?;
-                if url.scheme() != "https"
-                    || url.host_str().is_none()
-                    || !url.username().is_empty()
-                    || url.password().is_some()
-                    || url.query().is_some()
-                    || url.fragment().is_some()
-                {
-                    bail!("WISHPOOL_MATERIALS_INDEX_URL must be an HTTPS URL without credentials, query or fragment");
-                }
-                Ok::<_, anyhow::Error>(value)
-            })
-            .transpose()?;
+        let public_index_url = |name: &str| {
+            get(name)
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| {
+                    let url = Url::parse(&value).with_context(|| format!("invalid {name}"))?;
+                    if url.scheme() != "https"
+                        || url.host_str().is_none()
+                        || !url.username().is_empty()
+                        || url.password().is_some()
+                        || url.query().is_some()
+                        || url.fragment().is_some()
+                    {
+                        bail!("{name} must be an HTTPS URL without credentials, query or fragment");
+                    }
+                    Ok::<_, anyhow::Error>(value)
+                })
+                .transpose()
+        };
         Ok(Self {
             knowledge_index,
             archive_index_url,
-            materials_index_url,
+            materials_index_url: public_index_url("WISHPOOL_MATERIALS_INDEX_URL")?,
+            paper_targets_index_url: public_index_url("WISHPOOL_PAPER_TARGETS_INDEX_URL")?,
             // Preserve raw input so the transport parser can reject noncanonical bases.
             requests_github_api_base: RequestsGitHubApiBase::parse(
                 lookup("WISHPOOL_REQUESTS_GITHUB_API_BASE").as_deref(),
@@ -738,6 +743,18 @@ impl Config {
                 .map(|s| s.trim().to_lowercase())
                 .filter(|s| !s.is_empty())
                 .collect(),
+            paper_credit_identities: get("WISHPOOL_PAPER_CREDIT_IDENTITIES")
+                .filter(|value| !value.trim().is_empty())
+                .map(|value| {
+                    let identities: PaperCreditIdentities = serde_json::from_str(&value)
+                        .context("WISHPOOL_PAPER_CREDIT_IDENTITIES must contain verified contributor bindings and optional exact collected-edition author scopes")?;
+                    if !identities.valid() {
+                        bail!("invalid paper credit identity bindings");
+                    }
+                    Ok(identities)
+                })
+                .transpose()?
+                .unwrap_or_default(),
             cma_byok,
             verifier_program: get("WISHPOOL_VERIFIER_PROGRAM")
                 .unwrap_or_else(|| "mathesis-verifier".into()),
@@ -935,6 +952,65 @@ mod tests {
             let mut values = base.to_vec();
             values.push(("WISHPOOL_MATERIALS_INDEX_URL", raw));
             assert!(config(&values).is_err(), "{raw}");
+        }
+    }
+
+    #[test]
+    fn paper_target_feed_and_verified_credit_bindings_are_optional_and_checked() {
+        let base = [
+            ("WISHPOOL_PUBLIC_URL", "http://127.0.0.1:5173"),
+            ("WISHPOOL_AUTH_MODE", "dev"),
+            ("WISHPOOL_STORAGE", "memory"),
+            ("WISHPOOL_BIND", "127.0.0.1:8080"),
+        ];
+        let defaults = config(&base).unwrap();
+        assert!(defaults.paper_targets_index_url.is_none());
+        assert!(defaults.paper_credit_identities.contributors.is_empty());
+        let identities = serde_json::json!({
+            "contributors": {"42": "existing-person", "43": "existing-agent"},
+            "collected_authors": [{"work": "example", "version": 1,
+                "source_sha256": "a".repeat(64), "people": ["existing-author"]}]
+        });
+        let encoded = identities.to_string();
+        let mut values = base.to_vec();
+        values.extend([
+            (
+                "WISHPOOL_PAPER_TARGETS_INDEX_URL",
+                "https://papers.trureturing.org/paper-targets-index.json",
+            ),
+            ("WISHPOOL_PAPER_CREDIT_IDENTITIES", encoded.as_str()),
+        ]);
+        let configured = config(&values).unwrap();
+        assert!(configured.paper_targets_index_url.is_some());
+        assert_eq!(
+            configured.paper_credit_identities.contributors[&43],
+            "existing-agent"
+        );
+        assert_eq!(
+            configured.paper_credit_identities.collected_authors.len(),
+            1
+        );
+        for invalid in [
+            serde_json::json!({"contributors": {"0": "person"}}),
+            serde_json::json!({"contributors": {"42": " person "}}),
+            serde_json::json!({"contributors": {}, "unknown": true}),
+            serde_json::json!({"collected_authors": [{"work": "example", "version": 0,
+                "source_sha256": "a".repeat(64), "people": ["author"]}]}),
+        ] {
+            let encoded = invalid.to_string();
+            let mut values = base.to_vec();
+            values.push(("WISHPOOL_PAPER_CREDIT_IDENTITIES", encoded.as_str()));
+            assert!(config(&values).is_err(), "{encoded}");
+        }
+        for invalid in [
+            "http://example.test/feed.json",
+            "https://user:pass@example.test/feed.json",
+            "https://example.test/feed.json?key=value",
+            "https://example.test/feed.json#fragment",
+        ] {
+            let mut values = base.to_vec();
+            values.push(("WISHPOOL_PAPER_TARGETS_INDEX_URL", invalid));
+            assert!(config(&values).is_err(), "{invalid}");
         }
     }
 

@@ -152,12 +152,14 @@ impl Composition {
         if let Some(connection) = &cma_connection {
             ports.cma_setup = Arc::new(crate::cma_connection::CmaSetupAdapter(connection.clone()));
         }
-        let app = App::with_internal_accounts(
+        let app = App::with_paper_credit_identities(
             ports,
             Policy::default(),
             config.bootstrap_admins.clone(),
             config.attempts_per_day,
             config.internal_accounts.clone(),
+            config.paper_credit_identities.clone(),
+            config.requests_unranked_logins.clone(),
         );
 
         let donations = match &config.hosted {

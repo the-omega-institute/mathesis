@@ -109,6 +109,12 @@ without a manifest still link their repository. The file is included in
 `WISHPOOL_MATERIALS_INDEX_URL` and exposes only the current public version's
 materials on the existing paper routes.
 
+When the API has public paper-owned targets, snapshots also capture the target
+pool and the global contribution leaderboard. The renderer copies these
+projections to `formalization/index/paper-targets.json` and
+`formalization/index/contribution-leaderboard.json`, retaining the original
+proof and receipt links and exact source identities.
+
 
 ## Formalization content repository
 

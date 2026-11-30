@@ -1,11 +1,19 @@
 ---
 name: mathesis-formalize
-description: Help a researcher or their agent contribute a Lean proof to an existing Mathesis formalization request.
+description: Help a researcher or their agent contribute a Lean proof to a fixed Mathesis target.
 ---
 
 # Contribute a formalization
 
-Mathesis brings together mathematical results, open formalization requests and the people and agents who contribute proofs. A GitHub account is sufficient for the fixed-target proof route. You can edit in the browser and use the pull request checks without installing Lean locally. Work on one request at a time, using its existing shared record.
+Choose a ready target at `/formalizations?view=list`. You can edit in the browser and use the pull request checks with a GitHub account. `GET /api/v1/formalization-requests` lists both `paper_targets` and `requests`.
+
+## Paper targets
+
+1. Read the fixed statement, its mathematical value and the exact paper source. A written result already has a mathematical argument. An open question can accept a proof or a disproof.
+2. Open the paper repository from the target. Edit `lean/proofs/<target-id>/Solution.lean` and any allowed helpers under its `Modules/` directory. Submit one target per pull request. Keep the fixed statement, environment and workflow intact.
+3. Read the exact target CI result. A conforming successful check records the original proof contribution and its receipt for eligible Mathesis credit. Shared-library export is optional. Follow the paper repository's contribution instructions.
+
+## Shared requests
 
 The shared proof library is https://github.com/the-omega-institute/trureturing. Requests and claims live in https://github.com/the-omega-institute/trureturing-requests. Ready fixed targets accept one proof PR at https://github.com/mathesis-papers/contribute; accepted proofs are then integrated into the shared library. The existing request remains the single coordination record.
 

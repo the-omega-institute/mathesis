@@ -1,0 +1,4 @@
+{
+  "mode": "only",
+  "include": ["evidence.failure", "job.wait", "artifact.cleanup"]
+}

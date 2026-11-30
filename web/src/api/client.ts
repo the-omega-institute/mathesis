@@ -742,7 +742,9 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
     sharedRequestLeaderboard: (period, o) =>
       request(
         'GET',
-        api(`/formalization-requests/leaderboard${buildQuery({ period })}`),
+        api(
+          `/formalization-requests/leaderboard${buildQuery({ period, include_paper_targets: 'true' })}`,
+        ),
         undefined,
         o,
       ),

@@ -2,12 +2,14 @@ import { useCallback, type ReactNode } from 'react';
 import { useApi } from '../api/context';
 import { useAsync } from '../api/useAsync';
 import type { PaperMaterials, ResearchResult } from '../api/types';
-import { t } from '../i18n/locale';
+import { t, useLocale } from '../i18n/locale';
 import { resultLabel } from '../lib/statements';
 import { Link } from '../routing/router';
 import { InlineLatex, LatexText, MacrosProvider } from './Markdown';
 import { ExternalLink } from './ui';
 import { SharedRequestLink } from './SharedRequestLink';
+import { PaperProofTargetProofs, paperTargetRoute, paperTargetStatus } from './PaperProofTarget';
+import { currentPaperAlias, submittedProof } from '../lib/paperRequestAlias';
 import './paper-research.css';
 
 /** Public source statements and shared work. Private review advice never enters this view. */
@@ -29,6 +31,7 @@ export function PaperResearch({
   macros?: Record<string, string>;
 }) {
   const api = useApi();
+  const locale = useLocale();
   const data = useAsync(
     useCallback(
       (signal: AbortSignal) => api.paperResearch(work, version, { signal }),
@@ -65,8 +68,22 @@ export function PaperResearch({
     </ul>
   );
   const requests = reading?.requests ?? [];
+  const paperTargets = (reading?.paper_targets ?? []).filter(
+    (target) =>
+      !target.request_alias || requests.some(({ request }) => currentPaperAlias(target, request)),
+  );
+  const independentTargets = paperTargets.filter(
+    (target) => !requests.some(({ request }) => request.number === target.request_alias?.request),
+  );
   const missingLinks = (materials?.formalization_requests ?? []).filter(
-    (link) => !requests.some((row) => row.request.url === link.url),
+    (link) =>
+      !requests.some((row) => row.request.url === link.url) &&
+      !paperTargets.some(
+        (target) =>
+          target.request_alias &&
+          link.url ===
+            `https://github.com/the-omega-institute/trureturing-requests/issues/${target.request_alias.request}`,
+      ),
   );
   const source = reading?.lean_source ?? leanSource;
   return (
@@ -93,6 +110,24 @@ export function PaperResearch({
             {rows(reading.questions)}
           </>
         ) : null}
+        {independentTargets.length ? (
+          <>
+            <h3>{t('Paper proof targets')}</h3>
+            <ul className="paper-request-list">
+              {independentTargets.map((target) => (
+                <li key={target.identity}>
+                  <Link to={paperTargetRoute(target.identity)}>
+                    <InlineLatex source={(target.translations?.[locale] ?? target.reading).title} />
+                  </Link>
+                  <p className="entry-meta">
+                    {paperTargetStatus(target)}
+                    {target.primary ? ` · ${t('Main target')}` : null}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : null}
         {requests.length || missingLinks.length ? (
           <>
             <h3>
@@ -110,13 +145,15 @@ export function PaperResearch({
                   </SharedRequestLink>
                   <p className="entry-meta">
                     {t(
-                      request.state === 'open'
-                        ? 'Open for contribution'
-                        : request.state === 'claimed'
-                          ? 'Claimed'
-                          : request.state === 'merged'
-                            ? 'Merged contribution'
-                            : 'Closed request',
+                      submittedProof(request)
+                        ? 'Proof contributed · awaiting library review'
+                        : request.state === 'open'
+                          ? 'Open for contribution'
+                          : request.state === 'claimed'
+                            ? 'Claimed'
+                            : request.state === 'merged'
+                              ? 'Merged contribution'
+                              : 'Closed request',
                     )}
                     {request.claimants.map((person) => (
                       <span key={person.login}>
@@ -124,7 +161,17 @@ export function PaperResearch({
                         · <ExternalLink href={person.url}>{person.login}</ExternalLink>
                       </span>
                     ))}
+                    {paperTargets
+                      .filter((target) => target.request_alias?.request === request.number)
+                      .map((target) => (
+                        <span key={target.identity}> · {paperTargetStatus(target)}</span>
+                      ))}
                   </p>
+                  {paperTargets
+                    .filter((target) => target.request_alias?.request === request.number)
+                    .map((target) => (
+                      <PaperProofTargetProofs key={target.identity} target={target} />
+                    ))}
                   {request.completions.map((done) => (
                     <p key={done.url} className="small">
                       <ExternalLink href={done.url}>{t('Read the contribution')}</ExternalLink> ·{' '}

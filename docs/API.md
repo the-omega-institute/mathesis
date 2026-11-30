@@ -1451,6 +1451,88 @@ and request numbers. Counting requires linked merged contributions; claiming
 or closing an issue earns no points. Known platform accounts and self-work is
 unranked. These records are not Mathesis verifier receipts.
 
+### Paper-owned targets
+
+`GET /api/v1/formalization-requests` includes `paper_targets` when the
+catalog has public paper targets. These use `OWNER/REPO/target-id` identities.
+The exact-version paper research endpoint includes targets for that paper
+version. The existing `requests` array retains its order and fields.
+
+Each target carries bilingual reading, its primary designation when applicable,
+original source attribution, and separate archive and manuscript blob digests.
+The states are `preparing`, `ready`, `verified`, `disproved` and
+`source_conflict`. A checked negation of a written result uses
+`source_conflict`. Ready targets provide a repository link and solution path.
+Checked targets link the original proof revision, receipt and CI run.
+
+An explicit `request_alias` joins the existing request by number, current
+canonical `request_source_digest` and identical canonical/paper `target_digest`.
+`requests[].admitted_target` retains `request_source_digest`, `target_digest`,
+the genuine canonical `source_url` and optional `toolchain` (the validated
+verifier label `leanprover/lean4:VERSION, Mathlib REVISION`). The pin comes from
+the existing prepared target and survives removal of `contribution_target`
+after proof submission. Historical bindings without the pin remain readable;
+they cannot alias until ordinary refresh restores validated pins. The default
+Mathlib paper environment must match both pins exactly. Unsupported helper
+profiles fail closed. Each source requires its own complete correspondence and
+publication/admission evidence; a different genuine source URL is allowed for
+an explicit alias, while unaliased exports keep their strict source check.
+No hash or URL comparison establishes mathematical correspondence by itself.
+
+The list, combined leaderboard and paper research projection each reuse one
+canonical snapshot for alias, export and credit decisions. The paper research
+`requests[].association` may be `paper_alias` for a validated exact-version alias
+without a materials/repository link (existing `paper_link` and `repository`
+values remain). Request numbers are deduplicated. A validated submitted proof
+reserves its canonical request before ranking/month filters: a paper replay
+earns zero additional points. While that canonical issue is open, its
+awaiting-library-review status and original proof/receipt remain visible;
+paper verification does not manufacture a canonical completion or new intake.
+
+Use `include_paper_targets=true` on the request leaderboard for the global
+contribution standings. The request-only response remains the default for
+earlier clients. Optional shared-library admission is linked when the evidence
+includes it.
+
+The worker reads the trusted public catalog projection
+`mathesis.paper-targets-index.v1` from the optional HTTPS configuration
+`WISHPOOL_PAPER_TARGETS_INDEX_URL`. It checks the published edition and
+original manuscript member against the public source on record. The paper
+harness and catalog supply admission and receipt evidence. Existing platform
+exclusions and known paper authorship still apply to ranking.
+
+Set `WISHPOOL_PAPER_CREDIT_IDENTITIES` to operator-verified JSON containing
+`contributors` (numeric GitHub account ID → existing Mathesis person or agent
+ID) and, for collected papers, `collected_authors` entries with `work`, positive
+`version`, exact archive `source_sha256`, and `people` (the complete set of
+existing Mathesis author IDs). Accepted author submissions use their linked
+authors instead. Agent entries resolve through the existing agent's established
+owner. Check those identities before configuring them; GitHub names, Bot/User
+labels, repository ownership and bibliography names do not establish a binding.
+The default `{}` keeps unresolved proofs attributed with
+`ranking_eligibility: unknown`. Resolved proofs are `eligible` or `excluded`
+under the existing author/internal-account rules; exclusion preserves their
+original receipts. An exact first completion is reserved before eligibility or
+month filtering, so a later proof does not inherit its point.
+
+Optional shared-library export uses these exact lines in the reviewed library
+PR body, filled with the original paper proof PR, its full checked head and the
+SHA-256 of the preserved original `receipt.json` bytes:
+
+```text
+Mathesis proof contribution: https://github.com/OWNER/REPOSITORY/pull/NUMBER
+Mathesis proof revision: FULL_CHECKED_HEAD_SHA
+Mathesis proof receipt SHA-256: ORIGINAL_RECEIPT_SHA256
+```
+
+The importer joins that reference to the validated public paper evidence and
+the matching canonical request/source/target. The global board counts the
+contribution once under the original proof author, retaining the library PR as
+an export link. An unmatched reference earns no imported point. Export remains
+optional for an independently eligible paper proof.
+
+### Shared request operations
+
 `PUT /api/v1/staff/formalization-requests/snapshot` is administrator-only and
 accepts a complete snapshot with revision exactly one greater than the current
 revision. Conflicting imports return 409; invalid source URLs, contributor links

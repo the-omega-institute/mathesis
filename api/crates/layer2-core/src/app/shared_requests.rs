@@ -46,7 +46,6 @@ fn submitted_proof(value: &str) -> bool {
 }
 fn valid_target(target: &PreparedRequestTarget) -> bool {
     let review = &target.review;
-    let environment = target.toolchain.split_once(", Mathlib ");
     !target.id.is_empty()
         && target.id.len() <= 100
         && target
@@ -58,12 +57,7 @@ fn valid_target(target: &PreparedRequestTarget) -> bool {
         && (target.lean.starts_with("import Mathlib\n")
             || target.lean.starts_with("import Mathlib."))
         && target.target_digest == format!("{:x}", Sha256::digest(target.lean.as_bytes()))
-        && environment.is_some_and(|(lean, mathlib)| {
-            lean.starts_with("leanprover/lean4:v")
-                && lean.len() < 100
-                && !lean.chars().any(char::is_whitespace)
-                && valid_revision(mathlib)
-        })
+        && valid_toolchain(&target.toolchain)
         && safe_link(&target.source_url, "https://")
         && valid_login(&review.reviewer)
         && [
@@ -76,6 +70,17 @@ fn valid_target(target: &PreparedRequestTarget) -> bool {
         ]
         .iter()
         .all(|s| !s.trim().is_empty() && s.len() <= 30_000)
+}
+
+fn valid_toolchain(toolchain: &str) -> bool {
+    toolchain
+        .split_once(", Mathlib ")
+        .is_some_and(|(lean, mathlib)| {
+            lean.starts_with("leanprover/lean4:v")
+                && lean.len() < 100
+                && !lean.chars().any(char::is_whitespace)
+                && valid_revision(mathlib)
+        })
 }
 
 impl App {
@@ -209,6 +214,31 @@ impl App {
                 || request.contribution_target.as_ref().is_some_and(|target| {
                     !valid_target(target) || !["open", "claimed"].contains(&request.state.as_str())
                 })
+                || request.admitted_target.as_ref().is_some_and(|binding| {
+                    binding.request_source_digest != request.source_digest
+                        || binding.request_source_digest.len() != 64
+                        || !binding
+                            .request_source_digest
+                            .bytes()
+                            .all(|b| b.is_ascii_hexdigit())
+                        || binding.target_digest.len() != 64
+                        || !binding.target_digest.bytes().all(|b| b.is_ascii_hexdigit())
+                        || !safe_link(&binding.source_url, "https://")
+                        || binding
+                            .toolchain
+                            .as_deref()
+                            .is_some_and(|pin| !valid_toolchain(pin))
+                        || request.contribution_target.as_ref().is_some_and(|target| {
+                            target.request_source_digest.as_deref()
+                                != Some(binding.request_source_digest.as_str())
+                                || target.target_digest != binding.target_digest
+                                || target.source_url != binding.source_url
+                                || binding
+                                    .toolchain
+                                    .as_ref()
+                                    .is_some_and(|pin| pin != &target.toolchain)
+                        })
+                })
             {
                 return Err(CoreError::invalid(
                     "invalid canonical formalization request",
@@ -241,6 +271,9 @@ impl App {
                         .is_some_and(|at| completion.merged_at > at)
                     || completion.revision.len() != 40
                     || !completion.revision.bytes().all(|b| b.is_ascii_hexdigit())
+                    || completion.paper_export.as_ref().is_some_and(|origin| {
+                        !origin.valid() || completion.ranked || completion.proof_origin.is_some()
+                    })
                     || completion.proof_origin.as_ref().is_some_and(|origin| {
                         !origin
                             .url
