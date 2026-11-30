@@ -189,6 +189,7 @@ jobs:
           workspaces: |
             sdk/contribute
             sdk/catalog
+            sdk/operations
             sdk/catalog/projection
       - name: Format every SDK package
         run: |

@@ -36,12 +36,12 @@ jobs:
           toolchain: 1.95.0
       - name: Test and build the pinned native helper
         run: |
-          cargo test --locked --manifest-path mathesis/sdk/catalog/Cargo.toml operations::collection
-          cargo build --locked --release --manifest-path mathesis/sdk/catalog/Cargo.toml --bin mathesis-ops
+          cargo test --locked --manifest-path mathesis/sdk/operations/Cargo.toml collection
+          cargo build --locked --release --manifest-path mathesis/sdk/operations/Cargo.toml --bin mathesis-ops
       - name: Validate and deliver immutable version
         env:
           MATHESIS_URL: ${{ vars.MATHESIS_URL }}
           MATHESIS_TOKEN: ${{ secrets.MATHESIS_TOKEN }}
         run: |
-          mathesis/sdk/catalog/target/release/mathesis-ops deliver paper --dry-run > /dev/null
-          mathesis/sdk/catalog/target/release/mathesis-ops deliver paper --auto-previous-version
+          mathesis/sdk/operations/target/release/mathesis-ops deliver paper --dry-run > /dev/null
+          mathesis/sdk/operations/target/release/mathesis-ops deliver paper --auto-previous-version

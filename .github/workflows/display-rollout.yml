@@ -1,7 +1,7 @@
 name: Deploy checked display maintenance
 on:
   pull_request:
-    paths: ['sdk/catalog/src/operations/**', 'sdk/catalog/src/ops_main.rs', 'sdk/catalog/Cargo.toml', 'sdk/catalog/Cargo.lock', '.github/workflows/display-rollout.yml']
+    paths: ['sdk/operations/src/**', 'sdk/operations/src/main.rs', 'sdk/operations/Cargo.toml', 'sdk/operations/Cargo.lock', '.github/workflows/display-rollout.yml']
   workflow_run:
     workflows: ['Publish images after CI']
     types: [completed]
@@ -31,7 +31,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
         with:
           toolchain: 1.95.0
-      - run: cargo test --locked --manifest-path sdk/catalog/Cargo.toml operations::display
+      - run: cargo test --locked --manifest-path sdk/operations/Cargo.toml display
   deploy:
     if: github.event_name == 'workflow_dispatch' || (github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.head_repository.full_name == github.repository)
     needs: check
@@ -46,12 +46,12 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Build native display control from trusted develop
-        run: cargo build --locked --release --manifest-path sdk/catalog/Cargo.toml --bin mathesis-ops
+        run: cargo build --locked --release --manifest-path sdk/operations/Cargo.toml --bin mathesis-ops
       - name: Verify immutable image receipt and successful source CI
         env:
           GH_TOKEN: ${{ github.token }}
           IMAGE_RUN: ${{ github.event.workflow_run.id || inputs.image_run_id }}
-        run: sdk/catalog/target/release/mathesis-ops display-prepare --run-id "$IMAGE_RUN" --plan "$RUNNER_TEMP/display-plan.json"
+        run: sdk/operations/target/release/mathesis-ops display-prepare --run-id "$IMAGE_RUN" --plan "$RUNNER_TEMP/display-plan.json"
       - name: Update only the verified Web image and read back the existing application
         env:
           GH_TOKEN: ${{ github.token }}
@@ -60,4 +60,4 @@ jobs:
         run: |
           options=()
           if [ "$DRY_RUN" = true ]; then options+=(--dry-run); fi
-          sdk/catalog/target/release/mathesis-ops display-apply --plan "$RUNNER_TEMP/display-plan.json" "${options[@]}" >> "$GITHUB_STEP_SUMMARY"
+          sdk/operations/target/release/mathesis-ops display-apply --plan "$RUNNER_TEMP/display-plan.json" "${options[@]}" >> "$GITHUB_STEP_SUMMARY"

@@ -1,0 +1,25 @@
+[package]
+name = "mathesis-operations"
+description = "Independent Rust controls for Mathesis package delivery, image receipts and display rollout."
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "Apache-2.0"
+publish = false
+
+[[bin]]
+name = "mathesis-ops"
+path = "src/main.rs"
+
+[dependencies]
+mathesis-core = { path = "../../api/crates/layer2-core" }
+time = { version = "0.3", features = ["formatting", "parsing"] }
+crc32fast = "1"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde_json = "1"
+sha2 = "0.10"
+toml = "0.9"
+zip = { version = "2", default-features = false, features = ["deflate"] }
+
+[dev-dependencies]
+tempfile = "3"

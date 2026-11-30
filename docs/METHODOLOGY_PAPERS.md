@@ -80,9 +80,9 @@ local envelope validation; server validation and operator authorization remain
 final. It does not compile LaTeX or run any model.
 
 ```sh
-/path/to/mathesis/sdk/catalog/target/release/mathesis-ops deliver /path/to/paper --dry-run
+/path/to/mathesis/sdk/operations/target/release/mathesis-ops deliver /path/to/paper --dry-run
 MATHESIS_URL=https://mathesis.example MATHESIS_TOKEN="$TOKEN" \
-  /path/to/mathesis/sdk/catalog/target/release/mathesis-ops deliver /path/to/paper \
+  /path/to/mathesis/sdk/operations/target/release/mathesis-ops deliver /path/to/paper \
   --auto-previous-version
 ```
 

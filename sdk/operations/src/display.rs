@@ -40,11 +40,11 @@ pub fn validate_changes(files: &[Value]) -> Result<()> {
         ".github/display-monitor.json",
         ".github/scripts/deploy_display.py",
         ".github/scripts/test_deploy_display.py",
-        "sdk/catalog/src/operations/display.rs",
-        "sdk/catalog/src/operations/mod.rs",
-        "sdk/catalog/src/ops_main.rs",
-        "sdk/catalog/Cargo.toml",
-        "sdk/catalog/Cargo.lock",
+        "sdk/operations/src/display.rs",
+        "sdk/operations/src/lib.rs",
+        "sdk/operations/src/main.rs",
+        "sdk/operations/Cargo.toml",
+        "sdk/operations/Cargo.lock",
     ];
     for file in files {
         for field in ["filename", "previous_filename"] {

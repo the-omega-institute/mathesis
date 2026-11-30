@@ -1,5 +1,4 @@
 //! Native operator controls at the existing Mathesis boundaries.
-use crate::{Result, msg, read_json, sha256, write_json};
 use reqwest::blocking::Client;
 use serde_json::{Value, json};
 use std::{
@@ -221,4 +220,39 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
         }
         _ => Err(msg("unknown operation command")),
     }
+}
+
+#[derive(Debug)]
+pub struct Error(Box<dyn std::error::Error + Send + Sync>);
+impl std::fmt::Display for Error {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+impl std::error::Error for Error {}
+macro_rules! from_error {
+    ($($ty:ty),+) => { $(impl From<$ty> for Error {
+        fn from(error: $ty) -> Self { Self(Box::new(error)) }
+    })+ };
+}
+from_error!(std::io::Error, serde_json::Error, reqwest::Error);
+pub type Result<T> = std::result::Result<T, Error>;
+fn msg(message: impl Into<String>) -> Error {
+    Error(Box::new(std::io::Error::other(message.into())))
+}
+fn read_json(path: &Path) -> Result<Value> {
+    Ok(serde_json::from_slice(&fs::read(path)?)?)
+}
+fn write_json(path: &Path, value: &Value) -> Result<()> {
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let mut bytes = serde_json::to_vec_pretty(value)?;
+    bytes.push(b'\n');
+    fs::write(path, bytes)?;
+    Ok(())
+}
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    format!("{:x}", Sha256::digest(bytes))
 }
