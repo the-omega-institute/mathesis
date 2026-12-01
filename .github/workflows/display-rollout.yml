@@ -37,6 +37,12 @@ jobs:
     needs: check
     runs-on: ubuntu-24.04
     timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+      # Only this consumer reads fixed-repository manifests to verify runtime
+      # digest aliases; no image publication or upstream deployment authority.
+      packages: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
