@@ -316,6 +316,23 @@ pub fn decide(input: &Value) -> Result<Value> {
         "unsupported preparation checker",
     )?;
     match string(input, "action")? {
+        "paper-registry" => {
+            let registry: crate::paper::Registry =
+                serde_json::from_value(input["registry"].clone()).map_err(|e| e.to_string())?;
+            registry.validate()?;
+            Ok(json!({"validated":true}))
+        }
+        "paper-validate" => {
+            let registry: crate::paper::Registry =
+                serde_json::from_value(input["registry"].clone()).map_err(|e| e.to_string())?;
+            crate::paper::source_review::prepare(
+                &registry,
+                string(input, "target_id")?,
+                &input["proposal"],
+                &input["audit"],
+                string(input, "source")?,
+            )
+        }
         "source-bindings" => Ok(
             json!({"bindings":mathesis_verifier::source_binding::resolve(
             &input["registry"], input.get("evidence").filter(|v| !v.is_null())

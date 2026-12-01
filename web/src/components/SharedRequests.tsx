@@ -637,10 +637,14 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                             </p>
                           ) : null}
                           <dl className="formalization-request-meta">
-                            <div>
-                              <dt>{t('Proposed by')}</dt>
-                              <dd>{row.requested_by}</dd>
-                            </div>
+                            {!row.curated_target &&
+                            !row.contribution_target &&
+                            !entry.paperTargets.length ? (
+                              <div>
+                                <dt>{t('Requested by')}</dt>
+                                <dd>{row.requested_by}</dd>
+                              </div>
+                            ) : null}
                             {row.paper_repository ? (
                               <div>
                                 <dt>{t('Source paper')}</dt>

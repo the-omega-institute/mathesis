@@ -31,7 +31,16 @@ it('separates current ready status and its exact source from historical preparat
   const ready = requests.find((row) => row.number === 563)!;
   openRequest(563);
   expect(await screen.findByText('Ready for a Lean proof')).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open proof workspace' })).toHaveAttribute(
+    'href',
+    'https://github.com/mathesis-papers/contribute/tree/main',
+  );
+  expect(screen.getByText(`proofs/${ready.contribution_target!.id}/Solution.lean`)).toBeVisible();
+  expect(
+    screen.getByText(`proofs/${ready.contribution_target!.id}/Modules/**/*.lean`),
+  ).toBeVisible();
+  expect(screen.getByRole('button', { name: 'Copy instructions for your AI' })).toBeVisible();
+  expect(screen.queryByText('Requested by')).not.toBeInTheDocument();
   const user = userEvent.setup();
   await user.click(screen.getByText('Reusable evidence and its limits'));
   const readiness = screen.getByText(
@@ -92,7 +101,10 @@ it('keeps current preparing evidence and audit gaps actionable without claiming 
   expect(screen.getByText(/A keyword search does not exclude/)).toBeVisible();
   expect(screen.queryByText('Earlier preparation notes')).not.toBeInTheDocument();
   expect(screen.queryByText(/admitted for proof contributions/)).not.toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Open proof workspace' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Copy instructions for your AI' }),
+  ).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Discuss this result' })).toBeVisible();
 });
 
@@ -114,7 +126,10 @@ it('keeps a current contributed proof awaiting library review while preserving i
   expect(earlier).toBeVisible();
   expect(screen.queryByText(/admitted for proof contributions/)).not.toBeInTheDocument();
   expect(screen.queryByText(/A verified Lean proof is still needed/)).not.toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Open proof workspace' })).not.toBeInTheDocument();
+  expect(
+    screen.queryByRole('button', { name: 'Copy instructions for your AI' }),
+  ).not.toBeInTheDocument();
   expect(screen.queryByText(/The exact Lean target is being prepared/)).not.toBeInTheDocument();
 });
 
@@ -142,14 +157,27 @@ it('keeps actual 737 awaiting library review primary beside a checked paper repl
     'href',
     originalProof737.pull_url,
   );
+  expect(screen.getByRole('link', { name: 'Read the checked proof' })).toHaveAttribute(
+    'href',
+    originalProof737.proof_url,
+  );
+  expect(screen.getByRole('link', { name: 'CI run' })).toHaveAttribute(
+    'href',
+    originalProof737.run_url,
+  );
+  expect(screen.getByRole('link', { name: originalProof737.contributor.login })).toHaveAttribute(
+    'href',
+    originalProof737.contributor.url,
+  );
   expect(screen.getByRole('link', { name: 'Read the contributed proof' })).toHaveAttribute(
     'href',
     request737.lean_source,
   );
   expect(screen.queryByText('Ready for a Lean proof')).toBeNull();
   expect(screen.queryByText('Merged contribution')).toBeNull();
-  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Open proof workspace' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Copy instructions for your AI' })).toBeNull();
   act(() => setLocale('zh'));
   expect(screen.getByText('已贡献证明 · 等待知识库收录')).toBeVisible();
   expect(screen.getByRole('link', { name: '原始核验凭证' })).toHaveAttribute(

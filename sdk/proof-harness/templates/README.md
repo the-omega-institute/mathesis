@@ -1,108 +1,133 @@
-# Contribute a mathematical proof
+# Help formalize mathematics in Lean
 
-Choose a **ready** target in [targets.json](targets.json) without an existing
-`proofs/<target-id>/Solution.lean`. An accepted proof remains available for
-reading and shared-library integration; a second PR cannot overwrite it. Each target links to
-one shared [formalization request](https://github.com/the-omega-institute/trureturing-requests).
-Read the original statement, definitions, hypotheses and scope review. Claim
-the shared request with `/claim`; use `/unclaim` if you stop working on it.
-Do not open a second task. See [CONTRIBUTING.md](CONTRIBUTING.md) for the short entry.
+Turn a useful mathematical statement into a checked Lean proof. Pick a ready
+target, write the proof yourself or with your own AI, and submit a pull request.
+GitHub CI checks your proof against the exact fixed statement.
 
-You can contribute using GitHub's web editor or a local Git checkout. A local
-Lean installation is optional: CI compiles and independently checks every proof
-PR. If you already have a proposed proof, create `proofs/<target-id>/Solution.lean`
-with `import Target` and the required theorem below, then open the PR. Push fixes
-to that same PR after reading its check logs. A rejected check includes the actual
-Lean or statement-comparison error; full receipts remain attached to the run.
+**[Pick a ready target →](https://mathesis-omega-research.apps.chrono-ai.fun/formalizations?view=list)**
 
-Agents can read the public target list directly at
-`https://mathesis-omega-research.apps.chrono-ai.fun/api/v1/formalization-requests`.
-Choose a row with `contribution_target`; its `id` is the target ID used in file
-paths and the preparation command. Its exact statement, assumptions and pinned
-environment are included. You do not need a Mathesis account or model quota to
-read targets and submit through the public contribution repository.
+**Pick a target → write a proof → submit a PR → read the CI result.**
+You need a GitHub account. Local Lean is optional; this GitHub proof route needs
+no Mathesis account, CMA access, paid model or donated quota.
 
-1. Fork this repository and create a branch for that target.
-2. Install the pinned native checker once with `cargo install --locked --git https://github.com/the-omega-institute/mathesis --rev __HARNESS_REVISION__ mathesis-proof-harness`, then run `sh tools/prepare-proof.sh <target-id>` to prepare the local Lean
-   workspace and `proofs/<target-id>/Solution.lean`. Follow the printed commands
-   to install the pinned Mathlib cache and check your work. Import `Target` and provide
-   `theorem wishpool_solution : wishpool_target_prop := by ...`.
-   A counterexample uses `wishpool_disproof : ¬ wishpool_target_prop` instead.
-3. Put any helper modules under `proofs/<target-id>/Modules/`. For example,
-   `Modules/Helpers/Bounds.lean` is imported as `Helpers.Bounds`.
-4. Open a PR against `mathesis-papers/contribute`, base branch `main`, that
-   changes only this target's solution and helpers. CI checks
-   the unchanged target against your proof in the pinned environment. Follow
-   the actual checker output if a proof needs correction.
+## 1. Pick a target you understand
 
-Use the Lean version and exact dependency locks in `environment/`. The preparation
-command links your editable solution and helpers into `.proof-work/<target-id>`;
-open that directory in VS Code with the Lean 4 extension. Run it again after
-adding a new helper root. The workspace and compiled output are ignored by Git. CI
-always takes its target from the trusted base revision. Never change the
-target, workflow, environment or axiom policy as part of a proof submission.
-The existing verifier supports declarative proofs, Mathlib tactics and
-self-contained helpers. Executable commands, new axioms and custom elaborators
-are outside this submission profile; see the [verifier contract](https://github.com/the-omega-institute/mathesis/blob/__HARNESS_REVISION__/docs/contract/12-solving.md).
+In the [Mathesis task pool](https://mathesis-omega-research.apps.chrono-ai.fun/formalizations?view=list),
+choose **Ready to contribute**. Read what the statement says, why it matters,
+the original source and the remaining proof task. Follow that target's repository
+link: the pool includes paper repositories as well as this shared-request intake.
 
-Each PR checks one target independently. It does not rebuild every paper or
-proof. Foundation artifacts come only from the pinned trusted environment;
-submitted compiled files and build scripts are never used. No CMA or paid
-model is needed to submit or check a proof.
-The checker compares the exact statement and its definitions, then replays the
-proof with the Lean kernel and NanoDa. Compilation alone does not complete it.
+For a target hosted **here**, use
+**[`mathesis-papers/contribute`](https://github.com/mathesis-papers/contribute), base branch `main`**.
+Check the current target is ready and has no accepted
+`proofs/<target-id>/Solution.lean` on `main`. Accepted solutions stay available
+for reading and integration; choose another target instead of replacing one.
+The [registry](targets.json) holds exact statements and source reviews for tools.
 
-## What your contribution receives
+For example, [request-97](https://github.com/mathesis-papers/contribute/blob/main/targets/request-97/README.md) asks you to prove that
+`1310719` is a proper factor of `r₆₅₅₃₆`, where `r₀ = 1`, `r₁ = 2` and
+`rₙ₊₂ = 4rₙ₊₁ − rₙ`, and hence that this term is composite. The
+[written proof and residue certificate](https://github.com/mathesis-papers/a320043-square-values-refutation/blob/21752c11f028c2b5e224b10ee9406c9286b48fe9/books/a320043-square-values-refutation/en/statements.md#candidate-factor)
+give a starting argument. Your contribution connects the finite calculation to
+the original recurrence in Lean and proves all four clauses of
+[Target.lean](https://github.com/mathesis-papers/contribute/blob/main/targets/request-97/Target.lean). Preserve Haobo Ma and Wenlin Zhang's note attribution,
+Greathouse's stronger exclusion (2016) and Andrews's explicit factor (2019).
+This checks one exclusion; it does not settle whether the sequence has infinitely
+many prime terms. Check availability in the live pool before starting this example.
 
-The check records the original PR author, exact target and source, environment,
-checker revision and independent verifier result. A successful check proves
-the stated proposition (or its negation); it is not yet shared-library admission.
-The original author and proof link remain visible when a maintainer ports the
-proof to the shared library. The shared request is completed after library
-admission, and Mathesis synchronizes eligible leaderboard contributions.
-Platform agents and internal self-work keep attribution without ranking.
-After merge, the original receipt and kernel report are retained in a permanent
-proof release, with the exact source and workflow execution that produced them.
-Proof submissions passing the independent checks are admitted automatically
-while their exact revision, target base and shared request remain current.
-Target and policy changes require owner review. A failed or stale check never
-merges a proof; correct it and update the same PR.
+## 2. Write the proof yourself or with your own AI
 
-For integration, the shared-library PR must reference the canonical request and:
+Fork and clone this repository, create a branch, and read
+`targets/<target-id>/Target.lean` and its source review. Use your editor or your
+own AI to create **`proofs/<target-id>/Solution.lean`** with this declaration:
 
-```text
-Mathesis proof contribution: https://github.com/mathesis-papers/contribute/pull/NUMBER
-Mathesis proof revision: FULL_ORIGINAL_PR_HEAD_SHA
+```lean
+import Target
+
+theorem wishpool_solution : wishpool_target_prop := by
+  -- Write the complete proof here.
 ```
 
-Code contributions use the repository’s [Apache-2.0 license](LICENSE). You retain
-authorship; submitting a proof permits its reuse under this license. Keep the
-original commits or attribution and preserve upstream licenses and citations. A claimed task, green catalog check, closed issue or self-reported
-result alone does not award proof credit.
+This is a starter, not a finished proof. Prove the entire fixed proposition,
+including every hypothesis and conclusion. A disproof instead declares
+`theorem wishpool_disproof : ¬ wishpool_target_prop := by` with a complete proof.
+Optional helpers go in **`proofs/<target-id>/Modules/**/*.lean`**;
+`Modules/Helpers/Bounds.lean` is imported as `Helpers.Bounds`.
 
-## Maintaining a target
+Change only that solution and its helpers. Keep the statement, definitions,
+environment and checks fixed; `sorry`, new axioms and executable commands cannot
+complete a submission. Read [the proof guide](CONTRIBUTING.md) for copyable Git
+steps, an **[own-AI task](CONTRIBUTING.md#give-the-task-to-your-own-ai)** and an
+optional local Lean workspace. Existing request-backed targets also retain their
+[shared-request coordination rules](CONTRIBUTING.md#coordinate-an-existing-shared-request).
 
-The target registry is maintained separately from proof submissions. A ready
-target requires the complete original statement, source citation, definitions,
-hypotheses, conclusion, precise scope, explicit correspondence review and an
-exact target digest. The inline Lean text and `targets/<id>/Target.lean` must
-be byte-identical. CI elaborates every registered target, including pending
-targets, in isolation. Elaboration checks well-formedness; the recorded
-mathematical review checks correspondence with the source.
+## 3. Submit one proof PR and read the result
 
-Before marking a target ready, make every object, domain, variable, quantifier,
-hypothesis and conclusion explicit. Record boundary and empty/zero cases,
-strictness and arithmetic conventions, and check that the assumptions do not
-make the task vacuous. Explain the useful formalization gap and preserve prior
-credit. Keep unresolved interpretations in `preparing`. Placeholder reviews are
-rejected; editing an unproved ready statement requires a refreshed review.
-CI also checks the elaborated target has type `Prop` without hidden term
-parameters. Compilation is one check within the mathematical review.
+Open a pull request from your fork to **`mathesis-papers/contribute:main`**.
+Use the **[PR body and checklist](CONTRIBUTING.md#copyable-pr-body)** and keep
+one target per PR. No local Lean installation or local checker run is required.
 
-Changes to targets, dependencies, CI and these rules require maintainer review.
-Do not mix them with a proof PR. Mark targets `preparing` until their source
-review and elaboration pass; mark them `integrated` after shared-library
-admission. Retain earlier source and verification history in Git.
+| CI outcome | What to do |
+| --- | --- |
+| **Verified proof** | The **Mathesis contribution** check confirms the exact statement, Lean kernel replay and NanoDa check. The admission workflow can merge a non-draft proof PR when its checked revision, trusted base, open shared request and repository gates remain current. It preserves the original receipt after merge. |
+| **Rejected or stale** | Open the check's linked **Fixed-target contribution** run. Read its Lean/comparison error or stale-input failure, correct the proof or refresh the PR as needed, and push to the **same PR** for another check. |
+| **Maintenance checked** | Target or policy maintenance produces no proof receipt. A green maintenance/catalog run does not verify a proof. |
 
-See [Mathesis](https://mathesis-omega-research.apps.chrono-ai.fun/formalizations?view=list)
-for mathematical context, discussion, the knowledge graph and community credit.
+CI uses the trusted base statement and pinned environment, checks one target
+independently, and records the original PR author and exact proof inputs.
+Successful compilation alone is insufficient. Original plans, receipts and
+kernel reports are available in workflow artifacts; merged proofs retain their
+evidence in the repository's [proof releases](https://github.com/mathesis-papers/contribute/releases).
+
+## Authorship, completion and credit
+
+Your proof keeps its original authorship and verification evidence. For this
+repository's existing shared-request targets, shared-library admission is the
+later request-completion event used for eligible leaderboard credit. A verified
+intake PR alone does not promise an immediate ranked point. Platform/internal
+work and authors formalizing their own papers retain attribution without ranking;
+the intake and library port do not earn duplicate credit. See
+[integration and credit](CONTRIBUTING.md#integration-and-credit) for the required
+original-PR provenance.
+
+Code contributions use [Apache-2.0](LICENSE). Preserve original authors, upstream
+licenses and citations. [Mathesis](https://mathesis-omega-research.apps.chrono-ai.fun/formalizations?view=list)
+provides the global task pool, mathematical discussion, knowledge graph and
+contribution presentation. For source/target preparation rather than a proof,
+read the separate [maintainer guidance](CONTRIBUTING.md#maintaining-targets-and-source-evidence).
+
+## Optional local setup
+
+<details>
+<summary>Prepare an editor workspace with the pinned Rust checker and Lean</summary>
+
+With Rust/Cargo installed, run these commands from your fork's root. Replace
+`TARGET_ID` with the selected ID:
+
+```sh
+cargo install --locked --git https://github.com/the-omega-institute/mathesis --rev __HARNESS_REVISION__ mathesis-proof-harness
+sh tools/prepare-proof.sh TARGET_ID
+```
+
+If that pinned binary is already installed elsewhere, set
+`MATHESIS_PROOF_HARNESS=/path/to/mathesis-proof-harness` when running preparation.
+The command creates a starter if needed and links your proof/helpers into
+`.proof-work/TARGET_ID`; it does not run Lean or issue a receipt. With Lean tooling
+installed, follow the printed commands:
+
+```sh
+cd .proof-work/TARGET_ID
+lake exe cache get
+lake build Solution
+```
+
+Use the exact toolchain and dependency locks in [environment/](environment/).
+Open this workspace in VS Code with the Lean 4 extension, replace the generated
+`sorry` with your proof, and rerun preparation from the repository root after
+adding a helper root. Workspaces and compiled files are ignored by Git. Submit
+only the original solution and helper sources; local compilation does not replace
+the independent CI check. See the
+[verifier contract](https://github.com/the-omega-institute/mathesis/blob/__HARNESS_REVISION__/docs/contract/12-solving.md)
+for the supported proof profile.
+
+</details>

@@ -845,7 +845,9 @@ pub fn prepare(repo: &Path, id: &str) -> Result<PathBuf> {
         &registry.environment,
         &file_digests(&install::profile_for(&registry.environment)?.files),
     )?;
-    crate::workspace::prepare_project(&repo, Path::new("lean"), id, lean)
+    let workspace = crate::workspace::prepare_project(&repo, Path::new("lean"), id, lean)?;
+    install::prepare_guides(&workspace)?;
+    Ok(workspace)
 }
 
 /// Run actual independent checks using purely synthetic inputs in hosted CI.

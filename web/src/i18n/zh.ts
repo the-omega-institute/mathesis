@@ -13,10 +13,12 @@ export const zh: Record<string, string> = {
     '按数学用途和所需基础选择已就绪的目标。阅读固定命题，在 GitHub 认领任务并提交证明合并请求。GitHub 会运行检查，无需在本地安装 Lean。',
   'Bring mathematics or theoretical science for review, work on an open question, or contribute a proof of a precise ready target.':
     '提交数学或理论科学研究供审阅，探索开放问题，或为一个精确且已就绪的目标贡献证明。',
-  'Choose a ready target by its mathematical use, prerequisites and scope. Read its exact statement, claim the canonical task on GitHub, then open a proof pull request. GitHub runs verification and shows errors in the same PR. Your proof keeps its authorship; admission to the shared library is a separate step.':
-    '按数学用途、所需基础和范围选择已就绪的目标。阅读精确命题，在 GitHub 的原任务认领，再提交证明合并请求。GitHub 运行验证，错误也在同一合并请求中显示。证明保留你的署名；进入共享库还需单独准入。',
-  'A GitHub account is sufficient for this proof route. You can write in your browser; no Mathesis sign-in or local Lean installation is required.':
-    '这条证明贡献路线只需 GitHub 账号。可以直接在浏览器编写，无需登录 Mathesis 或在本地安装 Lean。',
+  'Choose a ready target by its mathematical use, prerequisites and scope. Read its fixed statement, then edit only its proof and allowed helpers in the linked repository. Open one proof PR and read the trusted check for that revision.':
+    '按数学用途、所需基础和范围选择已就绪的目标。阅读固定命题，在链接的仓库中仅修改该目标的证明和允许的辅助文件。提交一个证明 PR，查看本次提交的可信核验结果。',
+  'A GitHub account is sufficient for this proof route. Use your editor or your own AI; each target provides exact paths and copyable instructions. No Mathesis sign-in or local Lean installation is required.':
+    '这条证明贡献路线只需 GitHub 账号。使用自己的编辑器或 AI；每个目标都提供准确路径和可复制的指令。无需登录 Mathesis 或在本地安装 Lean。',
+  'Paper targets need no shared-request registration or claim. Original proof evidence and authorship support eligible Mathesis credit; shared-library export is optional. Existing shared requests retain their coordination and library-admission rules.':
+    '论文目标无需登记或认领共享请求。原始证明凭证和署名用于按 Mathesis 资格规则认定贡献；共享库导出可选。已有共享请求保留原协作和共享库收录规则。',
   'Choose a ready result by its mathematical use and prerequisites. Read the statement, claim the task on GitHub, and open a proof pull request. A GitHub account is sufficient; local Lean installation is optional.':
     '按数学用途和所需基础选择已就绪的结果。阅读命题，在 GitHub 认领任务，再提交证明合并请求。只需 GitHub 账号，无需在本地安装 Lean。',
   'Explore mathematics and the theoretical sciences by subject.': '按学科浏览数学与理论科学研究。',
@@ -136,6 +138,34 @@ export const zh: Record<string, string> = {
   'Proofs awaiting library review': '等待知识库收录的证明',
   'Contribute this proof →': '参与这条证明 →',
   'How to contribute this proof': '如何贡献这条证明',
+  'Work in your editor or let your own AI help with this exact target.':
+    '在自己的编辑器中完成证明，或让你自己的 AI 协助这个精确目标。',
+  'Open proof workspace': '打开证明工作区',
+  'Copy instructions for your AI': '复制给自己 AI 的指令',
+  'Fork and clone the repository. Edit only this proof and its allowed Lean helpers:':
+    'Fork 并克隆仓库，只编辑这条证明及允许的 Lean 辅助文件：',
+  'Open one proof PR to': '向以下仓库与分支提交一个证明 PR：',
+  'Include this target link. Read Checks → {check} for your PR revision; fix failures in the same PR.':
+    '附上本目标链接。在 Checks → {check} 查看本次提交的结果；在同一个 PR 中修复失败。',
+  'A successful proof check records the original proof outcome and authorship for eligible Mathesis credit. Shared-library export is optional; no shared-request registration or claim is required.':
+    '证明核验成功后会记录原始结果和署名，依 Mathesis 资格规则计入贡献。共享库导出可选，无需登记或认领共享请求。',
+  'The independent proof check preserves the original outcome and authorship. Shared-request completion and eligible ranking still follow shared-library admission.':
+    '独立证明核验保留原始结果和署名。共享请求的完成及排行榜资格仍以共享库收录规则为准。',
+  'Proof rules and local setup': '证明规则与本地准备',
+  'Keep the fixed target, registry, dependencies and CI unchanged. Do not use sorry or add axioms. A maintenance or unrelated green check is not a verified proof.':
+    '保持固定命题、登记、依赖与 CI 不变。不得使用 sorry 或新增公理。维护或无关检查的绿灯不代表证明通过核验。',
+  'Use a GitHub account to submit the PR. Local Lean checking is optional; the trusted PR check is required.':
+    '使用 GitHub 账号提交 PR。本地 Lean 检查可选，可信 PR 核验必须通过。',
+  'With the native proof harness already available at the repository’s pinned revision, prepare an optional local workspace:':
+    '若已安装与仓库固定版本一致的原生证明工具，可选运行以下命令准备本地工作区：',
+  'Preparation preserves authored proof files and does not verify a proof. Follow the repository guide for tool setup and pinned dependencies.':
+    '准备操作会保留已编写的证明文件，本身不核验证明。工具安装与固定依赖请按仓库指南设置。',
+  'Read instructions for your AI': '查看给自己 AI 的指令',
+  'Shared-request coordination': '共享请求协作',
+  'Follow the original request’s coordination rules and respect existing claimants. A claim coordinates work; it does not verify a proof.':
+    '遵守原请求的协作规则，尊重已有认领者。认领仅用于协调工作，不代表证明通过核验。',
+  'Coordinate on the original request': '在原请求中协作',
+  'Requested by': '请求提交者',
   'You need a GitHub account. You can write the proof in your browser; installing Lean locally is optional.':
     '你需要一个 GitHub 账号。可以直接在浏览器里编写证明，也可以在本地安装 Lean。',
   'Coordinate with the contributors': '与现有贡献者协作',
@@ -2751,8 +2781,8 @@ export const zh: Record<string, string> = {
     '通过共享形式化任务完成的社区贡献。',
   'Find a formalization request, claim it in the shared discussion, and link your proof pull request there. Accepted contributions return to the shared library with their authorship. Mathesis displays the same requests and contribution records.':
     '选择形式化任务，在共享讨论中认领并关联证明 PR。被接纳的贡献保留署名并进入共享库。Mathesis 展示同一份任务和贡献记录。',
-  'Choose a shared formalization request and contribute through its discussion and linked pull request.':
-    '选择共享形式化任务，通过任务讨论和关联 PR 提交贡献。',
+  'Choose a ready target from paper repositories and shared requests. Follow its exact proof instructions and trusted PR check.':
+    '从论文仓库和共享请求中选择已就绪的目标，按其精确证明指引投稿，并查看可信 PR 核验结果。',
   'Continue this research': '继续推进这项研究',
   'Questions in this paper': '论文提出的问题',
   'Read the statement': '阅读完整命题',
@@ -2761,8 +2791,8 @@ export const zh: Record<string, string> = {
   'Open for contribution': '欢迎贡献',
   'Read the contribution': '阅读这项贡献',
   'Related formalization work': '相关形式化工作',
-  'Claim a task in its shared discussion and link your proof pull request there. The request records its scope, contributors and outcome.':
-    '在任务的共享讨论中认领，并附上证明的合并请求。任务中保留具体范围、贡献者和结果。',
+  'Open a target to read its exact proof instructions. Existing shared requests retain their discussion and coordination rules.':
+    '打开目标，阅读其精确证明指引。已有共享请求保留原讨论和协作规则。',
   'Propose a further question': '提出后续问题',
   'Find formalization work': '参与形式化',
   'Submit with your agent': '用你的 agent 投稿',
@@ -2772,10 +2802,10 @@ export const zh: Record<string, string> = {
   'Copy submission instruction': '复制投稿指令',
   'Agent submission guide': 'Agent 投稿指引',
   'Recent proof contribution': '近期证明贡献',
-  'Pick an open problem or a shared formalization request.': '选择一个开放问题或共享形式化任务。',
+  'Pick an open problem or a ready proof target.': '选择一个开放问题或已就绪的证明目标。',
   'Read the exact statement, sources and existing contributions.': '阅读精确命题、来源和已有贡献。',
-  'Submit a written solution for review, or link your Lean proof pull request in the shared request.':
-    '提交书面解答供审稿，或在共享任务中附上 Lean 证明的合并请求。',
+  'Submit a written solution for review, or follow the target’s proof instructions in its repository.':
+    '提交书面解答供审稿，或按目标的证明指引在其仓库中参与。',
   'Accepted contributions remain linked to the problem, proof and contributor.':
     '被接收的贡献会保留与问题、证明和贡献者的联系。',
   'command prepares manuscripts and reads public research and shared formalization requests. It reads':

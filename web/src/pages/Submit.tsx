@@ -59,7 +59,7 @@ export function SubmitPage({
           {intake === 'lean' ? (
             <p>
               {t(
-                'Choose a shared formalization request and contribute through its discussion and linked pull request.',
+                'Choose a ready target from paper repositories and shared requests. Follow its exact proof instructions and trusted PR check.',
               )}
             </p>
           ) : null}

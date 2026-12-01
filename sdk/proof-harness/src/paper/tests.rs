@@ -456,6 +456,15 @@ fn prepare_and_reinstall_preserve_authored_bytes() {
         "a skipped restore must retain the fresh pinned foundation build"
     );
     let workspace = prepare(repo, "add-zero").unwrap();
+    for (name, content) in install::guides() {
+        assert_eq!(
+            fs::read_to_string(repo.join("lean").join(name)).unwrap(),
+            content
+        );
+        assert_eq!(fs::read_to_string(workspace.join(name)).unwrap(), content);
+    }
+    let local_notes = workspace.join("PROOF_SUBMISSION.md");
+    fs::write(&local_notes, "Contributor's own proof plan\n").unwrap();
     let solution = "lean/proofs/add-zero/Solution.lean";
     save(repo, solution, PROOF);
     install::init(repo, REPOSITORY, "main", HARNESS, install::Profile::Mathlib).unwrap();
@@ -465,4 +474,16 @@ fn prepare_and_reinstall_preserve_authored_bytes() {
         PROOF
     );
     assert_eq!(fs::read_to_string(repo.join(solution)).unwrap(), PROOF);
+    assert_eq!(
+        fs::read_to_string(&local_notes).unwrap(),
+        "Contributor's own proof plan\n"
+    );
+    // A local guide must never redirect a preparation write outside the workspace.
+    fs::remove_file(&local_notes).unwrap();
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(repo.join(solution), &local_notes).unwrap();
+        assert!(prepare(repo, "add-zero").is_err());
+        assert_eq!(fs::read_to_string(repo.join(solution)).unwrap(), PROOF);
+    }
 }

@@ -101,6 +101,27 @@ workspace with `paper-prepare`, and implements the trusted workflow with
 
 ## Start a paper repository
 
+Two concrete standards ship with the native installer:
+
+- [`PROPOSITION.md`](../../sdk/proof-harness/templates/paper/PROPOSITION.md)
+  supplies a per-target worksheet for definitions, domains and full quantifiers,
+  all assumptions/conclusions, boundary and equality cases, nonvacuity, exact
+  source correspondence, credit and a specific mathematical use. It maps that
+  reasoning to the existing strict registry, original proposal and separate
+  clause-level audit. No automatic importance finding or extra schema is added.
+- [`PROOF_SUBMISSION.md`](../../sdk/proof-harness/templates/paper/PROOF_SUBMISSION.md)
+  supplies ordinary fork/clone/Git/PR steps, an own-AI task, a PR description and
+  checklist, a complete synthetic proof and meaningful rejection examples. Its
+  trusted-CI standard binds the fixed base target, proof-only scope, environment,
+  kernel/escape checks and original proof/credit evidence.
+
+`paper-init` installs these files and the entry README in `lean/`.
+`paper-prepare` also creates them in the ignored local target workspace, without
+overwriting existing local guide notes or following a guide symlink. These are
+directly usable instructions; they create no parallel statement/admission/credit
+authority. Reinstalling over different owner-authored guide bytes requires an
+explicit owner-reviewed update, as for the existing template files.
+
 From an existing repository, run the CLI from the Mathesis commit you want
 the two GitHub workflows to use.
 
@@ -111,7 +132,10 @@ mathesis-proof-harness paper-prepare . TARGET_ID
 
 The first command installs an empty registry and pinned environment files.
 Run the second command after admitting the target. It creates an editable
-solution and a local Lean workspace in `lean/.proof-work/<id>/`. The default
+solution and a local Lean workspace with the standards in
+`lean/.proof-work/<id>/`. Contributors may instead create the proof files with
+their own editor/AI, fork/clone and open an ordinary PR without building the
+native CLI locally. GitHub's browser editor is optional. The default
 `mathlib` profile is independent of the shared request queue and uses pinned
 Lean and Mathlib. The optional `trureturing` profile adds the pinned
 Trureturing smoke module and its compiled imports to the proof environment.
