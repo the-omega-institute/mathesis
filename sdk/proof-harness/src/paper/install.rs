@@ -247,3 +247,36 @@ pub fn init(
     }
     Ok(())
 }
+
+/// Reinstall at an authenticated navigation location while retaining every
+/// original registry/source/proof byte. The ordinary installer remains strict.
+pub fn init_at_location(
+    destination: &Path,
+    location: &super::origin::PaperRepositoryLocation,
+    branch: &str,
+    revision: &str,
+    profile_name: Profile,
+) -> Result<()> {
+    location.validate(
+        &location.continuity.current_repository,
+        &location.checked_revision,
+    )?;
+    let existing = fs::read_to_string(destination.join(REGISTRY)).map_err(|e| e.to_string())?;
+    let registry: Registry = super::json(&existing)?;
+    registry.validate()?;
+    if registry.repository != location.continuity.origin_repository {
+        return Err("authenticated location cannot replace a paper registry origin".into());
+    }
+    let installed = fs::read_to_string(destination.join(super::origin::PAPER_CONTINUITY_PATH))
+        .map_err(|e| e.to_string())?;
+    if installed != location.merged_continuity {
+        return Err("installed continuity differs from the authenticated owner admission".into());
+    }
+    init(
+        destination,
+        &registry.repository,
+        branch,
+        revision,
+        profile_name,
+    )
+}

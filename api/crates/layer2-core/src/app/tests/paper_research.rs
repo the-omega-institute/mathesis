@@ -170,10 +170,10 @@ async fn paper_targets_join_only_their_public_edition() {
             _bytes: &[u8],
             _filename: &str,
         ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
-            Ok(std::collections::BTreeMap::from([(
-                "note.tex".into(),
-                b"member bytes".to_vec(),
-            )]))
+            Ok(std::collections::BTreeMap::from([
+                ("note.tex".into(), b"member bytes".to_vec()),
+                ("source.tex".into(), b"member bytes".to_vec()),
+            ]))
         }
     }
     let mut w = World::new().await;
@@ -327,6 +327,29 @@ async fn paper_targets_join_only_their_public_edition() {
             .iter()
             .all(|row| row.request.number != 737)
     );
+    // B1 reaches the real archive-member consumer with an ordinary supported
+    // unmigrated repository named `blob`, retaining the exact source revision.
+    let mut route_word = member.clone();
+    route_word.repository_url = "https://github.com/fixture-owner/blob".into();
+    route_word.identity = "fixture-owner/blob/member".into();
+    route_word.source_url = format!(
+        "{}/blob/{}/manuscript/source.tex",
+        route_word.repository_url,
+        "b".repeat(40)
+    );
+    let mut foreign_prefix = route_word.clone();
+    foreign_prefix.source_url = route_word
+        .source_url
+        .replace("fixture-owner/blob/", "fixture-owner/blob-copy/");
+    w.app
+        .replace_paper_target_projection(observed_at, vec![route_word.clone(), foreign_prefix])
+        .await
+        .unwrap();
+    let after = w.app.public_paper_targets(None).await.unwrap().targets;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].source_url, route_word.source_url);
+    assert_eq!(after[0].source_blob_sha256, member.source_blob_sha256);
+    assert_eq!(after[0].source_sha256, member.source_sha256);
     assert!(
         w.app
             .replace_paper_target_projection(observed_at - chrono::Duration::seconds(1), vec![])
@@ -592,6 +615,43 @@ async fn paper_credit_resolves_actual_people_agents_and_edition_bound_author_sco
     assert_eq!(board[0].contributor.login, "unrelated-member");
     assert_eq!(board[0].completed, 1);
     assert_eq!(requests.requests[0].completions[0], completion);
+    // A navigation change keeps original proof/export identities and the same
+    // eligible global contribution, including author/internal exclusions.
+    let location: PaperRepositoryLocation = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/paper-repository-continuity.json"
+    )))
+    .unwrap();
+    let mut migrated = target.clone();
+    migrated.repository_url = format!(
+        "https://github.com/{}",
+        location.continuity.current_repository
+    );
+    migrated.repository_location = Some(location.clone());
+    let mut migrated_collected = collected.clone();
+    migrated_collected
+        .repository_url
+        .clone_from(&migrated.repository_url);
+    migrated_collected.repository_location = Some(location);
+    for _ in 0..2 {
+        w.app
+            .replace_paper_target_projection(at, vec![migrated.clone(), migrated_collected.clone()])
+            .await
+            .unwrap();
+        let after = w
+            .app
+            .public_paper_targets(Some((record_id.as_str(), 1)))
+            .await
+            .unwrap();
+        assert_eq!(after.targets[0].identity, projected.targets[0].identity);
+        assert_eq!(after.targets[0].proofs, projected.targets[0].proofs);
+        assert_eq!(after.targets[0].source_url, projected.targets[0].source_url);
+        let after_board = requests.contribution_leaderboard(&after.targets, false, Some(at));
+        assert_eq!(
+            serde_json::to_value(&after_board).unwrap(),
+            serde_json::to_value(&board).unwrap()
+        );
+    }
     requests.revision += 1;
     requests.requests[0].completions[0]
         .paper_export

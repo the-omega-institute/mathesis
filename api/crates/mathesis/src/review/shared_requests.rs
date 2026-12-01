@@ -827,7 +827,8 @@ fn paper_export_reference(body: &str) -> Option<PaperExportReference> {
     let url = line("Mathesis proof contribution:")?;
     let (repository, number) = url
         .strip_prefix("https://github.com/")?
-        .split_once("/pull/")?;
+        // This route ends in a PR number; owner/repository names may be `pull`.
+        .rsplit_once("/pull/")?;
     let reference = PaperExportReference {
         repository: repository.into(),
         pull_request: number.parse().ok()?,
@@ -1909,6 +1910,55 @@ mod tests {
         assert!(
             paper_export_reference("https://github.com/fixture-owner/example/pull/55").is_none()
         );
+    }
+
+    #[test]
+    fn paper_export_route_words_keep_exact_original_repository_and_receipt() {
+        let cases: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/paper-route-links.json"
+        )))
+        .unwrap();
+        for pair in cases["repositories"].as_array().unwrap() {
+            for repository in pair.as_array().unwrap() {
+                let repository = repository.as_str().unwrap();
+                let body = format!(
+                    "Mathesis proof contribution: https://github.com/{repository}/pull/55\nMathesis proof revision: {}\nMathesis proof receipt SHA-256: {}",
+                    "b".repeat(40),
+                    "c".repeat(64)
+                );
+                let reference = paper_export_reference(&body).unwrap();
+                assert_eq!(reference.repository, repository);
+                assert_eq!(reference.pull_request, 55);
+                assert_eq!(reference.revision, "b".repeat(40));
+                assert_eq!(reference.receipt_sha256, "c".repeat(64));
+                assert_eq!(paper_export_reference(&body), Some(reference.clone()));
+                let mut proof: PaperTargetProof = serde_json::from_value(json!({
+                    "contributor":{"id":7,"login":"fixture","url":"https://github.com/fixture","agent":false},
+                    "pull_url":format!("https://github.com/{repository}/pull/55"),
+                    "proof_url":"","receipt_url":format!("https://github.com/{repository}/releases/tag/paper-proof-pr-55-{}", reference.revision),"receipt_sha256":reference.receipt_sha256,
+                    "run_url":"","checked_at":"2026-11-30T00:10:00Z","outcome":"proved",
+                    "original_receipt":{"identity":{"repository":repository,"pull_request":55,"head":reference.revision}},
+                    "original_plan_sha256":"","original_record_sha256":"","original_kernel_sha256":"","execution":{}
+                })).unwrap();
+                assert!(reference.matches(&proof));
+                proof.original_receipt["identity"]["repository"] =
+                    json!(format!("{repository}-copy"));
+                assert!(!reference.matches(&proof));
+                for route in [
+                    "/pull/55?foreign",
+                    "/pull/55#foreign",
+                    "/extra/pull/55",
+                    "/pull/55/pull/56",
+                ] {
+                    assert!(
+                        paper_export_reference(&body.replace("/pull/55", route)).is_none(),
+                        "{repository}: {route}"
+                    );
+                }
+                assert!(paper_export_reference(&format!("{body}\n{body}")).is_none());
+            }
+        }
     }
 
     #[tokio::test]

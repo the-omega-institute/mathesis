@@ -110,6 +110,8 @@ pub struct PaperProofTarget {
     pub source_sha256: String,
     pub source_blob_sha256: String,
     pub repository_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_location: Option<super::PaperRepositoryLocation>,
     pub registry_revision: String,
     pub registry_sha256: String,
     pub harness_revision: String,

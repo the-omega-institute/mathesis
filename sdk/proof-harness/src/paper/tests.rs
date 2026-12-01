@@ -12,6 +12,19 @@ const ZERO_EQUALS_ONE: &str = include_str!("../../tests/fixtures/paper/zero-equa
 const PROOF: &str = include_str!("../../tests/fixtures/paper/proof.lean");
 const DISPROOF: &str = include_str!("../../tests/fixtures/paper/disproof.lean");
 
+#[test]
+fn route_word_repositories_remain_supported() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../api/fixtures/paper-route-links.json"
+    ))
+    .unwrap();
+    for pair in cases["repositories"].as_array().unwrap() {
+        for name in pair.as_array().unwrap() {
+            assert!(repository_name(name.as_str().unwrap()), "{name}");
+        }
+    }
+}
+
 fn save(dir: &Path, name: &str, bytes: &str) {
     let target = dir.join(name);
     fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -486,4 +499,236 @@ fn prepare_and_reinstall_preserve_authored_bytes() {
         assert!(prepare(repo, "add-zero").is_err());
         assert_eq!(fs::read_to_string(repo.join(solution)).unwrap(), PROOF);
     }
+}
+
+const RENAMED: &str = "fixture/10.5281-zenodo.123-readable-paper";
+
+fn provider_event(base: &str, head: &str, repository: &str, id: u64) -> Value {
+    let mut event = event(base, head);
+    event["repository"]["full_name"] = json!(repository);
+    event["repository"]["id"] = json!(id);
+    event["pull_request"]["base"]["repo"]["full_name"] = json!(repository);
+    event["pull_request"]["base"]["repo"]["id"] = json!(id);
+    event
+}
+
+fn enroll(repo: &Path, anchor: &str) -> (origin::PaperRepositoryContinuity, String) {
+    let registry = fs::read_to_string(repo.join(REGISTRY)).unwrap();
+    let record = origin::PaperRepositoryContinuity {
+        schema: origin::PAPER_CONTINUITY_SCHEMA.into(),
+        provider: "github.com".into(),
+        repository_id: 123,
+        origin_repository: REPOSITORY.into(),
+        current_repository: RENAMED.into(),
+        anchor_revision: anchor.into(),
+        anchor_registry_sha256: digest(&registry),
+        owner_pull_request: 7,
+    };
+    save(
+        repo,
+        origin::PAPER_CONTINUITY_PATH,
+        &serde_json::to_string_pretty(&record).unwrap(),
+    );
+    let head = commit(repo);
+    (record, head)
+}
+
+#[test]
+fn exact_owner_enrollment_and_same_provider_rename_preserve_source_packets_and_old_plans() {
+    let (root, base) = fixture();
+    let repo = root.path();
+    save(repo, "lean/proofs/add-zero/Solution.lean", PROOF);
+    let historical_head = commit(repo);
+    let historical = historical_plan(repo, &event(&base, &historical_head), HARNESS).unwrap();
+    let historical_bytes = serde_json::to_vec(&historical).unwrap();
+    let receipt = result(&historical, Verdict::Proved);
+    let receipt_bytes = serde_json::to_vec(&receipt).unwrap();
+    git(repo, &["checkout", "--detach", &base]);
+    let original_registry = fs::read(repo.join(REGISTRY)).unwrap();
+    let packets = source_review::paths("add-zero");
+    let proposal = fs::read(repo.join(&packets.0)).unwrap();
+    let audit = fs::read(repo.join(&packets.1)).unwrap();
+    let (record, enrolled) = enroll(repo, &base);
+    let admission = plan(
+        repo,
+        &provider_event(&base, &enrolled, REPOSITORY, 123),
+        HARNESS,
+    )
+    .unwrap();
+    assert!(admission.maintenance && admission.shards.is_empty());
+    save(repo, "lean/proofs/add-zero/Solution.lean", PROOF);
+    let head = commit(repo);
+    let event = provider_event(&enrolled, &head, RENAMED, 123);
+    let first = plan(repo, &event, HARNESS).unwrap();
+    let repeated = plan(repo, &event, HARNESS).unwrap();
+    assert_eq!(
+        first.shards[0].input_digest,
+        repeated.shards[0].input_digest
+    );
+    assert_eq!(first.repository_continuity, Some(record.clone()));
+    assert_eq!(first.identity.repository, RENAMED);
+    assert_eq!(first.shards[0].target, historical.shards[0].target);
+    assert_eq!(first.shards[0].verification.target, ADD_ZERO);
+    assert_eq!(
+        aggregate(&first, &result(&first, Verdict::Proved)).unwrap(),
+        Outcome::Proved
+    );
+    source_review(repo, &enrolled, "add-zero").unwrap();
+    assert_eq!(fs::read(repo.join(REGISTRY)).unwrap(), original_registry);
+    assert_eq!(fs::read(repo.join(&packets.0)).unwrap(), proposal);
+    assert_eq!(fs::read(repo.join(&packets.1)).unwrap(), audit);
+    assert_eq!(
+        serde_json::to_vec(
+            &historical_plan(repo, &self::event(&base, &historical_head), HARNESS).unwrap()
+        )
+        .unwrap(),
+        historical_bytes
+    );
+    assert_eq!(serde_json::to_vec(&receipt).unwrap(), receipt_bytes);
+    assert_eq!(aggregate(&historical, &receipt).unwrap(), Outcome::Proved);
+    for (path, value) in [
+        ("/repository/id", json!(124)),
+        ("/pull_request/base/repo/id", json!(124)),
+        ("/repository/full_name", json!("fixture/copied-paper")),
+    ] {
+        let mut invalid = event.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        assert!(plan(repo, &invalid, HARNESS).is_err(), "{path}");
+    }
+    let mut changed_plan = first;
+    changed_plan
+        .repository_continuity
+        .as_mut()
+        .unwrap()
+        .repository_id = 124;
+    assert!(aggregate(&changed_plan, &result(&repeated, Verdict::Proved)).is_err());
+}
+
+#[test]
+fn unregistered_names_copies_stale_anchors_and_proof_edits_cannot_enroll() {
+    let (root, base) = fixture();
+    let repo = root.path();
+    let (record, enrolled) = enroll(repo, &base);
+    assert!(
+        plan(
+            repo,
+            &provider_event(&base, &enrolled, RENAMED, 123),
+            HARNESS
+        )
+        .is_err()
+    );
+    assert!(
+        plan(
+            repo,
+            &provider_event(&base, &enrolled, REPOSITORY, 124),
+            HARNESS
+        )
+        .is_err()
+    );
+    for (field, value) in [
+        ("provider", json!("gitlab.com")),
+        ("anchor_revision", json!("e".repeat(40))),
+        ("anchor_registry_sha256", json!("e".repeat(64))),
+        ("owner_pull_request", json!(8)),
+    ] {
+        git(repo, &["checkout", "--detach", &enrolled]);
+        let mut invalid = serde_json::to_value(&record).unwrap();
+        invalid[field] = value;
+        save(
+            repo,
+            origin::PAPER_CONTINUITY_PATH,
+            &serde_json::to_string(&invalid).unwrap(),
+        );
+        let head = commit(repo);
+        assert!(
+            plan(
+                repo,
+                &provider_event(&base, &head, REPOSITORY, 123),
+                HARNESS
+            )
+            .is_err(),
+            "{field}"
+        );
+    }
+    git(repo, &["checkout", "--detach", &enrolled]);
+    save(repo, "lean/proofs/add-zero/Solution.lean", PROOF);
+    save(repo, origin::PAPER_CONTINUITY_PATH, "{}");
+    let mixed = commit(repo);
+    assert!(
+        plan(
+            repo,
+            &provider_event(&enrolled, &mixed, RENAMED, 123),
+            HARNESS
+        )
+        .is_err()
+    );
+    git(repo, &["checkout", "--detach", &enrolled]);
+    fs::remove_file(repo.join(origin::PAPER_CONTINUITY_PATH)).unwrap();
+    let removed = commit(repo);
+    assert!(
+        plan(
+            repo,
+            &provider_event(&enrolled, &removed, RENAMED, 123),
+            HARNESS
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn authenticated_reinstallation_preserves_origin_registry_and_original_preparation() {
+    let (root, base) = fixture();
+    let repo = root.path();
+    let original_registry = fs::read_to_string(repo.join(REGISTRY)).unwrap();
+    let (record, enrolled) = enroll(repo, &base);
+    let raw = fs::read_to_string(repo.join(origin::PAPER_CONTINUITY_PATH)).unwrap();
+    let mut packet: Value = serde_json::from_str(include_str!(
+        "../../../../api/fixtures/paper-repository-continuity.json"
+    ))
+    .unwrap();
+    packet["continuity"] = serde_json::to_value(&record).unwrap();
+    packet["repository"]["full_name"] = json!(RENAMED);
+    packet["owner_pr"]["number"] = json!(7);
+    packet["owner_pr"]["base"]["repo"]["full_name"] = json!(RENAMED);
+    packet["owner_pr"]["base"]["sha"] = json!(base);
+    packet["owner_pr"]["head"]["sha"] = json!(enrolled);
+    packet["owner_pr"]["merge_commit_sha"] = json!(enrolled);
+    packet["comparison"]["merge_base_commit"]["sha"] = json!(enrolled);
+    packet["comparison"]["base_commit"]["sha"] = json!(enrolled);
+    packet["comparison"]["url"] = json!(format!(
+        "https://api.github.com/repos/{RENAMED}/compare/{enrolled}...{enrolled}"
+    ));
+    packet["head_continuity"] = json!(raw);
+    packet["merged_continuity"] = json!(raw);
+    packet["anchor_registry"] = json!(original_registry);
+    packet["head_registry"] = json!(original_registry);
+    packet["checked_revision"] = json!(enrolled);
+    let location: origin::PaperRepositoryLocation = serde_json::from_value(packet).unwrap();
+    let (proposal, audit) = source_review::paths("add-zero");
+    let before = [
+        REGISTRY,
+        proposal.as_str(),
+        audit.as_str(),
+        origin::PAPER_CONTINUITY_PATH,
+    ]
+    .map(|path| fs::read(repo.join(path)).unwrap());
+    assert!(install::init(repo, RENAMED, "main", HARNESS, install::Profile::Mathlib).is_err());
+    for _ in 0..2 {
+        install::init_at_location(repo, &location, "main", HARNESS, install::Profile::Mathlib)
+            .unwrap();
+    }
+    let after = [
+        REGISTRY,
+        proposal.as_str(),
+        audit.as_str(),
+        origin::PAPER_CONTINUITY_PATH,
+    ]
+    .map(|path| fs::read(repo.join(path)).unwrap());
+    assert_eq!(before, after);
+    let mut copied = location;
+    copied.repository["id"] = json!(999);
+    assert!(
+        install::init_at_location(repo, &copied, "main", HARNESS, install::Profile::Mathlib)
+            .is_err()
+    );
 }

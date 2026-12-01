@@ -226,3 +226,140 @@ maintenance can update those pins using a reviewed template revision.
 When a new profile changes the checker-pinned foundation, the owner
 validates the new foundation and statements with the corresponding
 checker before admitting the coordinated update.
+
+## Finite same-repository location continuity
+
+`Registry.repository` is immutable semantic origin. A DOI/title repository name
+is navigation, not a new mathematical identity. The optional protected file
+`lean/repository-continuity.json` has schema
+`mathesis.paper-repository-continuity.v1` and the Core-owned Rust type
+`PaperRepositoryContinuity` in `layer2-core/src/model/paper_origin.rs`. The
+independent SDK compiles that same I/O-free source module; it does not implement
+another alias policy or depend on the API runtime. The fields are:
+
+- `provider`: exactly `github.com`;
+- `repository_id`: the positive immutable GitHub repository ID;
+- `origin_repository`: the exact historical registry owner/name;
+- `current_repository`: one exact admitted destination owner/name;
+- `anchor_revision` and `anchor_registry_sha256`: the full original base commit
+  and SHA-256 of its exact `lean/targets.json` bytes;
+- `owner_pull_request`: the actual protected maintenance PR admitting this file.
+
+This v1 contract supports one rename within the same exact GitHub owner. It
+admits neither transfers, replacement repositories, generic aliases, provider
+changes nor another rename. Ordinary title edits do not change it. No DOI value
+in this contract creates or verifies an archive DOI; the existing DOI owner and
+naming planner retain that responsibility.
+
+First adopt the compatible checker/workflow pin through ordinary owner
+maintenance. Before a physical rename, use a separate protected maintenance PR
+that adds only this file. Its base is the anchor, its number is the recorded PR,
+and both authenticated event repository IDs must equal `repository_id`. The
+provider event must still name the original registry repository. This produces
+zero proof shards and no proof credit. It cannot change source, registry,
+environment, policy or proofs. Once admitted, the exact continuity bytes remain
+immutable; proof PRs cannot add, edit or remove them. The trusted base/event
+check accepts only the origin or the one destination with the same provider ID.
+Repositories without this file retain the original exact-name behavior and
+original input-digest/serialization format.
+
+`publisher::authenticate_paper_location` uses the existing `Github` port for
+read-only provider authentication. It reads current repository metadata, the
+actual merged owner PR and its base repository ID/default-branch binding, the
+actual human merger and current admin/maintain permission, the exact changed
+file list, the original anchor registry, the head registry and continuity at
+head/merge/current revision. It requires identical original registry bytes,
+identical continuity bytes and merge ancestry at the checked current revision.
+The original PR head and merge revision remain in the returned evidence. New
+proof publication authenticates this admission separately from the existing
+source admission; ordinary proof, kernel, release and auto-merge gates remain.
+Target elaboration at a new location uses the same authenticated origin. New
+plans bind the continuity record into their input digest. Historical v1 plans
+without a record retain their exact digest, source packets and receipt format.
+
+The existing Rust CLI exposes these interfaces:
+
+```text
+paper-location <current-owner/name> <full-current-revision> <location.json>
+paper-init-at-location <destination> <location.json> <branch> <harness-sha> <mathlib|trureturing>
+```
+
+The first command retrieves and validates `PaperRepositoryLocation` through the
+existing authenticated GitHub transport. It performs GETs only. The second
+consumes that trusted packet and the exact locally installed continuity bytes,
+then runs the ordinary installer against the original registry origin. It
+preserves the registry and all original preparation/proof bytes. The ordinary
+`paper-init` remains strict. JSON from a contributor is not authenticated
+provider evidence: the caller must obtain the packet through this read-only
+adapter or the same verified GitHub port. There is no signature or new provider
+fact service implicit in serialization.
+
+The additive optional feed field `repository_location` transports that same
+packet to the API. It contains `continuity`, raw `repository`, `owner_pr`,
+`owner_permission`, `changed_files` and `comparison` provider facts; the exact
+UTF-8 `head_continuity`, `merged_continuity`, `anchor_registry`, `head_registry`
+bytes; and `checked_revision`. The producer must fetch compare/{merge}...{revision}
+for that exact revision; an unrelated comparison response cannot be relabelled.
+Core validates these bindings at the feed's `registry_revision` before source
+extraction. Its transport authority remains the configured catalog importer;
+the packet is preserved provider evidence, not a self-authenticating credential.
+
+A migrated feed keeps `identity` as `<origin_repository>/<target-id>` and uses
+`repository_url` for the current navigation location. Original source/target,
+proposal/audit/owner PR, elaboration, proof, receipt, release, run and credit
+references retain their actual names, bytes, IDs and revisions. Source/target
+links may use only the origin or exact admitted destination. Each original
+proof's links must still match its own receipt repository exactly, and each
+elaboration's links its own record repository exactly. Old proofs are never
+rewritten to the new address. Repeated targets and repeated provider PR evidence
+are rejected; ranking, identity/author exclusions, optional export matching and
+canonical shared-request reservation remain unchanged. Source URLs remain exact,
+so historical library export comparisons and original credit deduplication do
+not acquire a new spelling.
+
+Route words such as `blob`, `tree` and `pull` are valid repository/owner names.
+Read source and target routes only after the exact current or admitted origin
+repository boundary, retaining the complete revision and deep source path.
+Participation stays on the current repository; original proof and elaboration
+links stay bound to their own receipt/record repository. Optional proof-export
+references read the terminal `/pull/<number>` route and retain exact receipt
+matching. A repository prefix or a copied foreign source is not admitted.
+
+Location `checked_revision` and active elaboration `registry_revision` must refer
+to the genuinely checked post-enrollment revision. An older elaboration at R
+cannot be relabelled as M to satisfy enrollment or cutover; preserve its original
+packet and obtain the required current elaboration through the existing path.
+
+### Separate catalog adaptation and cutover
+
+The catalog consumer and ordinary publisher remain strict until they explicitly
+adopt this contract. In that downstream repository, the required existing
+interfaces are:
+
+1. `src/paper_targets.rs::validate_repository_origin` and `inspect`: obtain the
+   current provider ID/full name, authenticate the installed continuity through
+   the owning Rust interface, retain the original registry/source admission and
+   historical checker/environment/plan/receipt validation, then emit the optional
+   packet and stable origin identity above. A mapping/DOI/alias alone grants no
+   compatibility. An archive's explicit repository association still needs
+   authentic provider resolution; changing a generated mapping is insufficient.
+2. The ordinary `publish apply` pre-write origin guard: consume the same exact
+   admitted contract before any write to a renamed enrolled paper. Preserve the
+   original registry and all scientific, Git/provider, CI/release and credit
+   artifacts. It must not rewrite `Registry.repository` or source packets.
+3. Historical proof inspection: reconstruct the original event/name with
+   `paper-history-plan`, the original base/target/environment/checker and exact
+   original assets. Preserve original run URLs and provider operation packets.
+   This change does not reinterpret a saved pending publisher operation or
+   republish an old receipt under a new provider identity. Complete/reconcile
+   active operations at the existing safe terminal boundary before cutover.
+4. Apply the separately reviewed name/mapping/alias and Pages redirect change
+   only after provider-ID before/after checks, current native CI, original
+   receipt/credit readback, repeats and meaningful failure/recovery checks. In
+   particular Hanna's three ready targets and the McCormack–Zelinsky verified
+   proof remain on their existing names until that downstream gate passes.
+
+This core implementation performs no rename, mapping change, archive deposit,
+GitHub/settings/App update or external operation. Native compilation, the new
+behavior tests and real proof CI remain required caller gates; formatting and
+metadata checks alone establish no proof or migration acceptance.
