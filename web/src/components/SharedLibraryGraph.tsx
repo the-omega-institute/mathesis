@@ -9,13 +9,19 @@ import {
   type FormalizationNode,
 } from '../lib/formalizationLibrary';
 import { findSubject, subjectGroups } from '../lib/subjects';
-import { useRouter } from '../routing/router';
+import { Link, useRouter } from '../routing/router';
 import '../styles/subjects.css';
-import { t, useLocale } from '../i18n/locale';
+import { t, useLocale, type Locale } from '../i18n/locale';
 import { loadSharedLibrary } from '../lib/sharedLibrary';
 import { Async, ExternalLink } from './ui';
-import { LatexText } from './Markdown';
+import { LatexText, Markdown } from './Markdown';
 import { useApi } from '../api/context';
+import { PaperProofTargetProofs, paperTargetRoute, paperTargetStatus } from './PaperProofTarget';
+import { submittedProof } from '../lib/paperRequestAlias';
+
+function nodeTitle(node: FormalizationNode, locale: Locale) {
+  return node.paperTarget?.translations?.[locale]?.title ?? node.title;
+}
 
 /** The mathematical library is available before and without any paper records. */
 export function SharedLibraryGraph({ focus, msc }: { focus?: string; msc?: string }) {
@@ -28,7 +34,14 @@ export function SharedLibraryGraph({ focus, msc }: { focus?: string; msc?: strin
   const data = useMemo(
     () =>
       library.value
-        ? formalizationLibrary(library.value, [], [], [], requests.value?.requests ?? [])
+        ? formalizationLibrary(
+            library.value,
+            [],
+            [],
+            [],
+            requests.value?.requests ?? [],
+            requests.value?.paper_targets ?? [],
+          )
         : undefined,
     [library.value, requests.value],
   );
@@ -54,7 +67,10 @@ export function SharedLibraryGraph({ focus, msc }: { focus?: string; msc?: strin
             data={data}
             domain={subject}
             initialFocus={target?.id}
-            onRefresh={library.reload}
+            onRefresh={() => {
+              library.reload();
+              requests.reload();
+            }}
           />
         ) : (
           <p>{t('No formalizations are listed in this subject yet.')}</p>
@@ -115,6 +131,10 @@ function LibraryExplorer({
   );
   const geometry = useMemo(() => frame(visible, width), [visible, width]);
   const node = byId.get(selected);
+  const paperReading = node?.paperTarget
+    ? (node.paperTarget.translations?.[locale] ?? node.paperTarget.reading)
+    : undefined;
+  const contributed = !!node?.request && submittedProof(node.request);
   const related = useMemo(
     () =>
       new Set(
@@ -234,7 +254,7 @@ function LibraryExplorer({
       if (active || neighbor || viewport.zoom > 12) {
         context.fillStyle = ink;
         context.font = '12px sans-serif';
-        context.fillText(node.title, p.x + 7, p.y + 4, 260);
+        context.fillText(nodeTitle(node, locale), p.x + 7, p.y + 4, 260);
       }
     }
   }, [
@@ -419,23 +439,55 @@ function LibraryExplorer({
         <aside className="shared-library-detail">
           {node ? (
             <>
-              <h3>{node.title}</h3>
+              <h3>{paperReading?.title ?? node.title}</h3>
               <p className="muted">
                 {node.subjects.map((code) => t(findSubject(code)!.title)).join(' · ')}
                 {' · '}
-                {t(node.formalized ? 'Formalized' : 'Awaiting formalization')}
+                {contributed
+                  ? t('Proof contributed · awaiting library review')
+                  : node.paperTarget
+                    ? paperTargetStatus(node.paperTarget)
+                    : t(node.formalized ? 'Formalized' : 'Awaiting formalization')}
+                {contributed && node.formalized && node.paperTarget ? (
+                  <> · {paperTargetStatus(node.paperTarget)}</>
+                ) : null}
               </p>
               {!node.subjects.includes(domain) ? (
                 <p className="muted">{t('Prerequisite from another subject')}</p>
               ) : null}
-              {node.abstract ? <LatexText source={node.abstract} /> : null}
+              {paperReading?.statement || node.abstract ? (
+                <LatexText source={paperReading?.statement ?? node.abstract} />
+              ) : null}
+              {paperReading ? (
+                <>
+                  <h4>{t('Why this result matters')}</h4>
+                  <Markdown text={paperReading.value} skipHtml />
+                </>
+              ) : null}
               <p>
-                {node.request ? (
+                {contributed && node.request?.lean_source ? (
+                  <>
+                    <ExternalLink href={node.request.lean_source}>
+                      {t('Read the contributed proof')}
+                    </ExternalLink>
+                    {' · '}
+                  </>
+                ) : null}
+                {node.paperTarget ? (
+                  <Link to={paperTargetRoute(node.paperTarget.identity)}>
+                    {t(
+                      node.paperTarget.state === 'ready' && !contributed
+                        ? 'Contribute a Lean proof'
+                        : 'Open formalization target',
+                    )}
+                  </Link>
+                ) : node.request ? (
                   <SharedRequestLink url={node.source}>{t('Open request')}</SharedRequestLink>
                 ) : (
                   <ExternalLink href={node.source}>{t('Lean source')}</ExternalLink>
                 )}
               </p>
+              {node.paperTarget ? <PaperProofTargetProofs target={node.paperTarget} /> : null}
               {(['before', 'after'] as const).map((direction) => {
                 const items = neighbors(direction);
                 return items.length ? (
@@ -447,7 +499,7 @@ function LibraryExplorer({
                       {items.slice(0, 20).map((neighbor) => (
                         <li key={neighbor.id}>
                           <button className="text-button" onClick={() => focus(neighbor.id)}>
-                            {neighbor.title}
+                            {nodeTitle(neighbor, locale)}
                           </button>
                         </li>
                       ))}
@@ -459,7 +511,7 @@ function LibraryExplorer({
                           {items.slice(20).map((neighbor) => (
                             <li key={neighbor.id}>
                               <button className="text-button" onClick={() => focus(neighbor.id)}>
-                                {neighbor.title}
+                                {nodeTitle(neighbor, locale)}
                               </button>
                             </li>
                           ))}
@@ -482,7 +534,7 @@ function LibraryExplorer({
                 {subjectNodes.slice(0, 8).map((item) => (
                   <li key={item.id}>
                     <button className="text-button" onClick={() => focus(item.id)}>
-                      {item.title}
+                      {nodeTitle(item, locale)}
                     </button>
                   </li>
                 ))}
@@ -496,7 +548,7 @@ function LibraryExplorer({
                     {subjectNodes.slice(8).map((item) => (
                       <li key={item.id}>
                         <button className="text-button" onClick={() => focus(item.id)}>
-                          {item.title}
+                          {nodeTitle(item, locale)}
                         </button>
                       </li>
                     ))}

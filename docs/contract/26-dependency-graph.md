@@ -50,3 +50,17 @@ proof dependencies. GitHub request links remain contribution links: neither a li
 nor an issue closure is converted into a proof state. Importing these data starts no
 review/build and grants no Mathesis receipt or leaderboard credit. Existing exact
 statement and citation views remain available through their links.
+
+The same public request snapshot supplies paper-owned targets independently of
+the archive listing. Ready/preparing targets are hollow; a verified target needs
+its API-admitted original proved receipt to become solid. A checked negation or
+source conflict never promotes the positive statement. Digest-valid request
+aliases share one graph node, preserving canonical coordination and original
+paper proof attribution. An existing contributed-proof reservation and its
+shared-library review status remain primary beside a checked paper replay;
+the replay does not reopen proof intake. Selecting a paper target opens the
+existing in-site target/participation reader; source associations add no
+proof-dependency arrows.
+Missing subject metadata stays unclassified unless an existing source-context
+or editorial paper classification supplies it. Refresh updates both the library
+and this task/proof snapshot; a failed task refresh does not hide the library.

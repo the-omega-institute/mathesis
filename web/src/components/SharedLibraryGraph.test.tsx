@@ -1,5 +1,5 @@
 import { beforeEach, expect, it, vi } from 'vitest';
-import { screen, waitFor } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { fakeApi, renderWithApp } from '../test/render';
 import type { CollectedPaper } from '../api/types';
@@ -7,6 +7,8 @@ import type { SharedLibrary } from '../lib/sharedLibrary';
 import { loadSharedLibrary } from '../lib/sharedLibrary';
 import { SharedLibraryGraph } from './SharedLibraryGraph';
 import { FormalizationsPage } from '../pages/Formalizations';
+import { paper737, request737, originalProof737 } from '../test/paper737Fixture';
+import { setLocale } from '../i18n/locale';
 
 vi.mock('../lib/sharedLibrary', async (original) => ({
   ...(await original<typeof import('../lib/sharedLibrary')>()),
@@ -106,4 +108,123 @@ it('keeps the published library available when the shared request feed is unavai
   expect(await screen.findByRole('heading', { name: 'Quantum theory' })).toBeInTheDocument();
   expect(screen.getByRole('img', { name: /Mathematical dependency graph/ })).toBeInTheDocument();
   expect(api.sharedFormalizationRequests).toHaveBeenCalled();
+});
+
+it('opens a ready paper target from the graph with its purpose and the same in-site proof route', async () => {
+  const user = userEvent.setup();
+  const target = {
+    ...paper737,
+    identity: 'example/paper/ready',
+    request_alias: undefined,
+    work: 'hanna-a381355',
+    state: 'ready' as const,
+  };
+  const api = fakeApi({
+    sharedFormalizationRequests: vi.fn(async () => ({
+      revision: 1,
+      observed_at: '2026-12-01T19:08:22Z',
+      requests: [],
+      paper_targets: [target],
+    })),
+  });
+  renderWithApp(<SharedLibraryGraph msc="11" />, api);
+  await user.click(await screen.findByRole('button', { name: target.reading.title }));
+  expect(screen.getByText(/Ready for a Lean proof/)).toBeVisible();
+  expect(screen.getByRole('heading', { name: 'Why this result matters' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Contribute a Lean proof' })).toHaveAttribute(
+    'href',
+    `/formalizations?view=list&target=${encodeURIComponent(target.identity)}`,
+  );
+  expect(api.listCollectedPapers).not.toHaveBeenCalled();
+  await user.click(screen.getByRole('button', { name: 'Refresh library' }));
+  await waitFor(() => expect(api.sharedFormalizationRequests).toHaveBeenCalledTimes(2));
+});
+
+it('shows the original checked paper proof and contributor without offering duplicate proof intake', async () => {
+  const user = userEvent.setup();
+  const target = { ...paper737, state: 'verified' as const, proofs: [originalProof737] };
+  const api = fakeApi({
+    sharedFormalizationRequests: async () => ({
+      revision: 1,
+      observed_at: '2026-12-01T19:08:22Z',
+      requests: [request737],
+      paper_targets: [target],
+    }),
+  });
+  renderWithApp(<SharedLibraryGraph msc="11" />, api);
+  await user.click(await screen.findByRole('button', { name: target.reading.title }));
+  expect(screen.getByText(/Verified in Lean/)).toBeVisible();
+  expect(screen.getByText(/Proof contributed · awaiting library review/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Read the contributed proof' })).toHaveAttribute(
+    'href',
+    request737.lean_source,
+  );
+  expect(screen.getByRole('link', { name: 'Original verification receipt' })).toHaveAttribute(
+    'href',
+    originalProof737.receipt_url,
+  );
+  expect(screen.getByRole('link', { name: originalProof737.contributor.login })).toHaveAttribute(
+    'href',
+    originalProof737.contributor.url,
+  );
+  expect(screen.queryByRole('link', { name: 'Contribute a Lean proof' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open formalization target' })).toHaveAttribute(
+    'href',
+    `/formalizations?view=list&target=${encodeURIComponent(target.identity)}`,
+  );
+});
+
+it('keeps a canonical contributed proof reserved even while a paper alias remains ready', async () => {
+  const user = userEvent.setup();
+  const target = { ...paper737, state: 'ready' as const };
+  const api = fakeApi({
+    sharedFormalizationRequests: async () => ({
+      revision: 1,
+      observed_at: '2026-12-01T19:08:22Z',
+      requests: [request737],
+      paper_targets: [target],
+    }),
+  });
+  renderWithApp(<SharedLibraryGraph msc="11" />, api);
+  await user.click(await screen.findByRole('button', { name: target.reading.title }));
+  expect(screen.getByText(/Proof contributed · awaiting library review/)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Contribute a Lean proof' })).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Read the contributed proof' })).toHaveAttribute(
+    'href',
+    request737.lean_source,
+  );
+});
+
+it('uses the global language for paper target names, reading and participation links', async () => {
+  const user = userEvent.setup();
+  const target = {
+    ...paper737,
+    request_alias: undefined,
+    state: 'ready' as const,
+    translations: {
+      zh: {
+        title: '两个起点的排除',
+        statement: '这里是完整命题。',
+        value: '这给出尖锐的起始指数。',
+      },
+    },
+  };
+  const api = fakeApi({
+    sharedFormalizationRequests: async () => ({
+      revision: 1,
+      observed_at: '2026-12-01T19:08:22Z',
+      requests: [],
+      paper_targets: [target],
+    }),
+  });
+  renderWithApp(<SharedLibraryGraph msc="11" />, api);
+  act(() => setLocale('zh'));
+  await user.click(await screen.findByRole('button', { name: target.translations.zh.title }));
+  expect(screen.getByRole('heading', { name: target.translations.zh.title })).toBeVisible();
+  expect(screen.getByText(target.translations.zh.statement)).toBeVisible();
+  expect(screen.getByText(target.translations.zh.value)).toBeVisible();
+  expect(screen.getByRole('link', { name: '贡献 Lean 证明' })).toHaveAttribute(
+    'href',
+    `/formalizations?view=list&target=${encodeURIComponent(target.identity)}`,
+  );
 });

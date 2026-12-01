@@ -6,6 +6,7 @@ import {
   layoutFormalizationLibrary,
   subjectFormalizationLibrary,
 } from './formalizationLibrary';
+import { paper737, request737, originalProof737 } from '../test/paper737Fixture';
 
 const commit = 'b'.repeat(40);
 const library: SharedLibrary = {
@@ -45,6 +46,84 @@ const paper = {
 } as CollectedPaper;
 
 describe('Mathesis formalization presentation', () => {
+  it('includes independent paper targets without inventing their proof dependencies', () => {
+    const ready = {
+      ...paper737,
+      request_alias: undefined,
+      identity: 'example/paper/ready',
+      work: 'hanna-a381355',
+      state: 'ready' as const,
+    };
+    const verified = {
+      ...paper737,
+      request_alias: undefined,
+      state: 'verified' as const,
+      proofs: [originalProof737],
+    };
+    const preparing = {
+      ...ready,
+      identity: 'example/new-paper/preparing',
+      work: 'unclassified-new-paper',
+      state: 'preparing' as const,
+    };
+    const graph = formalizationLibrary(library, [], [], [], [], [ready, verified, preparing]);
+    expect(graph.nodes).toHaveLength(library.nodes.length + 3);
+    const nodes = graph.nodes.filter((node) => node.paperTarget);
+    expect(nodes.map((node) => node.formalized)).toEqual([false, true, false]);
+    expect(nodes.map((node) => node.subjects)).toEqual([['11'], ['11'], ['00']]);
+    expect(graph.edges).toEqual(library.edges);
+    expect(subjectFormalizationLibrary(graph, '11').nodes).toContain(nodes[0]);
+    expect(subjectFormalizationLibrary(graph, '81').nodes).not.toContain(nodes[0]);
+  });
+  it('folds a checked paper alias into the same canonical node and preserves its original proof', () => {
+    const verified = { ...paper737, state: 'verified' as const, proofs: [originalProof737] };
+    const readyPort = {
+      ...paper737,
+      identity: 'example/paper-port/exclusions',
+      state: 'ready' as const,
+    };
+    const graph = formalizationLibrary(library, [], [], [], [request737], [verified, readyPort]);
+    expect(graph.nodes).toHaveLength(library.nodes.length + 1);
+    const node = graph.nodes.find((node) => node.request?.number === 737)!;
+    expect(node.id).toBe('request:737');
+    expect(node.formalized).toBe(true);
+    expect(node.paperTarget).toEqual(verified);
+    expect(node.paperTarget?.proofs).toEqual([originalProof737]);
+    expect(node.request).toBe(request737);
+  });
+  it('does not promote stale aliases, absent receipts or checked negations into positive graph results', () => {
+    const badAlias = {
+      ...paper737,
+      state: 'verified' as const,
+      proofs: [originalProof737],
+      request_alias: { ...paper737.request_alias!, target_digest: 'f'.repeat(64) },
+    };
+    const independent = { ...paper737, request_alias: undefined };
+    const graph = formalizationLibrary(
+      library,
+      [],
+      [],
+      [],
+      [request737],
+      [
+        badAlias,
+        { ...independent, state: 'verified', proofs: [] },
+        {
+          ...independent,
+          state: 'disproved',
+          proofs: [{ ...originalProof737, outcome: 'disproved' }],
+        },
+        {
+          ...independent,
+          state: 'source_conflict',
+          proofs: [{ ...originalProof737, outcome: 'disproved' }],
+        },
+      ],
+    );
+    expect(graph.nodes).toHaveLength(library.nodes.length + 1);
+    expect(graph.nodes.find((node) => node.request?.number === 737)?.formalized).toBe(false);
+    expect(graph.nodes.some((node) => node.paperTarget)).toBe(false);
+  });
   it('retains published knowledge even without an associated Mathesis paper', () => {
     const unrelated = { ...library.nodes[0]!, id: 'Quantum/Unrelated' };
     const graph = formalizationLibrary({ ...library, nodes: [...library.nodes, unrelated] }, [
