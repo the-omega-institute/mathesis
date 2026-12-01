@@ -3,6 +3,63 @@
 Rust adapter for a small public proof-contribution repository. It uses the
 existing stateless verifier. See [the contract](../../docs/contract/35-fixed-target-contributions.md).
 
+For paper contributors, start with the three-step
+[paper proof guide](../../docs/CONTRIBUTE.md#prove-a-target-in-its-paper-repository).
+You can edit on GitHub and use the paper's **Mathesis paper proof** check without
+building this Rust package or Lean locally. Paper-owned targets use the
+[native paper protocol](../../docs/contract/36-paper-target-contributions.md);
+the shared-request commands below retain their existing scope.
+
+## Optional native CLI for paper workspaces
+
+`paper-prepare <paper-repository> <target-id>` creates a local editor workspace;
+it is optional for a proof PR. If you already have the binary at the paper's
+pinned revision, invoke its full path. A bare `mathesis-proof-harness` command
+works only when its containing directory is on `PATH`.
+
+To build the CLI from source, you need Git and Rust. Follow the
+[official Rust installation guide](https://www.rust-lang.org/tools/install)
+if needed, and make Rust **1.95.0** available through rustup
+(`rustup toolchain install 1.95.0 --profile minimal`). This is the toolchain
+used by the paper workflow; the package's declared minimum is Rust 1.93.
+Copy the full 40-character `harness_revision` from your paper's
+`lean/targets.json`, not a moving branch. Clone Mathesis once into a dedicated
+tools checkout **outside the paper repository**, and reuse it for later work.
+Replace the absolute paths and revision below before running:
+
+```sh
+paper_repo=/absolute/path/to/your-paper
+mathesis_checkout=/absolute/path/outside-your-paper/mathesis-checker
+harness_revision=FULL_40_CHARACTER_HARNESS_REVISION
+
+# First use only; reuse this dedicated checkout thereafter.
+git clone https://github.com/the-omega-institute/mathesis.git "$mathesis_checkout"
+git -C "$mathesis_checkout" checkout --detach "$harness_revision"
+harness_build="$mathesis_checkout/.proof-harness-build/$harness_revision"
+cargo +1.95.0 build --locked --release \
+  --manifest-path "$mathesis_checkout/sdk/proof-harness/Cargo.toml" \
+  --target-dir "$harness_build"
+"$harness_build/release/mathesis-proof-harness" paper-prepare "$paper_repo" TARGET_ID
+```
+
+For a later pin not already in that dedicated checkout, fetch the required
+revision before checking it out. The explicit output directory makes the binary
+path unambiguous; building the package does not install it on `PATH`. These
+commands build the Rust harness, not a local Lean/Mathlib environment. They use
+the same locked package and release build as the
+[paper workflow](templates/paper/proof.yml), with an explicit toolchain and output
+directory. No prebuilt download or separate installer is assumed.
+
+Preparation creates `lean/.proof-work/TARGET_ID/`, links the editable
+`lean/proofs/TARGET_ID/Solution.lean` and helper roots, and prints optional local
+Lean commands. A new solution contains a pending `sorry`; replace it with a
+complete proof. Reruns preserve authored solutions; rerun after adding helper
+roots. Local Lean checking requires the pinned Lean tooling and dependencies
+separately. Submit only that target's proof/helpers and read the actual PR check;
+neither workspace preparation nor local compilation issues a proof receipt.
+
+## Shared-request harness and maintainer commands
+
 ```sh
 cargo test --locked
 cargo clippy --locked --all-targets -- -D warnings
