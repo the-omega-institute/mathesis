@@ -38,6 +38,76 @@ const request: SharedFormalizationRequest = {
   lean_source: null,
 };
 
+it('omits curated administrative requester attribution while preserving mathematical and proof credit', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=563');
+  const row: SharedFormalizationRequest = {
+    ...coefficientRequest,
+    requested_by: 'AlyciaBHZ',
+    state: 'merged',
+    contribution_target: null,
+    curated_target: {
+      request: 563,
+      request_kind: 'formalization',
+      source_digest: coefficientRequest.source_digest!,
+      statement: 'The source coefficient congruence.',
+      motivation: 'This lemma supplies the integral construction.',
+      known_evidence: '',
+      credit: 'Written result by Haobo Ma and Wenlin Zhang; sequence question by Paul D. Hanna.',
+      references: [coefficientRequest.contribution_target!.source_url],
+      state: 'fixed_target',
+      basis: 'existing_admitted_target',
+      gaps: [],
+      translations: {},
+    },
+    completions: [
+      {
+        url: 'https://github.com/example/library/pull/3',
+        revision: 'a'.repeat(40),
+        merged_at: request.updated_at,
+        contributor: { login: 'AlyciaBHZ', url: 'https://github.com/AlyciaBHZ', agent: false },
+        ranked: false,
+      },
+    ],
+  };
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [row],
+      }),
+    }),
+  );
+  expect(await screen.findByRole('heading', { name: coefficientRequest.title })).toBeVisible();
+  expect(screen.queryByText('Proposed by')).not.toBeInTheDocument();
+  expect(screen.queryByText('Requested by')).not.toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'AlyciaBHZ' })).toHaveAttribute(
+    'href',
+    'https://github.com/AlyciaBHZ',
+  );
+  await userEvent.click(screen.getByText('References and credit'));
+  expect(screen.getByText(/Written result by Haobo Ma and Wenlin Zhang/)).toBeVisible();
+  expect(screen.getByRole('link', { name: row.curated_target!.references[0] })).toBeVisible();
+});
+
+it('labels an uncurated request submitter without implying mathematical authorship', async () => {
+  window.history.replaceState(null, '', '/formalizations?view=list&request=575');
+  renderWithApp(
+    <FormalizationsPage view="list" />,
+    fakeApi({
+      sharedFormalizationRequests: async () => ({
+        revision: 1,
+        observed_at: request.updated_at,
+        requests: [request],
+      }),
+    }),
+  );
+  expect(await screen.findByText('Requested by')).toBeVisible();
+  expect(screen.getByText('researcher')).toBeVisible();
+  expect(screen.queryByText('Proposed by')).not.toBeInTheDocument();
+});
+
 it('opens a paper-owned target from the same ready pool and keeps paper evidence at target scope', async () => {
   const repo = 'https://github.com/example/paper';
   const revision = 'a'.repeat(40);
@@ -106,7 +176,7 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
   await userEvent.click(detail);
   expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toHaveAttribute(
     'href',
-    `${repo}/new/main?filename=lean%2Fproofs%2Ffinite-bound%2FSolution.lean`,
+    target.contribution_url,
   );
   expect(screen.getByText(/Written result · Main target/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Fixture paper' })).toHaveAttribute(
@@ -199,15 +269,15 @@ it('joins explicit paper aliases to the existing request and counts each ready t
   await userEvent.type(screen.getByRole('searchbox'), target.reading.title);
   expect(canonical).toBeVisible();
   await userEvent.click(canonical);
-  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Open proof workspace' })).toBeNull();
   expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toHaveAttribute(
     'href',
-    `${repo}/new/main?filename=lean%2Fproofs%2Flow-coefficients%2FSolution.lean`,
+    target.contribution_url,
   );
   expect(screen.getAllByRole('region', { name: 'How to contribute this proof' })).toHaveLength(1);
   expect(screen.queryByRole('link', { name: 'Claim this target' })).toBeNull();
   const user = userEvent.setup();
-  await user.click(screen.getByText('Proof submission steps'));
+  await user.click(screen.getByText('Proof rules and local setup'));
   expect(screen.getByText('example/paper:main')).toBeVisible();
   expect(screen.getByText(/Checks → Mathesis paper proof/)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Contribution guide' })).toHaveAttribute(
@@ -219,8 +289,8 @@ it('joins explicit paper aliases to the existing request and counts each ready t
     target.target_url,
   );
   expect(screen.queryByText('mathesis-papers/contribute:main')).toBeNull();
-  await user.click(screen.getByText('Let your agent work on this target'));
-  await user.click(screen.getByRole('button', { name: 'Copy instructions for this target' }));
+  await user.click(screen.getByText('Read instructions for your AI'));
+  await user.click(screen.getByRole('button', { name: 'Copy instructions for your AI' }));
   const prompt = await navigator.clipboard.readText();
   expect(prompt).toContain('example/paper:main');
   expect(prompt).toContain(target.solution_path);
@@ -231,8 +301,8 @@ it('joins explicit paper aliases to the existing request and counts each ready t
   expect(prompt).not.toContain('/claim');
   act(() => setLocale('zh'));
   expect(screen.getByRole('link', { name: '在论文仓库提交证明' })).toBeVisible();
-  expect(screen.getByText(/在该论文 PR 中打开 Checks/)).toBeVisible();
-  await user.click(screen.getByRole('button', { name: '已复制' }));
+  expect(screen.getByText(/在 Checks → Mathesis paper proof/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '复制给自己 AI 的指令' }));
   expect(await navigator.clipboard.readText()).toContain('向 example/paper:main 提交');
   act(() => setLocale('en'));
   act(() => {
@@ -253,7 +323,7 @@ it('joins explicit paper aliases to the existing request and counts each ready t
     'href',
     proof.receipt_url,
   );
-  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'Open proof workspace' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
 });
 
@@ -305,17 +375,17 @@ it.each(['source', 'target', 'preparing', 'missing-path'] as const)(
         }),
       }),
     );
-    const action = await screen.findByRole('link', { name: 'Write a proof on GitHub' });
+    const action = await screen.findByRole('link', { name: 'Open proof workspace' });
     const url = new URL(action.getAttribute('href')!);
     expect(url.origin + url.pathname).toBe(
-      'https://github.com/mathesis-papers/contribute/new/main',
+      'https://github.com/mathesis-papers/contribute/tree/main',
     );
-    expect(url.searchParams.get('filename')).toBe('proofs/request-563/Solution.lean');
+    expect(screen.getByText('proofs/request-563/Solution.lean')).toBeVisible();
     expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
-    expect(screen.getByRole('link', { name: 'Claim this target' })).toHaveAttribute(
-      'href',
-      `${coefficientRequest.url}#new_comment_field`,
-    );
+    await userEvent.click(screen.getByText('Shared-request coordination'));
+    expect(
+      screen.getByRole('link', { name: 'Coordinate on the original request' }),
+    ).toHaveAttribute('href', `${coefficientRequest.url}#new_comment_field`);
   },
 );
 
@@ -351,16 +421,16 @@ it('starts with prioritized ready targets and exposes source-specific guidance w
     'formal power series',
   );
   await userEvent.click(screen.getByRole('link', { name: coefficientRequest.title }));
-  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open proof workspace' })).toBeVisible();
   expect(screen.getByText(/supplies the integral construction in request 565/)).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Prerequisites', hidden: true })).not.toBeVisible();
   await userEvent.click(screen.getByText('Prerequisites and proof plan'));
   expect(screen.getByText(/supplies the integral construction in request 565/)).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Prerequisites' })).toBeVisible();
   expect(screen.getByText(/retain m = 1, composite m and j = N/)).toBeVisible();
-  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toHaveAttribute(
+  expect(screen.getByRole('link', { name: 'Open proof workspace' })).toHaveAttribute(
     'href',
-    expect.stringContaining('filename=proofs%2Frequest-563%2FSolution.lean'),
+    'https://github.com/mathesis-papers/contribute/tree/main',
   );
   expect(screen.queryByText('Sign in to submit a Lean solution')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Submit for verification' })).not.toBeInTheDocument();
@@ -575,25 +645,26 @@ it('offers the complete fixed statement only for a prepared target and filters t
   await user.click(screen.getByRole('link', { name: /A sharp density bound/ }));
   expect(await screen.findByText('A complete mathematical statement.')).toBeVisible();
   const submit = new URL(
-    screen.getByRole('link', { name: 'Write a proof on GitHub' }).getAttribute('href')!,
+    screen.getByRole('link', { name: 'Open proof workspace' }).getAttribute('href')!,
   );
   expect(submit.origin + submit.pathname).toBe(
-    'https://github.com/mathesis-papers/contribute/new/main',
+    'https://github.com/mathesis-papers/contribute/tree/main',
   );
-  expect(submit.searchParams.get('filename')).toBe('proofs/request-575/Solution.lean');
-  expect(submit.searchParams.get('value')).toContain(
-    'theorem wishpool_solution : wishpool_target_prop',
-  );
-  expect(screen.getByRole('link', { name: 'Coordinate with the contributors' })).toHaveAttribute(
+  expect(screen.getByText('proofs/request-575/Solution.lean')).toBeVisible();
+  expect(screen.getByText('proofs/request-575/Modules/**/*.lean')).toBeVisible();
+  await user.click(screen.getByText('Shared-request coordination'));
+  expect(screen.getByRole('link', { name: 'Coordinate on the original request' })).toHaveAttribute(
     'href',
     url + '#new_comment_field',
   );
-  expect(screen.getByText('mathesis-papers/contribute:main')).not.toBeVisible();
-  await user.click(screen.getByText('Proof submission steps'));
   expect(screen.getByText('mathesis-papers/contribute:main')).toBeVisible();
-  expect(screen.getByText(/The checks run automatically/)).toBeVisible();
-  await user.click(screen.getByText('Let your agent work on this target'));
-  await user.click(screen.getByRole('button', { name: 'Copy instructions for this target' }));
+  await user.click(screen.getByText('Proof rules and local setup'));
+  expect(screen.getByText('mathesis-papers/contribute:main')).toBeVisible();
+  expect(
+    screen.getByText(/Include this target link. Read Checks → Mathesis contribution/),
+  ).toBeVisible();
+  await user.click(screen.getByText('Read instructions for your AI'));
+  await user.click(screen.getByRole('button', { name: 'Copy instructions for your AI' }));
   const prompt = await navigator.clipboard.readText();
   expect(prompt).toContain('request-575');
   expect(prompt).toContain(prepared.revision);
@@ -613,9 +684,15 @@ it('offers the complete fixed statement only for a prepared target and filters t
   expect(screen.getByRole('link', { name: /A sharp density bound/ })).toBeVisible();
   expect(screen.queryByRole('link', { name: 'Text-only request' })).not.toBeInTheDocument();
 });
-it('lean entry uses shared requests publicly instead of creating another local proof job', async () => {
+it('lean entry presents the combined public target pool instead of creating another local proof job', async () => {
   const create = vi.fn();
   renderWithApp(<SubmitPage initialIntake="lean" />, fakeApi({ submitFormalization: create }));
+  expect(
+    screen.getByText(/Choose a ready target from paper repositories and shared requests/),
+  ).toBeVisible();
+  expect(
+    screen.queryByText(/contribute through its discussion and linked pull request/),
+  ).not.toBeInTheDocument();
   expect(
     await screen.findByText(
       'Formalization requests are being synchronized. Please check again shortly.',
@@ -733,16 +810,16 @@ it('gives an unclaimed target the exact claim command and a usable browser proof
   expect(
     await screen.findByRole('heading', { name: 'How to contribute this proof' }),
   ).toBeVisible();
-  expect(screen.getByText('/claim')).toBeVisible();
-  expect(screen.getByText(/installing Lean locally is optional/)).not.toBeVisible();
-  await userEvent.click(screen.getByText('Proof submission steps'));
-  expect(screen.getByText(/installing Lean locally is optional/)).toBeVisible();
+  expect(screen.queryByText('/claim')).not.toBeInTheDocument();
+  expect(screen.getByText(/Local Lean checking is optional/)).not.toBeVisible();
+  await userEvent.click(screen.getByText('Proof rules and local setup'));
+  expect(screen.getByText(/Local Lean checking is optional/)).toBeVisible();
   expect(screen.queryByText('Statement being prepared')).not.toBeInTheDocument();
-  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Open proof workspace' })).toBeVisible();
   const user = userEvent.setup();
-  await user.click(screen.getByText('Let your agent work on this target'));
+  await user.click(screen.getByText('Read instructions for your AI'));
   vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));
-  await user.click(screen.getByRole('button', { name: 'Copy instructions for this target' }));
+  await user.click(screen.getByRole('button', { name: 'Copy instructions for your AI' }));
   expect(await screen.findByRole('status')).toHaveTextContent(
     'Select and copy the instruction below.',
   );
@@ -800,7 +877,7 @@ it('shows target-specific value and preparation gaps while hiding registration m
     screen.queryByText('The request description is being synchronized.'),
   ).not.toBeInTheDocument();
   expect(screen.queryByText(/internal-only-sentinel/)).not.toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Open proof workspace' })).not.toBeInTheDocument();
   await userEvent.click(screen.getByText('Reusable evidence and its limits'));
   expect(screen.getByText(/prime-only lemma omits composite/)).toBeVisible();
   act(() => setLocale('zh'));
@@ -877,7 +954,7 @@ it('retains historical proof links while requiring scope review for a changed su
     screen.getByText(/Review the changed request scope against the historical statement\./),
   ).toBeVisible();
   expect(screen.queryByText('Proof contributed · awaiting library review')).not.toBeInTheDocument();
-  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: 'Open proof workspace' })).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Open source' })).toHaveAttribute(
     'href',
     expect.stringContaining('/proofs/request-575/Solution.lean'),
@@ -923,6 +1000,6 @@ it.each(['attribution_review', 'verification_maintenance'])(
       '#request-discussion-575',
     );
     expect(screen.queryByText(/The exact Lean target is being prepared/)).not.toBeInTheDocument();
-    expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Open proof workspace' })).not.toBeInTheDocument();
   },
 );

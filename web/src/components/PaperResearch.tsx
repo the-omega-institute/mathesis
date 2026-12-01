@@ -190,7 +190,7 @@ export function PaperResearch({
             </ul>
             <p className="small">
               {t(
-                'Claim a task in its shared discussion and link your proof pull request there. The request records its scope, contributors and outcome.',
+                'Open a target to read its exact proof instructions. Existing shared requests retain their discussion and coordination rules.',
               )}
             </p>
           </>

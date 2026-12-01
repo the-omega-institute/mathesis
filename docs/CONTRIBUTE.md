@@ -14,14 +14,23 @@ owns that submission.
 1. Choose a **ready** target. Read the exact Lean statement, mathematical value
    and cited source. In the paper repository these are recorded in
    `lean/targets.json` and `lean/targets/TARGET_ID/Target.lean`.
-2. Edit only `lean/proofs/TARGET_ID/Solution.lean` and, if needed, supporting
-   files under `lean/proofs/TARGET_ID/Modules/`. Use one target per PR. You can
-   create or edit these files in GitHub's browser editor; no local Rust or Lean
-   build is required. See [GitHub's file-creation instructions](https://docs.github.com/en/repositories/working-with-files/managing-files/creating-new-files).
+2. Fork/clone the paper repository, branch from its protected default branch,
+   and work with your editor or your own AI. Edit only
+   `lean/proofs/TARGET_ID/Solution.lean` and, if needed, supporting files under
+   `lean/proofs/TARGET_ID/Modules/`. Use one target per PR.
 3. Open a pull request in that paper repository and read the **Mathesis paper
    proof** check on its current revision. Correct a rejected proof in the same
    PR and read the new check. Keep the statement, dependencies and checks fixed;
    changes to those belong to owner maintenance.
+
+The paper's installed `lean/PROOF_SUBMISSION.md` contains ordinary Git commands,
+a copyable AI task and PR description, exact proof examples and a checklist.
+See the [reusable proof-submission template](../sdk/proof-harness/templates/paper/PROOF_SUBMISSION.md).
+No local Rust or Lean build is required to submit the proof files and use trusted
+CI. GitHub's browser editor is optional. If you use the pinned native
+`mathesis-proof-harness paper-prepare . TARGET_ID`, it creates a linked local
+editor workspace with the same guides; existing proof/helper edits and local
+guide notes survive reruns.
 
 Replace `TARGET_ID` with the exact registry key. The solution module is
 `Solution`; import `Target` and complete this starter declaration:
@@ -46,11 +55,39 @@ This paper PR route needs a GitHub account, with no shared Trureturing request
 registration or NyxID API token. Optional local workspace preparation, including
 how to obtain the pinned native CLI, is in the
 [proof-harness guide](../sdk/proof-harness/README.md#optional-native-cli-for-paper-workspaces).
-The trusted check verifies the exact target; ordinary conforming proofs need no
-additional mathematical approval. Mathesis displays original proof evidence and
+The trusted check reads the protected base's exact target and environment, accepts
+only that target's proof/helpers and requires Comparator, Lean kernel, NanoDa and
+the existing compiler checks in the offline sandbox. Proving a different theorem,
+changing the target/workflow, leaving a hole or adding an axiom fails. A maintenance
+check has no proof shard. Ordinary conforming proofs need no additional
+mathematical approval. Mathesis displays original proof evidence and
 applies the existing eligibility rules. Tests, self-work and ports/replays of
 already credited proofs add no new ranked points. Successful paper proof CI does
 not establish Trureturing library admission; export to that library is optional.
+Read the actual current head's outcome and its preserved original plan, receipt,
+kernel log and run/attempt. Missing publication evidence remains pending; a green
+badge alone does not supply a receipt or guarantee a ranked point.
+
+### Prepare a useful target in your paper
+
+Run `paper-init` in your existing paper repository using the chosen full harness
+revision and the default Mathlib profile. A main theorem is optional; each paper
+can have multiple separate formalization targets and unresolved questions.
+Follow the installed `lean/PROPOSITION.md`, also available as the
+[reusable proposition template](../sdk/proof-harness/templates/paper/PROPOSITION.md).
+It covers clear definitions, full quantifiers/assumptions/conclusions,
+boundary/equality/empty cases, nonvacuity, exact immutable source/credit and the
+specific mathematical use. It maps the worksheet to the existing strict native
+registry, original proposal and separate clause-level audit without extra fields.
+
+The owner admits the source correspondence and trusted policy through protected
+maintenance and pinned elaboration before proof intake. A model verdict, a URL,
+compilation or a filled checklist does not establish that correspondence. Keep
+gaps explicit while preparing; never invent importance or weaken a source to
+make it provable. See the [paper contract](contract/36-paper-target-contributions.md)
+for exact installation and admission evidence. This independent paper route uses
+Mathesis's own pool, solved evidence and leaderboard; existing Trureturing requests
+are an optional source with their original identities and completion rules.
 
 ### Existing shared requests
 

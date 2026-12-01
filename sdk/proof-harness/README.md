@@ -5,8 +5,13 @@ existing stateless verifier. See [the contract](../../docs/contract/35-fixed-tar
 
 For paper contributors, start with the three-step
 [paper proof guide](../../docs/CONTRIBUTE.md#prove-a-target-in-its-paper-repository).
-You can edit on GitHub and use the paper's **Mathesis paper proof** check without
-building this Rust package or Lean locally. Paper-owned targets use the
+Use your own editor or AI and ordinary Git/PRs; GitHub's browser editor is optional.
+You can use the paper's **Mathesis paper proof** check without building this Rust
+package or Lean locally. `paper-init` installs the concrete
+[proposition template](templates/paper/PROPOSITION.md) and
+[proof-submission template](templates/paper/PROOF_SUBMISSION.md) under `lean/`;
+`paper-prepare` also copies them into the local workspace while preserving local
+notes on reruns. Paper-owned targets use the
 [native paper protocol](../../docs/contract/36-paper-target-contributions.md);
 the shared-request commands below retain their existing scope.
 
@@ -52,7 +57,9 @@ directory. No prebuilt download or separate installer is assumed.
 
 Preparation creates `lean/.proof-work/TARGET_ID/`, links the editable
 `lean/proofs/TARGET_ID/Solution.lean` and helper roots, and prints optional local
-Lean commands. A new solution contains a pending `sorry`; replace it with a
+Lean commands. Its README and two standards include a copyable AI task, ordinary
+Git/PR steps, exact source-admission requirements and CI failure/credit behavior.
+A new solution contains a pending `sorry`; replace it with a
 complete proof. Reruns preserve authored solutions; rerun after adding helper
 roots. Local Lean checking requires the pinned Lean tooling and dependencies
 separately. Submit only that target's proof/helpers and read the actual PR check;

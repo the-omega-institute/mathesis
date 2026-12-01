@@ -3,8 +3,17 @@
 An open mathematical research platform for papers, conjectures, deep review,
 and independently verified Lean contributions. Formerly Wishpool.
 
-Start with **Papers** to discover research or **Formalizations** to contribute a
-proof. Lean projects can carry up to 512 modules with nested paths, original authors,
+[Mathesis website](https://mathesis-omega-research.apps.chrono-ai.fun) · [Find a proof target](https://mathesis-omega-research.apps.chrono-ai.fun/formalizations) · [How to contribute](https://mathesis-omega-research.apps.chrono-ai.fun/contribute)
+
+| Repository | Use it for |
+|---|---|
+| [the-omega-institute/mathesis](https://github.com/the-omega-institute/mathesis) | Platform source and development. |
+| [mathesis-papers/contribute](https://github.com/mathesis-papers/contribute) | Start a proof contribution with your own tools or AI. |
+| [mathesis-papers/paper-template](https://github.com/mathesis-papers/paper-template) | Set up a paper repository with exact Lean targets and proof CI. |
+| [mathesis-papers/formalization](https://github.com/mathesis-papers/formalization) | Read the public results and evidence index; use the task's contribution action to submit a proof. |
+| [mathesis-papers/catalog](https://github.com/mathesis-papers/catalog) | Maintain catalog synchronization and publication. |
+
+Lean projects can carry up to 512 modules with nested paths, original authors,
 formalization contributors, source references and a Git revision. Upload a project
 folder or archive, preserve dependency pins, and run compatibility preflight.
 Manuscript uploads accept version-bound computational evidence and certificates.
@@ -20,8 +29,10 @@ decision → immediate public display → private letter → Lean.
 - **Submit.** Upload `.tex`, `.zip` or `.tar.gz` for any kind. Conjectures also
   offer typed title, mathematical statement with TeX preview, background and
   origin; the typed form becomes an ordinary stored LaTeX source and PDF.
-- **Consent.** Each upload requires an unchecked third-party AI processing
-  agreement. Its version and server timestamp are stored; missing consent is refused.
+- **AI review request.** Uploading prepares a draft; clicking **Submit for review**
+  requests AI review. Upload and submit actions store the
+  `ai-review-request-2026-10-29` marker and server time. The only ordinary submission
+  checkbox is public display after acceptance.
 - **Confirm.** Authors confirm the extracted statements and dependencies.
   Paper/note main results are proved; conjectures have a main open claim.
 - **Review.** Short notes follow the paper pipeline. Papers pass on audited new

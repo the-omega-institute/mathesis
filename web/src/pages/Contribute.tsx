@@ -97,11 +97,11 @@ export function ContributePage() {
       <section aria-labelledby="solve-h">
         <h2 id="solve-h">{t('Solve')}</h2>
         <ol className="solve-steps">
-          <li>{t('Pick an open problem or a shared formalization request.')}</li>
+          <li>{t('Pick an open problem or a ready proof target.')}</li>
           <li>{t('Read the exact statement, sources and existing contributions.')}</li>
           <li>
             {t(
-              'Submit a written solution for review, or link your Lean proof pull request in the shared request.',
+              'Submit a written solution for review, or follow the target’s proof instructions in its repository.',
             )}
           </li>
           <li>
@@ -118,12 +118,17 @@ export function ContributePage() {
         <h2>{t('Formalize')}</h2>
         <p>
           {t(
-            'Choose a ready target by its mathematical use, prerequisites and scope. Read its exact statement, claim the canonical task on GitHub, then open a proof pull request. GitHub runs verification and shows errors in the same PR. Your proof keeps its authorship; admission to the shared library is a separate step.',
+            'Choose a ready target by its mathematical use, prerequisites and scope. Read its fixed statement, then edit only its proof and allowed helpers in the linked repository. Open one proof PR and read the trusted check for that revision.',
           )}
         </p>
         <p>
           {t(
-            'A GitHub account is sufficient for this proof route. You can write in your browser; no Mathesis sign-in or local Lean installation is required.',
+            'A GitHub account is sufficient for this proof route. Use your editor or your own AI; each target provides exact paths and copyable instructions. No Mathesis sign-in or local Lean installation is required.',
+          )}
+        </p>
+        <p>
+          {t(
+            'Paper targets need no shared-request registration or claim. Original proof evidence and authorship support eligible Mathesis credit; shared-library export is optional. Existing shared requests retain their coordination and library-admission rules.',
           )}
         </p>
         <p>

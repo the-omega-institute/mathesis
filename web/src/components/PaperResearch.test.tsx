@@ -227,6 +227,8 @@ it('reads actual 737 through its validated alias without a materials link and pr
     'href',
     originalProof737.receipt_url,
   );
+  expect(screen.getByText(/Open a target to read its exact proof instructions/)).toBeVisible();
+  expect(screen.queryByText(/Claim a task in its shared discussion/)).not.toBeInTheDocument();
   expect(screen.queryByText('Merged contribution')).toBeNull();
   expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
 });

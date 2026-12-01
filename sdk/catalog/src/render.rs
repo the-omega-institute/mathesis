@@ -545,6 +545,15 @@ fn profile_readme(
     let mut s = String::new();
     writeln!(s, "# {display_name}\n")?;
     s.push_str("Public papers and formalization results of Mathesis, operated by Chrono AI.\n\n");
+    let site_base = normalize_base(site);
+    writeln!(
+        s,
+        "[Mathesis website]({site_base}) · [Find a proof target]({site_base}/formalizations) · [How to contribute]({site_base}/contribute)\n"
+    )?;
+    writeln!(
+        s,
+        "| Repository | Use it for |\n|---|---|\n| [the-omega-institute/mathesis](https://github.com/the-omega-institute/mathesis) | Platform source and development. |\n| [{org}/contribute](https://github.com/{org}/contribute) | Start a proof contribution with your own tools or AI. |\n| [{org}/paper-template](https://github.com/{org}/paper-template) | Set up a paper repository with exact Lean targets and proof CI. |\n| [{org}/formalization](https://github.com/{org}/formalization) | Read the public results and evidence index; use the task's contribution action to submit a proof. |\n| [{org}/catalog](https://github.com/{org}/catalog) | Maintain catalog synchronization and publication. |\n"
+    )?;
     writeln!(
         s,
         "Snapshot time: `{}` UTC. Counts cover current public versions of in-scope archive works. Each scope sentence describes the counted set.\n",

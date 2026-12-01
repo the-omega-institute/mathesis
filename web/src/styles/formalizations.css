@@ -35,7 +35,12 @@
 }
 .proof-participation-steps > li {
   padding-left: 0.5rem;
-  margin-block: 1.5rem;
+  margin-block: 0.75rem;
+}
+.proof-edit-path {
+  display: block;
+  margin-block: 0.25rem;
+  overflow-wrap: anywhere;
 }
 .proof-participation-steps p {
   margin-block: 0.5rem;

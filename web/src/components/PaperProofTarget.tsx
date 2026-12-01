@@ -54,7 +54,9 @@ export function PaperProofTargetEntry({
       </p>
       {selected ? (
         <div className="formalization-request-detail">
+          <h3>{t('The result to formalize')}</h3>
           <Markdown text={reading.statement} skipHtml />
+          <h3>{t('Why this result matters')}</h3>
           <Markdown text={reading.value} skipHtml />
           <PaperProofTargetDetails target={target} />
         </div>

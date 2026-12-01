@@ -110,6 +110,41 @@ pub(crate) fn workflows(revision: &str) -> [(&'static str, String); 2] {
     ]
 }
 
+pub(super) fn guides() -> [(&'static str, &'static str); 3] {
+    [
+        ("README.md", include_str!("../../templates/paper/README.md")),
+        (
+            "PROPOSITION.md",
+            include_str!("../../templates/paper/PROPOSITION.md"),
+        ),
+        (
+            "PROOF_SUBMISSION.md",
+            include_str!("../../templates/paper/PROOF_SUBMISSION.md"),
+        ),
+    ]
+}
+
+/// Add local instructions without overwriting a contributor's own notes.
+pub(super) fn prepare_guides(workspace: &Path) -> Result<()> {
+    for (name, content) in guides() {
+        let path = workspace.join(name);
+        match fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+        {
+            Ok(mut file) => file
+                .write_all(content.as_bytes())
+                .map_err(|e| e.to_string())?,
+            Err(error)
+                if error.kind() == std::io::ErrorKind::AlreadyExists
+                    && fs::symlink_metadata(&path).is_ok_and(|m| m.is_file()) => {}
+            Err(error) => return Err(format!("{name}: {error}")),
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn check_workflows(tree: &Tree<'_>, registry: &Registry) -> Result<()> {
     for (path, content) in workflows(&registry.harness_revision) {
         if tree.source(path, 128 * 1024)? != content {
@@ -162,10 +197,9 @@ pub fn init(
             serde_json::to_string_pretty(&registry).map_err(|e| e.to_string())?
         ),
     );
-    files.insert(
-        "lean/README.md".into(),
-        include_str!("../../templates/paper/README.md").into(),
-    );
+    for (name, content) in guides() {
+        files.insert(format!("lean/{name}"), content.into());
+    }
     files.insert("lean/.gitignore".into(), "/.proof-work/\n".into());
     for (name, data) in foundation.files {
         files.insert(format!("{}/{name}", super::ENVIRONMENT_DIR), data);

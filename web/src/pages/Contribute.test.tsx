@@ -1,6 +1,7 @@
 import { act, screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { App } from '../App';
 import { ApiError } from '../api/client';
 import { donor, grant } from '../test/fixtures';
 import { fakeApi, renderWithApp } from '../test/render';
@@ -8,8 +9,28 @@ import { ContributePage, GrantView } from './Contribute';
 
 describe('ContributePage', () => {
   it('gives a public GitHub proof route alongside manuscript review', async () => {
-    renderWithApp(<ContributePage />, fakeApi());
+    window.history.replaceState(null, '', '/contribute');
+    renderWithApp(<App />, fakeApi());
     expect(screen.getByText(/A GitHub account is sufficient for this proof route/)).toBeVisible();
+    expect(screen.getByText(/Use your editor or your own AI/)).toBeVisible();
+    expect(screen.getByText(/edit only its proof and allowed helpers/)).toBeVisible();
+    expect(screen.getByText(/read the trusted check for that revision/)).toBeVisible();
+    expect(
+      screen.getByText(/Paper targets need no shared-request registration or claim/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(/Original proof evidence and authorship support eligible Mathesis credit/),
+    ).toBeVisible();
+    expect(
+      screen.getByText(
+        /Existing shared requests retain their coordination and library-admission rules/,
+      ),
+    ).toBeVisible();
+    expect(screen.queryByText(/claim the canonical task/)).not.toBeInTheDocument();
+    expect(screen.getByText('Pick an open problem or a ready proof target.')).toBeVisible();
+    expect(
+      screen.getByText(/follow the target’s proof instructions in its repository/),
+    ).toBeVisible();
     for (const link of screen.getAllByRole('link', { name: 'Find a request to contribute to' })) {
       expect(link).toHaveAttribute('href', '/formalizations?view=list');
     }
@@ -21,6 +42,13 @@ describe('ContributePage', () => {
       'href',
       '/submit?type=conjecture',
     );
+    await userEvent.click(screen.getByRole('button', { name: '中文' }));
+    expect(screen.getByText(/使用自己的编辑器或 AI/)).toBeVisible();
+    expect(screen.getByText(/仅修改该目标的证明和允许的辅助文件/)).toBeVisible();
+    expect(screen.getByText(/查看本次提交的可信核验结果/)).toBeVisible();
+    expect(screen.getByText(/论文目标无需登记或认领共享请求/)).toBeVisible();
+    expect(screen.getByText(/已有共享请求保留原协作和共享库收录规则/)).toBeVisible();
+    expect(screen.getByText(/按目标的证明指引在其仓库中参与/)).toBeVisible();
   });
   it('shows the MCP setup for this origin and the four task kinds', async () => {
     renderWithApp(<ContributePage />, fakeApi());
