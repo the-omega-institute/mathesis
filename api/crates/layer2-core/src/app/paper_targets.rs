@@ -389,22 +389,16 @@ impl App {
 }
 
 fn source_path(target: &PaperProofTarget) -> Option<String> {
-    let source_repository = target.source_url.split_once("/blob/")?.0;
-    if source_repository != target.repository_url
-        && !target.repository_location.as_ref().is_some_and(|location| {
-            source_repository
-                == format!(
-                    "https://github.com/{}",
-                    location.continuity.origin_repository
-                )
-        })
-    {
-        return None;
-    }
-    let (_, path) = target
-        .source_url
-        .strip_prefix(&format!("{source_repository}/blob/"))?
-        .split_once('/')?;
+    let (_, path) = paper_repository_link_tail(
+        &target.source_url,
+        &target.repository_url,
+        target
+            .repository_location
+            .as_ref()
+            .map(|location| &location.continuity),
+        "/blob/",
+    )?
+    .split_once('/')?;
     Some(
         path.split('/')
             .map(|segment| {
@@ -417,4 +411,64 @@ fn source_path(target: &PaperProofTarget) -> Option<String> {
             .collect::<Vec<_>>()
             .join("/"),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::Value;
+
+    #[test]
+    fn source_member_paths_keep_route_word_repositories_and_deep_paths() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/paper-targets-catalog-feed.json"
+        ))
+        .unwrap();
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../../fixtures/paper-route-links.json"))
+                .unwrap();
+        for pair in cases["repositories"].as_array().unwrap() {
+            let origin = pair[0].as_str().unwrap();
+            let current = pair[1].as_str().unwrap();
+            let mut target: PaperProofTarget =
+                serde_json::from_value(fixture["targets"][0].clone()).unwrap();
+            target.repository_url = format!("https://github.com/{origin}");
+            for path in cases["source_paths"].as_array().unwrap() {
+                let path = path.as_str().unwrap();
+                let expected = path.replace("%20", " ");
+                target.repository_location = None;
+                target.repository_url = format!("https://github.com/{origin}");
+                target.source_url =
+                    format!("https://github.com/{origin}/blob/{}/{path}", "b".repeat(40));
+                assert_eq!(source_path(&target).as_deref(), Some(expected.as_str()));
+                let mut location: PaperRepositoryLocation = serde_json::from_str(include_str!(
+                    "../../../../fixtures/paper-repository-continuity.json"
+                ))
+                .unwrap();
+                location.continuity.origin_repository = origin.into();
+                location.continuity.current_repository = current.into();
+                target.repository_url = format!("https://github.com/{current}");
+                target.repository_location = Some(location);
+                // Extraction follows admission; the public projection validates
+                // the complete provider packet separately before this function.
+                for repo in [origin, current] {
+                    target.source_url =
+                        format!("https://github.com/{repo}/blob/{}/{path}", "b".repeat(40));
+                    assert_eq!(source_path(&target).as_deref(), Some(expected.as_str()));
+                }
+                for foreign in [
+                    format!("{origin}-copy"),
+                    format!("{current}-copy"),
+                    format!("{current}/extra"),
+                    "foreign/blob".into(),
+                ] {
+                    target.source_url = format!(
+                        "https://github.com/{foreign}/blob/{}/{path}",
+                        "b".repeat(40)
+                    );
+                    assert!(source_path(&target).is_none(), "{}", target.source_url);
+                }
+            }
+        }
+    }
 }

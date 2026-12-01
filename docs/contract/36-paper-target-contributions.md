@@ -317,6 +317,19 @@ canonical shared-request reservation remain unchanged. Source URLs remain exact,
 so historical library export comparisons and original credit deduplication do
 not acquire a new spelling.
 
+Route words such as `blob`, `tree` and `pull` are valid repository/owner names.
+Read source and target routes only after the exact current or admitted origin
+repository boundary, retaining the complete revision and deep source path.
+Participation stays on the current repository; original proof and elaboration
+links stay bound to their own receipt/record repository. Optional proof-export
+references read the terminal `/pull/<number>` route and retain exact receipt
+matching. A repository prefix or a copied foreign source is not admitted.
+
+Location `checked_revision` and active elaboration `registry_revision` must refer
+to the genuinely checked post-enrollment revision. An older elaboration at R
+cannot be relabelled as M to satisfy enrollment or cutover; preserve its original
+packet and obtain the required current elaboration through the existing path.
+
 ### Separate catalog adaptation and cutover
 
 The catalog consumer and ordinary publisher remain strict until they explicitly

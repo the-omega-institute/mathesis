@@ -1,0 +1,17 @@
+{
+  "repositories": [
+    ["fixture-owner/blob", "fixture-owner/tree"],
+    ["blob/example", "blob/pull"],
+    ["tree/actions", "tree/releases"],
+    ["pull/tree", "pull/blob"],
+    ["actions/releases", "actions/tree"],
+    ["releases/pull", "releases/actions"],
+    ["blob/blob", "blob/tree"],
+    ["fixture-owner/blob-not-route", "fixture-owner/tree-not-route"]
+  ],
+  "source_paths": [
+    "manuscript/source.tex",
+    "versions/v1/manuscript/chapters/blob/tree/pull/actions/releases/source.tex",
+    "manuscript/chapters/space%20name/source.tex"
+  ]
+}

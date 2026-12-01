@@ -170,10 +170,10 @@ async fn paper_targets_join_only_their_public_edition() {
             _bytes: &[u8],
             _filename: &str,
         ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
-            Ok(std::collections::BTreeMap::from([(
-                "note.tex".into(),
-                b"member bytes".to_vec(),
-            )]))
+            Ok(std::collections::BTreeMap::from([
+                ("note.tex".into(), b"member bytes".to_vec()),
+                ("source.tex".into(), b"member bytes".to_vec()),
+            ]))
         }
     }
     let mut w = World::new().await;
@@ -327,6 +327,29 @@ async fn paper_targets_join_only_their_public_edition() {
             .iter()
             .all(|row| row.request.number != 737)
     );
+    // B1 reaches the real archive-member consumer with an ordinary supported
+    // unmigrated repository named `blob`, retaining the exact source revision.
+    let mut route_word = member.clone();
+    route_word.repository_url = "https://github.com/fixture-owner/blob".into();
+    route_word.identity = "fixture-owner/blob/member".into();
+    route_word.source_url = format!(
+        "{}/blob/{}/manuscript/source.tex",
+        route_word.repository_url,
+        "b".repeat(40)
+    );
+    let mut foreign_prefix = route_word.clone();
+    foreign_prefix.source_url = route_word
+        .source_url
+        .replace("fixture-owner/blob/", "fixture-owner/blob-copy/");
+    w.app
+        .replace_paper_target_projection(observed_at, vec![route_word.clone(), foreign_prefix])
+        .await
+        .unwrap();
+    let after = w.app.public_paper_targets(None).await.unwrap().targets;
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].source_url, route_word.source_url);
+    assert_eq!(after[0].source_blob_sha256, member.source_blob_sha256);
+    assert_eq!(after[0].source_sha256, member.source_sha256);
     assert!(
         w.app
             .replace_paper_target_projection(observed_at - chrono::Duration::seconds(1), vec![])

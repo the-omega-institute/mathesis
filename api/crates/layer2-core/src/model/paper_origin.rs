@@ -59,6 +59,24 @@ fn hash(bytes: &str) -> String {
     format!("{:x}", Sha256::digest(bytes.as_bytes()))
 }
 
+/// Read a route only after an exact admitted repository boundary. Route words
+/// are also legal owner/repository names and may occur inside source paths.
+/// Callers retain their URL syntax checks and validate continuity before use.
+pub fn paper_repository_link_tail<'a>(
+    url: &'a str,
+    current_url: &str,
+    continuity: Option<&PaperRepositoryContinuity>,
+    route: &str,
+) -> Option<&'a str> {
+    let tail = |repository: &str| url.strip_prefix(repository)?.strip_prefix(route);
+    tail(current_url).or_else(|| {
+        let c = continuity?;
+        [&c.origin_repository, &c.current_repository]
+            .into_iter()
+            .find_map(|name| tail(&format!("https://github.com/{name}")))
+    })
+}
+
 impl PaperRepositoryContinuity {
     pub fn validate(&self) -> Result<(), String> {
         if self.schema != PAPER_CONTINUITY_SCHEMA
@@ -165,6 +183,64 @@ mod tests {
     use serde_json::json;
 
     const FIXTURE: &str = include_str!("../../../../fixtures/paper-repository-continuity.json");
+
+    #[test]
+    fn route_words_keep_exact_repository_boundaries() {
+        let cases: Value =
+            serde_json::from_str(include_str!("../../../../fixtures/paper-route-links.json"))
+                .unwrap();
+        for pair in cases["repositories"].as_array().unwrap() {
+            let mut c: PaperRepositoryContinuity =
+                serde_json::from_str::<PaperRepositoryLocation>(FIXTURE)
+                    .unwrap()
+                    .continuity;
+            c.origin_repository = pair[0].as_str().unwrap().into();
+            c.current_repository = pair[1].as_str().unwrap().into();
+            c.validate().unwrap();
+            let current = format!("https://github.com/{}", c.current_repository);
+            for route in [
+                "/blob/",
+                "/tree/",
+                "/pull/",
+                "/releases/tag/",
+                "/actions/runs/",
+            ] {
+                for path in cases["source_paths"].as_array().unwrap() {
+                    let tail = format!("{}/{path}", "b".repeat(40), path = path.as_str().unwrap());
+                    let origin = format!("https://github.com/{}", c.origin_repository);
+                    let legacy = format!("{origin}{route}{tail}");
+                    assert_eq!(
+                        paper_repository_link_tail(&legacy, &origin, None, route),
+                        Some(tail.as_str())
+                    );
+                    for repo in [&origin, &current] {
+                        let url = format!("{repo}{route}{tail}");
+                        assert_eq!(
+                            paper_repository_link_tail(&url, &current, Some(&c), route),
+                            Some(tail.as_str())
+                        );
+                        assert_eq!(
+                            paper_repository_link_tail(&url, &origin, Some(&c), route),
+                            Some(tail.as_str())
+                        );
+                    }
+                    assert!(paper_repository_link_tail(&legacy, &current, None, route).is_none());
+                    for foreign in [
+                        format!("{origin}-copy"),
+                        format!("{current}-copy"),
+                        format!("{current}/extra"),
+                        "https://github.com/foreign/blob".into(),
+                    ] {
+                        let url = format!("{foreign}{route}{tail}");
+                        assert!(
+                            paper_repository_link_tail(&url, &current, Some(&c), route).is_none(),
+                            "{url}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn exact_admission_is_repeatable_and_preserves_origin_bytes() {

@@ -12,6 +12,19 @@ const ZERO_EQUALS_ONE: &str = include_str!("../../tests/fixtures/paper/zero-equa
 const PROOF: &str = include_str!("../../tests/fixtures/paper/proof.lean");
 const DISPROOF: &str = include_str!("../../tests/fixtures/paper/disproof.lean");
 
+#[test]
+fn route_word_repositories_remain_supported() {
+    let cases: Value = serde_json::from_str(include_str!(
+        "../../../../api/fixtures/paper-route-links.json"
+    ))
+    .unwrap();
+    for pair in cases["repositories"].as_array().unwrap() {
+        for name in pair.as_array().unwrap() {
+            assert!(repository_name(name.as_str().unwrap()), "{name}");
+        }
+    }
+}
+
 fn save(dir: &Path, name: &str, bytes: &str) {
     let target = dir.join(name);
     fs::create_dir_all(target.parent().unwrap()).unwrap();

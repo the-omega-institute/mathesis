@@ -10,7 +10,7 @@ use mathesis_core::{
     app::App,
     model::{
         PaperProofEligibility, PaperProofOutcome, PaperProofTarget, PaperTargetKind,
-        PaperTargetState,
+        PaperTargetState, paper_repository_link_tail,
     },
 };
 use serde::Deserialize;
@@ -57,12 +57,18 @@ fn admitted_repository(target: &PaperProofTarget, name: &str) -> bool {
     )
 }
 
-fn admitted_link(raw: &str, target: &PaperProofTarget, prefix: &str) -> bool {
-    raw.split_once(prefix).is_some_and(|(repo, _)| {
-        repo.strip_prefix("https://github.com/")
-            .is_some_and(|name| admitted_repository(target, name))
-            && repo_link(raw, repo, prefix)
-    })
+fn admitted_link<'a>(raw: &'a str, target: &PaperProofTarget, prefix: &str) -> Option<&'a str> {
+    let tail = paper_repository_link_tail(
+        raw,
+        &target.repository_url,
+        target
+            .repository_location
+            .as_ref()
+            .map(|location| &location.continuity),
+        prefix,
+    )?;
+    let repo = &raw[..raw.len() - tail.len() - prefix.len()];
+    repo_link(raw, repo, prefix).then_some(tail)
 }
 
 fn valid_elaboration(target: &PaperProofTarget) -> bool {
@@ -151,19 +157,15 @@ fn parse(bytes: &[u8]) -> Result<Feed, String> {
             || !hex(&target.registry_revision, 40)
             || !hex(&target.harness_revision, 40)
             || !admitted_link(&target.source_url, target, "/blob/")
-            || !target
-                .source_url
-                .split_once("/blob/")
-                .and_then(|(_, value)| value.split_once('/'))
+                .and_then(|value| value.split_once('/'))
                 .is_some_and(|(rev, _)| hex(rev, 40))
             || target.target_url.as_deref().is_none_or(|url| {
-                !admitted_link(url, target, "/blob/")
-                    || url.split_once("/blob/").is_none_or(|(link_repo, _)| {
-                        url != format!(
-                            "{link_repo}/blob/{}/lean/targets/{}/Target.lean",
-                            target.registry_revision, target.id
-                        )
-                    })
+                admitted_link(url, target, "/blob/").is_none_or(|tail| {
+                    tail != format!(
+                        "{}/lean/targets/{}/Target.lean",
+                        target.registry_revision, target.id
+                    )
+                })
             })
             || target
                 .target_sha256
@@ -193,10 +195,8 @@ fn parse(bytes: &[u8]) -> Result<Feed, String> {
         if !open {
             target.contribution_url = None;
         }
-        let source_path = target
-            .source_url
-            .split_once("/blob/")
-            .and_then(|(_, value)| value.split_once('/'))
+        let source_path = admitted_link(&target.source_url, target, "/blob/")
+            .and_then(|value| value.split_once('/'))
             .ok_or("missing paper source revision")?;
         for proof in &mut target.proofs {
             let identity = &proof.original_receipt["identity"];
@@ -311,11 +311,232 @@ pub(crate) async fn run(app: Arc<App>, mut shutdown: watch::Receiver<bool>, url:
 mod tests {
     use super::*;
     use serde_json::{Value, json};
+    use sha2::{Digest, Sha256};
 
     const CATALOG_FIXTURE: &[u8] = include_bytes!(concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../fixtures/paper-targets-catalog-feed.json"
     ));
+
+    fn replace_fixture_repository(value: &mut Value, old: &str, new: &str) {
+        match value {
+            Value::String(text) => *text = text.replace(old, new),
+            Value::Array(values) => values
+                .iter_mut()
+                .for_each(|v| replace_fixture_repository(v, old, new)),
+            Value::Object(values) => values
+                .values_mut()
+                .for_each(|v| replace_fixture_repository(v, old, new)),
+            _ => {}
+        }
+    }
+
+    fn route_word_location(origin: &str, current: &str) -> Value {
+        let mut packet: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/paper-repository-continuity.json"
+        )))
+        .unwrap();
+        replace_fixture_repository(&mut packet, "fixture-owner/example", origin);
+        replace_fixture_repository(
+            &mut packet,
+            "fixture-owner/10.5281-zenodo.123-readable-title",
+            current,
+        );
+        let digest = format!(
+            "{:x}",
+            Sha256::digest(packet["anchor_registry"].as_str().unwrap().as_bytes())
+        );
+        packet["continuity"]["anchor_registry_sha256"] = json!(digest);
+        packet["head_continuity"] = json!(serde_json::to_string(&packet["continuity"]).unwrap());
+        packet["merged_continuity"] = packet["head_continuity"].clone();
+        packet
+    }
+
+    #[test]
+    fn route_word_legacy_and_migrated_feeds_preserve_source_and_original_receipts() {
+        let cases: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/paper-route-links.json"
+        )))
+        .unwrap();
+        for pair in cases["repositories"].as_array().unwrap() {
+            let origin = pair[0].as_str().unwrap();
+            let current = pair[1].as_str().unwrap();
+            for path in cases["source_paths"].as_array().unwrap() {
+                let mut feed = proof_feed();
+                replace_fixture_repository(&mut feed, "fixture-owner/example", origin);
+                feed["targets"][0]["source_url"] = json!(format!(
+                    "https://github.com/{origin}/blob/{}/{path}",
+                    "b".repeat(40),
+                    path = path.as_str().unwrap()
+                ));
+                let load = |value: &Value| parse(&serde_json::to_vec(value).unwrap());
+                let original = load(&feed).unwrap().targets.remove(0);
+                // B1: the ordinary fixture-owner/blob manuscript/source.tex
+                // case must reach both the source revision and proof checks.
+                assert_eq!(original.proofs.len(), 1);
+                let mut preparing = feed.clone();
+                preparing["targets"][0]["state"] = json!("preparing");
+                preparing["targets"][0]["proofs"] = json!([]);
+                assert!(load(&preparing).is_ok());
+                feed["targets"][0]["repository_url"] =
+                    json!(format!("https://github.com/{current}"));
+                feed["targets"][0]["repository_location"] = route_word_location(origin, current);
+                let migrated = load(&feed).unwrap().targets.remove(0);
+                assert_eq!(migrated.proofs, original.proofs);
+                assert_eq!(migrated.source_url, original.source_url);
+                assert_eq!(migrated.target_url, original.target_url);
+                assert_eq!(migrated.identity, original.identity);
+                assert_eq!(migrated.registry_revision, original.registry_revision);
+                assert_eq!(migrated.registry_sha256, original.registry_sha256);
+                assert_eq!(migrated.environment, original.environment);
+                // A separate synthetic later receipt may genuinely originate at
+                // the destination; it cannot replace the original winner.
+                let mut with_later_proof = feed.clone();
+                let mut later = with_later_proof["targets"][0]["proofs"][0].clone();
+                replace_fixture_repository(&mut later, origin, current);
+                later["original_receipt"]["identity"]["pull_request"] = json!(5);
+                later["pull_url"] = json!(format!("https://github.com/{current}/pull/5"));
+                later["receipt_url"] = json!(format!(
+                    "https://github.com/{current}/releases/tag/paper-proof-pr-5-{}",
+                    "f".repeat(40)
+                ));
+                let receipt = later["original_receipt"].clone();
+                with_later_proof["targets"][0]["proofs"]
+                    .as_array_mut()
+                    .unwrap()
+                    .push(later);
+                let checked = load(&with_later_proof).unwrap().targets.remove(0);
+                assert_eq!(checked.proofs[0], original.proofs[0]);
+                assert_eq!(checked.proofs[1].original_receipt, receipt);
+                for field in ["source_url", "target_url"] {
+                    let mut current_links = feed.clone();
+                    replace_fixture_repository(
+                        &mut current_links["targets"][0][field],
+                        origin,
+                        current,
+                    );
+                    assert!(load(&current_links).is_ok(), "{origin}: {field}");
+                    for foreign in [
+                        format!("{origin}-copy"),
+                        format!("{current}-copy"),
+                        format!("{current}/extra"),
+                        "foreign/blob".into(),
+                    ] {
+                        let mut invalid = feed.clone();
+                        replace_fixture_repository(
+                            &mut invalid["targets"][0][field],
+                            origin,
+                            &foreign,
+                        );
+                        assert!(load(&invalid).is_err(), "{origin}: {field}: {foreign}");
+                    }
+                }
+                for field in ["pull_url", "proof_url", "receipt_url", "run_url"] {
+                    // Even an admitted destination cannot relabel an origin receipt.
+                    for other in [current, "foreign/blob"] {
+                        let mut invalid = feed.clone();
+                        replace_fixture_repository(
+                            &mut invalid["targets"][0]["proofs"][0][field],
+                            origin,
+                            other,
+                        );
+                        assert!(load(&invalid).is_err(), "{origin}: {field}: {other}");
+                    }
+                }
+                let mut invalid = feed.clone();
+                invalid["targets"][0]["proofs"][0]["original_receipt"]["source"]["revision"] =
+                    json!("f".repeat(40));
+                assert!(load(&invalid).is_err());
+                let mut invalid = feed.clone();
+                invalid["targets"][0]["repository_location"] = Value::Null;
+                assert!(load(&invalid).is_err());
+                for path in [
+                    "manuscript%2Fsource.tex",
+                    "manuscript%5Csource.tex",
+                    "../source.tex",
+                    "source.tex?copy",
+                    "source.tex#copy",
+                ] {
+                    let mut invalid = feed.clone();
+                    invalid["targets"][0]["source_url"] = json!(format!(
+                        "https://github.com/{origin}/blob/{}/{path}",
+                        "b".repeat(40)
+                    ));
+                    assert!(load(&invalid).is_err(), "{path}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn route_word_ready_links_keep_current_tree_and_exact_elaboration_repository() {
+        let cases: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../fixtures/paper-route-links.json"
+        )))
+        .unwrap();
+        for pair in cases["repositories"].as_array().unwrap() {
+            let origin = pair[0].as_str().unwrap();
+            let current = pair[1].as_str().unwrap();
+            let mut feed: Value = serde_json::from_slice(CATALOG_FIXTURE).unwrap();
+            replace_fixture_repository(&mut feed, "fixture-owner/example", origin);
+            let row = &mut feed["targets"][0];
+            let repo = format!("https://github.com/{origin}");
+            row["state"] = json!("ready");
+            row["solution_path"] = json!("lean/proofs/example/Solution.lean");
+            row["admission"] = json!({"fixture":true});
+            row["contribution_url"] = json!(format!("{repo}/tree/topic%2Fproof/lean"));
+            row["elaboration"] = json!({
+                "release_url":format!("{repo}/releases/tag/paper-elaboration-{}", row["registry_revision"].as_str().unwrap()),
+                "record":{"schema":"mathesis.paper-elaboration-evidence.v1","repository":origin,
+                    "revision":row["registry_revision"],"harness_revision":row["harness_revision"],"elaboration_sha256":"1".repeat(64),
+                    "execution":{"run_id":5,"run_attempt":1,"workflow_id":8,"run_url":format!("{repo}/actions/runs/5"),
+                        "artifact_digest":format!("sha256:{}", "2".repeat(64))}},
+                "original_elaboration":{"schema":"mathesis.target-elaboration.v1","closed_prop_guard":true,
+                    "environment":row["environment"],"environment_files":{},"targets":{"example":row["target_sha256"]},
+                    "checked_at":"2026-11-30T00:10:00Z"}
+            });
+            let original = row["elaboration"].clone();
+            let load = |value: &Value| parse(&serde_json::to_vec(value).unwrap());
+            assert!(load(&feed).is_ok());
+            feed["targets"][0]["repository_url"] = json!(format!("https://github.com/{current}"));
+            feed["targets"][0]["repository_location"] = route_word_location(origin, current);
+            feed["targets"][0]["contribution_url"] = json!(format!(
+                "https://github.com/{current}/tree/topic%2Fproof/lean"
+            ));
+            let migrated = load(&feed).unwrap().targets.remove(0);
+            assert_eq!(migrated.elaboration.as_ref(), Some(&original));
+            assert_eq!(migrated.state, PaperTargetState::Ready);
+            let mut destination_evidence = feed.clone();
+            replace_fixture_repository(
+                &mut destination_evidence["targets"][0]["elaboration"],
+                origin,
+                current,
+            );
+            assert!(load(&destination_evidence).is_ok());
+            for foreign in [
+                origin.to_owned(),
+                format!("{current}-copy"),
+                format!("{current}/extra"),
+                "foreign/tree".into(),
+            ] {
+                let mut invalid = feed.clone();
+                invalid["targets"][0]["contribution_url"] =
+                    json!(format!("https://github.com/{foreign}/tree/main/lean"));
+                assert!(load(&invalid).is_err(), "{foreign}");
+            }
+            for pointer in [
+                "/targets/0/elaboration/release_url",
+                "/targets/0/elaboration/record/execution/run_url",
+            ] {
+                let mut invalid = feed.clone();
+                replace_fixture_repository(invalid.pointer_mut(pointer).unwrap(), origin, current);
+                assert!(load(&invalid).is_err(), "{pointer}");
+            }
+        }
+    }
 
     #[test]
     fn reads_the_catalog_fixture_with_both_source_digests_and_no_proof_action() {
