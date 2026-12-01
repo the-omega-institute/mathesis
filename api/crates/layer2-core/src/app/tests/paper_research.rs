@@ -592,6 +592,43 @@ async fn paper_credit_resolves_actual_people_agents_and_edition_bound_author_sco
     assert_eq!(board[0].contributor.login, "unrelated-member");
     assert_eq!(board[0].completed, 1);
     assert_eq!(requests.requests[0].completions[0], completion);
+    // A navigation change keeps original proof/export identities and the same
+    // eligible global contribution, including author/internal exclusions.
+    let location: PaperRepositoryLocation = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/paper-repository-continuity.json"
+    )))
+    .unwrap();
+    let mut migrated = target.clone();
+    migrated.repository_url = format!(
+        "https://github.com/{}",
+        location.continuity.current_repository
+    );
+    migrated.repository_location = Some(location.clone());
+    let mut migrated_collected = collected.clone();
+    migrated_collected
+        .repository_url
+        .clone_from(&migrated.repository_url);
+    migrated_collected.repository_location = Some(location);
+    for _ in 0..2 {
+        w.app
+            .replace_paper_target_projection(at, vec![migrated.clone(), migrated_collected.clone()])
+            .await
+            .unwrap();
+        let after = w
+            .app
+            .public_paper_targets(Some((record_id.as_str(), 1)))
+            .await
+            .unwrap();
+        assert_eq!(after.targets[0].identity, projected.targets[0].identity);
+        assert_eq!(after.targets[0].proofs, projected.targets[0].proofs);
+        assert_eq!(after.targets[0].source_url, projected.targets[0].source_url);
+        let after_board = requests.contribution_leaderboard(&after.targets, false, Some(at));
+        assert_eq!(
+            serde_json::to_value(&after_board).unwrap(),
+            serde_json::to_value(&board).unwrap()
+        );
+    }
     requests.revision += 1;
     requests.requests[0].completions[0]
         .paper_export

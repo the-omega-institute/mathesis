@@ -11,6 +11,10 @@ use std::{
 
 pub mod install;
 pub mod source_review;
+// One Core-owned wire validator, shared without coupling the independent SDK
+// to the API workspace or introducing a second implementation of its policy.
+#[path = "../../../api/crates/layer2-core/src/model/paper_origin.rs"]
+pub mod origin;
 
 pub const REGISTRY: &str = "lean/targets.json";
 pub const REGISTRY_SCHEMA: &str = "mathesis.paper-targets.v1";
@@ -115,6 +119,8 @@ pub struct Plan {
     pub branch: String,
     pub auto_merge: bool,
     pub maintenance: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_continuity: Option<origin::PaperRepositoryContinuity>,
     pub shards: Vec<Shard>,
 }
 
@@ -398,15 +404,64 @@ pub fn historical_plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan
     plan_inner(repo, event, harness, true)
 }
 
+fn read_continuity(tree: &Tree<'_>) -> Result<Option<origin::PaperRepositoryContinuity>> {
+    if !tree.entries.contains_key(origin::PAPER_CONTINUITY_PATH) {
+        return Ok(None);
+    }
+    let record: origin::PaperRepositoryContinuity =
+        json(&tree.source(origin::PAPER_CONTINUITY_PATH, 16 * 1024)?)?;
+    record.validate()?;
+    Ok(Some(record))
+}
+
+fn check_continuity_anchor(
+    repo: &Path,
+    revision: &str,
+    registry: &Registry,
+    record: &origin::PaperRepositoryContinuity,
+) -> Result<()> {
+    if record.origin_repository != registry.repository {
+        return Err("continuity cannot reassign the immutable paper origin".into());
+    }
+    crate::git(
+        repo,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &record.anchor_revision,
+            revision,
+        ],
+        1024,
+    )?;
+    let anchor = Tree::read(repo, &record.anchor_revision)?;
+    if digest(&anchor.source(REGISTRY, 32 * 1024 * 1024)?) != record.anchor_registry_sha256
+        || read_registry(&anchor)?.repository != record.origin_repository
+        || anchor.entries.contains_key(origin::PAPER_CONTINUITY_PATH)
+    {
+        return Err("continuity anchor differs from the original registry and history".into());
+    }
+    Ok(())
+}
+
 fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Result<Plan> {
     let identity = crate::event_identity(event, harness);
     let base = Tree::read(repo, &identity.base)?;
     let registry = read_registry(&base)?;
+    let continuity = read_continuity(&base)?;
+    if let Some(record) = &continuity {
+        check_continuity_anchor(repo, &identity.base, &registry, record)?;
+        if !record.contains(&identity.repository)
+            || event["repository"]["id"].as_u64() != Some(record.repository_id)
+            || event["pull_request"]["base"]["repo"]["id"].as_u64() != Some(record.repository_id)
+        {
+            return Err("paper event does not identify the admitted GitHub repository".into());
+        }
+    }
     if !valid_identity(&identity)
-        || identity.repository != registry.repository
+        || continuity.is_none() && identity.repository != registry.repository
         || registry.harness_revision != harness
         || event["pull_request"]["base"]["ref"] != registry.branch
-        || event["repository"]["full_name"] != registry.repository
+        || event["repository"]["full_name"] != identity.repository
         || event["repository"]["default_branch"] != registry.branch
     {
         return Err(
@@ -426,6 +481,7 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         branch: registry.branch.clone(),
         auto_merge: registry.auto_merge,
         maintenance: true,
+        repository_continuity: continuity.clone(),
         shards: vec![],
     };
     if !changed.iter().any(|path| path.starts_with(PROOF_PREFIX)) {
@@ -437,6 +493,30 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         let proposed = read_registry(&head)?;
         if proposed.repository != registry.repository || proposed.branch != registry.branch {
             return Err("paper origin cannot be reassigned in a maintenance PR".into());
+        }
+        let next_continuity = read_continuity(&head)?;
+        if continuity.is_some() {
+            if base.entries.get(origin::PAPER_CONTINUITY_PATH)
+                != head.entries.get(origin::PAPER_CONTINUITY_PATH)
+            {
+                return Err("the admitted finite continuity record is immutable".into());
+            }
+        } else if let Some(record) = &next_continuity {
+            // Enrol before the rename, through a separate owner maintenance PR.
+            // A copied foreign registry cannot bootstrap its own compatibility.
+            if changed.len() != 1
+                || changed[0].as_str() != origin::PAPER_CONTINUITY_PATH
+                || record.origin_repository != plan.identity.repository
+                || record.anchor_revision != plan.identity.base
+                || record.anchor_registry_sha256
+                    != digest(&base.source(REGISTRY, 32 * 1024 * 1024)?)
+                || record.owner_pull_request != plan.identity.pull_request
+                || event["repository"]["id"].as_u64() != Some(record.repository_id)
+                || event["pull_request"]["base"]["repo"]["id"].as_u64()
+                    != Some(record.repository_id)
+            {
+                return Err("continuity enrollment requires the exact original provider repository and a separate owner PR".into());
+            }
         }
         for (id, target) in &registry.targets {
             if base
@@ -479,6 +559,8 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
     let origin_registry = read_registry(&original)?;
     let files = foundation_files(&base, &registry.environment)?;
     if origin_registry.targets.get(id) != Some(target)
+        || original.entries.get(origin::PAPER_CONTINUITY_PATH)
+            != base.entries.get(origin::PAPER_CONTINUITY_PATH)
         || origin_registry.environment != registry.environment
         || origin_registry.harness_revision != registry.harness_revision
         || origin_registry.auto_merge != registry.auto_merge
@@ -538,7 +620,7 @@ fn valid_identity(identity: &Identity) -> bool {
 }
 
 fn input_digest(plan: &Plan, shard: &Shard) -> String {
-    crate::hash(&(
+    let original = crate::hash(&(
         SCHEMA,
         &plan.identity,
         &plan.branch,
@@ -548,7 +630,11 @@ fn input_digest(plan: &Plan, shard: &Shard) -> String {
         &shard.environment,
         &shard.environment_files,
         &shard.verification,
-    ))
+    ));
+    match &plan.repository_continuity {
+        Some(record) => crate::hash(&(original, record)),
+        None => original,
+    }
 }
 
 fn proof_shard(plan: &Plan) -> Result<&Shard> {
@@ -568,6 +654,12 @@ fn proof_shard(plan: &Plan) -> Result<&Shard> {
         || !shard.verification.inspect_constants.is_empty()
     {
         return Err("invalid or mismatched paper proof input".into());
+    }
+    if let Some(record) = &plan.repository_continuity {
+        record.validate()?;
+        if !record.contains(&plan.identity.repository) {
+            return Err("proof input is outside its admitted repository continuity".into());
+        }
     }
     shard.target.validate()?;
     if shard.title != shard.target.reading["en"].title {

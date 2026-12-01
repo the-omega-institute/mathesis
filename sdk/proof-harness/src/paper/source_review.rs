@@ -107,6 +107,8 @@ fn validate_packets(
         .as_ref()
         .ok_or("missing independent source review")?;
     if proposal["schema"] != "mathesis.paper-target-proposal.v1"
+        // Registry repository is semantic origin, including after a separately
+        // authenticated same-repository location change. Never rewrite packets.
         || proposal["repository"] != registry.repository
         || proposal["target_id"] != id
         || proposal["source"] != serde_json::to_value(&target.source).map_err(|e| e.to_string())?

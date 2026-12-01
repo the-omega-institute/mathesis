@@ -621,3 +621,94 @@ fn partially_published_release_recovers_missing_assets_and_never_replaces_corrup
     );
     assert_eq!(m.creates(), 1);
 }
+
+struct LocationMock {
+    packet: Value,
+    calls: Vec<Vec<String>>,
+}
+impl Github for LocationMock {
+    fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
+        self.calls.push(args.to_vec());
+        assert_eq!(args[0], "api");
+        assert!(
+            !args
+                .iter()
+                .any(|arg| matches!(arg.as_str(), "POST" | "PUT" | "PATCH" | "DELETE"))
+        );
+        let packet = &self.packet;
+        let repo = packet["continuity"]["current_repository"].as_str().unwrap();
+        let prefix = format!("repos/{repo}");
+        let path = args[1]
+            .strip_prefix(&prefix)
+            .expect("exact current repository route");
+        let value = match path {
+            "" => packet["repository"].clone(),
+            "/pulls/17" => packet["owner_pr"].clone(),
+            "/collaborators/fixture-owner/permission" => packet["owner_permission"].clone(),
+            "/pulls/17/files?per_page=100&page=1" => packet["changed_files"].clone(),
+            path if path.starts_with("/compare/") => packet["comparison"].clone(),
+            path if path.starts_with("/contents/") => {
+                let (path, reference) = path
+                    .trim_start_matches("/contents/")
+                    .split_once("?ref=")
+                    .unwrap();
+                let text = if path == paper::origin::PAPER_CONTINUITY_PATH {
+                    if reference == packet["owner_pr"]["head"]["sha"].as_str().unwrap() {
+                        &packet["head_continuity"]
+                    } else {
+                        &packet["merged_continuity"]
+                    }
+                } else {
+                    assert_eq!(path, paper::REGISTRY);
+                    if reference == packet["continuity"]["anchor_revision"].as_str().unwrap() {
+                        &packet["anchor_registry"]
+                    } else {
+                        &packet["head_registry"]
+                    }
+                };
+                return Ok(Some(text.as_str().unwrap().as_bytes().to_vec()));
+            }
+            _ => panic!("unexpected continuity read {path}"),
+        };
+        Ok(Some(serde_json::to_vec(&value).unwrap()))
+    }
+}
+
+#[test]
+fn continuity_authentication_reads_exact_owner_provider_and_git_facts_without_writes() {
+    let packet: Value = serde_json::from_str(include_str!(
+        "../../../api/fixtures/paper-repository-continuity.json"
+    ))
+    .unwrap();
+    let current = packet["continuity"]["current_repository"].as_str().unwrap();
+    let revision = packet["checked_revision"].as_str().unwrap();
+    let mut mock = LocationMock {
+        packet: packet.clone(),
+        calls: vec![],
+    };
+    let first = publisher::authenticate_paper_location(&mut mock, current, revision).unwrap();
+    let repeat = publisher::authenticate_paper_location(&mut mock, current, revision).unwrap();
+    assert_eq!(first, repeat);
+    assert_eq!(serde_json::to_value(first).unwrap(), packet);
+    assert_eq!(mock.calls.len(), 20);
+    for (path, changed) in [
+        ("/repository/id", json!(999)),
+        ("/owner_pr/base/repo/id", json!(999)),
+        ("/owner_pr/merged", json!(false)),
+        ("/owner_permission/permission", json!("write")),
+        ("/comparison/merge_base_commit/sha", json!("e".repeat(40))),
+        ("/head_continuity", json!("{}")),
+        ("/head_registry", json!("{}")),
+    ] {
+        let mut invalid = packet.clone();
+        *invalid.pointer_mut(path).unwrap() = changed;
+        let mut mock = LocationMock {
+            packet: invalid,
+            calls: vec![],
+        };
+        assert!(
+            publisher::authenticate_paper_location(&mut mock, current, revision).is_err(),
+            "{path}"
+        );
+    }
+}

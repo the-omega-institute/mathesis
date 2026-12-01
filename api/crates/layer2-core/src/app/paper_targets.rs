@@ -40,6 +40,15 @@ impl App {
         let mut files = BTreeMap::<_, BTreeMap<_, _>>::new();
         let mut admitted = Vec::new();
         for target in targets {
+            if let Some(location) = &target.repository_location {
+                let repository = target
+                    .repository_url
+                    .strip_prefix("https://github.com/")
+                    .ok_or_else(|| CoreError::invalid("invalid paper repository location"))?;
+                location
+                    .validate(repository, &target.registry_revision)
+                    .map_err(CoreError::invalid)?;
+            }
             let source = self.target_source(&mut public_sources, &target).await?;
             let Some(source) = source
                 .as_ref()
@@ -380,9 +389,21 @@ impl App {
 }
 
 fn source_path(target: &PaperProofTarget) -> Option<String> {
+    let source_repository = target.source_url.split_once("/blob/")?.0;
+    if source_repository != target.repository_url
+        && !target.repository_location.as_ref().is_some_and(|location| {
+            source_repository
+                == format!(
+                    "https://github.com/{}",
+                    location.continuity.origin_repository
+                )
+        })
+    {
+        return None;
+    }
     let (_, path) = target
         .source_url
-        .strip_prefix(&format!("{}/blob/", target.repository_url))?
+        .strip_prefix(&format!("{source_repository}/blob/"))?
         .split_once('/')?;
     Some(
         path.split('/')

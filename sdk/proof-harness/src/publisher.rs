@@ -327,12 +327,26 @@ fn evidence(
         g,
         &["api", &format!("repos/{repo}/actions/artifacts/{id}/zip")],
     )?;
-    checked_route_evidence(route, a, r, n, p, &raw, |plan, receipt| {
+    let checked = checked_route_evidence(route, a, r, n, p, &raw, |plan, receipt| {
         let plan: Plan = serde_json::from_value(plan.clone()).map_err(|e| e.to_string())?;
         let receipt: ContributionReceipt =
             serde_json::from_value(receipt.clone()).map_err(|e| e.to_string())?;
         crate::aggregate(&plan, &[receipt])
-    })
+    })?;
+    if route.paper()
+        && let Some(evidence) = &checked
+    {
+        let plan: crate::paper::Plan =
+            serde_json::from_value(evidence.plan.clone()).map_err(|error| error.to_string())?;
+        if let Some(expected) = &plan.repository_continuity {
+            let location = authenticate_paper_location(g, route.repo, &plan.identity.base)?;
+            require(
+                location.continuity == *expected,
+                "proof plan continuity differs from its owner admission",
+            )?;
+        }
+    }
+    Ok(checked)
 }
 fn verify_release(
     g: &mut impl Github,
@@ -711,9 +725,15 @@ fn elaboration_asset(
     }
     let registry: crate::paper::Registry =
         serde_json::from_slice(&read_git(g, crate::paper::REGISTRY)?).map_err(|e| e.to_string())?;
+    if registry.repository != repo {
+        let location = authenticate_paper_location(g, repo, head)?;
+        require(
+            location.continuity.origin_repository == registry.repository,
+            "elaboration registry differs from admitted immutable origin",
+        )?;
+    }
     require(
-        registry.repository == repo
-            && registry.branch == branch.as_str().unwrap_or_default()
+        registry.branch == branch.as_str().unwrap_or_default()
             && registry.harness_revision == revision,
         "elaboration registry identity differs",
     )?;
@@ -1328,6 +1348,87 @@ fn authenticate_paper_source(g: &mut impl Github, route: Route<'_>, plan: &Value
         }),
         "owner maintenance must admit the original proposal and independent source audit",
     )
+}
+
+/// Read-only authentication using the existing GitHub port. Consumers must
+/// preserve this packet and original bytes; no alias or copied registry is an
+/// admission. No provider operation, queue or receipt authority is introduced.
+pub fn authenticate_paper_location(
+    g: &mut impl Github,
+    repository: &str,
+    revision: &str,
+) -> Result<crate::paper::origin::PaperRepositoryLocation> {
+    use crate::paper::origin::{
+        PAPER_CONTINUITY_PATH, PaperRepositoryContinuity, PaperRepositoryLocation,
+    };
+    require(
+        crate::paper::repository_name(repository) && crate::sha(revision),
+        "invalid paper location query",
+    )?;
+    let raw = |g: &mut dyn Github, path: &str, reference: &str| -> Result<String> {
+        let bytes = g
+            .call(&[
+                "api".into(),
+                format!("repos/{repository}/contents/{path}?ref={reference}"),
+                "-H".into(),
+                "Accept: application/vnd.github.raw+json".into(),
+            ])?
+            .ok_or("missing original continuity Git blob")?;
+        String::from_utf8(bytes).map_err(|_| "continuity Git blob must be UTF-8".into())
+    };
+    let installed = raw(g, PAPER_CONTINUITY_PATH, revision)?;
+    let continuity: PaperRepositoryContinuity =
+        serde_json::from_str(&installed).map_err(|e| e.to_string())?;
+    continuity.validate()?;
+    let provider_repository = api(g, &format!("repos/{repository}"))?;
+    let owner_pr = api(
+        g,
+        &format!("repos/{repository}/pulls/{}", continuity.owner_pull_request),
+    )?;
+    let actor = owner_pr["merged_by"]["login"]
+        .as_str()
+        .filter(|s| crate::github_login(s))
+        .ok_or("missing continuity owner merger")?;
+    let owner_permission = api(
+        g,
+        &format!("repos/{repository}/collaborators/{actor}/permission"),
+    )?;
+    let head = owner_pr["head"]["sha"]
+        .as_str()
+        .filter(|s| crate::sha(s))
+        .ok_or("missing continuity PR head")?;
+    let merge = owner_pr["merge_commit_sha"]
+        .as_str()
+        .filter(|s| crate::sha(s))
+        .ok_or("missing continuity merge")?;
+    let location = PaperRepositoryLocation {
+        head_continuity: raw(g, PAPER_CONTINUITY_PATH, head)?,
+        merged_continuity: raw(g, PAPER_CONTINUITY_PATH, merge)?,
+        anchor_registry: raw(g, crate::paper::REGISTRY, &continuity.anchor_revision)?,
+        head_registry: raw(g, crate::paper::REGISTRY, head)?,
+        changed_files: api(
+            g,
+            &format!(
+                "repos/{repository}/pulls/{}/files?per_page=100&page=1",
+                continuity.owner_pull_request
+            ),
+        )?,
+        comparison: api(
+            g,
+            &format!("repos/{repository}/compare/{merge}...{revision}"),
+        )?,
+        continuity,
+        repository: provider_repository,
+        owner_pr,
+        owner_permission,
+        checked_revision: revision.into(),
+    };
+    location.validate(repository, revision)?;
+    require(
+        installed == location.merged_continuity,
+        "current continuity differs from original admitted bytes",
+    )?;
+    Ok(location)
 }
 
 fn read_original_paper(

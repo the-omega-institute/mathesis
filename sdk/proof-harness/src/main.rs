@@ -128,6 +128,9 @@ async fn run() -> Result<()> {
             Path::new(destination), repository, branch, revision, profile.parse()?,
         )?,
         ["paper-prepare", repo, id] => { paper::prepare(Path::new(repo), id)?; },
+        ["paper-init-at-location", destination, location, branch, revision, profile] => {
+            paper::install::init_at_location(Path::new(destination), &read(location)?, branch, revision, profile.parse()?)?;
+        },
         ["paper-plan", repo, event, revision, output] => {
             let plan = paper::plan(Path::new(repo), &read(event)?, revision)?;
             write(output, &plan)?;
@@ -164,6 +167,11 @@ async fn run() -> Result<()> {
             mathesis_proof_harness::publisher::run_paper(
                 &mut mathesis_proof_harness::publisher::Gh, &read(event)?, repository, revision,
             )?;
+        },
+        ["paper-location", repository, revision, output] => {
+            let location = mathesis_proof_harness::publisher::authenticate_paper_location(
+                &mut mathesis_proof_harness::publisher::Gh, repository, revision)?;
+            write(output, &location)?;
         },
         ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
         _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing], paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
