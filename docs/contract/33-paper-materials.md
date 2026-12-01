@@ -58,3 +58,20 @@ heartbeat. This is worker admission capacity, not a promise that CMA has that
 many free remote agents. Provider waits are not publication decisions. Ordinary
 author and public projections do not expose these observations. Registration
 and submission policy are unchanged.
+
+The native catalog's pure `material-plan resume_source_restore` decision permits
+one host recovery of an original saved material operation parked specifically
+at `needs_attention / source_restore`. The Rust caller first verifies the full
+original handoff/archive, exact sealed publisher stage, admitted native template
+and renderer inputs, retained/restored inventories and current remote Git tree.
+The SDK binds those observations to the immutable original key, identity, source
+archive and source revision. It records the handoff's exact-byte SHA-256 and
+the source/template/remote evidence in a single `source_restore_recovery` field;
+any existing field, including null, permanently consumes that capability for
+the original operation. New stages, hashes and caller IDs confer no repeat.
+The caller CAS-persists the transition before scheduling host QA. Raw provider
+requests, handles, prior failures, recovery histories, source assets and credit
+remain unchanged. Authoring/provisioning, `restore_checked_inputs`, host QA and
+publication failures cannot use this source-restore gate. No provider operation,
+publication, DOI or proof credit is issued by this pure decision. The wire shape
+and caller responsibilities are documented in `sdk/catalog/README.md`.

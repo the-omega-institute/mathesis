@@ -108,9 +108,10 @@ source/verification files remain immutable.
 
 `mathesis-catalog material-plan` additionally reads one JSON request from stdin
 (at most 8 MiB) and returns one JSON decision. It performs no network or ledger
-writes. Schema `mathesis.material-policy.v1` supports `admission`, `resume_build`
-and `adapt_template`. The hosted publisher uses this exact pinned binary for
-these decisions; Python supplies transports and rendering adapters.
+writes. Schema `mathesis.material-policy.v1` supports `admission`, `resume_build`,
+`resume_source_restore` and `adapt_template`. The hosted Rust publisher uses this
+exact pinned binary for these decisions and owns transports, source import,
+template adaptation, host QA and optimistic persistence.
 
 Admission validates all phases before provider calls and bounds active authoring
 and saved-source backlog separately. Build recovery requires an explicit operation
@@ -121,6 +122,60 @@ the original mathematical identity, provider handles and publication history.
 Unknown phases and malformed requests fail with nonzero exit and no decision.
 The caller persists an accepted transition through its existing optimistic ledger
 write before proceeding. These decisions confer no review, DOI or Lean credit.
+
+`resume_source_restore` permits one host recovery of an original saved material
+operation parked at `needs_attention` with `blocked_stage: source_restore`.
+It cannot resume authoring, provider provisioning, `restore_checked_inputs`, host
+QA failures or an uncertain publication. It leaves every original field intact
+except `phase` (becomes `sources_saved`) and `blocked_stage` (removed), and adds
+one `source_restore_recovery` evidence object. Any existing field of that name,
+including null or malformed historical data, consumes the capability for the
+entire original operation. A different stage, template, source digest, remote
+revision or caller-selected ID cannot request another attempt. The old build
+recovery IDs, failure evidence, provider handles, request bytes, publication
+receipts and credit remain unchanged. Host QA still has to run; a later host QA
+failure follows the existing `resume_build` gate.
+
+The request uses the existing schema with `action: resume_source_restore`, the
+complete original `state`, RFC3339 `observed_at`, and optional `recovery`. An absent
+or null recovery returns the original state with `changed: false`. The recovery
+object accepts exactly these fields:
+
+| Field | Binding |
+| --- | --- |
+| `publisher_stage` | Existing `mathesis.saved-source-publisher-stage.v1` packet: original key, identity, archive and source revision; immutable stage seal/plan, template/manifest/production pins, toolchain and renderer input hashes |
+| `handoff_json` | Exact saved UTF-8 handoff bytes, including their whitespace; the SDK parses and hashes them without reserializing |
+| `checked_remote_revision` | Exact Git commit checked by the caller's ordinary book deployment guard |
+| `checked_remote_tree` | Exact Git tree checked by that guard |
+| `retained_originals_sha256` | Hash of the caller's import-time inventory of retained original Git files |
+| `restored_source_inventory_sha256` | Hash of the fully restored source inventory checked before host QA |
+
+The SDK checks the original material schema, source-restore stage, exact source
+and identity, pinned stage fields, original handoff schema and nonempty bounded
+inventory. The v1 renderer-input map requires exactly `requirements.txt`,
+`package.json`, `package-lock.json`, `theme/film/requirements.txt`,
+`theme/film/setup.sh`, `tools/fetch-fonts.sh`, `theme/typst/fonts.sha256`, and
+`tools/install-tectonic.sh`, each with its SHA-256; missing or additional entries
+are refused. It records the original handoff SHA-256 with the other supplied
+bindings and the observation time. The raw handoff stays in the caller's existing
+source ledger. This pure function cannot establish facts about disk, archives,
+GitHub or a rendering image. Before calling it, the native publisher must load
+and verify the complete original archive against the handoff inventory, check
+the sealed stage and actual admitted template/renderer inputs, preserve the
+original source inventory, and validate the exact current remote deployment.
+The publisher persists the accepted transition with its existing CAS fence
+before scheduling host QA. The capability authorizes no provider request,
+source rewrite, mathematical finding, DOI operation or proof credit.
+
+The read-only native replay test
+`material_policy::source_restore::tests::caller_checked_original_source_packet_preserves_all_state_and_raw_handoff_evidence`
+can consume a complete request saved by that caller preflight. Select its existing
+file with `MATHESIS_SOURCE_RESTORE_REQUEST` and run the exact test with
+`cargo test --lib <test-name> -- --ignored --exact`. It checks the complete v1
+packet, exact handoff hash and preservation of all original state fields without
+writing the ledger, calling a provider or running Lean. Without that operator
+input the test stays explicitly ignored; synthetic policy tests do not establish
+that actual caller preflight or remote state.
 
 ```sh
 echo '{"schema":"mathesis.material-policy.v1","action":"admission","capacity":6,"jobs":[{"phase":"authoring"}]}' \
