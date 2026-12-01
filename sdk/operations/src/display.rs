@@ -4,6 +4,12 @@ const IMAGE: &str = "ghcr.io/the-omega-institute/mathesis-web@sha256:";
 const CD: &str = "https://api.nyxid.ai/api/v1/proxy/s/mathesis-display-deploy/api/v1/projects/omega/apps/mathesis";
 const ORG: &str = "58116a9d-3426-4b90-9e25-2154e34788e9";
 const PUBLIC: &str = "https://mathesis-omega-research.apps.chrono-ai.fun/";
+const REGISTRY: &str = "https://ghcr.io/v2/the-omega-institute/mathesis-web/manifests/";
+const MANIFEST_CAP: usize = 1024 * 1024;
+const OCI_INDEX: &str = "application/vnd.oci.image.index.v1+json";
+const DOCKER_INDEX: &str = "application/vnd.docker.distribution.manifest.list.v2+json";
+const OCI_MANIFEST: &str = "application/vnd.oci.image.manifest.v1+json";
+const DOCKER_MANIFEST: &str = "application/vnd.docker.distribution.manifest.v2+json";
 fn image(s: &str) -> bool {
     s.strip_prefix(IMAGE).is_some_and(|s| hex(s, 64))
 }
@@ -81,7 +87,7 @@ pub fn desired_spec(before: &Value, image: &str) -> Result<Value> {
     }
     Ok(spec)
 }
-pub fn web_ready(status: &Value, observed: &Value, image: &str) -> bool {
+fn ready_images<'a>(status: &'a Value, observed: &Value) -> Option<Vec<&'a str>> {
     let web = &status["services"]["web"];
     let replicas = observed["spec"]["services"]["web"]["replicas"]
         .as_u64()
@@ -94,16 +100,131 @@ pub fn web_ready(status: &Value, observed: &Value, image: &str) -> bool {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    status["last_reconcile"]["ok"] == true
+    let ready = replicas > 0
+        && observed["revision"].as_u64().is_some()
+        && status["last_reconcile"]["ok"] == true
         && status["last_reconcile"]["revision"] == observed["revision"]
         && web["ready"].as_u64().unwrap_or(0) >= replicas
         && web["updated"].as_u64().unwrap_or(0) >= replicas
-        && pods.len() as u64 >= replicas
-        && pods.iter().all(|p| p["app_container"]["image_id"] == image)
+        && pods.len() as u64 >= replicas;
+    ready.then(|| {
+        pods.iter()
+            .map(|p| p["app_container"]["image_id"].as_str())
+            .collect()
+    })?
+}
+pub fn web_ready(status: &Value, observed: &Value, image: &str) -> bool {
+    ready_images(status, observed).is_some_and(|images| images.iter().all(|id| *id == image))
+}
+fn digest(v: &Value) -> Result<&str> {
+    let d = strval(v)?;
+    require(
+        d.strip_prefix("sha256:").is_some_and(|s| hex(s, 64)),
+        "invalid registry content digest",
+    )?;
+    Ok(d)
+}
+fn checked_manifest(raw: &[u8], expected: &str) -> Result<Value> {
+    require(raw.len() <= MANIFEST_CAP, "registry manifest exceeds bound")?;
+    require(
+        format!("sha256:{}", sha256(raw)) == expected,
+        "registry manifest content differs from requested digest",
+    )?;
+    let value: Value = serde_json::from_slice(raw)?;
+    require(value["schemaVersion"] == 2, "unsupported registry schema")?;
+    Ok(value)
+}
+// The publisher currently builds exactly linux/amd64. Attestation descriptors
+// describe provenance, not runnable content; all other platform ambiguity fails.
+fn runnable_manifest(e: &mut impl Effects, image_ref: &str) -> Result<String> {
+    require(
+        image(image_ref),
+        "runtime Web image is outside registered repository",
+    )?;
+    let expected = image_ref.strip_prefix(IMAGE).expect("validated image");
+    let expected = format!("sha256:{expected}");
+    let mut value = checked_manifest(&e.manifest(image_ref)?, &expected)?;
+    let mut content = expected;
+    if [OCI_INDEX, DOCKER_INDEX].contains(&strval(&value["mediaType"])?) {
+        let descriptors = array(&value["manifests"])?;
+        require(
+            !descriptors.is_empty() && descriptors.len() <= 16,
+            "unsupported registry index inventory",
+        )?;
+        let mut runnable = vec![];
+        for descriptor in descriptors {
+            digest(&descriptor["digest"])?;
+            require(
+                [OCI_MANIFEST, DOCKER_MANIFEST].contains(&strval(&descriptor["mediaType"])?)
+                    && descriptor["size"]
+                        .as_u64()
+                        .is_some_and(|n| n > 0 && n <= MANIFEST_CAP as u64),
+                "unsupported registry descriptor",
+            )?;
+            if descriptor["annotations"]["vnd.docker.reference.type"] == "attestation-manifest"
+                && descriptor["platform"]["os"] == "unknown"
+                && descriptor["platform"]["architecture"] == "unknown"
+            {
+                continue;
+            }
+            require(
+                descriptor["platform"]["os"] == "linux"
+                    && descriptor["platform"]["architecture"] == "amd64"
+                    && descriptor["platform"].get("variant").is_none(),
+                "unsupported or ambiguous runnable Web platform",
+            )?;
+            runnable.push(descriptor);
+        }
+        require(runnable.len() == 1, "one runnable Web manifest is required")?;
+        let descriptor = runnable[0];
+        content = digest(&descriptor["digest"])?.into();
+        let raw = e.manifest(&format!("{}{}", IMAGE.trim_end_matches("sha256:"), content))?;
+        require(
+            descriptor["size"].as_u64() == Some(raw.len() as u64),
+            "registry descriptor size differs",
+        )?;
+        value = checked_manifest(&raw, &content)?;
+    }
+    require(
+        [OCI_MANIFEST, DOCKER_MANIFEST].contains(&strval(&value["mediaType"])?)
+            && !array(&value["layers"])?.is_empty(),
+        "runnable Web content is not an image manifest",
+    )?;
+    digest(&value["config"]["digest"])?;
+    for layer in array(&value["layers"])? {
+        digest(&layer["digest"])?;
+    }
+    Ok(content)
+}
+fn verified_web_ready(
+    e: &mut impl Effects,
+    status: &Value,
+    observed: &Value,
+    desired: &str,
+    content: &mut BTreeMap<String, String>,
+) -> Result<bool> {
+    let Some(images) = ready_images(status, observed) else {
+        return Ok(false);
+    };
+    for runtime in images {
+        if runtime == desired {
+            continue;
+        }
+        for image_ref in [desired, runtime] {
+            if !content.contains_key(image_ref) {
+                content.insert(image_ref.into(), runnable_manifest(e, image_ref)?);
+            }
+        }
+        if content[desired] != content[runtime] {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 pub trait Effects {
     fn github(&mut self, path: &str) -> Result<Value>;
     fn archive(&mut self, id: u64) -> Result<Vec<u8>>;
+    fn manifest(&mut self, image_ref: &str) -> Result<Vec<u8>>;
     fn cd(
         &mut self,
         method: &str,
@@ -121,6 +242,38 @@ impl Effects for Live {
     }
     fn archive(&mut self, id: u64) -> Result<Vec<u8>> {
         gh_zip(id)
+    }
+    fn manifest(&mut self, image_ref: &str) -> Result<Vec<u8>> {
+        require(image(image_ref), "foreign registry image")?;
+        // Read only the fixed repository. Credentials and the pull token stay
+        // in memory; redirects are disabled by http(), including for auth.
+        let credential = command("gh", &["auth".into(), "token".into()])?;
+        let credential = std::str::from_utf8(&credential)
+            .map_err(|_| msg("invalid GitHub credential"))?
+            .trim();
+        let auth = http()?
+            .get("https://ghcr.io/token")
+            .query(&[
+                ("service", "ghcr.io"),
+                ("scope", "repository:the-omega-institute/mathesis-web:pull"),
+            ])
+            .basic_auth("token", Some(credential))
+            .send()?;
+        let auth: Value = serde_json::from_slice(&manifest_bytes(auth)?)?;
+        let token = strval(&auth["token"])?;
+        let reference = image_ref
+            .strip_prefix(IMAGE.trim_end_matches("sha256:"))
+            .expect("validated image");
+        manifest_bytes(
+            http()?
+                .get(format!("{REGISTRY}{reference}"))
+                .bearer_auth(token)
+                .header(
+                    "Accept",
+                    format!("{OCI_INDEX}, {DOCKER_INDEX}, {OCI_MANIFEST}, {DOCKER_MANIFEST}"),
+                )
+                .send()?,
+        )
     }
     fn cd(
         &mut self,
@@ -174,6 +327,21 @@ impl Effects for Live {
     fn pause(&mut self) {
         std::thread::sleep(Duration::from_secs(5));
     }
+}
+fn manifest_bytes(response: reqwest::blocking::Response) -> Result<Vec<u8>> {
+    require(
+        response.status().is_success(),
+        &format!(
+            "registry content verification returned HTTP {}",
+            response.status().as_u16()
+        ),
+    )?;
+    let mut raw = vec![];
+    response
+        .take(MANIFEST_CAP as u64 + 1)
+        .read_to_end(&mut raw)?;
+    require(raw.len() <= MANIFEST_CAP, "registry manifest exceeds bound")?;
+    Ok(raw)
 }
 fn receipt(e: &mut impl Effects, asset: &Value) -> Result<Value> {
     require(
@@ -314,6 +482,7 @@ pub fn apply_with(e: &mut impl Effects, plan: &Value, dry_run: bool) -> Result<V
             false,
         )?;
     }
+    let mut content = BTreeMap::new();
     for _ in 0..24 {
         let observed = e.cd("GET", None, None, false)?;
         require(
@@ -332,10 +501,10 @@ pub fn apply_with(e: &mut impl Effects, plan: &Value, dry_run: bool) -> Result<V
             }
         }
         let status = e.cd("GET", None, None, true)?;
-        if web_ready(&status, &observed, image) {
+        if verified_web_ready(e, &status, &observed, image, &mut content)? {
             e.public()?;
             return Ok(
-                json!({"state":"deployed","image":image,"source_commit":plan["source_commit"],"generation":observed["generation"]}),
+                json!({"state":"deployed","image":image,"source_commit":plan["source_commit"],"generation":observed["generation"],"verified_runtime_manifests":content}),
             );
         }
         e.pause();
@@ -451,6 +620,14 @@ mod tests {
         status["last_reconcile"]["revision"] = 7.into();
         status["services"]["web"]["pods"][0]["app_container"]["image_id"] = "old".into();
         assert!(!web_ready(&status, &observed, "new"));
+        status["services"]["web"]["pods"][0]["app_container"]["image_id"] = "new".into();
+        status["last_reconcile"]
+            .as_object_mut()
+            .unwrap()
+            .remove("revision");
+        let mut unknown = observed.clone();
+        unknown.as_object_mut().unwrap().remove("revision");
+        assert!(!web_ready(&status, &unknown, "new"));
     }
 }
 
@@ -468,6 +645,12 @@ mod recovery_tests {
         uncertain: bool,
         public_reads: usize,
         ready: bool,
+        runtime: Option<String>,
+        manifests: BTreeMap<String, Vec<u8>>,
+        registry_reads: usize,
+        public_ok: bool,
+        concurrent_change: Option<&'static str>,
+        app_reads: usize,
     }
     impl Mock {
         fn new(completed: bool) -> Self {
@@ -489,6 +672,12 @@ mod recovery_tests {
                 uncertain: false,
                 public_reads: 0,
                 ready: true,
+                runtime: None,
+                manifests: BTreeMap::new(),
+                registry_reads: 0,
+                public_ok: true,
+                concurrent_change: None,
+                app_reads: 0,
             }
         }
         fn plan(&self) -> Value {
@@ -531,6 +720,13 @@ mod recovery_tests {
             z.write_all(&serde_json::to_vec(&receipt).unwrap()).unwrap();
             Ok(z.finish().unwrap().into_inner())
         }
+        fn manifest(&mut self, image_ref: &str) -> Result<Vec<u8>> {
+            self.registry_reads += 1;
+            self.manifests
+                .get(image_ref)
+                .cloned()
+                .ok_or_else(|| msg("registry unavailable"))
+        }
         fn cd(
             &mut self,
             method: &str,
@@ -553,15 +749,26 @@ mod recovery_tests {
                 return Ok(json!({}));
             }
             if status {
+                let count = self.before["spec"]["services"]["web"]["replicas"]
+                    .as_u64()
+                    .unwrap();
+                let pods = (0..count).map(|_| json!({"ready":true,"app_container":{"image_id":self.runtime.as_ref().unwrap_or(&self.current)}})).collect::<Vec<_>>();
                 return Ok(
-                    json!({"last_reconcile":{"ok":self.ready,"revision":7},"services":{"web":{"ready":1,"updated":1,"pods":[{"ready":true,"app_container":{"image_id":self.current}}]}}}),
+                    json!({"last_reconcile":{"ok":self.ready,"revision":7},"services":{"web":{"ready":count,"updated":count,"pods":pods}}}),
                 );
             }
-            Ok(self.before.clone())
+            self.app_reads += 1;
+            let mut observed = self.before.clone();
+            if self.app_reads > 1
+                && let Some(service) = self.concurrent_change
+            {
+                observed["spec"]["services"][service]["image"] = "concurrent".into();
+            }
+            Ok(observed)
         }
         fn public(&mut self) -> Result<()> {
             self.public_reads += 1;
-            Ok(())
+            require(self.public_ok, "public readback unavailable")
         }
         fn pause(&mut self) {}
     }
@@ -583,6 +790,7 @@ mod recovery_tests {
             "deployed"
         );
         assert_eq!((m.puts, m.public_reads), (0, 1));
+        assert_eq!(m.registry_reads, 0);
     }
     #[test]
     fn dry_run_and_stale_plan_do_not_write() {
@@ -625,5 +833,160 @@ mod recovery_tests {
         let plan = m.plan();
         assert!(apply_with(&mut m, &plan, false).is_err());
         assert_eq!((m.puts, m.public_reads), (1, 0));
+    }
+    fn store(m: &mut Mock, value: &Value) -> String {
+        let raw = serde_json::to_vec(value).unwrap();
+        let image = format!("{IMAGE}{}", sha256(&raw));
+        m.manifests.insert(image.clone(), raw);
+        image
+    }
+    fn platform(m: &mut Mock, layer: char) -> String {
+        store(
+            m,
+            &json!({"schemaVersion":2,"mediaType":OCI_MANIFEST,
+            "config":{"digest":format!("sha256:{}", "c".repeat(64))},
+            "layers":[{"digest":format!("sha256:{}",layer.to_string().repeat(64))}]}),
+        )
+    }
+    fn index_value(m: &Mock, platform: &str, attestation: char) -> Value {
+        json!({"schemaVersion":2,"mediaType":OCI_INDEX,"manifests":[
+            {"mediaType":OCI_MANIFEST,"digest":platform.split('@').nth(1).unwrap(),"size":m.manifests[platform].len(),"platform":{"os":"linux","architecture":"amd64"}},
+            {"mediaType":OCI_MANIFEST,"digest":format!("sha256:{}",attestation.to_string().repeat(64)),"size":500,"platform":{"os":"unknown","architecture":"unknown"},"annotations":{"vnd.docker.reference.type":"attestation-manifest"}}
+        ]})
+    }
+    fn aliased() -> (Mock, String) {
+        let mut m = Mock::new(true);
+        let platform = platform(&mut m, 'd');
+        let desired = index_value(&m, &platform, 'e');
+        m.image = store(&mut m, &desired);
+        let runtime = index_value(&m, &platform, 'f');
+        m.runtime = Some(store(&mut m, &runtime));
+        m.current = m.image.clone();
+        m.before["spec"]["services"]["web"]["image"] = m.image.clone().into();
+        m.before["spec"]["services"]["web"]["replicas"] = 2.into();
+        (m, platform)
+    }
+    #[test]
+    fn attestation_only_aliases_require_identical_hash_checked_runnable_content() {
+        let (mut m, platform) = aliased();
+        let plan = m.plan();
+        let result = apply_with(&mut m, &plan, false).unwrap();
+        let content = platform.split('@').nth(1).unwrap();
+        assert_eq!(result["verified_runtime_manifests"][&m.image], content);
+        assert_eq!(
+            result["verified_runtime_manifests"][m.runtime.as_ref().unwrap()],
+            content
+        );
+        assert_eq!((m.puts, m.public_reads, m.registry_reads), (0, 1, 4));
+        // A runtime may report the selected platform manifest directly.
+        m.runtime = Some(platform);
+        apply_with(&mut m, &plan, false).unwrap();
+        // Matching content cannot replace controller readiness or public readback.
+        m.ready = false;
+        assert!(apply_with(&mut m, &plan, false).is_err());
+        m.ready = true;
+        m.public_ok = false;
+        assert!(apply_with(&mut m, &plan, false).is_err());
+    }
+    #[test]
+    fn verified_aliases_cannot_bypass_concurrent_service_changes() {
+        for service in ["web", "worker"] {
+            let (mut m, _) = aliased();
+            m.concurrent_change = Some(service);
+            let plan = m.plan();
+            assert!(
+                apply_with(&mut m, &plan, false)
+                    .unwrap_err()
+                    .to_string()
+                    .contains("changed")
+            );
+            assert_eq!((m.puts, m.public_reads, m.registry_reads), (0, 0, 0));
+        }
+    }
+    #[test]
+    fn same_config_with_different_layers_is_not_an_alias() {
+        let (mut m, _) = aliased();
+        let platform = platform(&mut m, 'e');
+        let runtime = index_value(&m, &platform, 'f');
+        m.runtime = Some(store(&mut m, &runtime));
+        let plan = m.plan();
+        assert!(apply_with(&mut m, &plan, false).is_err());
+        assert_eq!((m.public_reads, m.registry_reads), (0, 4));
+    }
+    #[test]
+    fn registry_unavailable_corrupt_or_foreign_runtime_fails_closed() {
+        let (mut m, _) = aliased();
+        let plan = m.plan();
+        let runtime = m.runtime.clone().unwrap();
+        let original = m.manifests.remove(&runtime).unwrap();
+        assert!(
+            apply_with(&mut m, &plan, false)
+                .unwrap_err()
+                .to_string()
+                .contains("unavailable")
+        );
+        m.manifests
+            .insert(runtime, original.iter().copied().chain([b' ']).collect());
+        assert!(
+            apply_with(&mut m, &plan, false)
+                .unwrap_err()
+                .to_string()
+                .contains("differs")
+        );
+        m.runtime = Some(format!("ghcr.io/foreign/web@sha256:{}", "a".repeat(64)));
+        assert!(
+            apply_with(&mut m, &plan, false)
+                .unwrap_err()
+                .to_string()
+                .contains("outside registered")
+        );
+        assert_eq!((m.puts, m.public_reads), (0, 0));
+        let (mut m, platform) = aliased();
+        m.manifests.get_mut(&platform).unwrap().push(b' ');
+        let plan = m.plan();
+        assert!(
+            apply_with(&mut m, &plan, false)
+                .unwrap_err()
+                .to_string()
+                .contains("differs")
+        );
+        assert_eq!(m.public_reads, 0);
+    }
+    #[test]
+    fn unknown_ambiguous_nested_or_wrong_size_indexes_are_rejected() {
+        let (mut m, platform) = aliased();
+        let original = index_value(&m, &platform, 'e');
+        let mut cases = vec![];
+        let mut bad = original.clone();
+        bad["manifests"][0]["platform"]["architecture"] = "arm64".into();
+        cases.push(bad);
+        let mut bad = original.clone();
+        bad["manifests"]
+            .as_array_mut()
+            .unwrap()
+            .push(original["manifests"][0].clone());
+        cases.push(bad);
+        let mut bad = original.clone();
+        bad["manifests"][0]["mediaType"] = OCI_INDEX.into();
+        cases.push(bad);
+        let mut bad = original.clone();
+        bad["manifests"][0]["size"] = 1.into();
+        cases.push(bad);
+        let mut bad = original.clone();
+        bad["manifests"][1]["annotations"] = json!({});
+        cases.push(bad);
+        let mut bad = original;
+        bad["manifests"] = json!([]);
+        cases.push(bad);
+        for bad in cases {
+            let image = store(&mut m, &bad);
+            assert!(runnable_manifest(&mut m, &image).is_err(), "{bad}");
+        }
+        assert!(checked_manifest(&vec![b' '; MANIFEST_CAP + 1], "sha256:bad").is_err());
+        let image = store(
+            &mut m,
+            &json!({"schemaVersion":2,"mediaType":OCI_MANIFEST,"config":{"digest":format!("sha256:{}","a".repeat(64))},"layers":[]}),
+        );
+        assert!(runnable_manifest(&mut m, &image).is_err());
     }
 }
