@@ -1,7 +1,13 @@
-import type { CollectedPaper, CollectedKnowledge, SharedFormalizationRequest } from '../api/types';
+import type {
+  CollectedPaper,
+  CollectedKnowledge,
+  PaperProofTarget,
+  SharedFormalizationRequest,
+} from '../api/types';
 import { findSubject } from './subjects';
 import { publicationSubjects } from './projectNoteSubjects';
 import { sharedLibraryFocus, type SharedLibrary, type LibraryNode } from './sharedLibrary';
+import { currentPaperAlias } from './paperRequestAlias';
 
 // Knowledge follows its mathematical topic. Paper metadata is only a fallback
 // for an unclassified source; these browsing labels assert no proof coverage.
@@ -59,6 +65,7 @@ export type FormalizationNode = LibraryNode & {
   papers: CollectedPaper[];
   claim?: string;
   request?: SharedFormalizationRequest;
+  paperTarget?: PaperProofTarget;
 };
 export type FormalizationLibrary = Omit<SharedLibrary, 'nodes' | 'edges'> & {
   nodes: FormalizationNode[];
@@ -81,6 +88,7 @@ export function formalizationLibrary(
   knowledge: CollectedKnowledge[] = [],
   relatedPapers: CollectedPaper[] = papers,
   requests: SharedFormalizationRequest[] = [],
+  paperTargets: PaperProofTarget[] = [],
 ): FormalizationLibrary {
   const byModule = new Map<string, CollectedPaper[]>();
   for (const paper of relatedPapers) {
@@ -150,7 +158,7 @@ export function formalizationLibrary(
     const source = sharedLibraryFocus(request.lean_source ?? undefined)?.slice(7);
     const context = source ? byId.get(source) : undefined;
     const id = `request:${request.number}`;
-    nodes.push({
+    const node: FormalizationNode = {
       id,
       title: request.title,
       abstract: '',
@@ -162,8 +170,54 @@ export function formalizationLibrary(
       subjects: context?.subjects ?? ['00'],
       papers: [],
       request,
-    });
+    };
+    nodes.push(node);
+    byId.set(id, node);
     if (source && context) edges.push({ from: source, to: id, context: true });
+  }
+  for (const target of paperTargets) {
+    // A checked negation is not a proof of this positive statement. It remains
+    // available in the task/receipt reader, not a proved or awaiting DAG result.
+    if (target.state === 'disproved' || target.state === 'source_conflict') continue;
+    const alias = target.request_alias;
+    const request = alias ? requests.find((row) => row.number === alias.request) : undefined;
+    // Follow the same response-local alias check as the task list. A stale
+    // alias cannot replace a current canonical node or reopen proof intake.
+    if (alias && (!request || !currentPaperAlias(target, request))) continue;
+    const existing = request ? byId.get(`request:${request.number}`) : undefined;
+    const subjects = formalizationPaperSubjects({ id: target.work });
+    const formalized =
+      target.state === 'verified' && target.proofs?.some((proof) => proof.outcome === 'proved');
+    if (target.state === 'verified' && !formalized) continue;
+    if (existing) {
+      if (existing.formalized) continue;
+      existing.title = target.reading.title;
+      existing.abstract = target.reading.statement;
+      existing.formalized = !!formalized;
+      existing.paperTarget = target;
+      if (subjects.length) existing.subjects = subjects;
+      continue;
+    }
+    const id = `paper-target:${target.identity}`;
+    if (byId.has(id)) continue;
+    const node: FormalizationNode = {
+      id,
+      title: target.reading.title,
+      abstract: target.reading.statement,
+      domain: '',
+      source: target.source_url,
+      formalized: !!formalized,
+      x: 0,
+      y: 0,
+      subjects: subjects.length ? subjects : ['00'],
+      papers: [],
+      paperTarget: target,
+      request,
+    };
+    nodes.push(node);
+    byId.set(id, node);
+    // No proof dependencies are supplied by this target projection. A source
+    // citation or paper membership must not manufacture dependency arrows.
   }
   return { ...library, nodes, edges };
 }

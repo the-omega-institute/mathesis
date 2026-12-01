@@ -3,6 +3,8 @@
  * A version's nonempty supplied MSC metadata takes precedence.
  */
 export const noteSubjects: Readonly<Record<string, readonly string[]>> = {
+  'hanna-a381355': ['11'],
+  'mccormack-zelinsky-2023-question-38': ['11'],
   'abbott-2019-sequential-weak-pointer-bound': ['81', '15'],
   'ta-2025-problem-11-7-good-involution-bound-refutation': ['20'],
   'bouafia-diversity-negative-type': ['51', '49'],

@@ -125,6 +125,7 @@ export const zh: Record<string, string> = {
     '由独立核查步骤提供逐项原文对照及非空泛性证据，再完成固定环境下的编译与维护者确认。',
 
   'Contribute a Lean proof': '贡献 Lean 证明',
+  'Open formalization target': '查看形式化目标',
   'Choose a target': '选择一个目标',
   'Read the result, claim a target, and submit a Lean proof. You can work on it yourself or with an agent.':
     '阅读数学结果，认领目标，提交 Lean 证明。你可以自己完成，也可以让 agent 帮助完成。',
