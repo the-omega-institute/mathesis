@@ -18,6 +18,10 @@ fn original() -> Value {
 }
 
 fn request(state: Value) -> Value {
+    let renderer_inputs: BTreeMap<_, _> = RENDERER_INPUTS_V1
+        .iter()
+        .map(|path| (*path, "6".repeat(64)))
+        .collect();
     let handoff = json!({"schema":"mathesis.cma-content-handoff.v1","identity":state["identity"],
         "archive_sha256":state["source_archive_sha256"],"inventory":{"book/note.md":{"sha256":"f".repeat(64),"mode":"100644"}}});
     let stage = json!({"schema":"mathesis.saved-source-publisher-stage.v1","key":state["key"],"identity":state["identity"],
@@ -25,7 +29,7 @@ fn request(state: Value) -> Value {
         "stage_seal_sha256":"1".repeat(64),"stage_plan_sha256":"2".repeat(64),
         "template_commit":"3".repeat(40),"production_template_commit":"4".repeat(40),
         "template_manifest_sha256":"5".repeat(64),"toolchain_image":format!("ghcr.io/example/renderer@sha256:{}","6".repeat(64)),
-        "renderer_inputs":{"requirements.txt":"6".repeat(64)}});
+        "renderer_inputs":renderer_inputs});
     json!({"schema":SCHEMA,"action":"resume_source_restore","state":state,"observed_at":"2026-12-02T00:00:00Z",
         "recovery":{"publisher_stage":stage,"handoff_json":format!("{}\n",serde_json::to_string_pretty(&handoff).unwrap()),
             "checked_remote_revision":"7".repeat(40),"checked_remote_tree":"8".repeat(40),
@@ -239,4 +243,78 @@ fn malformed_foreign_or_incomplete_original_handoffs_are_rejected() {
     let mut input = request(original());
     input["recovery"]["handoff_json"] = json!("not JSON");
     assert!(run(input).is_err());
+}
+
+#[test]
+fn renderer_binding_requires_every_supported_v1_input_and_no_others() {
+    for path in RENDERER_INPUTS_V1 {
+        let mut input = request(original());
+        input["recovery"]["publisher_stage"]["renderer_inputs"]
+            .as_object_mut()
+            .unwrap()
+            .remove(path);
+        assert!(run(input).is_err(), "missing {path}");
+        let mut input = request(original());
+        input["recovery"]["publisher_stage"]["renderer_inputs"][path] = json!("bad digest");
+        assert!(run(input).is_err(), "invalid {path}");
+    }
+    let mut input = request(original());
+    input["recovery"]["publisher_stage"]["renderer_inputs"] =
+        json!({"requirements.txt":"6".repeat(64)});
+    assert!(run(input).is_err(), "single-key packet");
+    let mut input = request(original());
+    input["recovery"]["publisher_stage"]["renderer_inputs"]["unsupported-extra.txt"] =
+        json!("6".repeat(64));
+    assert!(run(input.clone()).is_err(), "unsupported additional input");
+    input["recovery"]["publisher_stage"]["renderer_inputs"]
+        .as_object_mut()
+        .unwrap()
+        .remove("requirements.txt");
+    assert!(
+        run(input).is_err(),
+        "unsupported replacement with the correct entry count"
+    );
+}
+
+#[test]
+#[ignore = "requires the original request produced by a caller-checked real saved-source/stage preflight; read-only, no Lean/provider calls"]
+fn caller_checked_original_source_packet_preserves_all_state_and_raw_handoff_evidence() {
+    let path = std::env::var_os("MATHESIS_SOURCE_RESTORE_REQUEST")
+        .expect("caller-selected original source-restore request");
+    let mut bytes = Vec::new();
+    fs::File::open(path)
+        .unwrap()
+        .take(8 * 1024 * 1024 + 1)
+        .read_to_end(&mut bytes)
+        .unwrap();
+    assert!(bytes.len() <= 8 * 1024 * 1024);
+    let input: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(input["action"], "resume_source_restore");
+    let original = input["state"].clone();
+    let raw = input["recovery"]["handoff_json"].as_str().unwrap();
+    let original_handoff_sha256 = format!("{:x}", Sha256::digest(raw.as_bytes()));
+    let stage = input["recovery"]["publisher_stage"].clone();
+    assert_eq!(stage["renderer_inputs"].as_object().unwrap().len(), 8);
+    let result = run(input).unwrap();
+    assert_eq!(result["changed"], true);
+    let mut resumed = result["state"].clone();
+    let record = resumed
+        .as_object_mut()
+        .unwrap()
+        .remove("source_restore_recovery")
+        .unwrap();
+    assert!(
+        record["publisher_stage"] == stage,
+        "checked stage binding changed"
+    );
+    assert!(
+        record["handoff_sha256"] == original_handoff_sha256,
+        "raw handoff bytes changed"
+    );
+    resumed["phase"] = original["phase"].clone();
+    resumed["blocked_stage"] = original["blocked_stage"].clone();
+    assert!(
+        resumed == original,
+        "original state changed outside the permitted transition"
+    );
 }

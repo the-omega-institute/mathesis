@@ -152,7 +152,11 @@ object accepts exactly these fields:
 
 The SDK checks the original material schema, source-restore stage, exact source
 and identity, pinned stage fields, original handoff schema and nonempty bounded
-inventory. It records the original handoff SHA-256 with the other supplied
+inventory. The v1 renderer-input map requires exactly `requirements.txt`,
+`package.json`, `package-lock.json`, `theme/film/requirements.txt`,
+`theme/film/setup.sh`, `tools/fetch-fonts.sh`, `theme/typst/fonts.sha256`, and
+`tools/install-tectonic.sh`, each with its SHA-256; missing or additional entries
+are refused. It records the original handoff SHA-256 with the other supplied
 bindings and the observation time. The raw handoff stays in the caller's existing
 source ledger. This pure function cannot establish facts about disk, archives,
 GitHub or a rendering image. Before calling it, the native publisher must load
@@ -162,6 +166,16 @@ original source inventory, and validate the exact current remote deployment.
 The publisher persists the accepted transition with its existing CAS fence
 before scheduling host QA. The capability authorizes no provider request,
 source rewrite, mathematical finding, DOI operation or proof credit.
+
+The read-only native replay test
+`material_policy::source_restore::tests::caller_checked_original_source_packet_preserves_all_state_and_raw_handoff_evidence`
+can consume a complete request saved by that caller preflight. Select its existing
+file with `MATHESIS_SOURCE_RESTORE_REQUEST` and run the exact test with
+`cargo test --lib <test-name> -- --ignored --exact`. It checks the complete v1
+packet, exact handoff hash and preservation of all original state fields without
+writing the ledger, calling a provider or running Lean. Without that operator
+input the test stays explicitly ignored; synthetic policy tests do not establish
+that actual caller preflight or remote state.
 
 ```sh
 echo '{"schema":"mathesis.material-policy.v1","action":"admission","capacity":6,"jobs":[{"phase":"authoring"}]}' \

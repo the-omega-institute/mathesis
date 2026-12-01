@@ -6,6 +6,20 @@
 //! transport, import, rendering, QA, publication or provider work.
 use super::*;
 
+// This is the complete renderer-input set of the consumed v1 publisher-stage
+// contract. A different set requires an explicit protocol change in the caller
+// and this gate; a partial packet cannot authorize source restoration.
+const RENDERER_INPUTS_V1: [&str; 8] = [
+    "requirements.txt",
+    "package.json",
+    "package-lock.json",
+    "theme/film/requirements.txt",
+    "theme/film/setup.sh",
+    "tools/fetch-fonts.sh",
+    "theme/typst/fonts.sha256",
+    "tools/install-tectonic.sh",
+];
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SourceRestoreRecovery {
@@ -109,9 +123,12 @@ pub(super) fn resume(
             .all(|field| hash_field(stage, field, 64))
             && pinned_image(&stage["toolchain_image"])
             && stage["renderer_inputs"].as_object().is_some_and(|inputs| {
-                !inputs.is_empty()
-                    && inputs.iter().all(|(path, digest)| {
-                        relative_file(path) && digest.as_str().is_some_and(|hash| hex(hash, 64))
+                inputs.len() == RENDERER_INPUTS_V1.len()
+                    && RENDERER_INPUTS_V1.iter().all(|path| {
+                        inputs
+                            .get(*path)
+                            .and_then(Value::as_str)
+                            .is_some_and(|hash| hex(hash, 64))
                     })
             }),
         "source restore recovery differs from the original source or checked publisher stage",
