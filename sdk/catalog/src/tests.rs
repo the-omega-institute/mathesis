@@ -736,6 +736,8 @@ fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
         "papers.trureturing.org\n"
     );
     check(&out).unwrap();
+    fs::write(out.join("papers/concept-work/CONTRIBUTING.md"), "changed").unwrap();
+    assert!(check(&out).is_err());
     let mapping = root.join("repositories.json");
     write_json(&mapping, &json!({"concept-work":"concept-work"})).unwrap();
     render(
@@ -747,6 +749,7 @@ fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
         Some(&mapping),
     )
     .unwrap();
+    check(&out).unwrap();
     assert!(
         fs::read_to_string(out.join("site/index.html"))
             .unwrap()

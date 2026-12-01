@@ -545,7 +545,15 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 />
                               </section>
                             ))}
-                            {entry.ready && entry.legacyActive && row.contribution_target ? (
+                            {entry.ready &&
+                            entry.legacyActive &&
+                            row.contribution_target &&
+                            !entry.paperTargets.some(
+                              (target) =>
+                                target.state === 'ready' &&
+                                target.solution_path &&
+                                target.contribution_url,
+                            ) ? (
                               <ProofParticipation key={row.contribution_target.id} row={row} />
                             ) : submittedProof(row) ? (
                               <div>

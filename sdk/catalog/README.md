@@ -77,6 +77,33 @@ The publisher workflow and fake-API tests live in `mathesis-papers/catalog`.
 This SDK remains an anonymous-read-only generator; it never creates repositories,
 issues, GitHub commits, Zenodo deposits or DOI registrations.
 
+## Generated paper guides
+
+`src/render.rs` is the producer for each public paper tree's `README.md`,
+`CONTRIBUTING.md`. The generated guide is the
+short paper-owned route: read an exact target, edit only its proof and allowed
+helpers, open a pull request, and read the **Mathesis paper proof** check. It
+also keeps the existing shared-request and API routes scoped to those targets,
+and leaves source, target, metadata, dependency and workflow changes to paper
+owner maintenance. A paper PR does not silently become a shared-library
+admission; the global task pool and leaderboard retain the existing credit
+rules.
+
+For current guide refreshes, stage new output with `snapshot`, `fetch`, `render`
+and `check` from this README. The `mathesis-papers/catalog` publisher's
+`prepare`/`apply` stages refresh collection projections after checking their
+previous ownership inventory. Existing authored books preserve their frozen
+catalog README prefix: the native layer's `front` command regenerates only the
+guide after that prefix and refuses a prefix hash mismatch. Replacing an old
+root guide there requires an owner-reviewed publisher repair using checked
+generator output and the matching ownership inventory; ordinary template/front
+refresh does not replace it. `catalog/repositories.json`, each
+`.mathesis/generated.json`, the publisher factory inventory and the saved
+snapshot/fetch hashes are the review evidence. Rendering is deterministic and
+offline; a failed traversal, proof cross-check, hash check or render check
+leaves the previous output in place. Published versions and their frozen
+source/verification files remain immutable.
+
 ## Material queue decisions
 
 `mathesis-catalog material-plan` additionally reads one JSON request from stdin
