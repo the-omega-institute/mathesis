@@ -2,6 +2,9 @@
 //! optimistic ledger writes stay with the caller; this module performs no I/O.
 use super::*;
 
+mod source_restore;
+pub use source_restore::SourceRestoreRecovery;
+
 pub const SCHEMA: &str = "mathesis.material-policy.v1";
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -41,6 +44,11 @@ pub enum Action {
         state: Value,
         recovery: Option<Recovery>,
         toolchain_image: String,
+        observed_at: String,
+    },
+    ResumeSourceRestore {
+        state: Value,
+        recovery: Option<SourceRestoreRecovery>,
         observed_at: String,
     },
     AdaptTemplate {
@@ -235,6 +243,11 @@ pub fn decide(request: Request) -> Result<Value> {
             state["phase"] = json!("sources_saved");
             Ok(transition(state, true))
         }
+        Action::ResumeSourceRestore {
+            state,
+            recovery,
+            observed_at,
+        } => source_restore::resume(state, recovery, observed_at),
     }
 }
 
