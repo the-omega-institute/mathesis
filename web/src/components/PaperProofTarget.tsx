@@ -3,6 +3,7 @@ import { t, useLocale } from '../i18n/locale';
 import { Link } from '../routing/router';
 import { InlineLatex, Markdown } from './Markdown';
 import { ExternalLink } from './ui';
+import { ProofParticipation } from './ProofParticipation';
 
 const states = {
   preparing: 'Statement being prepared',
@@ -18,18 +19,6 @@ export function paperTargetRoute(identity: string) {
 
 export function paperTargetStatus(target: PaperProofTarget) {
   return t(states[target.state]);
-}
-
-function paperProofAction(repository: string, workspace: string, solution: string) {
-  const tree = `${repository}/tree/`;
-  const branch =
-    workspace.startsWith(tree) && workspace.endsWith('/lean')
-      ? workspace.slice(tree.length, -'/lean'.length)
-      : '';
-  if (!branch) return workspace;
-  const editor = new URL(`${repository}/new/${branch}`);
-  editor.searchParams.set('filename', solution);
-  return editor.href;
 }
 
 export function PaperProofTargetEntry({
@@ -91,26 +80,7 @@ export function PaperProofTargetDetails({
       target.state === 'ready' &&
       target.solution_path &&
       target.contribution_url ? (
-        <div className="formalization-preparing">
-          <p>
-            {t(
-              'Edit {path} and its allowed helpers, then submit a proof PR to the paper repository. The fixed target CI checks your submission.',
-              { path: target.solution_path },
-            )}
-          </p>
-          {target.kind === 'open_question' ? (
-            <p>{t('You can submit a proof or a disproof.')}</p>
-          ) : null}
-          <ExternalLink
-            href={paperProofAction(
-              target.repository_url,
-              target.contribution_url,
-              target.solution_path,
-            )}
-          >
-            {t('Contribute in the paper repository')}
-          </ExternalLink>
-        </div>
+        <ProofParticipation paperTarget={target} />
       ) : null}
       {target.state === 'preparing' ? (
         <p>{t('Proof submissions open when the statement is ready.')}</p>

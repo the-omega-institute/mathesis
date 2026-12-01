@@ -199,11 +199,42 @@ it('joins explicit paper aliases to the existing request and counts each ready t
   await userEvent.type(screen.getByRole('searchbox'), target.reading.title);
   expect(canonical).toBeVisible();
   await userEvent.click(canonical);
-  expect(screen.getByRole('link', { name: 'Write a proof on GitHub' })).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).toBeNull();
   expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toHaveAttribute(
     'href',
     `${repo}/new/main?filename=lean%2Fproofs%2Flow-coefficients%2FSolution.lean`,
   );
+  expect(screen.getAllByRole('region', { name: 'How to contribute this proof' })).toHaveLength(1);
+  expect(screen.queryByRole('link', { name: 'Claim this target' })).toBeNull();
+  const user = userEvent.setup();
+  await user.click(screen.getByText('Proof submission steps'));
+  expect(screen.getByText('example/paper:main')).toBeVisible();
+  expect(screen.getByText(/Checks → Mathesis paper proof/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Contribution guide' })).toHaveAttribute(
+    'href',
+    `${repo}/blob/main/lean/README.md`,
+  );
+  expect(screen.getByRole('link', { name: 'Target files' })).toHaveAttribute(
+    'href',
+    target.target_url,
+  );
+  expect(screen.queryByText('mathesis-papers/contribute:main')).toBeNull();
+  await user.click(screen.getByText('Let your agent work on this target'));
+  await user.click(screen.getByRole('button', { name: 'Copy instructions for this target' }));
+  const prompt = await navigator.clipboard.readText();
+  expect(prompt).toContain('example/paper:main');
+  expect(prompt).toContain(target.solution_path);
+  expect(prompt).toContain(target.target_url);
+  expect(prompt).toContain(target.source_url);
+  expect(prompt).toContain('Mathesis paper proof');
+  expect(prompt).not.toContain('mathesis-papers/contribute');
+  expect(prompt).not.toContain('/claim');
+  act(() => setLocale('zh'));
+  expect(screen.getByRole('link', { name: '在论文仓库提交证明' })).toBeVisible();
+  expect(screen.getByText(/在该论文 PR 中打开 Checks/)).toBeVisible();
+  await user.click(screen.getByRole('button', { name: '已复制' }));
+  expect(await navigator.clipboard.readText()).toContain('向 example/paper:main 提交');
+  act(() => setLocale('en'));
   act(() => {
     window.history.pushState(
       null,
@@ -225,6 +256,68 @@ it('joins explicit paper aliases to the existing request and counts each ready t
   expect(screen.queryByRole('link', { name: 'Write a proof on GitHub' })).toBeNull();
   expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
 });
+
+it.each(['source', 'target', 'preparing', 'missing-path'] as const)(
+  'keeps the legacy proof route when a paper alias has a %s gap',
+  async (gap) => {
+    const repo = 'https://github.com/example/paper';
+    const target: PaperProofTarget = {
+      identity: 'example/paper/fixture',
+      id: 'fixture',
+      work: 'fixture',
+      version: 1,
+      paper_title: 'Fixture paper',
+      authors: [],
+      source_authors: [],
+      prior_credit: '',
+      primary: false,
+      kind: 'written_result',
+      state: gap === 'preparing' ? 'preparing' : 'ready',
+      reading: {
+        title: 'Fixture paper target',
+        statement: 'Fixture statement',
+        value: 'Fixture value',
+      },
+      source_url: `${repo}/blob/${'a'.repeat(40)}/note.tex`,
+      source_location: 'Lemma 1',
+      repository_url: repo,
+      target_url: `${repo}/blob/${'a'.repeat(40)}/lean/targets/fixture/Target.lean`,
+      solution_path: gap === 'missing-path' ? undefined : 'lean/proofs/fixture/Solution.lean',
+      contribution_url: `${repo}/tree/main/lean`,
+      target_sha256: coefficientRequest.contribution_target!.target_digest,
+      request_alias: {
+        request: coefficientRequest.number,
+        request_source_digest:
+          gap === 'source' ? '0'.repeat(64) : coefficientRequest.source_digest!,
+        target_digest:
+          gap === 'target' ? '0'.repeat(64) : coefficientRequest.contribution_target!.target_digest,
+      },
+    };
+    window.history.replaceState(null, '', '/formalizations?view=list&request=563');
+    renderWithApp(
+      <FormalizationsPage view="list" />,
+      fakeApi({
+        sharedFormalizationRequests: async () => ({
+          revision: 1,
+          observed_at: request.updated_at,
+          requests: [coefficientRequest],
+          paper_targets: [target],
+        }),
+      }),
+    );
+    const action = await screen.findByRole('link', { name: 'Write a proof on GitHub' });
+    const url = new URL(action.getAttribute('href')!);
+    expect(url.origin + url.pathname).toBe(
+      'https://github.com/mathesis-papers/contribute/new/main',
+    );
+    expect(url.searchParams.get('filename')).toBe('proofs/request-563/Solution.lean');
+    expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
+    expect(screen.getByRole('link', { name: 'Claim this target' })).toHaveAttribute(
+      'href',
+      `${coefficientRequest.url}#new_comment_field`,
+    );
+  },
+);
 
 it('starts with prioritized ready targets and exposes source-specific guidance without a site login', async () => {
   const deep = structuredClone(coefficientRequest);

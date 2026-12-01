@@ -2713,6 +2713,14 @@ export const zh: Record<string, string> = {
     '编辑 {path} 及允许的辅助文件，然后向论文仓库提交证明 PR。CI 会按固定命题核验提交。',
   'You can submit a proof or a disproof.': '可提交证明或反证。',
   'Contribute in the paper repository': '在论文仓库提交证明',
+  'Edit the proof in {repository}, then submit a PR there and read its Mathesis paper proof check.':
+    '在 {repository} 编写证明，向该仓库提交 PR，并查看 Mathesis paper proof 核验结果。',
+  'Open the paper proof file, fork the paper repository when prompted, and write your proof. Change only this target’s proof and allowed helpers.':
+    '打开论文的证明文件，按提示 Fork 论文仓库并编写证明。只修改这个目标的证明及允许的辅助文件。',
+  'In this paper PR, open Checks → Mathesis paper proof. Read the actual result and update the same PR to correct any Lean errors.':
+    '在该论文 PR 中打开 Checks → Mathesis paper proof，查看实际结果，根据 Lean 错误修改同一个 PR。',
+  'The original paper CI receipt preserves your proof and authorship. Eligible contributions enter the global leaderboard under its eligibility rules. Shared-library export is optional; no shared-request registration or claim is required.':
+    '论文 CI 的原始凭证保留证明和署名。符合资格规则的贡献进入全站排行榜。共享库导出可选，无需登记或认领共享请求。',
   'Proof submissions open when the statement is ready.': '命题准备就绪后开放证明提交。',
   'Read the checked proof': '阅读已核验的证明',
   'Read the checked negation': '阅读已核验的否定',
