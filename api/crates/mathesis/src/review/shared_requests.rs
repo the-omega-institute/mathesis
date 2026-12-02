@@ -528,10 +528,9 @@ fn submitted_source(
             };
             if let Some(saved) = &previous.lean_source
                 && shared_proof_url(saved).is_some_and(|(name, _)| name == PROOF_ORIGIN_REPOSITORY)
+                && path(saved).is_some_and(|saved| path(current).as_ref() == Some(&saved))
             {
-                if path(saved).is_some_and(|saved| path(current).as_ref() == Some(&saved)) {
-                    return Some(saved.clone());
-                }
+                return Some(saved.clone());
             }
         }
     }
@@ -916,8 +915,8 @@ fn released_proof(
         || release["author"]["type"] != "Bot"
         || release["draft"] == true
         || release["prerelease"] == true
-        || !shared_proof_url(release["html_url"].as_str().unwrap_or_default())
-            .is_some_and(|(_, path)| path == format!("releases/tag/{tag}"))
+        || shared_proof_url(release["html_url"].as_str().unwrap_or_default())
+            .is_none_or(|(_, path)| path != format!("releases/tag/{tag}"))
     {
         return None;
     }
