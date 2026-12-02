@@ -13,6 +13,7 @@ pub mod collection;
 pub mod display;
 pub mod notes;
 pub mod pins;
+mod registration;
 const CAP: usize = 64 * 1024 * 1024;
 fn require(ok: bool, message: &str) -> Result<()> {
     if ok { Ok(()) } else { Err(msg(message)) }
@@ -157,8 +158,13 @@ impl Args {
         while let Some(s) = it.next() {
             if s.starts_with("--") {
                 let key = s.trim_start_matches("--").to_owned();
-                if ["dry-run", "auto-previous-version", "authorize-publication"]
-                    .contains(&key.as_str())
+                if [
+                    "dry-run",
+                    "auto-previous-version",
+                    "authorize-publication",
+                    "install-tools",
+                ]
+                .contains(&key.as_str())
                 {
                     require(out.flags.insert(key), "duplicate flag")?;
                 } else {
@@ -195,7 +201,7 @@ impl Args {
 pub fn run(mut args: Vec<String>) -> Result<()> {
     require(
         !args.is_empty(),
-        "command required: deliver, import-project-notes, update-theory-catalog, refresh-verifier-pins, image-receipts, display-prepare, display-apply",
+        "command required: deliver, import-project-notes, update-theory-catalog, refresh-verifier-pins, image-receipts, display-prepare, display-apply, verify-registration",
     )?;
     let command = args.remove(0);
     let a = Args::parse(args)?;
@@ -204,6 +210,7 @@ pub fn run(mut args: Vec<String>) -> Result<()> {
         "import-project-notes" => notes::run(&a),
         "update-theory-catalog" => pins::theory(&a),
         "refresh-verifier-pins" => pins::refresh(&a),
+        "verify-registration" => registration::verify(&a),
         "image-receipts" => display::image_receipts(&a),
         "display-prepare" => {
             a.allowed(&["run-id", "plan"], &[], 0)?;

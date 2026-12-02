@@ -1,0 +1,421 @@
+{
+  "schema_version": 2,
+  "status": "active",
+  "owners": [
+    "host",
+    "api",
+    "api-tests",
+    "sdk-catalog",
+    "sdk-catalog-tests",
+    "sdk-projection",
+    "sdk-projection-tests",
+    "sdk-contribute",
+    "sdk-contribute-tests",
+    "sdk-operations",
+    "sdk-operations-tests",
+    "sdk-proof-harness",
+    "sdk-proof-harness-tests",
+    "verifier",
+    "verifier-tests",
+    "web",
+    "web-tests"
+  ],
+  "projects": [
+    {
+      "id": "api",
+      "kind": "production",
+      "root": "api",
+      "language": "rust",
+      "test_project": "api-tests",
+      "actions": {
+        "build": {
+          "operation": "build.api",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "api/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      },
+      "manifest": "api/Cargo.toml",
+      "lockfile": "api/Cargo.lock"
+    },
+    {
+      "id": "api-tests",
+      "kind": "test",
+      "language": "rust",
+      "tests_for": "api",
+      "actions": {
+        "execute": {
+          "operation": "test.api",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "api/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target",
+            "--workspace"
+          ]
+        }
+      }
+    },
+    {
+      "id": "sdk-catalog",
+      "kind": "production",
+      "root": "sdk/catalog",
+      "language": "rust",
+      "test_project": "sdk-catalog-tests",
+      "actions": {
+        "build": {
+          "operation": "build.sdk-catalog",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "sdk/catalog/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      },
+      "manifest": "sdk/catalog/Cargo.toml",
+      "lockfile": "sdk/catalog/Cargo.lock"
+    },
+    {
+      "id": "sdk-catalog-tests",
+      "kind": "test",
+      "language": "rust",
+      "tests_for": "sdk-catalog",
+      "actions": {
+        "execute": {
+          "operation": "test.sdk-catalog",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "sdk/catalog/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      }
+    },
+    {
+      "id": "sdk-projection",
+      "kind": "production",
+      "root": "sdk/catalog/projection",
+      "language": "rust",
+      "test_project": "sdk-projection-tests",
+      "actions": {
+        "build": {
+          "operation": "build.sdk-projection",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "sdk/catalog/projection/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      },
+      "manifest": "sdk/catalog/projection/Cargo.toml",
+      "lockfile": "sdk/catalog/projection/Cargo.lock"
+    },
+    {
+      "id": "sdk-projection-tests",
+      "kind": "test",
+      "language": "rust",
+      "tests_for": "sdk-projection",
+      "actions": {
+        "execute": {
+          "operation": "test.sdk-projection",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "sdk/catalog/projection/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      }
+    },
+    {
+      "id": "sdk-contribute",
+      "kind": "production",
+      "root": "sdk/contribute",
+      "language": "rust",
+      "test_project": "sdk-contribute-tests",
+      "actions": {
+        "build": {
+          "operation": "build.sdk-contribute",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "sdk/contribute/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      },
+      "manifest": "sdk/contribute/Cargo.toml",
+      "lockfile": "sdk/contribute/Cargo.lock"
+    },
+    {
+      "id": "sdk-contribute-tests",
+      "kind": "test",
+      "language": "rust",
+      "tests_for": "sdk-contribute",
+      "actions": {
+        "execute": {
+          "operation": "test.sdk-contribute",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "sdk/contribute/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      }
+    },
+    {
+      "id": "sdk-operations",
+      "kind": "production",
+      "root": "sdk/operations",
+      "language": "rust",
+      "test_project": "sdk-operations-tests",
+      "actions": {
+        "build": {
+          "operation": "build.sdk-operations",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "sdk/operations/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      },
+      "manifest": "sdk/operations/Cargo.toml",
+      "lockfile": "sdk/operations/Cargo.lock"
+    },
+    {
+      "id": "sdk-operations-tests",
+      "kind": "test",
+      "language": "rust",
+      "tests_for": "sdk-operations",
+      "actions": {
+        "execute": {
+          "operation": "test.sdk-operations",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "sdk/operations/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      }
+    },
+    {
+      "id": "sdk-proof-harness",
+      "kind": "production",
+      "root": "sdk/proof-harness",
+      "language": "rust",
+      "test_project": "sdk-proof-harness-tests",
+      "actions": {
+        "build": {
+          "operation": "build.sdk-proof-harness",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "sdk/proof-harness/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      },
+      "manifest": "sdk/proof-harness/Cargo.toml",
+      "lockfile": "sdk/proof-harness/Cargo.lock"
+    },
+    {
+      "id": "sdk-proof-harness-tests",
+      "kind": "test",
+      "language": "rust",
+      "tests_for": "sdk-proof-harness",
+      "actions": {
+        "execute": {
+          "operation": "test.sdk-proof-harness",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "sdk/proof-harness/Cargo.toml",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      }
+    },
+    {
+      "id": "verifier",
+      "kind": "production",
+      "root": "api/crates/verifier",
+      "language": "rust",
+      "test_project": "verifier-tests",
+      "manifest": "api/crates/verifier/Cargo.toml",
+      "lockfile": "api/Cargo.lock",
+      "actions": {
+        "build": {
+          "operation": "build.verifier",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "build",
+            "--locked",
+            "--manifest-path",
+            "api/Cargo.toml",
+            "--package",
+            "mathesis-verifier",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      }
+    },
+    {
+      "id": "verifier-tests",
+      "kind": "test",
+      "language": "rust",
+      "tests_for": "verifier",
+      "actions": {
+        "execute": {
+          "operation": "test.verifier",
+          "tool": "rustup",
+          "argv": [
+            "run",
+            "1.95.0",
+            "cargo",
+            "test",
+            "--locked",
+            "--manifest-path",
+            "api/Cargo.toml",
+            "--package",
+            "mathesis-verifier",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
+          ]
+        }
+      }
+    },
+    {
+      "id": "web",
+      "kind": "production",
+      "root": "web",
+      "language": "typescript",
+      "test_project": "web-tests",
+      "actions": {
+        "build": {
+          "operation": "build.web",
+          "tool": "npm",
+          "argv": [
+            "run",
+            "build",
+            "--prefix",
+            "web"
+          ]
+        },
+        "install": {
+          "operation": "prepare.web",
+          "tool": "npm",
+          "argv": [
+            "ci",
+            "--prefix",
+            "web"
+          ]
+        }
+      },
+      "manifest": "web/package.json",
+      "lockfile": "web/package-lock.json"
+    },
+    {
+      "id": "web-tests",
+      "kind": "test",
+      "language": "typescript",
+      "tests_for": "web",
+      "actions": {
+        "execute": {
+          "operation": "test.web",
+          "tool": "npm",
+          "argv": [
+            "test",
+            "--prefix",
+            "web"
+          ]
+        }
+      }
+    }
+  ],
+  "scripts": []
+}
