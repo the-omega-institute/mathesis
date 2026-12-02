@@ -26,6 +26,32 @@ struct File {
     size: u64,
 }
 
+#[derive(Clone, Copy)]
+enum FrozenFile {
+    Pdf,
+    Source,
+}
+
+impl FrozenFile {
+    fn matches(self, key: &str) -> bool {
+        match self {
+            Self::Pdf => key.to_ascii_lowercase().ends_with(".pdf"),
+            Self::Source => key == "source.archive" || key.to_ascii_lowercase().ends_with(".zip"),
+        }
+    }
+}
+
+fn check_frozen_bytes(bytes: &[u8], expected: &BlobRef) -> CoreResult<()> {
+    if bytes.len() as u64 != expected.bytes
+        || format!("{:x}", Sha256::digest(bytes)) != expected.sha256
+    {
+        return Err(CoreError::invalid(
+            "archive file differs from this reviewed manuscript version",
+        ));
+    }
+    Ok(())
+}
+
 impl Record {
     fn citation(&self, doi: &str) -> CoreResult<ArchiveCitation> {
         if self.id != zenodo_record_id(doi)?
@@ -49,10 +75,11 @@ impl Record {
             concept_doi: self.conceptdoi.clone(),
         })
     }
-    fn file(&self, expected: &BlobRef, extension: &str) -> CoreResult<&File> {
-        let mut candidates = self.files.iter().filter(|f| {
-            f.size == expected.bytes && f.key.to_ascii_lowercase().ends_with(extension)
-        });
+    fn file(&self, expected: &BlobRef, kind: FrozenFile) -> CoreResult<&File> {
+        let mut candidates = self
+            .files
+            .iter()
+            .filter(|f| f.size == expected.bytes && kind.matches(&f.key));
         let file = candidates.next().ok_or_else(|| {
             CoreError::invalid("archive does not contain the reviewed PDF/source")
         })?;
@@ -124,13 +151,13 @@ impl ArchiveRegistry for ZenodoArchive {
         let record: Record = serde_json::from_slice(&bytes)
             .map_err(|_| CoreError::invalid("invalid published archive metadata"))?;
         let citation = record.citation(doi)?;
-        for (expected, extension) in [(pdf, ".pdf"), (source, ".zip")] {
+        for (expected, kind) in [(pdf, FrozenFile::Pdf), (source, FrozenFile::Source)] {
             if expected.bytes > mathesis_core::app::MAX_UPLOAD_BYTES as u64 {
                 return Err(CoreError::invalid(
                     "archive file exceeds manuscript size limit",
                 ));
             }
-            let file = record.file(expected, extension)?;
+            let file = record.file(expected, kind)?;
             // Build a fixed production-host URL rather than following remote links.
             let mut url = url::Url::parse(&format!("https://zenodo.org/api/records/{id}/files/"))
                 .expect("fixed URL");
@@ -144,13 +171,7 @@ impl ArchiveRegistry for ZenodoArchive {
                 expected.bytes as usize,
             )
             .await?;
-            if bytes.len() as u64 != expected.bytes
-                || format!("{:x}", Sha256::digest(&bytes)) != expected.sha256
-            {
-                return Err(CoreError::invalid(
-                    "archive file differs from this reviewed manuscript version",
-                ));
-            }
+            check_frozen_bytes(&bytes, expected)?;
         }
         Ok(citation)
     }
@@ -197,12 +218,55 @@ mod tests {
             bytes: 12,
             sha256: String::new(),
         };
-        assert!(record.file(&expected, ".pdf").is_ok());
-        assert!(record.file(&expected, ".zip").is_err());
+        assert!(record.file(&expected, FrozenFile::Pdf).is_ok());
+        assert!(record.file(&expected, FrozenFile::Source).is_err());
         record.files.push(File {
             key: "other.pdf".into(),
             size: 12,
         });
-        assert!(record.file(&expected, ".pdf").is_err());
+        assert!(record.file(&expected, FrozenFile::Pdf).is_err());
+    }
+
+    #[test]
+    fn accepts_original_source_archive_bytes_without_relabelling_their_format() {
+        // The public Zenodo wire shape includes other metadata; selection uses
+        // its actual key/size, and downloaded bytes must match the accepted source.
+        for bytes in [
+            b"\\documentclass{article}".as_slice(),
+            b"%PDF-1.7\n".as_slice(),
+        ] {
+            let expected = BlobRef {
+                id: "frozen-source".into(),
+                bytes: bytes.len() as u64,
+                sha256: format!("{:x}", Sha256::digest(bytes)),
+            };
+            let mut record: Record = serde_json::from_value(serde_json::json!({
+                "id":123,"doi":"10.5281/zenodo.123","conceptdoi":"10.5281/zenodo.122",
+                "submitted":true,"state":"done","metadata":{"title":"Original source"},
+                "files":[{"key":"paper.pdf","size":100},
+                    {"key":"source.archive","size":bytes.len(),"checksum":"md5:unused"}]
+            }))
+            .unwrap();
+            assert!(record.citation("10.5281/zenodo.123").is_ok());
+            assert_eq!(
+                record.file(&expected, FrozenFile::Source).unwrap().key,
+                "source.archive"
+            );
+            assert!(check_frozen_bytes(bytes, &expected).is_ok());
+            assert!(check_frozen_bytes(&vec![0; bytes.len()], &expected).is_err());
+            assert!(check_frozen_bytes(&bytes[..bytes.len() - 1], &expected).is_err());
+            record.files.push(File {
+                key: "source-v1.zip".into(),
+                size: expected.bytes,
+            });
+            assert!(record.file(&expected, FrozenFile::Source).is_err());
+            record.files.remove(1);
+            assert_eq!(
+                record.file(&expected, FrozenFile::Source).unwrap().key,
+                "source-v1.zip"
+            );
+            record.files[1].key = "arbitrary.archive".into();
+            assert!(record.file(&expected, FrozenFile::Source).is_err());
+        }
     }
 }
