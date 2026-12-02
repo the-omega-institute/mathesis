@@ -18,9 +18,10 @@ and independently checked receipt can support both a paper reading and a
 Lean4Human contribution record through authenticated references to the original
 evidence.
 
-Begin with a source-bound, independently audited waiting formalization of a
-written result. Extend the delivery scope to open questions once the receiving
-venue supports the required outcome semantics. A public collected paper alone
+The pilot begins with a source-bound, independently audited waiting formalization
+of a written result. The sender and receiver support both `written-result` and
+`open-question` task kinds. Public action cutover for open questions requires
+the receiving venue to support the required public outcome semantics. A public collected paper alone
 supplies neither a complete proposition nor authority to export unpublished
 review material. Resolve the current publication visibility, source licence,
 author/owner authorization and exact target correspondence using the existing
@@ -39,7 +40,7 @@ fields and artifacts.
 | Field | Required binding |
 |---|---|
 | Source identity | Producer Mathesis, stable work/record ID, exact public source version, claims revision where applicable, existing claim ID or curated stable target ID, and source kind. Preserve the original canonical shared request number and its exact source/target digests if a validated alias exists. |
-| Provenance | Original manuscript URL, exact archive SHA-256, source member path, member SHA-256, immutable source/registry revision, exact locator and bound source excerpts. Include the full necessary source member or authorised immutable retrieval reference. |
+| Provenance | Original manuscript URL, exact archive SHA-256, source member path, member SHA-256, immutable source/registry revision and exact locator. The repository URL, pinned revisions and paths provide immutable retrieval references for the source member, original proposal and audit, including their bound excerpts. |
 | Mathematical task | Title and complete readable statement, definitions, domains, all quantifiers, assumptions, conclusion, equality and boundary cases, nonvacuity, prerequisites and the specific mathematical use. Preserve both language readings where available. |
 | Credit | Original authors, problem attribution, relevant work and prior proof references, licences and any verified contribution identities. |
 | Fixed Lean proposition | Complete verbatim `Target.lean`, its digest, explicit Lean/Mathlib/library environment and dependency locks, source checker revision, original target kind and exact target ID. |
@@ -96,7 +97,7 @@ An exact replay returns 200. Conflicting input returns 409. `GET` reads the
 same key. `POST /api/v1/source-deliveries/{key}/recover` resumes the native
 persisted repository checkpoints. The response contains the original identity,
 `externalKey`, `requestDigest`, `problem` and `results`. `problem.target` is
-present on verified destination readiness. `results` contains the first
+null until verified destination readiness, then carries the admitted target. `results` contains the first
 persisted record for each independently checked outcome. The receiver stores
 source-delivered negative outcomes separately from historical positive proof
 records, retaining their authenticated evidence and author. See the [wire
