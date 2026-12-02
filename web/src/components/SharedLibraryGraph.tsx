@@ -455,16 +455,14 @@ function LibraryExplorer({
               {!node.subjects.includes(domain) ? (
                 <p className="muted">{t('Prerequisite from another subject')}</p>
               ) : null}
+              {paperReading?.statement || node.abstract ? (
+                <LatexText source={paperReading?.statement ?? node.abstract} />
+              ) : null}
               {paperReading ? (
                 <>
-                  {paperReading.statement ? (
-                    <Markdown text={paperReading.statement} skipHtml literalRelativeLinks />
-                  ) : null}
                   <h4>{t('Why this result matters')}</h4>
                   <Markdown text={paperReading.value} skipHtml literalRelativeLinks />
                 </>
-              ) : node.abstract ? (
-                <LatexText source={node.abstract} />
               ) : null}
               <p>
                 {contributed && node.request?.lean_source ? (

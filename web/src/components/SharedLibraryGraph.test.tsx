@@ -112,6 +112,7 @@ it('keeps the published library available when the shared request feed is unavai
 
 it('opens a ready paper target from the graph with its purpose and the same in-site proof route', async () => {
   const user = userEvent.setup();
+  const coefficientStatement = 'Define aₙ = [xⁿ⁻¹](F′/F) for every n ≥ 1.';
   const target = {
     ...paper737,
     identity: 'example/paper/ready',
@@ -120,7 +121,9 @@ it('opens a ready paper target from the graph with its purpose and the same in-s
     state: 'ready' as const,
     reading: {
       ...paper737.reading,
-      statement: 'Define aₙ = [xⁿ⁻¹](F′/F) for every n ≥ 1.',
+      statement: `${coefficientStatement}\n\n${String.raw`The constant coefficient is \(1\).
+
+\[F(0)=1\]`}`,
       value: 'Use [xⁿ⁻¹](F′/F) in the divisibility argument.',
     },
   };
@@ -132,11 +135,14 @@ it('opens a ready paper target from the graph with its purpose and the same in-s
       paper_targets: [target],
     })),
   });
-  renderWithApp(<SharedLibraryGraph msc="11" />, api);
+  const { container } = renderWithApp(<SharedLibraryGraph msc="11" />, api);
   await user.click(await screen.findByRole('button', { name: target.reading.title }));
   expect(screen.getByText(/Ready for a Lean proof/)).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Why this result matters' })).toBeVisible();
-  expect(screen.getByText(target.reading.statement)).toBeVisible();
+  expect(screen.getByText(coefficientStatement)).toBeVisible();
+  expect(container.querySelectorAll('.katex')).toHaveLength(2);
+  expect(container.querySelector('.katex annotation')).toHaveTextContent('1');
+  expect(container.querySelector('.katex-display annotation')).toHaveTextContent('F(0)=1');
   expect(screen.getByText(target.reading.value)).toBeVisible();
   expect(screen.queryByRole('link', { name: 'xⁿ⁻¹' })).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Contribute a Lean proof' })).toHaveAttribute(
