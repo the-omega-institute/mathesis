@@ -12,7 +12,7 @@ function NavLink({ to, label, active }: { to: Route; label: string; active: bool
   return (
     <Link
       to={to}
-      className={`nav-link${active ? ' active' : ''}${to.kind === 'submit' ? ' nav-submit' : ''}`}
+      className={active ? 'nav-link active' : 'nav-link'}
       aria-current={active ? 'page' : undefined}
     >
       {t(label)}
