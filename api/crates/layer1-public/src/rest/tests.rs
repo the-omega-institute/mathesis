@@ -301,6 +301,45 @@ async fn upload_and_confirm_round_trip() {
 }
 
 #[tokio::test]
+async fn lease_body_is_optional_strict_and_bounded() {
+    let router = router().layer(axum::extract::DefaultBodyLimit::max(2 * 1024 * 1024));
+    let uri = "/tasks/missing/lease";
+    for body in [
+        None,
+        Some(serde_json::json!({})),
+        Some(serde_json::json!({"mode": null})),
+        Some(serde_json::json!({"mode": "own_agent"})),
+        Some(serde_json::json!({"mode": "hosted"})),
+    ] {
+        let (status, _, _) = call(&router, "POST", uri, Some("helper"), body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    for body in [
+        serde_json::json!({"mode": "unknown"}),
+        serde_json::json!({"unexpected": true}),
+    ] {
+        let (status, json, _) = call(&router, "POST", uri, Some("helper"), Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
+        assert_eq!(json["code"], "invalid");
+    }
+    let body = r#"{"mode":"own_agent"}"#;
+    for (size, expected) in [
+        (1024, StatusCode::NOT_FOUND),
+        (1025, StatusCode::PAYLOAD_TOO_LARGE),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("x-test-subject", "helper")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(format!("{body:width$}", width = size)))
+            .unwrap();
+        let (status, _, _) = send(&router, request).await;
+        assert_eq!(status, expected);
+    }
+}
+
+#[tokio::test]
 async fn malformed_input_is_unprocessable() {
     let router = router();
     let (status, json, _) = upload(&router, "author", b"garbage").await;
