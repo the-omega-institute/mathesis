@@ -373,3 +373,27 @@ This core implementation performs no rename, mapping change, archive deposit,
 GitHub/settings/App update or external operation. Native compilation, the new
 behavior tests and real proof CI remain required caller gates; formatting and
 metadata checks alone establish no proof or migration acceptance.
+
+### Source-first preparation
+
+The existing native `preparation-check` interface also supports
+`paper-preparation-profile`. Its `profile` is `mathlib` or `trureturing`,
+and the response contains the environment and exact corresponding pinned
+profile file bytes and SHA-256 digests used by owner installation. This
+operation reads bundled inputs without installing a workspace or registry.
+
+`paper-validate-independent` takes `repository`, `target_id`, the exact
+returned `profile`, the original `source` text, the `proposal` and the separate
+source `audit`. It uses the existing target identity, restricted Lean source,
+source digest, exact clause, independent correspondence and bilingual reading
+checks. A complete supported packet returns `state: prepared`, its target
+digest, and `admitted: false` and `proof_credit: false`. An audit requesting
+revision retains its rejection. The response contains no registry. A later
+owner operation still requires the existing authenticated registry maintenance,
+protected review, pinned elaboration and publication evidence. Proof credit
+requires the existing independent verification and admission receipts.
+
+The Catalog caller owns the published edition and complete source package
+binding, priority selection, durable preparation operations and their recovery.
+Before adopting the new actions at its production pin, it must pass its
+existing native tests and admission gates with the corresponding SDK revision.
