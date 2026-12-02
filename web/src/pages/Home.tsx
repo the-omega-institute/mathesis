@@ -41,7 +41,7 @@ export function HomePage() {
           <h1>{t('A venue for theoretical research')}</h1>
           <p className="lede">
             {t(
-              'Submit a paper, short note or conjecture for mathematical review. Receive a private report or publish accepted work with its authors and sources.',
+              'Submit a paper, short note or conjecture for AI review. Receive a private report or publish accepted work with its authors and sources.',
             )}
           </p>
           <div className="home-primary-action">
