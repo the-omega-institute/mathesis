@@ -14,9 +14,8 @@ fn pinned_tools(root: &Path, install: bool) -> Result<BTreeMap<&'static str, Pat
         ("macos", "aarch64") => "macos-arm64",
         _ => return Err(msg("unsupported Chrono release platform")),
     };
-    let pins: toml::Value = fs::read_to_string(root.join(PINS))?
-        .parse()
-        .map_err(|error: toml::de::Error| msg(error.to_string()))?;
+    let pins: toml::Value = toml::from_str(&fs::read_to_string(root.join(PINS))?)
+        .map_err(|error| msg(error.to_string()))?;
     let directory = root.join(".chrono-harness/state/registration-tools");
     let mut tools = BTreeMap::new();
     for (name, repository) in [
