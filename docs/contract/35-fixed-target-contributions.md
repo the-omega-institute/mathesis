@@ -3,9 +3,20 @@
 Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
 
 - `the-omega-institute/trureturing-requests` remains the one shared task and
-  claim queue. `mathesis-papers/contribute` is a small, separate proof intake
-  repository. Participants fork it; one proof PR addresses one registered
-  target. The generated `formalization` repository remains a read-only projection.
+  claim queue. `the-omega-institute/mathesis-contribute` is the separate proof
+  intake repository, transferred from `mathesis-papers/contribute` with GitHub
+  repository ID `1475848738`. Participants fork it; one proof PR addresses one
+  registered target. The generated `the-omega-institute/mathesis-formalization`
+  repository remains a read-only projection (repository ID `1456642364`).
+- The two exact intake names identify this single provider repository. Read live
+  transport from the current name and authenticate the repository ID, event and
+  PR base, and the actual successful run. New plan identity uses the name from
+  the authenticated event. Historical plan, kernel, receipt, release, run, source
+  and credit references preserve their original identity and bytes. The current
+  provider may report the transferred spelling of the same original object;
+  compare its exact PR, revision, author, workflow, run and receipt evidence.
+  The historical URL remains bound to its original identity. This finite intake
+  binding is separate from the paper continuity contract in §36.
 - Only a `ready` target has a contribution entry. Its complete original
   statement, definitions, hypotheses, conclusion, source citation, exact Lean
   bytes/digest, pinned environment and explicit correspondence/scope review

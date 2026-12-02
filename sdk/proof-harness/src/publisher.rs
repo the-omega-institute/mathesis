@@ -1,5 +1,8 @@
 //! Trusted intake and recovery publisher. Candidate code never executes here.
 //! Original plan/receipt/kernel bytes are release assets, never reconstructed.
+use crate::shared_proof_origin::{
+    PROOF_REPOSITORY, shared_proof_name, shared_proof_provider, shared_proof_url,
+};
 use crate::{ContributionReceipt, Plan, Result};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -8,7 +11,7 @@ use std::{
     io::{Cursor, Read},
     process::{Command, Stdio},
 };
-pub const REPO: &str = "mathesis-papers/contribute";
+pub const REPO: &str = PROOF_REPOSITORY;
 const CAP: usize = 64 * 1024 * 1024;
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -117,7 +120,11 @@ fn trusted_producer(route: Route<'_>, run: &Value, workflow: &Value) -> bool {
         && run["workflow_id"] == *workflow
         && run["event"] == "pull_request_target"
         && run["path"] == route.workflow()
-        && run["repository"]["full_name"] == route.repo
+        && (if route.paper() {
+            run["repository"]["full_name"] == route.repo
+        } else {
+            shared_proof_provider(&run["repository"])
+        })
         && run["conclusion"] == "success"
         && (!route.paper() || run["status"] == "completed")
 }
@@ -241,8 +248,11 @@ fn checked_route_evidence(
     let id = &plan["identity"];
     // The numeric provider ID authenticates the author; preserve the original
     // login in accepted evidence even if the account is renamed before recovery.
-    if id["repository"] != route.repo
-        || id["pull_request"] != number
+    if (if route.paper() {
+        id["repository"] != route.repo
+    } else {
+        !id["repository"].as_str().is_some_and(shared_proof_name)
+    }) || id["pull_request"] != number
         || id["head"] != pr["head"]["sha"]
         || id["contributor_id"] != pr["user"]["id"]
         || id["head"] != run["head_sha"]
@@ -289,7 +299,16 @@ fn checked_route_evidence(
         .map_err(|e| e.to_string())?
     } else {
         aggregate(&plan, &receipt)?;
-        json!({"schema":"mathesis.accepted-proof.v1","contribution":receipt,"execution":{"run_id":run["id"],"run_url":run["html_url"],"workflow_id":run["workflow_id"],"artifact_digest":expected}})
+        let original = id["repository"]
+            .as_str()
+            .ok_or("missing proof repository")?;
+        let run_id = run["id"].as_u64().ok_or("missing run ID")?;
+        require(
+            shared_proof_url(run["html_url"].as_str().unwrap_or_default())
+                .is_some_and(|(_, path)| path == format!("actions/runs/{run_id}")),
+            "invalid shared proof run URL",
+        )?;
+        json!({"schema":"mathesis.accepted-proof.v1","contribution":receipt,"execution":{"run_id":run["id"],"run_url":format!("https://github.com/{original}/actions/runs/{run_id}"),"workflow_id":run["workflow_id"],"artifact_digest":expected}})
     };
     Ok(Some(Evidence {
         plan,
@@ -646,11 +665,26 @@ fn list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
 }
 fn destination(route: Route<'_>, pr: &Value, branch: &Value) -> Result<()> {
     require(
-        pr["base"]["repo"]["full_name"] == route.repo && pr["base"]["ref"] == *branch,
+        (if route.paper() {
+            pr["base"]["repo"]["full_name"] == route.repo
+        } else {
+            shared_proof_provider(&pr["base"]["repo"])
+        }) && pr["base"]["ref"] == *branch,
         "unexpected proof repository or destination branch",
     )
 }
 pub fn run(g: &mut impl Github, event: &Value) -> Result<()> {
+    let repository = api(g, &format!("repos/{REPO}"))?;
+    require(
+        shared_proof_provider(&repository)
+            && repository["full_name"] == REPO
+            && repository["default_branch"] == "main",
+        "shared proof repository transfer identity differs",
+    )?;
+    require(
+        shared_proof_provider(&event["repository"]),
+        "shared proof publisher event repository differs",
+    )?;
     run_route(g, LEGACY, event, &json!("main"))
 }
 

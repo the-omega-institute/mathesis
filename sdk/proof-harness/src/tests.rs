@@ -353,14 +353,24 @@ fn aggregate_requires_all_real_receipts_and_exact_identity_source_environment_an
 
 #[test]
 fn identity_comes_from_the_github_pr_not_candidate_metadata() {
-    let event = json!({"number":4,"pull_request":{"base":{"sha":"a".repeat(40),
-        "repo":{"full_name":"mathesis-papers/contribute"}},"head":{"sha":"b".repeat(40)},
+    let event = json!({"number":4,"repository":{"full_name":"mathesis-papers/contribute","id":1475848738},"pull_request":{"base":{"sha":"a".repeat(40),"ref":"main",
+        "repo":{"full_name":"mathesis-papers/contribute","id":1475848738}},"head":{"sha":"b".repeat(40)},
         "user":{"login":"researcher","id":42}}});
     assert_eq!(
         identity(&event, &"c".repeat(40)).unwrap().contributor,
         "researcher"
     );
     assert!(identity(&event, "main").is_err());
+    let mut transferred = event.clone();
+    transferred["repository"]["full_name"] = json!("the-omega-institute/mathesis-contribute");
+    transferred["pull_request"]["base"]["repo"]["full_name"] =
+        json!("the-omega-institute/mathesis-contribute");
+    assert_eq!(
+        identity(&transferred, &"c".repeat(40)).unwrap().repository,
+        "the-omega-institute/mathesis-contribute"
+    );
+    transferred["pull_request"]["base"]["repo"]["id"] = json!(1);
+    assert!(identity(&transferred, &"c".repeat(40)).is_err());
     let mut agent = event.clone();
     agent["pull_request"]["user"]["login"] = json!("external-proof-agent[bot]");
     assert!(identity(&agent, &"c".repeat(40)).is_ok());
