@@ -30,7 +30,11 @@ The API does not independently certify the candidate's mathematics or elaborate
 Lean during index import.
 
 Import joins the exact source archive and its actual readable member, including
-byte size and hash. An accepted author paper requires current publication status,
+byte size and hash. A standalone TeX upload uses `main.tex` for new published
+targets. The importer also recognizes the historical `manuscript.tex` alias
+only when the single extracted text is byte-identical to the original upload.
+Archive containers continue to use their exact original member paths.
+An accepted author paper requires current publication status,
 public visibility, the same current and accepted edition and source digest, and
 the genuine exact-version public archive-consent marker. A collected paper requires
 its current published edition, publication authorization and CC BY 4.0 license.

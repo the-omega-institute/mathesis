@@ -88,6 +88,19 @@ impl App {
                                 "published source members could not be read".into(),
                             )
                         })?;
+                let raw_tex = extracted.len() == 1
+                    && extracted
+                        .values()
+                        .next()
+                        .is_some_and(|member| *member == bytes)
+                    && !bytes.starts_with(b"%PDF-")
+                    && !bytes.starts_with(b"PK")
+                    && !bytes.starts_with(&[0x1f, 0x8b])
+                    && bytes.get(257..262) != Some(b"ustar")
+                    && !bytes.contains(&0)
+                    && std::str::from_utf8(&bytes).is_ok_and(|text| {
+                        text.contains("\\documentclass") || text.contains("\\begin{document}")
+                    });
                 let mut hashes = BTreeMap::new();
                 for (path, bytes) in extracted {
                     if hashes
@@ -98,6 +111,16 @@ impl App {
                         .is_some()
                     {
                         return Err(CoreError::invalid("duplicate published source member"));
+                    }
+                }
+                if raw_tex {
+                    // A lone TeX upload has no archive member name. Catalog's
+                    // two published spellings refer to the exact upload bytes.
+                    for name in ["main.tex", "manuscript.tex"] {
+                        hashes.insert(
+                            name.into(),
+                            (source.archive.bytes, source.archive.sha256.clone()),
+                        );
                     }
                 }
                 entry.insert(hashes);
