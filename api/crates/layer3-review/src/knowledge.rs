@@ -207,6 +207,9 @@ pub fn inspect_archive<R: Read + Seek>(
         archive.len() <= 1_000_000,
         "materials entry count exceeds limit",
     )?;
+    archive
+        .validate_header_consistency()
+        .map_err(|_| invalid("inconsistent materials ZIP headers"))?;
     let mut names = BTreeSet::new();
     for index in 0..archive.len() {
         let entry = archive

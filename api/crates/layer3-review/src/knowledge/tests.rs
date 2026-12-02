@@ -24,6 +24,10 @@ impl Fixture {
             .unwrap();
         archive.write_all(MATERIAL).unwrap();
         let archive = archive.finish().unwrap().into_inner();
+        Self::with_archive(status, name_key, archive)
+    }
+
+    fn with_archive(status: &str, name_key: &str, archive: Vec<u8>) -> Self {
         let encode = |value: serde_json::Value| serde_json::to_vec(&value).unwrap();
         let report = encode(json!({"schema":"stratalint-raw-lean-report-v3","modules":[{
             "module":"D5.S0.Diagonal.PigeonholeFiber", "source_path":PATH,
@@ -252,6 +256,42 @@ fn corrupt_report_sidecar_and_archive_fail_before_use() {
             .unwrap_err()
             .to_string()
             .contains("archive checksum")
+    );
+}
+
+#[test]
+fn matching_archive_checksum_cannot_admit_inconsistent_zip_headers() {
+    let input = fixture();
+    assert_eq!(input.read().unwrap().declarations.len(), 1);
+    let mut bytes = input.archive;
+    let local = {
+        let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        let entry = archive.by_index(0).unwrap();
+        assert_eq!(entry.name_raw(), TYPE.replacen(':', "/", 1).as_bytes());
+        entry.header_start() as usize
+    };
+    assert_eq!(&bytes[local..local + 4], b"PK\x03\x04");
+    // Both headers still name syntactically valid, equally sized sha256 paths,
+    // but disagree about the material's identity.
+    bytes[local + 30 + 7] = if bytes[local + 30 + 7] == b'0' {
+        b'1'
+    } else {
+        b'0'
+    };
+    let mut central = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+    assert_eq!(
+        central.by_index(0).unwrap().name_raw(),
+        TYPE.replacen(':', "/", 1).as_bytes()
+    );
+    // Rebuild every archive/projection hash honestly, so only the conflicting
+    // ZIP headers cause refusal after the ordinary provenance checks pass.
+    let input = Fixture::with_archive("frozen", NAME, bytes);
+    assert!(
+        input
+            .read()
+            .unwrap_err()
+            .to_string()
+            .contains("inconsistent materials ZIP headers")
     );
 }
 
