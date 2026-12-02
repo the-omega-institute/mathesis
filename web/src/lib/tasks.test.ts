@@ -16,9 +16,9 @@ function fields(patch: Partial<ContributionFields>): ContributionFields {
 
 describe('task kinds', () => {
   it('states what makes each kind count', () => {
-    expect(TASK_KINDS).toHaveLength(4);
+    expect(TASK_KINDS).toHaveLength(3);
     expect(TASK_KIND_VERIFICATION.judge_escape).toMatch(/different model family/);
-    expect(TASK_KIND_VERIFICATION.formalize).toMatch(/standard axioms/);
+    expect(TASK_KIND_VERIFICATION.formalize).toMatch(/independent verifier/);
     expect(isReviewedKind('literature_check')).toBe(true);
     expect(isReviewedKind('probe')).toBe(true);
     expect(isReviewedKind('judge_escape')).toBe(false);
@@ -81,20 +81,20 @@ describe('buildContribution', () => {
     ];
     const built = buildContribution(
       'literature_check',
-      fields({ prior, searched: 'OpenAlex\nzbMATH Open', summary: 'Implied by Thm 3.' }),
+      fields({ prior, searched: 'Reported sources\nzbMATH Open', summary: 'Implied by Thm 3.' }),
     );
     expect(built.ok && built.value).toEqual({
       agent: { tool: 'Claude Code', model: 'claude-opus-5-5' },
       output: {
         output: 'literature',
         prior: [{ ...prior[0], note: 'Thm 3' }],
-        searched: ['OpenAlex', 'zbMATH Open'],
+        searched: ['Reported sources', 'zbMATH Open'],
         summary: 'Implied by Thm 3.',
       },
     });
   });
 
-  it('builds a probe note and a pull request', () => {
+  it('builds a probe note and refuses retired pull-request contributions', () => {
     expect(buildContribution('probe', fields({ note: ' Checked $n \\le 10^6$. ' }))).toMatchObject({
       ok: true,
       value: { output: { output: 'probe_note', note: 'Checked $n \\le 10^6$.' } },
@@ -102,8 +102,7 @@ describe('buildContribution', () => {
     expect(
       buildContribution('formalize', fields({ url: 'https://github.com/ada/sums-lean/pull/4' })),
     ).toMatchObject({
-      ok: true,
-      value: { output: { output: 'pull_request', url: 'https://github.com/ada/sums-lean/pull/4' } },
+      ok: false,
     });
     expect(buildContribution('formalize', fields({ url: 'javascript:alert(1)' })).ok).toBe(false);
   });

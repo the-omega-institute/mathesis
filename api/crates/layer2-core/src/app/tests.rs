@@ -1,5 +1,22 @@
 use std::{collections::BTreeSet, sync::Arc};
 
+mod collected;
+mod collected_problem_intake;
+mod collected_problems;
+mod collected_proofs;
+mod explanations;
+mod knowledge;
+mod library_binding;
+mod manuscripts;
+mod materials;
+mod paper_research;
+mod preparation;
+mod problem_library;
+mod removal;
+mod research;
+mod research_graph;
+mod shared_requests;
+
 use chrono::Datelike;
 
 use super::*;
@@ -32,6 +49,7 @@ impl PaperReader for FakeReader {
                     _ => return Err(format!("unknown statement letter {c}")),
                 };
                 Ok(ReadStatement {
+                    references: vec![],
                     kind,
                     display_name: name.into(),
                     title: None,
@@ -43,6 +61,8 @@ impl PaperReader for FakeReader {
             })
             .collect::<Result<Vec<_>, _>>()?;
         Ok(ReadPaper {
+            bibliography: None,
+            evidence: vec![],
             main_file: "main.tex".into(),
             title: Some("Gaps in zero runs".into()),
             authors: vec!["A. Author".into()],
@@ -51,6 +71,17 @@ impl PaperReader for FakeReader {
             macros: Default::default(),
             warnings: vec![],
         })
+    }
+}
+
+/// `FakeReader` with the author written "Family, Given", as some producers deliver names.
+struct FamilyFirstReader;
+
+impl PaperReader for FamilyFirstReader {
+    fn read(&self, bytes: &[u8], filename: &str) -> Result<ReadPaper, String> {
+        let mut paper = FakeReader.read(bytes, filename)?;
+        paper.authors = vec!["Ma, Haobo".into()];
+        Ok(paper)
     }
 }
 
@@ -100,6 +131,15 @@ impl World {
         doi: Option<&str>,
     ) -> Submission {
         let new = NewPaper {
+            title: None,
+            abstract_text: None,
+            purpose: Default::default(),
+            review_scope: Default::default(),
+            processing_consent: Some("ai-review-2026-10-11".into()),
+            archive_consent: None,
+            kind: crate::model::SubmissionKind::Paper,
+            make_public_after_acceptance: true,
+            typed_conjecture: None,
             ai_disclosure: AiDisclosure {
                 level: AiUse::Assisted,
                 statement: "A model checked Lemma 2.".into(),
@@ -138,6 +178,7 @@ impl World {
             .extracted
             .iter()
             .map(|c| ClaimConfirmation {
+                depends_on_conjectures: vec![],
                 id: c.id.clone(),
                 kind: c.kind,
                 role: c.role,
@@ -160,10 +201,10 @@ impl World {
     ) -> Submission {
         let draft = ReportDraft {
             outcome: Outcome::Pass,
-            summary: "Searched OpenAlex and arXiv.".into(),
+            summary: "Searched opened literature sources.".into(),
             payload: StagePayload::Literature {
                 prior,
-                searched: vec!["OpenAlex: zero runs gaps".into()],
+                searched: vec!["Opened source: zero runs gaps".into()],
             },
             evidence: vec![],
         };
@@ -183,6 +224,193 @@ fn agent(model: &str) -> AgentInfo {
         tool: "claude-code".into(),
         model: model.into(),
     }
+}
+
+#[tokio::test]
+async fn managed_agent_steps_keep_identity_and_allow_only_existing_cleanup_after_withdrawal() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    let mut step = AgentStep {
+        cma_attempts: vec![],
+        version: 1,
+        claims_revision: paper.claims_revision,
+        progress: serde_json::json!({"agent_id":"agt_test"}),
+    };
+    assert!(
+        w.app
+            .save_agent_step(&author, &paper.id, "step", step.clone())
+            .await
+            .is_err()
+    );
+    w.app
+        .save_agent_step(&reviewer, &paper.id, "step", step.clone())
+        .await
+        .unwrap();
+    let changed = AgentStep {
+        cma_attempts: vec![],
+        version: 2,
+        ..step.clone()
+    };
+    assert!(matches!(
+        w.app
+            .save_agent_step(&reviewer, &paper.id, "step", changed)
+            .await,
+        Err(CoreError::Conflict(_))
+    ));
+    w.app.withdraw(&author, &paper.id).await.unwrap();
+    step.progress["deleted"] = serde_json::json!(true);
+    w.app
+        .save_agent_step(&reviewer, &paper.id, "step", step.clone())
+        .await
+        .unwrap();
+    assert!(matches!(
+        w.app
+            .save_agent_step(&reviewer, &paper.id, "new-step", step)
+            .await,
+        Err(CoreError::Conflict(_))
+    ));
+    assert_eq!(
+        w.app
+            .agent_step(&reviewer, &paper.id, "step")
+            .await
+            .unwrap()
+            .unwrap()
+            .progress["deleted"],
+        true
+    );
+    assert!(w.app.agent_steps(&author, &paper.id).await.is_err());
+    assert!(
+        !serde_json::to_string(&w.app.referee(&author, &paper.id).await.unwrap())
+            .unwrap()
+            .contains("agt_test")
+    );
+}
+
+#[tokio::test]
+async fn archive_consent_is_explicit_authorized_and_bound_to_each_version() {
+    let w = World::new().await;
+    let author = w.person("archive-author", &[]).await;
+    let other = w.person("archive-other", &[]).await;
+
+    let legacy = w.submit(&author, "t", false).await;
+    assert!(legacy.versions[0].archive_consent.is_none());
+
+    let mut public = NewPaper {
+        title: None,
+        abstract_text: None,
+        purpose: SubmissionPurpose::Publication,
+        review_scope: String::new(),
+        processing_consent: Some(AI_PROCESSING_REQUEST_VERSION.into()),
+        archive_consent: Some(PUBLIC_ARCHIVE_CONSENT_VERSION.into()),
+        kind: SubmissionKind::Paper,
+        make_public_after_acceptance: true,
+        typed_conjecture: None,
+        ai_disclosure: AiDisclosure {
+            level: AiUse::None,
+            statement: "No AI was used.".into(),
+        },
+        authors: vec![],
+        msc: vec![],
+        doi: None,
+        open_to_contributors: false,
+    };
+    let consented = w
+        .app
+        .submit_paper(
+            &author,
+            public.clone(),
+            Upload {
+                filename: "t.tex".into(),
+                bytes: b"source".to_vec(),
+            },
+        )
+        .await
+        .unwrap();
+    let saved = w.app.submission(&author, &consented.id).await.unwrap();
+    let marker = saved.versions[0].archive_consent.as_ref().unwrap();
+    assert_eq!(marker.marker, PUBLIC_ARCHIVE_CONSENT_VERSION);
+    assert_eq!(marker.version, 1);
+    assert_eq!(marker.source_sha256, saved.versions[0].archive.sha256);
+
+    public.purpose = SubmissionPurpose::ReviewOnly;
+    assert!(
+        w.app
+            .submit_paper(
+                &author,
+                public,
+                Upload {
+                    filename: "t.tex".into(),
+                    bytes: b"source".to_vec(),
+                },
+            )
+            .await
+            .is_err()
+    );
+
+    let granted = w
+        .app
+        .grant_archive_consent(
+            &author,
+            AuthenticationMethod::CookieSession,
+            &legacy.id,
+            PUBLIC_ARCHIVE_CONSENT_VERSION,
+        )
+        .await
+        .unwrap();
+    assert!(granted.versions[0].archive_consent.is_some());
+    let retry = w
+        .app
+        .grant_archive_consent(
+            &author,
+            AuthenticationMethod::CookieSession,
+            &legacy.id,
+            PUBLIC_ARCHIVE_CONSENT_VERSION,
+        )
+        .await
+        .unwrap();
+    assert_eq!(retry, granted);
+    assert!(matches!(
+        w.app
+            .grant_archive_consent(
+                &author,
+                AuthenticationMethod::Bearer,
+                &legacy.id,
+                PUBLIC_ARCHIVE_CONSENT_VERSION,
+            )
+            .await,
+        Err(CoreError::Forbidden(_))
+    ));
+    assert!(matches!(
+        w.app
+            .grant_archive_consent(
+                &other,
+                AuthenticationMethod::CookieSession,
+                &legacy.id,
+                PUBLIC_ARCHIVE_CONSENT_VERSION,
+            )
+            .await,
+        Err(CoreError::NotFound { .. } | CoreError::Forbidden(_))
+    ));
+
+    let revised = w
+        .app
+        .upload_version(
+            &author,
+            &legacy.id,
+            Upload {
+                filename: "t.tex".into(),
+                bytes: b"new source".to_vec(),
+            },
+            String::new(),
+            Some(AI_PROCESSING_REQUEST_VERSION.into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revised.versions.len(), 2);
+    assert!(revised.versions[1].archive_consent.is_none());
 }
 
 #[tokio::test]
@@ -279,12 +507,18 @@ async fn upload_confirm_review_accept_and_formalize() {
     assert_eq!(paper.conjectures.len(), 1);
     assert_eq!(paper.conjectures[0].state, ConjectureState::Screening);
 
-    // Readers see the paper; the analysis waits for the author's choice.
+    // Public mathematical inputs appear at acceptance; review stays private.
     let record = RecordId::format(year, 1);
     let public = w.app.paper(&record).await.unwrap();
     assert_eq!(public.summary.doi.as_deref(), Some("10.1000/xyz"));
     assert_eq!(public.claims.len(), 3);
-    assert!(public.analysis.is_none() && public.conjectures.is_empty());
+    assert!(public.new_content.is_empty());
+    assert!(
+        serde_json::to_value(&public)
+            .unwrap()
+            .get("analysis")
+            .is_none()
+    );
     assert_eq!(w.app.list_papers(None, None).await.unwrap().items.len(), 1);
     assert!(w.app.paper_file(None, &paper.id, None, true).await.is_ok());
     assert!(
@@ -304,7 +538,7 @@ async fn upload_confirm_review_accept_and_formalize() {
         .set_analysis_visibility(&author, &paper.id, Visibility::Public)
         .await
         .unwrap();
-    let analysis = w.app.paper(&record).await.unwrap().analysis.unwrap();
+    let analysis = w.app.analysis(&author, &paper.id).await.unwrap();
     assert_eq!(
         (
             analysis.main_results,
@@ -331,18 +565,6 @@ async fn upload_confirm_review_accept_and_formalize() {
         .propose_formalization(&editor, &paper.id, &c1, "The headline bound.".into())
         .await
         .unwrap();
-    let artifact = FormalArtifact {
-        repository: "https://github.com/omega/gaps-lean".into(),
-        commit: "b".repeat(40),
-        declarations: vec!["Gaps.main".into()],
-    };
-    assert!(
-        w.app
-            .verify_formalization(&editor, &paper.id, &c1, artifact.clone(), vec![], None)
-            .await
-            .is_err(),
-        "the author approves first"
-    );
     assert!(
         w.app
             .respond_to_formalization(&editor, &paper.id, &c1, true, String::new())
@@ -353,33 +575,24 @@ async fn upload_confirm_review_accept_and_formalize() {
         .respond_to_formalization(&author, &paper.id, &c1, true, String::new())
         .await
         .unwrap();
-    assert!(
-        w.app
-            .verify_formalization(
-                &editor,
-                &paper.id,
-                &c1,
-                artifact.clone(),
-                vec!["sorryAx".into()],
-                None
-            )
-            .await
-            .is_err()
+    let approved = w.app.submission(&author, &paper.id).await.unwrap();
+    assert_eq!(
+        approved.formalization.items[0]
+            .progress
+            .as_ref()
+            .map(|progress| progress.state),
+        Some(FormalizationProgressState::TargetPreparing)
     );
-    w.app
-        .verify_formalization(
-            &editor,
-            &paper.id,
-            &c1,
-            artifact.clone(),
-            vec!["propext".into()],
-            None,
-        )
-        .await
-        .unwrap();
+    assert!(
+        w.stores
+            .queued()
+            .await
+            .iter()
+            .any(|(_, kind)| *kind == JobKind::LeanStatement)
+    );
     let public = w.app.paper(&record).await.unwrap();
-    assert_eq!(public.claims[0].lean, Some(artifact));
-    assert_eq!(public.summary.lean_verified, 1);
+    assert!(public.claims[0].lean.is_none());
+    assert_eq!(public.summary.lean_verified, 0);
 
     // The conjecture's follow-up is public with the analysis.
     w.app
@@ -394,7 +607,12 @@ async fn upload_confirm_review_accept_and_formalize() {
         .await
         .unwrap();
     assert!(matches!(
-        w.app.paper(&record).await.unwrap().conjectures[0].state,
+        w.app
+            .submission(&author, &paper.id)
+            .await
+            .unwrap()
+            .conjectures[0]
+            .state,
         ConjectureState::NotPursued { .. }
     ));
     assert!(
@@ -459,7 +677,13 @@ async fn known_results_are_not_accepted_and_may_be_revised() {
     };
     let revised = w
         .app
-        .upload_version(&author, &paper.id, upload, "New second theorem.".into())
+        .upload_version(
+            &author,
+            &paper.id,
+            upload,
+            "New second theorem.".into(),
+            Some("ai-review-2026-10-11".into()),
+        )
         .await
         .unwrap();
     assert_eq!(
@@ -480,6 +704,7 @@ async fn authority_and_limits() {
     let editor_author = w.person("ea", &[Role::Editor]).await;
     let paper = w.submit(&author, "t", false).await;
     let confirm = vec![ClaimConfirmation {
+        depends_on_conjectures: vec![],
         id: "C1".into(),
         kind: ClaimKind::Theorem,
         role: ClaimRole::Main,
@@ -498,6 +723,7 @@ async fn authority_and_limits() {
     );
     // At least one proved main result.
     let no_main = vec![ClaimConfirmation {
+        depends_on_conjectures: vec![],
         role: ClaimRole::Supporting,
         ..confirm[0].clone()
     }];
@@ -508,6 +734,7 @@ async fn authority_and_limits() {
             .is_err()
     );
     let excluded = vec![ClaimConfirmation {
+        depends_on_conjectures: vec![],
         excluded: true,
         ..confirm[0].clone()
     }];
@@ -555,6 +782,15 @@ async fn authority_and_limits() {
     w.submit(&author, "t", false).await;
     w.submit(&author, "t", false).await;
     let new = NewPaper {
+        title: None,
+        abstract_text: None,
+        purpose: Default::default(),
+        review_scope: Default::default(),
+        processing_consent: Some("ai-review-2026-10-11".into()),
+        archive_consent: None,
+        kind: crate::model::SubmissionKind::Paper,
+        make_public_after_acceptance: true,
+        typed_conjecture: None,
         ai_disclosure: AiDisclosure {
             level: AiUse::None,
             statement: "None.".into(),
@@ -763,13 +999,24 @@ async fn a_changed_claim_set_voids_judgements_and_tasks() {
             .is_some()
     );
 
+    // Source replacement is available after the current review has settled.
+    let mut completed = w.app.submission(&author, &paper.id).await.unwrap();
+    completed.status = SubmissionStatus::NotAccepted;
+    w.app.save(&mut completed).await.unwrap();
+
     let upload = Upload {
         filename: "tlt.tex".into(),
         bytes: b"v2".to_vec(),
     };
     let revised = w
         .app
-        .upload_version(&author, &paper.id, upload, String::new())
+        .upload_version(
+            &author,
+            &paper.id,
+            upload,
+            String::new(),
+            Some("ai-review-2026-10-11".into()),
+        )
         .await
         .unwrap();
     let revised = w.review_version(&author, &revised, 2).await;
@@ -835,94 +1082,32 @@ async fn formalization_tasks_credit_the_contributor() {
         .respond_to_formalization(&author, &paper.id, &c1, true, String::new())
         .await
         .unwrap();
-    let filter = TaskFilter {
-        kind: Some(TaskKind::Formalize),
-        ..TaskFilter::default()
-    };
-    let task = w
-        .app
-        .list_tasks(filter, None, None)
-        .await
-        .unwrap()
-        .items
-        .remove(0);
     assert!(
         w.app
-            .lease_task(&carol, &task.id, ContributionMode::OwnAgent)
+            .list_tasks(
+                TaskFilter {
+                    kind: Some(TaskKind::LegacyFormalize),
+                    ..Default::default()
+                },
+                None,
+                None
+            )
             .await
-            .is_err(),
-        "no repository yet"
+            .unwrap()
+            .items
+            .is_empty()
     );
-    w.app
-        .set_formalization_repository(
-            &editor,
-            &paper.id,
-            "https://github.com/omega/gaps-lean".into(),
-        )
-        .await
-        .unwrap();
     assert!(
         w.app
-            .lease_task(&carol, &task.id, ContributionMode::Hosted)
-            .await
-            .is_err(),
-        "formalization needs a full agent"
-    );
-    w.app
-        .lease_task(&carol, &task.id, ContributionMode::OwnAgent)
-        .await
-        .unwrap();
-    let elsewhere = NewContribution {
-        agent: agent("claude-opus-5-5"),
-        output: ContributionOutput::PullRequest {
-            url: "https://github.com/x/y/pull/1".into(),
-        },
-        tokens: None,
-    };
-    assert!(
-        w.app
-            .submit_contribution(&carol, &task.id, elsewhere)
+            .open_task(&carol, &paper.id, &c1, TaskKind::LegacyFormalize)
             .await
             .is_err()
     );
-    let pr = NewContribution {
-        agent: agent("claude-opus-5-5"),
-        output: ContributionOutput::PullRequest {
-            url: "https://github.com/omega/gaps-lean/pull/7".into(),
-        },
-        tokens: None,
-    };
-    let contribution = w
-        .app
-        .submit_contribution(&carol, &task.id, pr)
-        .await
-        .unwrap();
-
-    let artifact = FormalArtifact {
-        repository: "https://github.com/omega/gaps-lean".into(),
-        commit: "c".repeat(40),
-        declarations: vec!["Gaps.main".into()],
-    };
-    w.app
-        .verify_formalization(
-            &editor,
-            &paper.id,
-            &c1,
-            artifact,
-            vec![],
-            Some(contribution.id.clone()),
-        )
-        .await
-        .unwrap();
-    let credits = w.app.credits(Some(&carol.person)).await.unwrap();
-    assert_eq!(
-        (credits[0].verified, credits[0].verified_formalizations),
-        (1, 1)
-    );
-    assert!(matches!(
-        w.app.task(&task.id).await.unwrap().status,
-        TaskStatus::Done { .. }
-    ));
+    let legacy: ContributionOutput = serde_json::from_value(
+        serde_json::json!({"output":"pull_request","url":"https://github.com/a/b/pull/1"}),
+    )
+    .unwrap();
+    assert!(legacy.validate(TaskKind::LegacyFormalize).is_err());
 }
 
 fn done_step<T>(result: T) -> Step<T> {
@@ -985,23 +1170,468 @@ async fn confirm_enqueues_referee_and_begin_is_idempotent() {
     );
 }
 
+fn method_for(shape: ProofShape, conjecture: bool) -> MethodologyReading {
+    let mut reading: MethodologyReading = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../fixtures/content-methodology.json"
+    )))
+    .unwrap();
+    reading.escape = shape;
+    if conjecture || shape != ProofShape::Content {
+        reading.witnesses.clear();
+    }
+    reading
+}
+
 #[tokio::test]
-async fn round_ordering_and_settled_immutability() {
+async fn resume_referee_requeues_current_work_without_rewriting_its_identity() {
     let w = World::new().await;
     let author = w.person("author", &[]).await;
-    let reviewer = w.person("referee", &[Role::Reviewer]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let editor = w.person("editor", &[Role::Editor]).await;
     let paper = w.submit(&author, "t", false).await;
     let paper = w.review_paper(&author, &paper).await;
-    w.app
+    let file = w
+        .app
         .begin_referee_round(&reviewer, &paper.id)
         .await
         .unwrap();
-    let claim = paper.claims[0].id.clone();
+    let mut step = file.current().unwrap().referee.clone();
+    step.client_ref = Some("original-admitted-request".into());
+    step.state = StepState::Running {
+        task: Some("original-provider-task".into()),
+        queue_position: None,
+        since: chrono::Utc::now(),
+    };
+    let before = w
+        .app
+        .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Referee(step))
+        .await
+        .unwrap();
+    while w.stores.take_job().await.is_some() {}
+    for caller in [&author, &reviewer] {
+        assert!(matches!(
+            w.app.resume_referee(caller, &paper.id, 1).await,
+            Err(CoreError::Forbidden(_))
+        ));
+    }
+    assert!(w.app.resume_referee(&editor, &paper.id, 2).await.is_err());
+    assert!(w.stores.queued().await.is_empty());
+    for _ in 0..2 {
+        w.app.resume_referee(&editor, &paper.id, 1).await.unwrap();
+    }
+    assert_eq!(
+        w.stores.queued().await,
+        [(paper.id.clone(), JobKind::Referee)]
+    );
+    assert_eq!(w.app.referee_file(&paper.id).await.unwrap().0, before);
+    assert_eq!(w.app.submission(&author, &paper.id).await.unwrap(), paper);
+    w.stores.take_job().await.unwrap();
+
+    let mut changed = paper.clone();
+    changed.claims_revision += 1;
+    w.app.save(&mut changed).await.unwrap();
+    assert!(w.app.resume_referee(&editor, &paper.id, 1).await.is_err());
+    changed.claims_revision = paper.claims_revision;
+    changed.versions.last_mut().unwrap().number += 1;
+    w.app.save(&mut changed).await.unwrap();
+    assert!(w.app.resume_referee(&editor, &paper.id, 1).await.is_err());
+    changed.versions.last_mut().unwrap().number -= 1;
+    changed.status = SubmissionStatus::Withdrawn;
+    w.app.save(&mut changed).await.unwrap();
+    assert!(w.app.resume_referee(&editor, &paper.id, 1).await.is_err());
+    assert!(w.stores.queued().await.is_empty());
+}
+
+fn audit_for(
+    paper: &Submission,
+    verdict: Recommendation,
+    correctness: Correctness,
+    shape: ProofShape,
+    known: Option<String>,
+) -> RefereeAudit {
+    RefereeAudit {
+        response_assessments: vec![],
+        verdict,
+        agrees_with_referee: false,
+        summary: "The main argument was checked against the source.".into(),
+        claims: paper
+            .claims
+            .iter()
+            .map(|c| AuditedClaim {
+                coverage: None,
+                methodology: Some(method_for(shape, c.kind.is_open())),
+                conjecture: None,
+                claim: c.id.clone(),
+                correctness,
+                comment: "The proof uses a new intermediate estimate.".into(),
+                shape: Some(shape),
+                witnesses: if shape == ProofShape::Content {
+                    vec!["The gap estimate".into()]
+                } else {
+                    vec![]
+                },
+                known: known.clone(),
+                referee_agreed: false,
+            })
+            .collect(),
+        concerns: vec![],
+    }
+}
+
+struct PaperArchiveRegistry;
+
+#[async_trait::async_trait]
+impl crate::ports::ArchiveRegistry for PaperArchiveRegistry {
+    async fn verify(
+        &self,
+        doi: &str,
+        _pdf: &BlobRef,
+        _source: &BlobRef,
+    ) -> CoreResult<ArchiveCitation> {
+        Ok(ArchiveCitation {
+            doi: doi.into(),
+            concept_doi: Some("10.5281/zenodo.122".into()),
+        })
+    }
+}
+
+#[tokio::test]
+async fn accepted_paper_archive_projection_and_doi_are_verified_set_once_and_visibility_safe() {
+    let mut w = World::new().await;
+    let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(FakeReader));
+    ports.archives = Arc::new(PaperArchiveRegistry);
+    w.app = App::new(
+        ports,
+        Policy::default(),
+        BTreeSet::from([PersonId::from("admin")]),
+    );
+    let author = w.person("paper-archive-author", &[]).await;
+    let reviewer = w.person("paper-archive-reviewer", &[Role::Reviewer]).await;
+    let admin = w.person("admin", &[Role::Admin]).await;
+    let submitted = w.submit(&author, "t", false).await;
+    let reviewed = w.review_paper(&author, &submitted).await;
+    w.app
+        .begin_referee_round(&reviewer, &reviewed.id)
+        .await
+        .unwrap();
+    w.app
+        .update_referee_round(
+            &reviewer,
+            &reviewed.id,
+            1,
+            RoundUpdate::Referee(done_step(referee_report(Some(Recommendation::Accept)))),
+        )
+        .await
+        .unwrap();
+    let accepted = audited(
+        &w,
+        &reviewer,
+        &reviewed,
+        audit_for(
+            &reviewed,
+            Recommendation::Accept,
+            Correctness::Correct,
+            ProofShape::Content,
+            None,
+        ),
+    )
+    .await;
+    let SubmissionStatus::Accepted { record } = accepted.status else {
+        panic!("paper was not accepted")
+    };
+    let accepted_version = w.app.submission(&author, &accepted.id).await.unwrap();
+    let accepted_version = accepted_version.current_version().unwrap();
+    let no_consent_input = CollectedArchiveInput {
+        doi: "10.5281/zenodo.123".into(),
+        pdf_sha256: accepted_version.pdf.as_ref().unwrap().sha256.clone(),
+        source_sha256: accepted_version.archive.sha256.clone(),
+    };
+    assert!(matches!(
+        w.app
+            .attach_paper_archive(&admin, &record, no_consent_input)
+            .await,
+        Err(CoreError::Forbidden(_))
+    ));
+    w.app
+        .grant_archive_consent(
+            &author,
+            AuthenticationMethod::CookieSession,
+            &accepted.id,
+            PUBLIC_ARCHIVE_CONSENT_VERSION,
+        )
+        .await
+        .unwrap();
+
+    let before = w.app.paper(&record).await.unwrap();
+    let archive = before.archive.as_ref().unwrap();
+    assert_eq!(archive.licence, "CC-BY-4.0");
+    assert_eq!(archive.marker, PUBLIC_ARCHIVE_CONSENT_VERSION);
+    assert!(archive.doi.is_none());
+    assert!(archive.source.bytes > 0);
+    assert_eq!(
+        w.app
+            .paper_file(None, &before.summary.submission, None, false)
+            .await
+            .unwrap()
+            .bytes,
+        b"\\documentclass{article}"
+    );
+
+    let input = CollectedArchiveInput {
+        doi: "10.5281/zenodo.123".into(),
+        pdf_sha256: archive.pdf.sha256.clone(),
+        source_sha256: archive.source.sha256.clone(),
+    };
+    let index_entry = ArchiveIndexEntry {
+        kind: ArchiveIndexKind::Record,
+        id: record.as_str().into(),
+        version: 1,
+        doi: input.doi.clone(),
+    };
+    assert!(w.app.discover_archive_entry(&index_entry).await.unwrap());
+    assert!(w.app.discover_archive_entry(&index_entry).await.unwrap());
+    assert_eq!(
+        w.app
+            .paper(&record)
+            .await
+            .unwrap()
+            .archive
+            .unwrap()
+            .doi
+            .as_deref(),
+        Some(input.doi.as_str())
+    );
+    let attached = w
+        .app
+        .attach_paper_archive(&admin, &record, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        attached.archive.as_ref().unwrap().doi.as_deref(),
+        Some(input.doi.as_str())
+    );
+    assert_eq!(
+        attached.archive.as_ref().unwrap().concept_doi.as_deref(),
+        Some("10.5281/zenodo.122")
+    );
+    let retry = w
+        .app
+        .attach_paper_archive(&admin, &record, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(retry.archive, attached.archive);
+    let mut different = input;
+    different.doi = "10.5281/zenodo.124".into();
+    assert!(matches!(
+        w.app.attach_paper_archive(&admin, &record, different).await,
+        Err(CoreError::Conflict(_))
+    ));
+
+    w.app
+        .set_analysis_visibility(&author, &accepted.id, Visibility::Private)
+        .await
+        .unwrap();
+    assert!(w.app.paper(&record).await.unwrap().archive.is_none());
+    w.app
+        .set_analysis_visibility(&author, &accepted.id, Visibility::Public)
+        .await
+        .unwrap();
+    assert_eq!(
+        w.app
+            .paper(&record)
+            .await
+            .unwrap()
+            .archive
+            .unwrap()
+            .doi
+            .as_deref(),
+        Some("10.5281/zenodo.123")
+    );
+    w.app
+        .upload_version(
+            &author,
+            &accepted.id,
+            Upload {
+                filename: "t.tex".into(),
+                bytes: b"revised source".to_vec(),
+            },
+            String::new(),
+            Some(AI_PROCESSING_REQUEST_VERSION.into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        w.app
+            .paper(&record)
+            .await
+            .unwrap()
+            .archive
+            .unwrap()
+            .doi
+            .as_deref(),
+        Some("10.5281/zenodo.123")
+    );
+}
+
+async fn audited(
+    w: &World,
+    reviewer: &Caller,
+    paper: &Submission,
+    audit: RefereeAudit,
+) -> Submission {
+    let audit = knowledge::with_comparisons(w, reviewer, paper, audit).await;
+    w.app
+        .update_referee_round(reviewer, &paper.id, 1, RoundUpdate::Audit(done_step(audit)))
+        .await
+        .unwrap();
+    w.app
+        .apply_referee_audit(reviewer, &paper.id, 1)
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn current_round_requires_methodology_while_legacy_rounds_keep_their_contract() {
+    let world = World::new().await;
+    let author = world.person("method-author", &[]).await;
+    let auditor = world.person("method-auditor", &[Role::Reviewer]).await;
+    let paper = world.submit(&author, "tl", false).await;
+    let paper = world.review_paper(&author, &paper).await;
+    world
+        .app
+        .begin_referee_round(&auditor, &paper.id)
+        .await
+        .unwrap();
+    world
+        .app
+        .update_referee_round(
+            &auditor,
+            &paper.id,
+            1,
+            RoundUpdate::Referee(done_step(referee_report(Some(Recommendation::Accept)))),
+        )
+        .await
+        .unwrap();
+    let mut legacy_audit = audit_for(
+        &paper,
+        Recommendation::Accept,
+        Correctness::Correct,
+        ProofShape::Content,
+        None,
+    );
+    for reading in &mut legacy_audit.claims {
+        reading.methodology = None;
+    }
+    assert!(
+        world
+            .app
+            .update_referee_round(
+                &auditor,
+                &paper.id,
+                1,
+                RoundUpdate::Audit(done_step(legacy_audit.clone()))
+            )
+            .await
+            .is_err()
+    );
+    let mut file = crate::ports::RefereeStore::get(&*world.stores, &paper.id)
+        .await
+        .unwrap()
+        .unwrap();
+    file.rounds[0].review_contract = 2;
+    let revision = file.revision;
+    crate::ports::RefereeStore::replace(&*world.stores, &file, revision)
+        .await
+        .unwrap();
+    world
+        .app
+        .update_referee_round(
+            &auditor,
+            &paper.id,
+            1,
+            RoundUpdate::Audit(done_step(legacy_audit)),
+        )
+        .await
+        .unwrap();
+    let projected = world.app.referee(&author, &paper.id).await.unwrap();
+    assert_eq!(projected.rounds[0].review_contract, 2);
+    assert!(projected.rounds[0].review_method.is_none());
+    assert!(
+        projected.rounds[0]
+            .audit
+            .done()
+            .unwrap()
+            .claims
+            .iter()
+            .all(|claim| claim.methodology.is_none())
+    );
+}
+
+#[tokio::test]
+async fn audit_orders_and_fences_decision_advice_letter_then_formal() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let auditor = w.person("wishpool:auditor", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "tl", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    w.app
+        .begin_referee_round(&auditor, &paper.id)
+        .await
+        .unwrap();
+    let audit = done_step(
+        knowledge::with_comparisons(
+            &w,
+            &auditor,
+            &paper,
+            audit_for(
+                &paper,
+                Recommendation::MajorRevision,
+                Correctness::Correct,
+                ProofShape::Content,
+                None,
+            ),
+        )
+        .await,
+    );
+    assert!(
+        w.app
+            .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Audit(audit.clone()))
+            .await
+            .is_err()
+    );
     let advice = done_step(Advice {
+        value: Some(AdviceValue {
+            significance: "STAFF_ONLY_VALUE_READING".into(),
+            weakest_point: WeakestPoint {
+                text: "Uniformity is unclear.".into(),
+                claim: Some(paper.claims[0].id.clone()),
+            },
+        }),
         summary: "help".into(),
-        improvements: vec![],
+        improvements: vec![Improvement {
+            rank: Some(1),
+            target_statement: Some("For every sequence satisfying H, the bound B holds.".into()),
+            feasibility: Some("Finite case in hand; limiting argument missing.".into()),
+            risk: Some("The bound may fail without compactness.".into()),
+            prior_work: Some(TargetPriorWork {
+                verdict: TargetPriorWorkVerdict::Related,
+                source: Some("Earlier bound [opened: https://example.org/bound]".into()),
+                location: Some("Theorem 2".into()),
+                note: "Only finite sequences are covered.".into(),
+            }),
+            claim: Some(paper.claims[0].id.clone()),
+            kind: ImprovementKind::Generalize,
+            suggestion: "Study the same bound without the finiteness assumption.".into(),
+            how_we_help: "private contributor plan".into(),
+            status: ImprovementEvidence::Proposed,
+            evidence: "private execution details".into(),
+            effort: Effort::Medium,
+        }],
         formalization: vec![FormalizationCandidate {
-            claim: claim.clone(),
+            claim: paper.claims[0].id.clone(),
+            target_statement: None,
+            source_location: None,
             feasibility: Feasibility::Ready,
             mathlib: vec![],
             missing: vec![],
@@ -1010,223 +1640,722 @@ async fn round_ordering_and_settled_immutability() {
             effort: Effort::Small,
         }],
     });
-    let attempt = |claim: ClaimId| FormalAttempt {
-        claim,
-        outcome: ProbeOutcome::Compiled,
-        theorem: Some("wishpool_c1".into()),
-        lean: "import Mathlib".into(),
-        axioms: vec!["propext".into()],
-        note: String::new(),
-        log: String::new(),
-    };
-    let probe = |claim: ClaimId| {
-        done_step(FormalProbe {
-            toolchain: "leanprover/lean4:v4.33.0".into(),
-            attempts: vec![attempt(claim)],
-            summary: String::new(),
-        })
-    };
-    let formal = probe(claim.clone());
     let letter = done_step(LetterDraft {
         subject: "Review".into(),
-        body: "Useful feedback.".into(),
+        body: "Accepted with its record. Useful feedback.".into(),
         note: "Argument".into(),
     });
+    let formal = done_step(FormalProbe {
+        toolchain: "lean".into(),
+        attempts: vec![FormalAttempt {
+            claim: paper.claims[0].id.clone(),
+            outcome: ProbeOutcome::Compiled,
+            theorem: Some("Mathesis.C1.main".into()),
+            lean: "private source".into(),
+            axioms: vec![],
+            note: "private note".into(),
+            log: "private log".into(),
+        }],
+        summary: "private summary".into(),
+    });
+    let report = done_step(referee_report(Some(Recommendation::Reject)));
+    w.app
+        .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Referee(report.clone()))
+        .await
+        .unwrap();
     for update in [
         RoundUpdate::Advice(advice.clone()),
-        RoundUpdate::Formal(formal.clone()),
         RoundUpdate::Letter(letter.clone()),
+        RoundUpdate::Formal(formal.clone()),
     ] {
-        assert!(matches!(
+        assert!(
             w.app
-                .update_referee_round(&reviewer, &paper.id, 1, update)
-                .await,
-            Err(CoreError::Conflict(_))
-        ));
+                .update_referee_round(&auditor, &paper.id, 1, update)
+                .await
+                .is_err()
+        );
     }
-    let report = done_step(referee_report(Some(Recommendation::Accept)));
     w.app
-        .update_referee_round(
-            &reviewer,
-            &paper.id,
-            1,
-            RoundUpdate::Referee(report.clone()),
-        )
+        .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Audit(audit.clone()))
         .await
         .unwrap();
     assert!(
         w.app
-            .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Letter(letter.clone()))
+            .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Advice(advice.clone()))
             .await
             .is_err()
     );
+    let decided = w
+        .app
+        .apply_referee_audit(&auditor, &paper.id, 1)
+        .await
+        .unwrap();
+    assert!(matches!(decided.status, SubmissionStatus::Accepted { .. }));
     w.app
-        .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Advice(advice.clone()))
+        .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Advice(advice.clone()))
         .await
         .unwrap();
     assert!(
         w.app
-            .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Letter(letter.clone()))
+            .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Formal(formal.clone()))
             .await
             .is_err()
     );
-    assert!(matches!(
-        w.app
-            .update_referee_round(
-                &reviewer,
-                &paper.id,
-                1,
-                RoundUpdate::Formal(probe("C99".into()))
-            )
-            .await,
-        Err(CoreError::Conflict(_))
-    ));
-    w.app
-        .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Formal(formal.clone()))
+    let before_letter = w.app.referee(&author, &paper.id).await.unwrap();
+    assert!(before_letter.rounds[0].formalization_suggestions.is_none());
+    assert!(before_letter.rounds[0].research_suggestions.is_none());
+    assert_eq!(before_letter.rounds[0].letter_contract, 4);
+    let file = w
+        .app
+        .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Letter(letter.clone()))
         .await
         .unwrap();
+    assert_eq!(file.letters.len(), 1);
+    assert_eq!(file.letters[0].assessment, Some(Recommendation::Accept));
+    assert_eq!(file.letters[0].sent_by, auditor.person);
+    assert!(!file.letters[0].edited);
     w.app
-        .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Letter(letter.clone()))
+        .update_referee_round(&auditor, &paper.id, 1, RoundUpdate::Formal(formal.clone()))
         .await
         .unwrap();
     for update in [
         RoundUpdate::Referee(report),
+        RoundUpdate::Audit(audit),
         RoundUpdate::Advice(advice),
-        RoundUpdate::Formal(formal),
         RoundUpdate::Letter(letter),
+        RoundUpdate::Formal(formal),
     ] {
-        assert!(matches!(
+        assert!(
             w.app
-                .update_referee_round(&reviewer, &paper.id, 1, update)
-                .await,
-            Err(CoreError::Conflict(_))
-        ));
+                .update_referee_round(&auditor, &paper.id, 1, update)
+                .await
+                .is_err()
+        );
+    }
+    let coauthor = w.person("linked-coauthor", &[]).await;
+    let stranger = w.person("stranger", &[]).await;
+    let mut linked = w.app.submission(&author, &paper.id).await.unwrap();
+    linked.authors[0].person = Some(coauthor.person.clone());
+    w.app.save(&mut linked).await.unwrap();
+    assert_eq!(
+        w.app.referee(&author, &paper.id).await.unwrap(),
+        w.app.referee(&coauthor, &paper.id).await.unwrap()
+    );
+    assert!(matches!(
+        w.app.referee(&stranger, &paper.id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    let author_view =
+        serde_json::to_value(w.app.referee(&author, &paper.id).await.unwrap()).unwrap();
+    let r = &author_view["rounds"][0];
+    assert!(r.get("advice").is_none());
+    let research = &r["research_suggestions"][0];
+    assert_eq!(research["kind"], "generalize");
+    assert_eq!(
+        research["suggestion"],
+        "Study the same bound without the finiteness assumption."
+    );
+    assert_eq!(research["progress"], "private contributor plan");
+    assert_eq!(research["status"], "proposed");
+    assert_eq!(research["excerpt"], false);
+    assert_eq!(research["rank"], 1);
+    assert_eq!(
+        research["target_statement"],
+        "For every sequence satisfying H, the bound B holds."
+    );
+    assert_eq!(
+        research["feasibility"],
+        "Finite case in hand; limiting argument missing."
+    );
+    assert_eq!(research["risk"], "The bound may fail without compactness.");
+    assert_eq!(research["prior_work"]["verdict"], "related");
+    assert_eq!(
+        research["prior_work"]["source"],
+        "Earlier bound [opened: https://example.org/bound]"
+    );
+    assert!(research.get("value").is_none());
+    assert!(!author_view.to_string().contains("STAFF_ONLY_VALUE_READING"));
+    let staff_view = serde_json::to_value(file.clone().view(true)).unwrap();
+    assert_eq!(
+        staff_view["rounds"][0]["advice"]["state"]["result"]["value"]["significance"],
+        "STAFF_ONLY_VALUE_READING"
+    );
+    for field in ["summary", "evidence", "effort", "engine", "model"] {
+        assert!(research.get(field).is_none());
+    }
+    assert!(
+        file.clone().view(false).rounds[0]
+            .research_suggestions
+            .is_some()
+    );
+    let mut no_delivery = file.clone();
+    no_delivery.letters.clear();
+    assert!(
+        no_delivery.view(false).rounds[0]
+            .research_suggestions
+            .is_none()
+    );
+    let mut no_audit = file.clone();
+    no_audit.rounds[0].audit = Step::pending();
+    assert!(
+        no_audit.view(false).rounds[0]
+            .research_suggestions
+            .is_none()
+    );
+    let suggestion = &r["formalization_suggestions"][0];
+    assert_eq!(suggestion["claim"], paper.claims[0].id.to_string());
+    assert_eq!(suggestion["plan"], "state and prove");
+    assert_eq!(suggestion["excerpt"], false);
+    for field in ["lean_sketch", "mathlib", "missing", "engine", "model"] {
+        assert!(suggestion.get(field).is_none());
+    }
+    let mut changed = file.clone();
+    if let StepState::Done { result, .. } = &mut changed.rounds[0].audit.state {
+        result.claims[0].correctness = Correctness::Gap;
+    }
+    assert!(
+        changed.view(false).rounds[0]
+            .formalization_suggestions
+            .as_ref()
+            .unwrap()
+            .is_empty()
+    );
+    let mut undelivered = file;
+    undelivered.letters.clear();
+    assert!(
+        undelivered.view(false).rounds[0]
+            .formalization_suggestions
+            .is_none()
+    );
+    assert!(r.get("letter").is_none());
+    for stage in ["referee", "audit", "advice", "letter", "formal"] {
+        assert_eq!(r["progress"][stage]["state"], "done");
+        assert!(r["progress"][stage]["at"].is_string());
+        assert_eq!(r["progress"][stage].as_object().unwrap().len(), 2);
+    }
+    assert!(r["referee"].get("engine").is_none());
+    assert_eq!(r["audit"]["state"]["result"]["verdict"], "major_revision");
+    assert_eq!(r["referee"]["state"]["result"]["text"], "full answer");
+    let attempt = &r["formal"]["state"]["result"]["attempts"][0];
+    assert_eq!(attempt["outcome"], "compiled");
+    assert_eq!(attempt["theorem"], "Mathesis.C1.main");
+    for field in ["lean", "note", "log", "axioms"] {
+        assert!(attempt.get(field).is_none());
     }
 }
 
 #[tokio::test]
-async fn advice_requires_positive_and_negative_referee_is_skipped() {
-    for recommendation in [
-        Some(Recommendation::Accept),
-        Some(Recommendation::MinorRevision),
-        Some(Recommendation::MajorRevision),
-        Some(Recommendation::Reject),
-        None,
+async fn audited_escape_alone_decides_and_reports_and_records_are_idempotent() {
+    for (correctness, shape, known, recommendation, accepted) in [
+        (
+            Correctness::Correct,
+            ProofShape::Content,
+            None,
+            Recommendation::Reject,
+            true,
+        ),
+        (
+            Correctness::Correct,
+            ProofShape::Content,
+            Some("A named prior work".to_string()),
+            Recommendation::Accept,
+            false,
+        ),
+        (
+            Correctness::Correct,
+            ProofShape::BindOnly,
+            None,
+            Recommendation::Accept,
+            false,
+        ),
+        (
+            Correctness::Gap,
+            ProofShape::Content,
+            None,
+            Recommendation::Accept,
+            false,
+        ),
+        (
+            Correctness::Error,
+            ProofShape::Content,
+            None,
+            Recommendation::Accept,
+            false,
+        ),
+        (
+            Correctness::NotChecked,
+            ProofShape::Content,
+            None,
+            Recommendation::Accept,
+            false,
+        ),
     ] {
         let w = World::new().await;
         let author = w.person("author", &[]).await;
-        let reviewer = w.person("referee", &[Role::Reviewer]).await;
+        let auditor = w.person("wishpool:auditor", &[Role::Reviewer]).await;
         let paper = w.submit(&author, "t", false).await;
-        let paper = w.review_paper(&author, &paper).await;
+        let mut paper = w.review_paper(&author, &paper).await;
+        if matches!(
+            correctness,
+            Correctness::Gap | Correctness::Error | Correctness::NotChecked
+        ) {
+            paper.claims[0].settles = Some(OpenProblemRef {
+                name: "A named problem".into(),
+                source: Source {
+                    kind: SourceKind::Personal,
+                    locator: "Paper".into(),
+                    year: None,
+                },
+            });
+            w.app.save(&mut paper).await.unwrap();
+        }
         w.app
-            .begin_referee_round(&reviewer, &paper.id)
+            .begin_referee_round(&auditor, &paper.id)
             .await
             .unwrap();
         w.app
             .update_referee_round(
-                &reviewer,
+                &auditor,
                 &paper.id,
                 1,
-                RoundUpdate::Referee(done_step(referee_report(recommendation))),
+                RoundUpdate::Referee(done_step(referee_report(Some(recommendation)))),
             )
             .await
             .unwrap();
-        let positive = recommendation.is_some_and(Recommendation::is_positive);
-        let done = done_step(Advice {
-            summary: "help".into(),
-            improvements: vec![],
-            formalization: vec![],
-        });
+        let result = audited(
+            &w,
+            &auditor,
+            &paper,
+            audit_for(&paper, recommendation, correctness, shape, known.clone()),
+        )
+        .await;
         assert_eq!(
-            w.app
-                .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Advice(done))
-                .await
-                .is_ok(),
-            positive
+            matches!(result.status, SubmissionStatus::Accepted { .. }),
+            accepted
         );
-        if !positive {
-            let mut running = Step::pending();
-            running.state = StepState::Running {
-                task: None,
-                queue_position: None,
-                since: chrono::Utc::now(),
-            };
+        let literature = result.latest_report(Stage::Literature).unwrap();
+        assert_eq!(literature.claims_revision, paper.claims_revision);
+        assert!(
+            matches!(&literature.reviewer, ReviewerIdentity::Machine { account, engine, .. } if account == &auditor.person && engine == "codex-cli")
+        );
+        let StagePayload::Literature { prior, .. } = &literature.payload else {
+            panic!()
+        };
+        assert_eq!(prior.len(), usize::from(known.is_some()));
+        let StagePayload::Escape { assessments } =
+            &result.latest_report(Stage::Escape).unwrap().payload
+        else {
+            panic!()
+        };
+        assert_eq!(assessments.len(), 1);
+        if correctness != Correctness::Correct {
+            assert!(assessments[0].witnesses.is_empty());
+        }
+        if let Some(Decision::NotAccepted { reasons }) = &result.decision {
             assert!(
-                w.app
-                    .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Advice(running))
-                    .await
-                    .is_err()
+                reasons
+                    .iter()
+                    .any(|r| matches!(r, RejectReason::KnownResult { .. }))
+                    == known.is_some()
             );
-            let mut skip = Step::pending();
-            skip.state = StepState::Skipped {
-                reason: "not positive".into(),
-            };
+            assert!(!reasons.is_empty());
+        }
+        let replay = w
+            .app
+            .apply_referee_audit(&auditor, &paper.id, 1)
+            .await
+            .unwrap();
+        assert_eq!(result, replay);
+        assert_eq!(
+            w.stores
+                .ports(Arc::new(SystemClock), Arc::new(FakeReader))
+                .records
+                .list(100, None)
+                .await
+                .unwrap()
+                .items
+                .len(),
+            usize::from(accepted)
+        );
+        if !accepted {
             w.app
-                .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Advice(skip.clone()))
+                .update_referee_round(
+                    &auditor,
+                    &paper.id,
+                    1,
+                    RoundUpdate::Advice(done_step(Advice {
+                        value: None,
+                        summary: "help".into(),
+                        improvements: vec![],
+                        formalization: vec![],
+                    })),
+                )
+                .await
+                .unwrap();
+            w.app
+                .update_referee_round(
+                    &auditor,
+                    &paper.id,
+                    1,
+                    RoundUpdate::Letter(done_step(LetterDraft {
+                        subject: "Review".into(),
+                        body: "Not accepted.".into(),
+                        note: String::new(),
+                    })),
+                )
                 .await
                 .unwrap();
             assert!(
                 w.app
-                    .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Advice(skip))
+                    .update_referee_round(
+                        &auditor,
+                        &paper.id,
+                        1,
+                        RoundUpdate::Formal(done_step(FormalProbe {
+                            toolchain: "lean".into(),
+                            attempts: vec![],
+                            summary: String::new()
+                        }))
+                    )
                     .await
                     .is_err()
             );
+            w.app
+                .update_referee_round(
+                    &auditor,
+                    &paper.id,
+                    1,
+                    RoundUpdate::Formal(Step {
+                        state: StepState::Skipped {
+                            reason: "not accepted".into(),
+                        },
+                        ..Step::pending()
+                    }),
+                )
+                .await
+                .unwrap();
         }
     }
 }
 
 #[tokio::test]
-async fn failed_referee_cannot_produce_advice_or_letter() {
+async fn audit_recovers_record_insert_and_preserves_publication_on_revision() {
     let w = World::new().await;
     let author = w.person("author", &[]).await;
-    let reviewer = w.person("referee", &[Role::Reviewer]).await;
+    let auditor = w.person("auditor", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "tc", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    w.app
+        .begin_referee_round(&auditor, &paper.id)
+        .await
+        .unwrap();
+    w.app
+        .update_referee_round(
+            &auditor,
+            &paper.id,
+            1,
+            RoundUpdate::Referee(done_step(referee_report(Some(Recommendation::Reject)))),
+        )
+        .await
+        .unwrap();
+    let accepted = audited(
+        &w,
+        &auditor,
+        &paper,
+        audit_for(
+            &paper,
+            Recommendation::MinorRevision,
+            Correctness::Correct,
+            ProofShape::Content,
+            None,
+        ),
+    )
+    .await;
+    let SubmissionStatus::Accepted { record } = &accepted.status else {
+        panic!()
+    };
+    // Simulate a crash after record insertion, before saving the final status.
+    let mut before_status = accepted.clone();
+    before_status.status = SubmissionStatus::InReview;
+    before_status.decision = None;
+    w.app.save(&mut before_status).await.unwrap();
+    let recovered = w
+        .app
+        .apply_referee_audit(&auditor, &paper.id, 1)
+        .await
+        .unwrap();
+    assert_eq!(recovered.status, accepted.status);
+    assert_eq!(recovered.reports, accepted.reports);
+    let records = w
+        .stores
+        .ports(Arc::new(SystemClock), Arc::new(FakeReader))
+        .records;
+    assert_eq!(records.list(100, None).await.unwrap().items.len(), 1);
+    let immutable = records.get(record).await.unwrap().unwrap();
+    let editor = w.person("editor", &[Role::Editor]).await;
+    let claim = &paper.claims[0].id;
+    w.app
+        .propose_formalization(&editor, &paper.id, claim, "A useful proof".into())
+        .await
+        .unwrap();
+    w.app
+        .respond_to_formalization(&author, &paper.id, claim, true, String::new())
+        .await
+        .unwrap();
+    let mut legacy = w.app.submission(&author, &paper.id).await.unwrap();
+    legacy.formalization.items[0].state = ItemState::Verified {
+        artifact: FormalArtifact {
+            repository: "https://github.com/example/paper".into(),
+            commit: "a".repeat(40),
+            declarations: vec!["Original.main".into()],
+        },
+        axioms: vec![],
+        contribution: None,
+    };
+    w.app.save(&mut legacy).await.unwrap();
+    w.app
+        .update_conjecture(
+            &editor,
+            &paper.id,
+            &paper.claims[1].id,
+            ConjectureState::NotPursued {
+                reason: "No further approach yet".into(),
+            },
+        )
+        .await
+        .unwrap();
+    w.app
+        .set_analysis_visibility(&author, &paper.id, Visibility::Public)
+        .await
+        .unwrap();
+    let original = w.app.paper(record).await.unwrap();
+    assert!(original.claims[0].lean.is_some());
+    assert!(matches!(
+        w.app
+            .submission(&author, &paper.id)
+            .await
+            .unwrap()
+            .conjectures[0]
+            .state,
+        ConjectureState::NotPursued { .. }
+    ));
+    // Public downloads use the pinned blob even if a later worker recompiles it.
+    w.app
+        .record_compilation(&auditor, &paper.id, 1, Ok(b"%PDF recompiled".to_vec()))
+        .await
+        .unwrap();
+    assert_eq!(
+        w.app
+            .paper_file(None, &paper.id, Some(1), true)
+            .await
+            .unwrap()
+            .bytes,
+        b"%PDF"
+    );
+    let revised = w
+        .app
+        .upload_version(
+            &author,
+            &paper.id,
+            Upload {
+                bytes: b"new source".to_vec(),
+                filename: "tl.tex".into(),
+            },
+            "clarified proof".into(),
+            Some("ai-review-2026-10-11".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revised.status, SubmissionStatus::Draft);
+    assert!(revised.formalization.items.is_empty());
+    assert!(revised.conjectures.is_empty());
+    assert_eq!(original.publication.as_ref().unwrap().version, 1);
+    assert_eq!(
+        original.publication.as_ref().unwrap().claims_revision,
+        paper.claims_revision
+    );
+    assert_eq!(w.app.paper(record).await.unwrap(), original);
+    assert_eq!(records.get(record).await.unwrap().unwrap(), immutable);
+    assert!(
+        w.app
+            .paper_file(None, &paper.id, Some(2), true)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        w.app
+            .paper_file(None, &paper.id, None, true)
+            .await
+            .unwrap()
+            .bytes,
+        b"%PDF"
+    );
+    assert!(
+        w.app
+            .apply_referee_audit(&auditor, &paper.id, 1)
+            .await
+            .is_err()
+    );
+    // Reused statement IDs belong to the new inputs, never to the old proof.
+    let confirmed = w.review_version(&author, &revised, 2).await;
+    assert!(confirmed.formalization.items.is_empty());
+    assert_eq!(w.app.paper(record).await.unwrap(), original);
+}
+
+#[tokio::test]
+async fn legacy_publication_can_be_revised_without_mutating_its_record() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let editor = w.person("editor", &[Role::Editor]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let mut paper = w.review_paper(&author, &paper).await;
+    let record = Record {
+        kind: SubmissionKind::Paper,
+        id: RecordId::from("WP-2026-0099"),
+        publication: None,
+        submission: paper.id.clone(),
+        title: paper.title.clone(),
+        authors: paper.authors.clone(),
+        basis: AdmissionBasis::EscapeWitness,
+        accepted_by: editor.person.clone(),
+        accepted_at: w.app.ports.clock.now(),
+    };
+    let records = w
+        .stores
+        .ports(Arc::new(SystemClock), Arc::new(FakeReader))
+        .records;
+    records.insert(&record).await.unwrap();
+    paper.status = SubmissionStatus::Accepted {
+        record: record.id.clone(),
+    };
+    w.app.save(&mut paper).await.unwrap();
+    let original = w.app.paper(&record.id).await.unwrap();
+    let revised = w
+        .app
+        .upload_version(
+            &author,
+            &paper.id,
+            Upload {
+                bytes: b"new source".to_vec(),
+                filename: "tl.tex".into(),
+            },
+            "a revised argument".into(),
+            Some("ai-review-2026-10-11".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(revised.status, SubmissionStatus::Draft);
+    assert_eq!(w.app.paper(&record.id).await.unwrap(), original);
+    assert_eq!(records.get(&record.id).await.unwrap().unwrap(), record);
+    assert_eq!(
+        w.app
+            .paper_file(None, &paper.id, None, true)
+            .await
+            .unwrap()
+            .bytes,
+        b"%PDF"
+    );
+    assert!(
+        w.app
+            .paper_file(None, &paper.id, Some(2), true)
+            .await
+            .is_err()
+    );
+    let confirmed = w.review_version(&author, &revised, 2).await;
+    assert!(confirmed.formalization.items.is_empty());
+    assert_eq!(w.app.paper(&record.id).await.unwrap(), original);
+    // A failed second review and another upload still retain the original inputs.
+    let mut declined = confirmed;
+    declined.status = SubmissionStatus::NotAccepted;
+    w.app.save(&mut declined).await.unwrap();
+    w.app
+        .upload_version(
+            &author,
+            &paper.id,
+            Upload {
+                bytes: b"third source".to_vec(),
+                filename: "tlc.tex".into(),
+            },
+            "another revision".into(),
+            Some("ai-review-2026-10-11".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(w.app.paper(&record.id).await.unwrap(), original);
+}
+
+#[tokio::test]
+async fn no_main_result_and_legacy_rounds() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let auditor = w.person("auditor", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let mut paper = w.review_paper(&author, &paper).await;
+    paper.claims[0].role = ClaimRole::Supporting;
+    w.app.save(&mut paper).await.unwrap();
+    let file = w
+        .app
+        .begin_referee_round(&auditor, &paper.id)
+        .await
+        .unwrap();
+    let mut legacy = serde_json::to_value(file.current().unwrap()).unwrap();
+    legacy.as_object_mut().unwrap().remove("audit");
+    let legacy: RefereeRound = serde_json::from_value(legacy).unwrap();
+    assert!(
+        matches!(legacy.audit.state, StepState::Skipped { reason } if reason == "not part of this round")
+    );
+    w.app
+        .update_referee_round(
+            &auditor,
+            &paper.id,
+            1,
+            RoundUpdate::Referee(done_step(referee_report(Some(Recommendation::Accept)))),
+        )
+        .await
+        .unwrap();
+    let result = audited(
+        &w,
+        &auditor,
+        &paper,
+        audit_for(
+            &paper,
+            Recommendation::Accept,
+            Correctness::Correct,
+            ProofShape::Content,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(
+        result.decision,
+        Some(Decision::NotAccepted {
+            reasons: vec![RejectReason::NoMainResult]
+        })
+    );
+}
+
+#[tokio::test]
+async fn failed_referee_cannot_produce_audit_advice_or_letter() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("auditor", &[Role::Reviewer]).await;
     let paper = w.submit(&author, "t", false).await;
     let paper = w.review_paper(&author, &paper).await;
     w.app
         .begin_referee_round(&reviewer, &paper.id)
         .await
         .unwrap();
-    let mut failure = Step::pending();
-    failure.state = StepState::Failed {
-        reason: "failed".into(),
-        detail: Some("detail".into()),
-        retryable: true,
-        at: chrono::Utc::now(),
+    let failure = Step {
+        state: StepState::Failed {
+            reason: "failure".into(),
+            detail: None,
+            retryable: false,
+            at: chrono::Utc::now(),
+        },
+        ..Step::pending()
     };
     w.app
-        .update_referee_round(
-            &reviewer,
-            &paper.id,
-            1,
-            RoundUpdate::Referee(failure.clone()),
-        )
-        .await
-        .unwrap();
-    assert!(
-        w.app
-            .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Referee(failure))
-            .await
-            .is_err()
-    );
-    let mut bad = Step::pending();
-    bad.state = StepState::Failed {
-        reason: "bad".into(),
-        detail: None,
-        retryable: false,
-        at: chrono::Utc::now(),
-    };
-    assert!(
-        w.app
-            .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Advice(bad))
-            .await
-            .is_err()
-    );
-    let mut skip = Step::pending();
-    skip.state = StepState::Skipped {
-        reason: "failed referee".into(),
-    };
-    w.app
-        .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Advice(skip))
+        .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Referee(failure))
         .await
         .unwrap();
     assert!(
@@ -1235,12 +2364,20 @@ async fn failed_referee_cannot_produce_advice_or_letter() {
                 &reviewer,
                 &paper.id,
                 1,
-                RoundUpdate::Letter(done_step(LetterDraft {
-                    subject: "x".into(),
-                    body: "x".into(),
-                    note: String::new()
-                }))
+                RoundUpdate::Audit(done_step(audit_for(
+                    &paper,
+                    Recommendation::Accept,
+                    Correctness::Correct,
+                    ProofShape::Content,
+                    None
+                )))
             )
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .apply_referee_audit(&reviewer, &paper.id, 1)
             .await
             .is_err()
     );
@@ -1262,12 +2399,7 @@ async fn referee_updates_fence_version_and_claims_revision() {
     w.app.save(&mut changed).await.unwrap();
     assert!(matches!(
         w.app
-            .update_referee_round(
-                &reviewer,
-                &paper.id,
-                1,
-                RoundUpdate::Referee(Step::pending())
-            )
+            .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Audit(Step::pending()))
             .await,
         Err(CoreError::Conflict(_))
     ));
@@ -1276,12 +2408,7 @@ async fn referee_updates_fence_version_and_claims_revision() {
     w.app.save(&mut changed).await.unwrap();
     assert!(matches!(
         w.app
-            .update_referee_round(
-                &reviewer,
-                &paper.id,
-                1,
-                RoundUpdate::Referee(Step::pending())
-            )
+            .update_referee_round(&reviewer, &paper.id, 1, RoundUpdate::Audit(Step::pending()))
             .await,
         Err(CoreError::Conflict(_))
     ));
@@ -1311,7 +2438,8 @@ async fn referee_visibility_restart_and_letter_editing() {
             .await
             .unwrap()
             .rounds
-            .is_empty()
+            .len()
+            == 1
     );
     assert!(matches!(
         w.app.referee(&stranger, &paper.id).await,
@@ -1323,6 +2451,20 @@ async fn referee_visibility_restart_and_letter_editing() {
             &paper.id,
             1,
             RoundUpdate::Referee(done_step(referee_report(Some(Recommendation::Reject)))),
+        )
+        .await
+        .unwrap();
+    w.app
+        .update_referee_round(
+            &reviewer,
+            &paper.id,
+            1,
+            RoundUpdate::Audit(Step {
+                state: StepState::Skipped {
+                    reason: "failed audit".into(),
+                },
+                ..Step::pending()
+            }),
         )
         .await
         .unwrap();
@@ -1349,6 +2491,25 @@ async fn referee_visibility_restart_and_letter_editing() {
             .await,
         Err(CoreError::Conflict(_))
     ));
+    let draft = LetterDraft {
+        subject: "Feedback".into(),
+        body: "A precise gap.".into(),
+        note: "Longer argument".into(),
+    };
+    w.app
+        .update_referee_round(
+            &reviewer,
+            &paper.id,
+            1,
+            RoundUpdate::Letter(Step {
+                state: StepState::Skipped {
+                    reason: "no audit".into(),
+                },
+                ..Step::pending()
+            }),
+        )
+        .await
+        .unwrap();
     w.app
         .update_referee_round(
             &reviewer,
@@ -1363,21 +2524,8 @@ async fn referee_visibility_restart_and_letter_editing() {
         )
         .await
         .unwrap();
-    let draft = LetterDraft {
-        subject: "Feedback".into(),
-        body: "A precise gap.".into(),
-        note: "Longer argument".into(),
-    };
-    w.app
-        .update_referee_round(
-            &reviewer,
-            &paper.id,
-            1,
-            RoundUpdate::Letter(done_step(draft.clone())),
-        )
-        .await
-        .unwrap();
     let new = NewLetter {
+        assessment: Some(Recommendation::MajorRevision),
         subject: draft.subject.clone(),
         body: draft.body.clone(),
         note: draft.note.clone(),
@@ -1389,7 +2537,7 @@ async fn referee_visibility_restart_and_letter_editing() {
             .is_err()
     );
     assert!(
-        !w.app
+        w.app
             .send_feedback(&editor, &paper.id, new.clone())
             .await
             .unwrap()
@@ -1412,9 +2560,17 @@ async fn referee_visibility_restart_and_letter_editing() {
     }
     for caller in [&author, &coauthor] {
         let view = w.app.referee(caller, &paper.id).await.unwrap();
-        assert!(view.rounds.is_empty());
+        assert_eq!(view.rounds.len(), 1);
+        assert!(view.rounds[0].advice.is_none() && view.rounds[0].letter.is_none());
+        assert_eq!(view.rounds[0].referee.done().unwrap().text, "full answer");
         assert_eq!(view.letters.len(), 4);
+        assert!(
+            view.letters
+                .iter()
+                .all(|letter| { letter.assessment == Some(Recommendation::MajorRevision) })
+        );
     }
+    assert_eq!(w.app.submission(&author, &paper.id).await.unwrap(), paper);
     assert_eq!(
         w.app
             .referee(&editor, &paper.id)
@@ -1442,6 +2598,7 @@ async fn sent_letter_validation_and_statuses() {
     let editor = w.person("editor", &[Role::Editor]).await;
     let mut paper = w.submit(&author, "t", false).await;
     let new = NewLetter {
+        assessment: None,
         subject: "s".into(),
         body: "b".into(),
         note: String::new(),
@@ -1493,4 +2650,1532 @@ async fn sent_letter_validation_and_statuses() {
         w.app.send_feedback(&editor, &paper.id, new).await,
         Err(CoreError::Conflict(_))
     ));
+}
+
+fn open_reading() -> ConjectureReading {
+    ConjectureReading {
+        well_posed: true,
+        well_posed_reason: "All symbols and quantifiers are defined.".into(),
+        status: ConjectureStatus::Open,
+        status_reason: "No solution in the available material.".into(),
+        named_works: vec![],
+        escape: ProofShape::Content,
+        escape_reason: "A proof would require a new estimate.".into(),
+        suggestions: vec!["Explain the boundary case.".into()],
+    }
+}
+
+async fn displayed_conjecture(w: &World, author: &Caller, reviewer: &Caller) -> Submission {
+    let mut paper = w.submit(author, "c", false).await;
+    paper.kind = SubmissionKind::Conjecture;
+    paper.extracted[0].role = ClaimRole::Main;
+    w.app.save(&mut paper).await.unwrap();
+    let paper = w.review_paper(author, &paper).await;
+    w.app
+        .begin_referee_round(reviewer, &paper.id)
+        .await
+        .unwrap();
+    w.app
+        .update_referee_round(
+            reviewer,
+            &paper.id,
+            1,
+            RoundUpdate::Referee(done_step(referee_report(Some(Recommendation::Accept)))),
+        )
+        .await
+        .unwrap();
+    let audit = RefereeAudit {
+        response_assessments: vec![],
+        verdict: Recommendation::Accept,
+        agrees_with_referee: true,
+        summary: "PRIVATE_AUDIT_SUMMARY".into(),
+        claims: vec![AuditedClaim {
+            coverage: None,
+            methodology: Some(method_for(ProofShape::Content, true)),
+            claim: "C1".into(),
+            correctness: Correctness::NotChecked,
+            comment: "PRIVATE_CLAIM_COMMENT".into(),
+            shape: None,
+            witnesses: vec![],
+            known: None,
+            referee_agreed: true,
+            conjecture: Some(open_reading()),
+        }],
+        concerns: vec![],
+    };
+    let paper = audited(w, reviewer, &paper, audit).await;
+    w.app
+        .update_referee_round(
+            reviewer,
+            &paper.id,
+            1,
+            RoundUpdate::Advice(Step {
+                state: StepState::Skipped {
+                    reason: "no advice".into(),
+                },
+                ..Step::pending()
+            }),
+        )
+        .await
+        .unwrap();
+    w.app
+        .update_referee_round(
+            reviewer,
+            &paper.id,
+            1,
+            RoundUpdate::Letter(done_step(LetterDraft {
+                subject: "Display".into(),
+                body: "Dear Author,\n\nPRIVATE_LETTER_TEXT".into(),
+                note: String::new(),
+            })),
+        )
+        .await
+        .unwrap();
+    paper
+}
+
+#[tokio::test]
+async fn lean_statement_confirmation_is_cookie_only_digest_bound_and_voided_on_revision() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let paper = displayed_conjecture(&w, &author, &reviewer).await;
+    let record = match &paper.status {
+        SubmissionStatus::Accepted { record } => record,
+        _ => panic!(),
+    };
+    assert!(
+        w.app.referee(&author, &paper.id).await.unwrap().letters[0]
+            .body
+            .contains("Your conjecture is displayed")
+    );
+    w.app
+        .queue_lean_statements(&reviewer, &paper.id)
+        .await
+        .unwrap();
+    let first = w
+        .app
+        .record_lean_statement(
+            &reviewer,
+            &paper.id,
+            1,
+            paper.claims_revision,
+            &"C1".into(),
+            "import Mathlib\ndef wishpool_target_prop : Prop := True\n".into(),
+            "Lean test".into(),
+            "The conjecture says True.".into(),
+            None,
+            crate::model::FaithfulnessCheck {
+                verdict: crate::model::FaithfulnessVerdict::Faithful,
+                reason: "Definitions and quantifiers agree.".into(),
+                mismatch: String::new(),
+                regenerated: false,
+            },
+        )
+        .await
+        .unwrap();
+    let digest = first.lean_statements[0].digest.clone();
+    assert_eq!(digest.len(), 64);
+    assert!(
+        w.app
+            .respond_lean_statement(
+                &author,
+                AuthenticationMethod::Bearer,
+                &paper.id,
+                &digest,
+                true,
+                String::new()
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .respond_lean_statement(
+                &author,
+                AuthenticationMethod::CookieSession,
+                &paper.id,
+                "different-digest",
+                true,
+                String::new()
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .respond_lean_statement(
+                &author,
+                AuthenticationMethod::CookieSession,
+                &paper.id,
+                &digest,
+                false,
+                " ".into()
+            )
+            .await
+            .is_err()
+    );
+    w.app
+        .respond_lean_statement(
+            &author,
+            AuthenticationMethod::CookieSession,
+            &paper.id,
+            &digest,
+            false,
+            "Use the original quantifier".into(),
+        )
+        .await
+        .unwrap();
+    assert!(
+        w.app
+            .respond_lean_statement(
+                &author,
+                AuthenticationMethod::CookieSession,
+                &paper.id,
+                &digest,
+                true,
+                String::new()
+            )
+            .await
+            .is_err()
+    );
+    let second = w
+        .app
+        .record_lean_statement(
+            &reviewer,
+            &paper.id,
+            1,
+            paper.claims_revision,
+            &"C1".into(),
+            "import Mathlib\ndef wishpool_target_prop : Prop := ∀ n : Nat, n = n\n".into(),
+            "Lean test".into(),
+            "Every natural number equals itself.".into(),
+            Some(digest),
+            crate::model::FaithfulnessCheck {
+                verdict: crate::model::FaithfulnessVerdict::Faithful,
+                reason: "Definitions and quantifiers agree.".into(),
+                mismatch: String::new(),
+                regenerated: false,
+            },
+        )
+        .await
+        .unwrap();
+    let digest = second.lean_statements[1].digest.clone();
+    w.app
+        .respond_lean_statement(
+            &author,
+            AuthenticationMethod::CookieSession,
+            &paper.id,
+            &digest,
+            true,
+            String::new(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(w.app.paper(record).await.unwrap().lean_statements.len(), 1);
+    assert_eq!(
+        w.app.list_conjectures(None, None).await.unwrap().items[0].lean_statement_status,
+        super::records::LeanStatementStatus::Confirmed
+    );
+    let revised = w
+        .app
+        .upload_version(
+            &author,
+            &paper.id,
+            Upload {
+                filename: "c.tex".into(),
+                bytes: b"new source".to_vec(),
+            },
+            "Revised".into(),
+            Some("ai-review-2026-10-11".into()),
+        )
+        .await
+        .unwrap();
+    assert!(revised.lean_statements.is_empty());
+    assert!(
+        w.app
+            .respond_lean_statement(
+                &author,
+                AuthenticationMethod::CookieSession,
+                &paper.id,
+                &digest,
+                true,
+                String::new()
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .paper(record)
+            .await
+            .unwrap()
+            .lean_statements
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn public_projection_serialization_excludes_all_private_reviews_and_rationales() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("auditor", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "tl", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    w.app
+        .begin_referee_round(&reviewer, &paper.id)
+        .await
+        .unwrap();
+    let mut report = referee_report(Some(Recommendation::Accept));
+    report.summary = "PRIVATE_REPORT_SUMMARY".into();
+    report.text = "PRIVATE_GPT_REPORT".into();
+    w.app
+        .update_referee_round(
+            &reviewer,
+            &paper.id,
+            1,
+            RoundUpdate::Referee(done_step(report)),
+        )
+        .await
+        .unwrap();
+    let mut audit = audit_for(
+        &paper,
+        Recommendation::Accept,
+        Correctness::Correct,
+        ProofShape::Content,
+        None,
+    );
+    audit.summary = "PRIVATE_AUDIT_SUMMARY".into();
+    audit.claims[0].comment = "PRIVATE_COMMENT".into();
+    let paper = audited(&w, &reviewer, &paper, audit).await;
+    let record = match &paper.status {
+        SubmissionStatus::Accepted { record } => record,
+        _ => panic!(),
+    };
+    let payload = w.app.paper(record).await.unwrap();
+    assert_eq!(payload.summary.new_results, 1);
+    assert_eq!(payload.new_content.len(), 1);
+    assert_eq!(payload.new_content[0].lemmas, ["The gap estimate"]);
+    let reading = w
+        .app
+        .paper_research(record.as_str(), Some(1))
+        .await
+        .unwrap();
+    assert_eq!(reading.results.len(), 2);
+    assert!(reading.questions.is_empty());
+    assert!(
+        reading
+            .results
+            .iter()
+            .all(|result| result.state == "published")
+    );
+    let reading_json = serde_json::to_string(&reading).unwrap();
+    for forbidden in ["PRIVATE_", "audit", "referee", "advice"] {
+        assert!(!reading_json.contains(forbidden));
+    }
+    assert!(
+        w.app
+            .paper_research(record.as_str(), Some(2))
+            .await
+            .is_err()
+    );
+    let text = serde_json::to_string(&payload).unwrap();
+    for forbidden in [
+        "correctness",
+        "comment",
+        "rationale",
+        "analysis",
+        "audit_summary",
+        "referee",
+        "letter",
+        "advice",
+        "PRIVATE_",
+        "Correct:",
+        "not_checked",
+        "gap\"",
+    ] {
+        assert!(!text.contains(forbidden), "leaked {forbidden}: {text}");
+    }
+    w.app
+        .set_analysis_visibility(&author, &paper.id, Visibility::Private)
+        .await
+        .unwrap();
+    assert!(w.app.paper_research(record.as_str(), None).await.is_err());
+    let private = serde_json::to_value(w.app.paper(record).await.unwrap()).unwrap();
+    assert_eq!(
+        private.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["summary"]
+    );
+    let fields = private["summary"].as_object().unwrap();
+    assert_eq!(
+        fields.keys().map(String::as_str).collect::<BTreeSet<_>>(),
+        BTreeSet::from(["authors", "kind", "record", "title"])
+    );
+    assert!(w.app.paper_file(None, &paper.id, None, true).await.is_err());
+}
+
+#[tokio::test]
+async fn upload_checkbox_maps_to_visibility() {
+    for checked in [false, true] {
+        let w = World::new().await;
+        let author = w.person("author", &[]).await;
+        let mut new: NewPaper = serde_json::from_value(
+            serde_json::json!({"processing_consent":"ai-review-2026-10-11", "ai_disclosure":{"level":"none","statement":"No AI used."}}),
+        )
+        .unwrap();
+        new.make_public_after_acceptance = checked;
+        let s = w
+            .app
+            .submit_paper(
+                &author,
+                new,
+                Upload {
+                    filename: "t.tex".into(),
+                    bytes: b"source".to_vec(),
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            s.analysis_visibility,
+            if checked {
+                Visibility::Public
+            } else {
+                Visibility::Private
+            }
+        );
+    }
+}
+
+#[tokio::test]
+async fn conjecture_listing_pages_past_other_kinds_and_private_records_in_record_order() {
+    use crate::ports::RecordStore;
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let original = displayed_conjecture(&w, &author, &reviewer).await;
+    let original_record = w
+        .stores
+        .for_submission(&original.id)
+        .await
+        .unwrap()
+        .unwrap();
+    for (index, kind, visibility) in [
+        (2, SubmissionKind::Conjecture, Visibility::Public),
+        (3, SubmissionKind::Paper, Visibility::Public),
+        (4, SubmissionKind::Conjecture, Visibility::Private),
+        (5, SubmissionKind::Note, Visibility::Public),
+        (6, SubmissionKind::Conjecture, Visibility::Undecided),
+        (7, SubmissionKind::Conjecture, Visibility::Public),
+    ] {
+        let mut publication = original.clone();
+        publication.id = format!("listing-{index}").as_str().into();
+        publication.kind = kind;
+        publication.analysis_visibility = visibility;
+        publication.claims[0].statement = format!("For every n,\n  property {index} holds.");
+        publication.title = format!("Submission {index}");
+        publication.status = SubmissionStatus::Accepted {
+            record: format!("WP-2026-{index:04}").as_str().into(),
+        };
+        w.app.ports.submissions.insert(&publication).await.unwrap();
+        let mut record = original_record.clone();
+        record.id = format!("WP-2026-{index:04}").as_str().into();
+        record.kind = kind;
+        record.submission = publication.id.clone();
+        record.title = publication.title.clone();
+        record.publication = Some(Box::new(publication));
+        w.stores.insert(&record).await.unwrap();
+    }
+    let first = w.app.list_conjectures(Some(2), None).await.unwrap();
+    assert_eq!(
+        first
+            .items
+            .iter()
+            .map(|c| c.record.as_str())
+            .collect::<Vec<_>>(),
+        ["WP-2026-0007", "WP-2026-0002"]
+    );
+    assert_eq!(first.items[0].statement, "For every n, property 7 holds.");
+    assert_eq!(
+        first.items[0].lean_statement_status,
+        super::records::LeanStatementStatus::None
+    );
+    let second = w
+        .app
+        .list_conjectures(Some(2), first.next_before)
+        .await
+        .unwrap();
+    assert_eq!(second.items.len(), 1);
+    assert_eq!(second.items[0].record, original_record.id);
+    assert!(second.next_before.is_none());
+}
+
+mod solving;
+
+struct EnabledCma;
+#[async_trait::async_trait]
+impl crate::ports::CmaSetup for EnabledCma {
+    fn enabled(&self) -> bool {
+        true
+    }
+    async fn validate(&self, binding: &CmaBinding, _: &str) -> CoreResult<CmaWorkspaceCheck> {
+        Ok(CmaWorkspaceCheck::Resources(CmaWorkspaceFacts {
+            sandbox_id: "sbx_author".into(),
+            sandbox_profile: CmaProfile {
+                id: "sbp_author".into(),
+                revision: 1,
+            },
+            owner: binding.subject.to_string(),
+            workspace_status: "ready".into(),
+            sandbox_status: "active".into(),
+            model_access: "own_credentials".into(),
+        }))
+    }
+}
+async fn cma_world() -> World {
+    let mut w = World::new().await;
+    Arc::get_mut(&mut w.app).unwrap().ports.cma_setup = Arc::new(EnabledCma);
+    w
+}
+async fn ready_binding(w: &World, person: &Caller) {
+    w.app.begin_cma_connect(person).await.unwrap();
+    let b = w.app.my_cma(person).await.unwrap().binding;
+    w.app
+        .complete_cma_connect(&person.person, b.generation)
+        .await
+        .unwrap();
+    let b = w.app.my_cma(person).await.unwrap().binding;
+    w.app
+        .set_cma_workspace(
+            person,
+            SetCmaWorkspace {
+                workspace_id: "wks_author".into(),
+                expected_revision: b.revision,
+            },
+        )
+        .await
+        .unwrap();
+}
+#[tokio::test]
+async fn cma_payer_table_uses_only_submitter_and_replays_are_immutable() {
+    let w = cma_world().await;
+    let author = w.person("author", &[]).await;
+    let coauthor = w.person("coauthor", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let mut paper = w.submit(&author, "t", false).await;
+    paper.authors.push(Author {
+        name: "Coauthor".into(),
+        person: Some(coauthor.person.clone()),
+        orcid: None,
+        affiliation: None,
+        google_scholar: None,
+        website: None,
+    });
+    let revision = paper.revision;
+    paper.revision += 1;
+    crate::ports::SubmissionStore::replace(w.stores.as_ref(), &paper, revision)
+        .await
+        .unwrap();
+    let paper = w.review_paper(&author, &paper).await;
+    ready_binding(&w, &coauthor).await;
+    let first = w
+        .app
+        .admit_cma_attempt(
+            &reviewer,
+            &cma_test_job(&paper),
+            &TestAgentLease(true),
+            "audit",
+            "r1:audit",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.payer, CmaPayer::Operator);
+    assert_eq!(first.reason, "not_connected");
+    assert_eq!(
+        w.app
+            .referee(&coauthor, &paper.id)
+            .await
+            .unwrap()
+            .cma_attempts[0]
+            .payer,
+        CmaPayer::Operator
+    );
+    ready_binding(&w, &author).await;
+    assert_eq!(
+        w.app
+            .admit_cma_attempt(
+                &reviewer,
+                &cma_test_job(&paper),
+                &TestAgentLease(true),
+                "audit",
+                "r1:audit",
+                "changed_operator"
+            )
+            .await
+            .unwrap(),
+        first
+    );
+    let own = w
+        .app
+        .admit_cma_attempt(
+            &reviewer,
+            &cma_test_job(&paper),
+            &TestAgentLease(true),
+            "advice",
+            "r1:advice",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    assert_eq!(own.payer, CmaPayer::Author);
+    assert_eq!(own.owner, Some(author.person.clone()));
+    assert_eq!(own.workspace, "wks_author");
+    w.app.disconnect_cma(&author).await.unwrap();
+    assert_eq!(
+        w.app
+            .admit_cma_attempt(
+                &reviewer,
+                &cma_test_job(&paper),
+                &TestAgentLease(true),
+                "advice",
+                "r1:advice",
+                "wks_operator"
+            )
+            .await
+            .unwrap(),
+        own
+    );
+    let disconnected = w
+        .app
+        .admit_cma_attempt(
+            &reviewer,
+            &cma_test_job(&paper),
+            &TestAgentLease(true),
+            "letter",
+            "r1:letter",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    assert_eq!(disconnected.payer, CmaPayer::Operator);
+    let mut saved = w
+        .app
+        .agent_step(&reviewer, &paper.id, "advice")
+        .await
+        .unwrap()
+        .unwrap();
+    saved.cma_attempts[0].payer = CmaPayer::Operator;
+    assert!(matches!(
+        w.app
+            .save_agent_step(&reviewer, &paper.id, "advice", saved)
+            .await,
+        Err(CoreError::Conflict(_))
+    ));
+    assert!(
+        w.app
+            .admit_cma_attempt(
+                &author,
+                &cma_test_job(&paper),
+                &TestAgentLease(true),
+                "other",
+                "audit",
+                "wks_operator"
+            )
+            .await
+            .is_err()
+    );
+}
+#[tokio::test]
+async fn cma_fallback_is_a_single_cas_successor_and_projection_is_private() {
+    let mut w = cma_world().await;
+    let author = w.person("author", &[]).await;
+    let stranger = w.person("stranger", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    ready_binding(&w, &author).await;
+    let job = cma_test_job(&paper);
+    w.app
+        .admit_cma_attempt(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "audit",
+            "r1:audit",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    assert!(
+        !w.app
+            .fallback_cma_attempt(
+                &reviewer,
+                &job,
+                &TestAgentLease(true),
+                "audit",
+                0,
+                CmaFailure::Output,
+                "wks_operator"
+            )
+            .await
+            .unwrap()
+    );
+    let racing = Arc::new(BarrierReferees {
+        stores: w.stores.clone(),
+        reads: std::sync::atomic::AtomicUsize::new(0),
+        barrier: tokio::sync::Barrier::new(2),
+    });
+    Arc::get_mut(&mut w.app).unwrap().ports.referees = racing;
+    let (left, right) = tokio::join!(
+        w.app.fallback_cma_attempt(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "audit",
+            0,
+            CmaFailure::Quota,
+            "wks_operator"
+        ),
+        w.app.fallback_cma_attempt(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "audit",
+            0,
+            CmaFailure::Quota,
+            "wks_operator"
+        )
+    );
+    assert_ne!(left.is_ok(), right.is_ok(), "exactly one CAS must win");
+    assert!(matches!(
+        left.as_ref().err().or(right.as_ref().err()),
+        Some(CoreError::StaleRevision { .. })
+    ));
+    assert!(
+        w.app
+            .fallback_cma_attempt(
+                &reviewer,
+                &job,
+                &TestAgentLease(true),
+                "audit",
+                0,
+                CmaFailure::Quota,
+                "wks_operator"
+            )
+            .await
+            .unwrap()
+    );
+    assert!(
+        !w.app
+            .fallback_cma_attempt(
+                &reviewer,
+                &job,
+                &TestAgentLease(true),
+                "audit",
+                1,
+                CmaFailure::Auth,
+                "wks_operator"
+            )
+            .await
+            .unwrap()
+    );
+    let step = w
+        .app
+        .agent_step(&reviewer, &paper.id, "audit")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(step.cma_attempts.len(), 2);
+    assert_eq!(step.cma_attempts[0].failure, Some(CmaFailure::Quota));
+    assert_eq!(step.cma_attempts[1].fallback_from, Some(0));
+    let view = serde_json::to_value(w.app.referee(&author, &paper.id).await.unwrap()).unwrap();
+    assert_eq!(view["cma_attempts"][1]["payer"], "operator");
+    for field in ["workspace", "owner", "binding_generation", "progress"] {
+        assert!(view["cma_attempts"][0].get(field).is_none());
+    }
+    assert!(matches!(
+        w.app.referee(&stranger, &paper.id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+}
+#[tokio::test]
+async fn model_billing_fallback_preserves_payer_attribution_and_stops_at_operator() {
+    let w = cma_world().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    ready_binding(&w, &author).await;
+    let job = cma_test_job(&paper);
+    w.app
+        .admit_cma_attempt(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "audit",
+            "r1:audit",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert!(
+            w.app
+                .fallback_cma_attempt(
+                    &reviewer,
+                    &job,
+                    &TestAgentLease(true),
+                    "audit",
+                    0,
+                    CmaFailure::Billing,
+                    "wks_operator"
+                )
+                .await
+                .unwrap()
+        );
+    }
+    assert!(
+        !w.app
+            .fallback_cma_attempt(
+                &reviewer,
+                &job,
+                &TestAgentLease(true),
+                "audit",
+                1,
+                CmaFailure::Billing,
+                "wks_operator"
+            )
+            .await
+            .unwrap()
+    );
+    let binding = w.app.cma_binding(&author.person).await.unwrap();
+    assert_eq!(binding.status, CmaStatus::Unusable);
+    assert_eq!(binding.reason, "model_billing_credits_unavailable");
+    let step = w
+        .app
+        .agent_step(&reviewer, &paper.id, "audit")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(step.cma_attempts.len(), 2);
+    assert_eq!(step.cma_attempts[0].payer, CmaPayer::Author);
+    assert_eq!(step.cma_attempts[0].failure, Some(CmaFailure::Billing));
+    assert_eq!(step.cma_attempts[1].payer, CmaPayer::Operator);
+    assert_eq!(step.cma_attempts[1].reason, "billing");
+    let view = serde_json::to_value(w.app.referee(&author, &paper.id).await.unwrap()).unwrap();
+    assert_eq!(view["cma_attempts"][1]["reason"], "billing");
+    assert!(view["cma_attempts"][0].get("workspace").is_none());
+}
+
+#[tokio::test]
+async fn legacy_cma_progress_stays_operator_and_disconnect_fences_consent() {
+    let w = cma_world().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    ready_binding(&w, &author).await;
+    w.app
+        .save_agent_step(
+            &reviewer,
+            &paper.id,
+            "legacy",
+            AgentStep {
+                cma_attempts: vec![],
+                version: 1,
+                claims_revision: paper.claims_revision,
+                progress: serde_json::json!({"agent_id":"agt_legacy"}),
+            },
+        )
+        .await
+        .unwrap();
+    let a = w
+        .app
+        .admit_cma_attempt(
+            &reviewer,
+            &cma_test_job(&paper),
+            &TestAgentLease(true),
+            "legacy",
+            "r1:audit",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    assert_eq!(a.payer, CmaPayer::Operator);
+    assert_eq!(a.reason, "legacy_unknown");
+    assert_eq!(
+        w.app
+            .agent_step(&reviewer, &paper.id, "legacy")
+            .await
+            .unwrap()
+            .unwrap()
+            .progress["agent_id"],
+        "agt_legacy"
+    );
+    let b = w.app.begin_cma_connect(&author).await.unwrap();
+    let disconnected = w.app.disconnect_cma(&author).await.unwrap();
+    assert_eq!(disconnected.generation, b.generation + 1);
+    assert!(
+        w.app
+            .complete_cma_connect(&author.person, b.generation)
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .set_cma_workspace(
+                &author,
+                SetCmaWorkspace {
+                    workspace_id: "wks_test".into(),
+                    expected_revision: b.revision
+                }
+            )
+            .await
+            .is_err()
+    );
+}
+
+struct TestAgentLease(bool);
+#[async_trait::async_trait]
+impl crate::ports::JobLease for TestAgentLease {
+    async fn claim_in(
+        &self,
+        _: Option<crate::ports::JobLane>,
+    ) -> CoreResult<Option<crate::ports::LeasedJob>> {
+        unreachable!()
+    }
+    async fn renew(&self, _: &crate::ports::LeasedJob) -> CoreResult<bool> {
+        Ok(self.0)
+    }
+    async fn complete(&self, _: &crate::ports::LeasedJob) -> CoreResult<()> {
+        unreachable!()
+    }
+    async fn defer(&self, _: &crate::ports::LeasedJob, _: std::time::Duration) -> CoreResult<()> {
+        unreachable!()
+    }
+    async fn retry(&self, _: &crate::ports::LeasedJob, _: &str) -> CoreResult<()> {
+        unreachable!()
+    }
+}
+impl App {
+    // Fixture helper; production callers send progress under their source revision and lease.
+    async fn save_agent_step(
+        &self,
+        caller: &Caller,
+        id: &SubmissionId,
+        key: &str,
+        step: AgentStep,
+    ) -> CoreResult<()> {
+        let (source_revision, old) = self.agent_step_snapshot(caller, id, key).await?;
+        if old
+            .as_ref()
+            .is_some_and(|s| s.cma_attempts != step.cma_attempts)
+        {
+            return Err(CoreError::conflict("CMA admission is immutable"));
+        }
+        let cleanup = step.progress["deleted"] == true;
+        self.persist_agent_step(
+            caller,
+            &crate::ports::LeasedJob {
+                submission: id.clone(),
+                kind: crate::ports::JobKind::Referee,
+                attempts: 0,
+                lease: "test".into(),
+            },
+            &TestAgentLease(true),
+            key,
+            AgentStepUpdate {
+                source_revision,
+                ordinal: step.cma_attempts.last().map(|a| a.ordinal),
+                version: step.version,
+                claims_revision: step.claims_revision,
+                progress: step.progress,
+                cleanup,
+            },
+        )
+        .await?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn cleanup_can_cancel_running_work_but_cannot_file_or_replace_an_answer() {
+    let w = cma_world().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    let job = cma_test_job(&paper);
+    w.app
+        .admit_cma_attempt(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "cancel",
+            "r1:audit",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    let (revision, _) = w
+        .app
+        .agent_step_snapshot(&reviewer, &paper.id, "cancel")
+        .await
+        .unwrap();
+    let original = serde_json::json!({"agent_id":"agt_original","response_id":"resp_original","input":"original-input","deadline":1234});
+    let update = |source_revision, progress, cleanup| AgentStepUpdate {
+        source_revision,
+        ordinal: Some(0),
+        version: 1,
+        claims_revision: paper.claims_revision,
+        progress,
+        cleanup,
+    };
+    let revision = w
+        .app
+        .persist_agent_step(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "cancel",
+            update(revision, original.clone(), false),
+        )
+        .await
+        .unwrap();
+    let mut cleanup = original.clone();
+    cleanup["answer"] = serde_json::json!("fabricated success");
+    cleanup["failure"] = serde_json::json!("CMA work cancelled");
+    cleanup["typed_failure"] = serde_json::json!("quota");
+    cleanup["input"] = serde_json::json!("replacement-input");
+    let revision = w
+        .app
+        .persist_agent_step(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "cancel",
+            update(revision, cleanup, true),
+        )
+        .await
+        .unwrap();
+    let saved = w
+        .app
+        .agent_step(&reviewer, &paper.id, "cancel")
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(saved.progress["answer"].is_null());
+    assert_eq!(saved.progress["input"], original["input"]);
+    assert_eq!(saved.progress["deadline"], original["deadline"]);
+    assert_eq!(saved.progress["response_id"], original["response_id"]);
+    assert_eq!(saved.progress["typed_failure"], "cancelled");
+    assert_eq!(saved.cma_attempts[0].outcome, CmaOutcome::Failed);
+    assert_eq!(saved.cma_attempts[0].failure, Some(CmaFailure::Cancelled));
+    assert!(saved.cma_attempts[0].finished_at.is_some());
+    let mut replacement = saved.progress.clone();
+    replacement["failure"] = serde_json::json!("replacement failure");
+    replacement["answer"] = serde_json::json!("replacement answer");
+    replacement["deleted"] = serde_json::json!(true);
+    w.app
+        .persist_agent_step(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "cancel",
+            update(revision, replacement, true),
+        )
+        .await
+        .unwrap();
+    let final_step = w
+        .app
+        .agent_step(&reviewer, &paper.id, "cancel")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(final_step.progress["failure"], saved.progress["failure"]);
+    assert!(final_step.progress["answer"].is_null());
+    assert_eq!(final_step.progress["deleted"], true);
+    assert_eq!(
+        final_step.cma_attempts[0].finished_at,
+        saved.cma_attempts[0].finished_at
+    );
+}
+
+#[tokio::test]
+async fn cma_progress_fences_stale_snapshots_leases_and_terminal_answers() {
+    let w = cma_world().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let paper = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &paper).await;
+    ready_binding(&w, &author).await;
+    w.app
+        .admit_cma_attempt(
+            &reviewer,
+            &cma_test_job(&paper),
+            &TestAgentLease(true),
+            "audit",
+            "r1:audit",
+            "wks_operator",
+        )
+        .await
+        .unwrap();
+    let job = crate::ports::LeasedJob {
+        submission: paper.id.clone(),
+        kind: crate::ports::JobKind::Referee,
+        attempts: 0,
+        lease: "live".into(),
+    };
+    let revision = w
+        .app
+        .agent_step_snapshot(&reviewer, &paper.id, "audit")
+        .await
+        .unwrap()
+        .0;
+    let update = |source_revision, progress| AgentStepUpdate {
+        source_revision,
+        ordinal: Some(0),
+        version: 1,
+        claims_revision: paper.claims_revision,
+        progress,
+        cleanup: false,
+    };
+    let settled = w
+        .app
+        .persist_agent_step(
+            &reviewer,
+            &job,
+            &TestAgentLease(true),
+            "audit",
+            update(revision, serde_json::json!({"answer":"immutable"})),
+        )
+        .await
+        .unwrap();
+    assert!(matches!(
+        w.app
+            .persist_agent_step(
+                &reviewer,
+                &job,
+                &TestAgentLease(true),
+                "audit",
+                update(revision, serde_json::json!({"answer":null}))
+            )
+            .await,
+        Err(CoreError::StaleRevision { .. })
+    ));
+    assert!(
+        w.app
+            .persist_agent_step(
+                &reviewer,
+                &job,
+                &TestAgentLease(true),
+                "audit",
+                update(settled, serde_json::json!({"answer":"replacement"}))
+            )
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .persist_agent_step(
+                &reviewer,
+                &job,
+                &TestAgentLease(false),
+                "audit",
+                update(settled, serde_json::json!({"answer":"immutable"}))
+            )
+            .await
+            .is_err()
+    );
+    let saved = w
+        .app
+        .agent_step(&reviewer, &paper.id, "audit")
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(saved.progress["answer"], "immutable");
+    assert_eq!(saved.cma_attempts[0].outcome, CmaOutcome::Succeeded);
+}
+
+struct BarrierReferees {
+    stores: Arc<MemoryStores>,
+    reads: std::sync::atomic::AtomicUsize,
+    barrier: tokio::sync::Barrier,
+}
+#[async_trait::async_trait]
+impl crate::ports::RefereeStore for BarrierReferees {
+    async fn admit_binding_submission(
+        &self,
+        person: &PersonId,
+        request: &str,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> CoreResult<()> {
+        crate::ports::RefereeStore::admit_binding_submission(
+            self.stores.as_ref(),
+            person,
+            request,
+            at,
+        )
+        .await
+    }
+
+    async fn binding_sources(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<crate::ports::Listing<SubmissionId>> {
+        crate::ports::RefereeStore::binding_sources(self.stores.as_ref(), limit, before).await
+    }
+
+    async fn feedback_sources(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<crate::ports::Listing<SubmissionId>> {
+        crate::ports::RefereeStore::feedback_sources(self.stores.as_ref(), limit, before).await
+    }
+
+    async fn get(&self, id: &SubmissionId) -> CoreResult<Option<RefereeFile>> {
+        let snapshot = crate::ports::RefereeStore::get(self.stores.as_ref(), id).await?;
+        if self.reads.fetch_add(1, std::sync::atomic::Ordering::SeqCst) < 2 {
+            self.barrier.wait().await;
+        }
+        Ok(snapshot)
+    }
+    async fn insert(&self, file: &RefereeFile) -> CoreResult<()> {
+        crate::ports::RefereeStore::insert(self.stores.as_ref(), file).await
+    }
+    async fn replace(&self, file: &RefereeFile, revision: u64) -> CoreResult<()> {
+        crate::ports::RefereeStore::replace(self.stores.as_ref(), file, revision).await
+    }
+}
+
+#[tokio::test]
+async fn cma_payer_all_binding_statuses_and_disabled_feature() {
+    for enabled in [true, false] {
+        for status in [
+            CmaStatus::Disconnected,
+            CmaStatus::SetupNeeded,
+            CmaStatus::Ready,
+            CmaStatus::Unusable,
+        ] {
+            let w = if enabled {
+                cma_world().await
+            } else {
+                World::new().await
+            };
+            let author = w.person("author", &[]).await;
+            let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+            let paper = w.submit(&author, "t", false).await;
+            let paper = w.review_paper(&author, &paper).await;
+            let mut binding = CmaBinding::disconnected(author.person.clone(), chrono::Utc::now());
+            binding.status = status;
+            binding.generation = 7;
+            binding.revision = 1;
+            binding.workspace_id = Some("wks_author".into());
+            binding.reason = match status {
+                CmaStatus::Disconnected => "not_connected",
+                CmaStatus::SetupNeeded => "workspace_not_ready",
+                CmaStatus::Ready => "author_connected",
+                CmaStatus::Unusable => "authorization_refused",
+            }
+            .into();
+            crate::ports::CmaBindingStore::replace(w.stores.as_ref(), &binding, 0)
+                .await
+                .unwrap();
+            let attempt = w
+                .app
+                .admit_cma_attempt(
+                    &reviewer,
+                    &cma_test_job(&paper),
+                    &TestAgentLease(true),
+                    "audit",
+                    "r1:audit",
+                    "wks_operator",
+                )
+                .await
+                .unwrap();
+            let author_pays = enabled && status == CmaStatus::Ready;
+            assert_eq!(
+                attempt.payer,
+                if author_pays {
+                    CmaPayer::Author
+                } else {
+                    CmaPayer::Operator
+                }
+            );
+            assert_eq!(attempt.owner, author_pays.then(|| author.person.clone()));
+            assert_eq!(attempt.binding_generation, author_pays.then_some(7));
+            assert_eq!(
+                attempt.workspace,
+                if author_pays {
+                    "wks_author"
+                } else {
+                    "wks_operator"
+                }
+            );
+            assert_eq!(
+                attempt.reason,
+                if enabled {
+                    binding.reason.as_str()
+                } else {
+                    "byok_disabled"
+                }
+            );
+        }
+    }
+}
+
+#[test]
+fn legacy_agent_step_deserializes_without_funding_history() {
+    let step: AgentStep = serde_json::from_value(
+        serde_json::json!({"version":1,"claims_revision":2,"progress":{"answer":"legacy answer"}}),
+    )
+    .unwrap();
+    assert!(step.cma_attempts.is_empty());
+    let view = CmaAttemptView::legacy(&step.progress);
+    assert_eq!(view.payer, CmaPayer::Operator);
+    assert_eq!(view.reason, "legacy_unknown");
+    assert_eq!(view.status, CmaOutcome::Succeeded);
+}
+
+fn cma_test_job(paper: &Submission) -> crate::ports::LeasedJob {
+    crate::ports::LeasedJob {
+        submission: paper.id.clone(),
+        kind: crate::ports::JobKind::Referee,
+        attempts: 0,
+        lease: "test".into(),
+    }
+}
+
+struct AdmissionLease(std::sync::atomic::AtomicBool);
+#[async_trait::async_trait]
+impl crate::ports::JobLease for AdmissionLease {
+    async fn claim_in(
+        &self,
+        _: Option<crate::ports::JobLane>,
+    ) -> CoreResult<Option<crate::ports::LeasedJob>> {
+        unreachable!()
+    }
+    async fn renew(&self, _: &crate::ports::LeasedJob) -> CoreResult<bool> {
+        Ok(self.0.load(std::sync::atomic::Ordering::SeqCst))
+    }
+    async fn complete(&self, _: &crate::ports::LeasedJob) -> CoreResult<()> {
+        unreachable!()
+    }
+    async fn defer(&self, _: &crate::ports::LeasedJob, _: std::time::Duration) -> CoreResult<()> {
+        unreachable!()
+    }
+    async fn retry(&self, _: &crate::ports::LeasedJob, _: &str) -> CoreResult<()> {
+        unreachable!()
+    }
+}
+struct AdmissionReadBarrier {
+    stores: Arc<MemoryStores>,
+    entered: tokio::sync::Notify,
+    release: tokio::sync::Notify,
+}
+#[async_trait::async_trait]
+impl crate::ports::RefereeStore for AdmissionReadBarrier {
+    async fn admit_binding_submission(
+        &self,
+        person: &PersonId,
+        request: &str,
+        at: chrono::DateTime<chrono::Utc>,
+    ) -> CoreResult<()> {
+        crate::ports::RefereeStore::admit_binding_submission(
+            self.stores.as_ref(),
+            person,
+            request,
+            at,
+        )
+        .await
+    }
+
+    async fn binding_sources(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<crate::ports::Listing<SubmissionId>> {
+        crate::ports::RefereeStore::binding_sources(self.stores.as_ref(), limit, before).await
+    }
+
+    async fn feedback_sources(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<crate::ports::Listing<SubmissionId>> {
+        crate::ports::RefereeStore::feedback_sources(self.stores.as_ref(), limit, before).await
+    }
+
+    async fn get(&self, id: &SubmissionId) -> CoreResult<Option<RefereeFile>> {
+        let snapshot = crate::ports::RefereeStore::get(self.stores.as_ref(), id).await?;
+        self.entered.notify_one();
+        self.release.notified().await;
+        Ok(snapshot)
+    }
+    async fn insert(&self, file: &RefereeFile) -> CoreResult<()> {
+        crate::ports::RefereeStore::insert(self.stores.as_ref(), file).await
+    }
+    async fn replace(&self, file: &RefereeFile, revision: u64) -> CoreResult<()> {
+        crate::ports::RefereeStore::replace(self.stores.as_ref(), file, revision).await
+    }
+}
+#[tokio::test]
+async fn cma_admission_and_fallback_recheck_lease_after_async_reads() {
+    use crate::ports::RefereeStore;
+    for fallback in [false, true] {
+        let mut w = cma_world().await;
+        let author = w.person("author", &[]).await;
+        let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+        let paper = w.submit(&author, "t", false).await;
+        let paper = w.review_paper(&author, &paper).await;
+        ready_binding(&w, &author).await;
+        let job = cma_test_job(&paper);
+        let lease = AdmissionLease(std::sync::atomic::AtomicBool::new(true));
+        if fallback {
+            w.app
+                .admit_cma_attempt(&reviewer, &job, &lease, "audit", "r1:audit", "wks_operator")
+                .await
+                .unwrap();
+        }
+        let before = RefereeStore::get(w.stores.as_ref(), &paper.id)
+            .await
+            .unwrap();
+        let binding = w.app.cma_binding(&author.person).await.unwrap();
+        let barrier = Arc::new(AdmissionReadBarrier {
+            stores: w.stores.clone(),
+            entered: tokio::sync::Notify::new(),
+            release: tokio::sync::Notify::new(),
+        });
+        Arc::get_mut(&mut w.app).unwrap().ports.referees = barrier.clone();
+        let (result, ()) = tokio::join!(
+            async {
+                if fallback {
+                    w.app
+                        .fallback_cma_attempt(
+                            &reviewer,
+                            &job,
+                            &lease,
+                            "audit",
+                            0,
+                            CmaFailure::Setup,
+                            "wks_operator",
+                        )
+                        .await
+                        .map(|_| ())
+                } else {
+                    w.app
+                        .admit_cma_attempt(
+                            &reviewer,
+                            &job,
+                            &lease,
+                            "audit",
+                            "r1:audit",
+                            "wks_operator",
+                        )
+                        .await
+                        .map(|_| ())
+                }
+            },
+            async {
+                barrier.entered.notified().await;
+                lease.0.store(false, std::sync::atomic::Ordering::SeqCst);
+                barrier.release.notify_one();
+            }
+        );
+        assert!(matches!(result, Err(CoreError::Conflict(_))));
+        assert_eq!(
+            RefereeStore::get(w.stores.as_ref(), &paper.id)
+                .await
+                .unwrap(),
+            before
+        );
+        assert_eq!(w.app.cma_binding(&author.person).await.unwrap(), binding);
+    }
+}
+
+mod services;
+
+mod bindings;
+
+mod feedback;
+
+#[tokio::test]
+async fn review_summary_is_private_current_and_requires_actual_delivery() {
+    let w = World::new().await;
+    let author = w.person("summary-author", &[]).await;
+    let coauthor = w.person("summary-coauthor", &[]).await;
+    let other = w.person("summary-other", &[]).await;
+    let reviewer = w.person("summary-reviewer", &[Role::Reviewer]).await;
+    let draft = w.submit(&author, "t", false).await;
+    let mut paper = w.review_paper(&author, &draft).await;
+    paper.authors.push(Author {
+        name: "Coauthor".into(),
+        person: Some(coauthor.person.clone()),
+        orcid: None,
+        affiliation: None,
+        google_scholar: None,
+        website: None,
+    });
+    w.app.save(&mut paper).await.unwrap();
+    let empty = w.app.review_summary(&author, &paper.id).await.unwrap();
+    assert_eq!(empty.round, None);
+    assert!(!empty.in_progress && !empty.interrupted);
+    assert!(matches!(
+        w.app.review_summary(&other, &paper.id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    w.app
+        .begin_referee_round(&reviewer, &paper.id)
+        .await
+        .unwrap();
+    for caller in [&author, &coauthor, &reviewer] {
+        let summary = w.app.review_summary(caller, &paper.id).await.unwrap();
+        assert_eq!(summary.round, Some(1));
+        assert!(summary.in_progress && !summary.interrupted);
+        assert!(summary.delivered_at.is_none());
+        let json = serde_json::to_string(&summary).unwrap();
+        assert!(json.len() < 300);
+        assert!(!json.contains("source_sha256") && !json.contains("claims\""));
+    }
+    let (mut file, stored) = w.app.referee_file(&paper.id).await.unwrap();
+    file.rounds[0].referee.state = StepState::Failed {
+        reason: "PRIVATE_FAILURE".into(),
+        detail: None,
+        retryable: false,
+        at: chrono::Utc::now(),
+    };
+    let failed = file.summary(&paper);
+    assert!(failed.interrupted && !failed.in_progress && failed.has_execution_limits);
+    file.letters.push(FeedbackLetter {
+        round: Some(1),
+        assessment: None,
+        subject: "Result".into(),
+        body: "PRIVATE_REPORT".into(),
+        note: String::new(),
+        sent_by: reviewer.person.clone(),
+        sent_at: chrono::Utc::now(),
+        edited: false,
+    });
+    let delivered = file.summary(&paper);
+    assert!(
+        delivered.delivered_at.is_some()
+            && !delivered.interrupted
+            && delivered.has_execution_limits
+    );
+    let mut next = file.rounds[0].clone();
+    next.number = 2;
+    next.referee = Step::pending();
+    file.rounds.push(next);
+    let next = file.summary(&paper);
+    assert_eq!(next.round, Some(2));
+    assert!(next.in_progress && !next.interrupted && next.delivered_at.is_none());
+    w.app.store_referee_file(&mut file, stored).await.unwrap();
+    paper.claims_revision += 1;
+    assert_eq!(file.summary(&paper).round, None);
+    paper.claims_revision -= 1;
+    paper.versions.last_mut().unwrap().number += 1;
+    assert_eq!(file.summary(&paper).round, None);
 }

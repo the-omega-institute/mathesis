@@ -3,6 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError, type ApiClient } from '../api/client';
 import type { Person, RefereeRound, Submission } from '../api/types';
+import { useReferee } from '../api/useReferee';
 import { SubmissionDetailPage } from '../pages/SubmissionDetail';
 import {
   accepted,
@@ -10,14 +11,17 @@ import {
   author,
   contributor,
   editor,
+  notAccepted,
   submission,
   version,
 } from '../test/fixtures';
 import { KATEX_ERROR, MACROS } from '../test/katex';
 import {
+  checkedTarget,
   feedbackLetter,
   queuedRound,
   refereeAdvice,
+  refereeAudit,
   refereeFile,
   refereeReport,
   refereeRound,
@@ -26,6 +30,20 @@ import { fakeApi, renderWithApp } from '../test/render';
 import { RefereeWorkspace } from './referee';
 
 const reviewer: Person = { ...editor, id: 'nyx|reviewer', roles: ['reviewer'] };
+
+function roundWithFindings(concerns: typeof refereeAudit.concerns): RefereeRound {
+  return {
+    ...refereeRound,
+    audit: {
+      attempts: 1,
+      state: {
+        state: 'done',
+        at: refereeRound.started_at,
+        result: { ...refereeAudit, concerns },
+      },
+    },
+  };
+}
 
 function workspace(overrides: Partial<ApiClient> = {}, person = editor, paper = submission) {
   const api = fakeApi(
@@ -38,13 +56,25 @@ function workspace(overrides: Partial<ApiClient> = {}, person = editor, paper = 
     },
     person,
   );
-  return { ...renderWithApp(<SubmissionDetailPage id={paper.id} />, api), api };
+  return {
+    ...renderWithApp(
+      <SubmissionDetailPage
+        id={paper.id}
+        staffView={person.roles.some((role) => ['admin', 'editor', 'reviewer'].includes(role))}
+      />,
+      api,
+    ),
+    api,
+  };
 }
 
 async function staffPanel() {
   const panel = (await screen.findByRole('heading', { name: 'Review', level: 2 })).closest(
     'section',
   )!;
+  await userEvent.click(await within(panel).findByText(/^Current execution/));
+  const details = screen.queryByText('Details: evidence, history and settings')?.closest('details');
+  if (details && !details.open) await userEvent.click(details.querySelector('summary')!);
   await within(panel).findAllByRole('list', { name: 'Review progress' });
   return panel;
 }
@@ -54,6 +84,24 @@ afterEach(() => {
 });
 
 describe('referee workspace', () => {
+  it.each([
+    undefined,
+    queuedRound,
+    { ...refereeRound, claims_revision: -1 },
+    roundWithFindings([{ concern: 'Boundary case', status: 'confirmed', note: 'Fails at zero.' }]),
+  ])('withholds intermediate reports before current delivery', async (round) => {
+    workspace(
+      { referee: vi.fn(async () => refereeFile({ rounds: round ? [round] : [], letters: [] })) },
+      author,
+    );
+    expect(
+      await screen.findByText(/The final report will appear here when the review is complete/),
+    ).toBeVisible();
+    expect(screen.queryByRole('region', { name: 'Final review report' })).toBeNull();
+    expect(screen.queryByText('Respond to the review')).toBeNull();
+    expect(screen.queryByText('Boundary case')).toBeNull();
+  });
+
   it('shows one status line, the queued position, pending steps and the engine on hover', async () => {
     workspace({ referee: vi.fn(async () => refereeFile({ rounds: [queuedRound] })) });
     const panel = await staffPanel();
@@ -61,7 +109,7 @@ describe('referee workspace', () => {
       'Referee report: waiting in queue (#7).',
     );
     expect(within(panel).getByText(/In queue \(#7\)/)).toBeInTheDocument();
-    expect(within(panel).getAllByText('Pending')).toHaveLength(3);
+    expect(within(panel).getAllByText('Pending')).toHaveLength(4);
     expect(panel.querySelector('li[title="NyxID Oracle · ChatGPT Pro"]')).not.toBeNull();
     expect(within(panel).getByRole('button', { name: 'Start a new review' })).toBeDisabled();
     expect(within(panel).getByRole('list', { name: 'Review progress' })).toHaveTextContent(
@@ -86,10 +134,12 @@ describe('referee workspace', () => {
   it('renders the report as advisory, severity groups, readings, limits and the full answer with paper macros', async () => {
     workspace();
     const panel = await staffPanel();
-    expect(within(panel).getAllByText('Done')).toHaveLength(4);
+    expect(within(panel).getAllByText('Done')).toHaveLength(5);
     await userEvent.click(within(panel).getByText('Referee report · minor revision'));
     expect(within(panel).getByText('Referee recommends minor revision')).toBeInTheDocument();
-    expect(within(panel).getByText(/have not been independently verified/)).toBeInTheDocument();
+    expect(
+      within(panel).getByText(/publication decision are recorded separately/),
+    ).toBeInTheDocument();
     expect(within(panel).getByRole('heading', { name: 'Major concerns' })).toBeInTheDocument();
     expect(within(panel).getByRole('heading', { name: 'Minor concerns' })).toBeInTheDocument();
     expect(
@@ -99,7 +149,7 @@ describe('referee workspace', () => {
       name: 'The referee’s per-statement readings',
     });
     expect(within(readings).getByText('Content')).toBeInTheDocument();
-    expect(within(readings).getByText('Bind-only')).toBeInTheDocument();
+    expect(within(readings).getByText('Follows from known results')).toBeInTheDocument();
     expect(within(readings).getByText('A standard order argument.')).toBeInTheDocument();
     expect(within(readings).getByRole('link', { name: 'Theorem 1.1' })).toHaveAttribute(
       'href',
@@ -159,9 +209,11 @@ describe('referee workspace', () => {
     workspace();
     const panel = await staffPanel();
     await userEvent.click(
-      within(panel).getByText('Suggestions · 2 improvements, 1 statements that could go to Lean'),
+      within(panel).getByText(
+        'Research progress · 2 improvements, 1 statements that could go to Lean',
+      ),
     );
-    const table = within(panel).getByRole('table', { name: 'Suggested improvements' });
+    const table = within(panel).getByRole('table', { name: 'Research progress and next steps' });
     expect(within(table).getByText('Checked', { selector: '.badge' })).toHaveClass('badge-good');
     expect(within(table).getByText('Proposed', { selector: '.badge' })).toHaveClass('badge-warn');
     expect(within(table).getByText('For n = 1 both sides equal 1.')).toBeInTheDocument();
@@ -170,6 +222,93 @@ describe('referee workspace', () => {
     expect(within(panel).getByText('A wrapper lemma.')).toBeInTheDocument();
     expect(panel.querySelector('.code-block pre')).toHaveTextContent('theorem square_injective');
     expect(within(panel).queryByRole('button', { name: 'Propose formalization' })).toBeNull();
+  });
+
+  it('renders the staff value reading and ranked targets with the reported comparison', async () => {
+    const advice = {
+      ...refereeAdvice,
+      value: {
+        significance: 'A finite estimate remains useful.',
+        weakest_point: { text: 'The quantitative constant is conservative.', claim: 'C1' },
+      },
+      improvements: [
+        { ...refereeAdvice.improvements[0]!, rank: 2 },
+        { ...refereeAdvice.improvements[1]!, ...checkedTarget },
+      ],
+    };
+    workspace({
+      referee: vi.fn(async () =>
+        refereeFile({
+          rounds: [
+            {
+              ...refereeRound,
+              advice: {
+                attempts: 1,
+                state: { state: 'done', at: refereeRound.started_at, result: advice },
+              },
+            },
+          ],
+        }),
+      ),
+    });
+    const panel = await staffPanel();
+    await userEvent.click(
+      within(panel).getByText(
+        'Research progress · 2 improvements, 1 statements that could go to Lean',
+      ),
+    );
+    const value = within(panel).getByRole('region', { name: 'Value reading' });
+    expect(within(value).getByText('A finite estimate remains useful.')).toBeVisible();
+    expect(within(value).getByText('The quantitative constant is conservative.')).toBeVisible();
+    const table = within(panel).getByRole('table', { name: 'Research progress and next steps' });
+    const rows = within(table).getAllByRole('row');
+    expect(rows[1]).toHaveTextContent('Add a diagram.');
+    expect(rows[1]).toHaveTextContent('Priority: 1');
+    expect(rows[1]).toHaveTextContent('Related result');
+    expect(rows[1]).toHaveTextContent(checkedTarget.feasibility!);
+    expect(rows[1]).toHaveTextContent(checkedTarget.risk!);
+    expect(rows[1]).toHaveTextContent(checkedTarget.prior_work!.location!);
+    expect(rows[1]).toHaveTextContent(checkedTarget.prior_work!.note);
+    expect(rows[1]).toHaveTextContent('not independently verified by Mathesis');
+    expect(rows[1]!.querySelector('a')).toHaveAttribute('href', 'https://example.org/finite-bound');
+    expect(rows[1]!.querySelector('.katex')).not.toBeNull();
+  });
+
+  it('renders delivered research targets for authors without the staff value reading', async () => {
+    workspace(
+      {
+        referee: vi.fn(async () =>
+          refereeFile({
+            letters: [feedbackLetter],
+            rounds: [
+              {
+                ...refereeRound,
+                advice: undefined,
+                research_suggestions: [
+                  {
+                    ...checkedTarget,
+                    kind: 'generalize',
+                    suggestion: 'Extend the finite bound.',
+                    excerpt: false,
+                  },
+                ],
+              },
+            ],
+          }),
+        ),
+      },
+      author,
+      accepted,
+    );
+    const report = await screen.findByRole('region', { name: 'Final review report' });
+    await userEvent.click(
+      within(report).getByText('Detailed report: findings and recommendations'),
+    );
+    expect(within(report).getByRole('heading', { name: 'Research targets' })).toBeVisible();
+    expect(within(report).getByText(checkedTarget.feasibility!)).toBeVisible();
+    expect(within(report).getByText(checkedTarget.prior_work!.note)).toBeVisible();
+    expect(within(report).queryByRole('region', { name: 'Value reading' })).toBeNull();
+    expect(within(report).getByText('Related result')).toBeVisible();
   });
 
   it('shows the Lean probe as private, with outcome, axioms, note and source', async () => {
@@ -186,7 +325,7 @@ describe('referee workspace', () => {
     expect(
       within(probe).getByText('Axioms: propext, Classical.choice, Quot.sound'),
     ).toBeInTheDocument();
-    expect(within(probe).getByText('Wishpool.C2.main')).toBeInTheDocument();
+    expect(within(probe).getByText('Mathesis.C2.main')).toBeInTheDocument();
     expect(within(probe).getByText('Lean source')).toBeInTheDocument();
     await userEvent.click(within(probe).getByText('Lean source'));
     expect(probe.querySelector('.code-block pre')).toHaveTextContent('import Mathlib');
@@ -198,6 +337,7 @@ describe('referee workspace', () => {
     workspace({ sendFeedback });
     const panel = await staffPanel();
     const form = within(panel).getByRole('form', { name: 'Send feedback to the author' });
+    expect(within(form).getByLabelText('Assessment')).toHaveDisplayValue('Minor revision');
     const user = userEvent.setup();
     const fields = {
       Subject: 'Revised editorial feedback',
@@ -218,10 +358,11 @@ describe('referee workspace', () => {
       subject: fields.Subject,
       body: fields.Body,
       note: fields.Note,
+      assessment: 'minor_revision',
     });
     expect(
-      await within(panel).findByRole('heading', { name: 'Sent editorial feedback', level: 3 }),
-    ).toBeInTheDocument();
+      await within(panel).findAllByRole('heading', { name: /Sent editorial feedback/, level: 3 }),
+    ).not.toHaveLength(0);
     expect(within(panel).getByText(`Sent by ${editor.id}`)).toBeInTheDocument();
     expect(within(panel).getByText('Edited', { selector: '.badge' })).toBeInTheDocument();
     expect(within(panel).queryByRole('form', { name: 'Send feedback to the author' })).toBeNull();
@@ -248,7 +389,93 @@ describe('referee workspace', () => {
     expect(within(panel).queryByText('Feedback sent to the author.')).toBeNull();
   });
 
-  it('gives authors sent letters newest first and never displays rounds, advice or drafts', async () => {
+  it.each(['accept', 'minor_revision', 'major_revision', 'reject', undefined] as const)(
+    'defaults the letter assessment to the recommendation %s',
+    async (recommendation) => {
+      workspace({
+        referee: vi.fn(async () =>
+          refereeFile({
+            rounds: [
+              {
+                ...refereeRound,
+                referee: {
+                  ...refereeRound.referee,
+                  state: {
+                    state: 'done',
+                    result: { ...refereeReport, recommendation },
+                    at: refereeRound.started_at,
+                  },
+                },
+              },
+            ],
+          }),
+        ),
+      });
+      const select = within(await staffPanel()).getByLabelText('Assessment');
+      expect(select).toHaveValue(recommendation ?? '');
+      expect(
+        within(select)
+          .getAllByRole('option')
+          .map((option) => option.textContent),
+      ).toEqual(['Accept', 'Minor revision', 'Major revision', 'Reject', 'No assessment']);
+    },
+  );
+
+  it.each(['reject', ''] as const)(
+    'sends the editor’s chosen assessment %s',
+    async (assessment) => {
+      const sendFeedback = vi.fn(async () => ({
+        ...feedbackLetter,
+        assessment: assessment || undefined,
+      }));
+      workspace({ sendFeedback });
+      const form = within(await staffPanel()).getByRole('form', {
+        name: 'Send feedback to the author',
+      });
+      await userEvent.selectOptions(within(form).getByLabelText('Assessment'), assessment);
+      await userEvent.click(within(form).getByRole('button', { name: 'Send to author' }));
+      expect(sendFeedback).toHaveBeenCalledExactlyOnceWith(submission.id, {
+        subject:
+          refereeRound.letter.state.state === 'done'
+            ? refereeRound.letter.state.result.subject
+            : '',
+        body:
+          refereeRound.letter.state.state === 'done' ? refereeRound.letter.state.result.body : '',
+        note:
+          refereeRound.letter.state.state === 'done' ? refereeRound.letter.state.result.note : '',
+        ...(assessment ? { assessment } : {}),
+      });
+    },
+  );
+
+  it('keeps internal revision recommendations out of the author report', async () => {
+    workspace(
+      {
+        referee: vi.fn(async () =>
+          refereeFile({ letters: [{ ...feedbackLetter, assessment: 'minor_revision' }] }),
+        ),
+      },
+      author,
+      { ...submission, status: accepted.status, decision: accepted.decision },
+    );
+    const report = await screen.findByRole('region', { name: 'Final review report' });
+    expect(within(report).getByRole('heading', { name: 'Review report' })).toBeVisible();
+    expect(screen.queryByText('Minor revision')).toBeNull();
+  });
+
+  it('shows assessments in the staff’s earlier-letter history', async () => {
+    workspace({
+      referee: vi.fn(async () =>
+        refereeFile({ letters: [{ ...feedbackLetter, round: undefined, assessment: 'reject' }] }),
+      ),
+    });
+    const panel = await staffPanel();
+    await userEvent.click(within(panel).getByText(/^Previous executions/));
+    const badge = within(panel).getByText('Reject', { selector: '.badge' });
+    expect(badge.closest('summary')).toHaveTextContent(feedbackLetter.subject);
+  });
+
+  it('shows one final report and keeps raw historical letters in staff history', async () => {
     workspace(
       {
         referee: vi.fn(async () =>
@@ -261,30 +488,95 @@ describe('referee workspace', () => {
         ),
       },
       author,
+      { ...submission, status: accepted.status, decision: accepted.decision },
     );
-    const panel = (
-      await screen.findByRole('heading', { name: 'Feedback from the editors' })
-    ).closest('section')!;
-    expect(
-      within(panel)
-        .getAllByRole('heading', { level: 3 })
-        .map((h) => h.textContent),
-    ).toEqual(['Sent editorial feedback', 'Earlier feedback']);
-    expect(panel.querySelector('.mop')).toHaveTextContent('rep');
-    expect(panel.querySelector(KATEX_ERROR)).toBeNull();
-    expect(within(panel).getAllByText('Note')).toHaveLength(2);
-    expect(screen.queryByRole('heading', { name: 'Review' })).toBeNull();
-    expect(screen.queryByText(/Referee recommends/)).toBeNull();
-    expect(screen.queryByRole('heading', { name: 'Contributor advice' })).toBeNull();
+    const report = await screen.findByRole('region', { name: 'Final review report' });
+    expect(within(report).getByRole('heading', { name: 'Review report' })).toBeVisible();
+    expect(within(report).queryByText('Earlier feedback')).toBeNull();
+    expect(report.querySelector(KATEX_ERROR)).toBeNull();
+    await userEvent.click(screen.getByText('Manuscript details'));
+    expect(screen.queryByText('Earlier reports')).toBeNull();
+    expect(screen.queryByRole('heading', { name: 'Earlier feedback' })).toBeNull();
     expect(screen.queryByRole('form', { name: 'Send feedback to the author' })).toBeNull();
   });
 
-  it('shows nothing for an author with no sent letters', async () => {
+  it('keeps the final report unavailable until a letter is delivered', async () => {
     const referee = vi.fn(async () => refereeFile());
     workspace({ referee }, author);
-    await waitFor(() => expect(referee).toHaveBeenCalledOnce());
-    expect(screen.queryByRole('heading', { name: 'Feedback from the editors' })).toBeNull();
+    await waitFor(() => {
+      expect(referee).toHaveBeenCalledOnce();
+      expect(screen.getByRole('region', { name: 'Paper standing' })).toBeInTheDocument();
+    });
+    expect(screen.queryByText('Full referee report', { selector: 'summary' })).toBeNull();
     expect(screen.queryByText('No feedback letters have been sent.')).toBeNull();
+  });
+
+  it('shows the complete contract-three mathematical sections with one download', async () => {
+    workspace(
+      {
+        referee: vi.fn(async () =>
+          refereeFile({
+            rounds: [{ ...refereeRound, letter_contract: 3 }],
+            letters: [
+              {
+                ...feedbackLetter,
+                body: 'Dear authors,\n\nYour paper is accepted as WP-2026-0001.\n\n## Review analysis\n\nWe checked the induction step for $\\rep$.\n\n## Suggestions\n\nPlease clarify the boundary case.\n\n## Further directions\n\nStudy the same identity for infinite sequences.',
+                note: 'A detailed mathematical argument.',
+              },
+            ],
+          }),
+        ),
+      },
+      author,
+      { ...submission, status: accepted.status, decision: accepted.decision },
+    );
+    const panel = await screen.findByRole('region', { name: 'Final review report' });
+    const details = within(panel)
+      .getByText('Detailed report: findings and recommendations')
+      .closest('details')!;
+    expect(details).not.toHaveAttribute('open');
+    expect(within(details).getByText('A detailed mathematical argument.')).not.toBeVisible();
+    await userEvent.click(
+      within(details).getByText('Detailed report: findings and recommendations'),
+    );
+    expect(within(details).getByText('Please clarify the boundary case.')).toBeVisible();
+    expect(
+      within(details).getByText('Study the same identity for infinite sequences.'),
+    ).toBeVisible();
+    expect(within(panel).getByText('A detailed mathematical argument.')).toBeVisible();
+    expect(panel.querySelector('.mop')).toHaveTextContent('rep');
+    expect(panel.querySelector(KATEX_ERROR)).toBeNull();
+    expect(within(panel).getAllByRole('button', { name: 'Download report' })).toHaveLength(1);
+    expect(within(panel).queryByText('Dear authors,')).toBeNull();
+    expect(within(panel).queryByText(/WP-2026-0001/)).toBeNull();
+  });
+
+  it('presents legacy mathematical findings without the internal recommendation', async () => {
+    workspace(
+      {
+        referee: vi.fn(async () =>
+          refereeFile({
+            letters: [
+              {
+                ...feedbackLetter,
+                body: 'Status pending; recommendation: minor revision. Statement C1.',
+                note: 'Internal status.',
+              },
+            ],
+          }),
+        ),
+      },
+      author,
+      { ...submission, status: accepted.status, decision: accepted.decision },
+    );
+    const panel = await screen.findByRole('region', { name: 'Final review report' });
+    expect(within(panel).getByText(refereeAudit.claims[0]!.comment)).not.toBeVisible();
+    await userEvent.click(within(panel).getByText('Detailed report: findings and recommendations'));
+    expect(within(panel).getByText(refereeAudit.claims[0]!.comment)).toBeVisible();
+    expect(panel).toHaveTextContent('Congratulations!');
+    expect(panel).not.toHaveTextContent(
+      /minor revision|Status pending|Statement C1|Internal status/,
+    );
   });
 
   it('gives reviewers and admins the staff view, with mutations reserved for editors and admins', async () => {
@@ -339,12 +631,22 @@ describe('referee workspace', () => {
   it('retains earlier rounds in expandable history, without an old send form', async () => {
     workspace({
       referee: vi.fn(async () =>
-        refereeFile({ rounds: [refereeRound, { ...queuedRound, number: 2, version: 2 }] }),
+        refereeFile({
+          rounds: [
+            { ...refereeRound, number: 0, version: 0 },
+            { ...queuedRound, number: 2 },
+          ],
+        }),
       ),
     });
     const panel = (await screen.findByRole('heading', { name: 'Review' })).closest('section')!;
+    await userEvent.click(await within(panel).findByText(/^Current execution/));
+    const details = screen
+      .queryByText('Details: evidence, history and settings')
+      ?.closest('details');
+    if (details && !details.open) await userEvent.click(details.querySelector('summary')!);
     await within(panel).findAllByRole('list', { name: 'Review progress' });
-    await userEvent.click(within(panel).getByText('Earlier reviews'));
+    await userEvent.click(within(panel).getByText(/^Previous executions/));
     await userEvent.click(within(panel).getByText('Referee report · minor revision'));
     expect(within(panel).getByRole('heading', { name: 'Referee report' })).toBeInTheDocument();
     expect(within(panel).queryByRole('form', { name: 'Send feedback to the author' })).toBeNull();
@@ -370,7 +672,9 @@ describe('referee workspace', () => {
     workspace({ proposeFormalization }, editor, accepted);
     const panel = await staffPanel();
     await userEvent.click(
-      within(panel).getByText('Suggestions · 2 improvements, 1 statements that could go to Lean'),
+      within(panel).getByText(
+        'Research progress · 2 improvements, 1 statements that could go to Lean',
+      ),
     );
     await userEvent.click(within(panel).getByRole('button', { name: 'Propose formalization' }));
     expect(proposeFormalization).toHaveBeenCalledExactlyOnceWith(
@@ -387,7 +691,9 @@ describe('referee workspace', () => {
     const view = workspace({}, reviewer, accepted);
     let panel = await staffPanel();
     await userEvent.click(
-      within(panel).getByText('Suggestions · 2 improvements, 1 statements that could go to Lean'),
+      within(panel).getByText(
+        'Research progress · 2 improvements, 1 statements that could go to Lean',
+      ),
     );
     expect(within(panel).queryByRole('button', { name: 'Propose formalization' })).toBeNull();
     view.unmount();
@@ -406,7 +712,9 @@ describe('referee workspace', () => {
     workspace({ referee: vi.fn(async () => refereeFile({ rounds: [round] })) }, editor, accepted);
     panel = await staffPanel();
     await userEvent.click(
-      within(panel).getByText('Suggestions · 2 improvements, 3 statements that could go to Lean'),
+      within(panel).getByText(
+        'Research progress · 2 improvements, 3 statements that could go to Lean',
+      ),
     );
     expect(within(panel).queryByRole('button', { name: 'Propose formalization' })).toBeNull();
   });
@@ -422,7 +730,7 @@ describe('referee workspace', () => {
     for (const summary of [
       'Preview',
       'Referee report · minor revision',
-      'Suggestions · 2 improvements, 1 statements that could go to Lean',
+      'Research progress · 2 improvements, 1 statements that could go to Lean',
       'Lean check · 1 of 1 proved',
     ]) {
       expect(
@@ -446,20 +754,25 @@ describe('referee workspace', () => {
   });
 });
 
-describe('referee polling', () => {
-  function polling(referee: ApiClient['referee'], isStaff = true, paper = submission) {
-    const api = fakeApi({ referee });
-    return renderWithApp(
-      <RefereeWorkspace
-        submission={paper}
-        isStaff={isStaff}
-        isEditor={isStaff}
-        onChange={() => {}}
-      />,
-      api,
-    );
-  }
+function PollingWorkspace({ paper, isStaff }: { paper: Submission; isStaff: boolean }) {
+  const resource = useReferee(paper, isStaff);
+  return (
+    <RefereeWorkspace
+      submission={paper}
+      isStaff={isStaff}
+      isEditor={isStaff}
+      onChange={() => {}}
+      resource={resource}
+    />
+  );
+}
 
+function polling(referee: ApiClient['referee'], isStaff = true, paper = submission) {
+  const api = fakeApi({ referee });
+  return renderWithApp(<PollingWorkspace paper={paper} isStaff={isStaff} />, api);
+}
+
+describe('referee polling', () => {
   it('polls every 30 seconds and stops once all steps settle', async () => {
     vi.useFakeTimers();
     const referee = vi
@@ -606,8 +919,8 @@ describe('referee polling', () => {
     expect(referee).toHaveBeenCalledTimes(2);
   });
 
-  it.each([submission, accepted])(
-    'refreshes sent letters every 30 seconds and on focus for an author while $status.state',
+  it.each([submission, accepted, notAccepted])(
+    'polls with no letter section, then refreshes delivered letters on focus while $status.state',
     async (paper) => {
       vi.useFakeTimers();
       const referee = vi
@@ -617,9 +930,10 @@ describe('referee polling', () => {
         .mockResolvedValue(
           refereeFile({ letters: [{ ...feedbackLetter, subject: 'New feedback on focus' }] }),
         );
-      polling(referee, false, paper);
+      const view = polling(referee, false, paper);
       await act(async () => {});
-      expect(screen.queryByRole('heading', { name: 'Feedback from the editors' })).toBeNull();
+      if (paper.status.state === 'in_review') expect(view.container).toBeEmptyDOMElement();
+      else expect(screen.getByRole('region', { name: 'Review' })).toBeInTheDocument();
       await act(async () => {
         await vi.advanceTimersByTimeAsync(29_999);
       });
@@ -628,14 +942,16 @@ describe('referee polling', () => {
         await vi.advanceTimersByTimeAsync(1);
       });
       expect(referee).toHaveBeenCalledTimes(2);
-      expect(screen.getByRole('heading', { name: 'Sent editorial feedback' })).toBeInTheDocument();
+      if (paper.status.state === 'in_review')
+        expect(screen.queryByRole('region', { name: 'Final review report' })).toBeNull();
+      else expect(screen.getByRole('region', { name: 'Final review report' })).toBeVisible();
       await act(async () => {
         fireEvent.focus(window);
       });
       expect(referee).toHaveBeenCalledTimes(3);
-      expect(screen.getByRole('heading', { name: 'New feedback on focus' })).toBeInTheDocument();
+      expect(screen.queryByRole('heading', { name: 'New feedback on focus' })).toBeNull();
       expect(screen.queryByRole('heading', { name: 'Review' })).toBeNull();
-      expect(screen.queryByText(/Referee recommends/)).toBeNull();
+      expect(screen.queryByText('Full referee report', { selector: 'summary' })).toBeNull();
       expect(screen.queryByRole('form', { name: 'Send feedback to the author' })).toBeNull();
     },
   );
@@ -648,13 +964,14 @@ describe('referee polling', () => {
       .mockResolvedValueOnce(refereeFile())
       .mockRejectedValueOnce(new Error('Another temporary failure'))
       .mockResolvedValue(refereeFile({ letters: [feedbackLetter] }));
-    polling(referee, false);
+    polling(referee, false, accepted);
     await act(async () => {});
     expect(screen.getByRole('alert')).toHaveTextContent('Temporary connection failure');
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
     expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('region', { name: 'Review' })).toBeInTheDocument();
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000);
     });
@@ -664,7 +981,8 @@ describe('referee polling', () => {
     });
     expect(referee).toHaveBeenCalledTimes(4);
     expect(screen.queryByRole('alert')).toBeNull();
-    expect(screen.getByRole('heading', { name: 'Sent editorial feedback' })).toBeInTheDocument();
+    expect(screen.getByRole('region', { name: 'Review' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Review report' })).toBeInTheDocument();
   });
 
   it('cleans up author polling, focus refresh and the request on unmount', async () => {
@@ -693,4 +1011,186 @@ describe('referee polling', () => {
     });
     expect(referee).toHaveBeenCalledTimes(1);
   });
+});
+
+it('shows private review completion without requesting a publication decision', async () => {
+  const previewDecision = vi.fn();
+  workspace({ previewDecision }, author, {
+    ...submission,
+    purpose: 'review_only',
+    status: { state: 'review_complete' },
+    decision: undefined,
+  });
+  expect(
+    await screen.findByRole('heading', { name: 'Private review in progress' }),
+  ).toBeInTheDocument();
+  await userEvent.click(screen.getByText('Manuscript details'));
+  expect(screen.queryByRole('button', { name: 'Download report' })).toBeNull();
+  expect(screen.queryByRole('heading', { name: 'Publication decision' })).toBeNull();
+  expect(previewDecision).not.toHaveBeenCalled();
+  expect(screen.queryByText(/Volunteer contributors may help analyse/)).toBeNull();
+  expect(screen.queryByText('Advanced: compute settings and history')).toBeNull();
+});
+
+it('does not mistake hidden author letter fields for a finished review without delivery', async () => {
+  workspace(
+    {
+      referee: vi.fn(async () =>
+        refereeFile({
+          letters: [],
+          rounds: [{ ...refereeRound, advice: undefined, letter: undefined }],
+        }),
+      ),
+    },
+    author,
+  );
+  const panel = await screen.findByRole('region', { name: 'Paper standing' });
+  expect(
+    await within(panel).findByText(/The final report will appear here when the review is complete/),
+  ).toBeInTheDocument();
+  expect(within(panel).queryByText('The review finished without a letter.')).toBeNull();
+});
+
+it('shows safe hidden-stage progress, survives a fetch error and stops polling after delivery', async () => {
+  vi.useFakeTimers();
+  const at = refereeRound.started_at;
+  const progress = {
+    referee: { state: 'done' as const, at },
+    audit: { state: 'done' as const, at },
+    advice: { state: 'running' as const, since: at },
+    letter: { state: 'pending' as const },
+    formal: { state: 'skipped' as const },
+  };
+  const running = { ...refereeRound, progress, advice: undefined, letter: undefined };
+  const finished = {
+    ...running,
+    progress: {
+      ...progress,
+      advice: { state: 'done' as const, at },
+      letter: { state: 'done' as const, at },
+    },
+  };
+  const referee = vi
+    .fn<ApiClient['referee']>()
+    .mockResolvedValueOnce(refereeFile({ rounds: [running] }))
+    .mockRejectedValueOnce(new Error('Connection interrupted'))
+    .mockResolvedValue(refereeFile({ rounds: [finished], letters: [feedbackLetter] }));
+  polling(referee, false);
+  await act(async () => {});
+  expect(screen.queryByRole('region', { name: 'Final review report' })).toBeNull();
+  expect(screen.queryByRole('list', { name: 'Review stage details' })).toBeNull();
+  expect(screen.queryByRole('form', { name: 'Send feedback to the author' })).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(referee).toHaveBeenCalledTimes(2);
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(screen.queryByText('Available feedback — decision pending')).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Final review report' })).toBeNull();
+  expect(screen.queryByRole('button', { name: 'Download report' })).toBeNull();
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(90_000);
+  });
+  expect(referee).toHaveBeenCalledTimes(3);
+  await act(async () => {
+    fireEvent.focus(window);
+  });
+  expect(referee).toHaveBeenCalledTimes(4);
+});
+
+it('shows a failed hidden letter without leaking its payload or claiming it is still being written', async () => {
+  const at = refereeRound.started_at;
+  workspace(
+    {
+      referee: vi.fn(async () =>
+        refereeFile({
+          rounds: [
+            {
+              ...refereeRound,
+              advice: undefined,
+              letter: undefined,
+              progress: {
+                referee: { state: 'done', at },
+                audit: { state: 'done', at },
+                advice: { state: 'done', at },
+                letter: { state: 'failed', at, retryable: false },
+                formal: { state: 'skipped' },
+              },
+            },
+          ],
+          letters: [],
+        }),
+      ),
+    },
+    author,
+  );
+  const panel = await screen.findByRole('region', { name: 'Paper standing' });
+  expect(
+    await within(panel).findByText(/The review needs attention before it can continue/),
+  ).toBeVisible();
+  expect(within(panel).queryByText(/has not been delivered yet/)).toBeNull();
+});
+
+it('keeps polling a saved response before the worker admits its next round', async () => {
+  vi.useFakeTimers();
+  const at = refereeRound.started_at;
+  const progress = {
+    referee: { state: 'done' as const, at },
+    audit: { state: 'done' as const, at },
+    advice: { state: 'done' as const, at },
+    letter: { state: 'done' as const, at },
+    formal: { state: 'skipped' as const },
+  };
+  const round = { ...refereeRound, progress };
+  const response = {
+    id: 'waiting-response',
+    round: 1,
+    concern: 0,
+    version: round.version,
+    claims_revision: round.claims_revision,
+    body: 'Please recheck the supplied evidence.',
+    author: author.id,
+    at,
+  };
+  const referee = vi
+    .fn<ApiClient['referee']>()
+    .mockResolvedValueOnce(
+      refereeFile({ rounds: [round], letters: [feedbackLetter], finding_responses: [response] }),
+    )
+    .mockResolvedValue(
+      refereeFile({
+        rounds: [
+          round,
+          {
+            ...queuedRound,
+            number: 2,
+            response_ids: [response.id],
+            progress: {
+              ...progress,
+              referee: { state: 'running', since: at },
+              audit: { state: 'pending' },
+              advice: { state: 'pending' },
+              letter: { state: 'pending' },
+            },
+          },
+        ],
+        letters: [feedbackLetter],
+        finding_responses: [response],
+      }),
+    );
+  polling(referee, false, {
+    ...submission,
+    purpose: 'review_only',
+    status: { state: 'review_complete' },
+  });
+  await act(async () => {});
+  expect(screen.getByRole('status')).toHaveTextContent('A follow-up review is queued.');
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30_000);
+  });
+  expect(referee).toHaveBeenCalledTimes(2);
+  expect(screen.queryByRole('region', { name: 'Final review report' })).toBeNull();
+  expect(screen.queryByRole('region', { name: 'Final review report' })).toBeNull();
 });

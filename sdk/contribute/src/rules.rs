@@ -29,7 +29,7 @@ contributor using a different model family agrees, or an editor decides.";
 pub const LITERATURE_CHECK: &str = "\
 Find prior work that states the statement (relation \"same\"), directly implies it (\"implies\"), or is \
 closely related (\"related\"). Cite only works you have actually opened: give an arXiv id, a DOI or a stable URL \
-for each. Search zbMATH Open (https://api.zbmath.org/v1/), OpenAlex (https://api.openalex.org) and arXiv; \
+for each. Search zbMATH Open (https://api.zbmath.org/v1/) and arXiv; \
 respect their rate limits. Submit: {\"output\":\"literature\",\"prior\":[{\"claim\":\"<the statement id, e.g. C2>\",\
 \"source\":{\"kind\":\"arxiv\"|\"doi\"|\"url\",\"locator\":\"…\"},\"relation\":\"same\"|\"implies\"|\"related\",\
 \"note\":\"…\"}],\"searched\":[\"what you searched\"],\"summary\":\"…\"}. An editor reviews it.";
@@ -40,21 +40,11 @@ known results and a plausible route, and say what would falsify it. Submit: \
 {\"output\":\"probe_note\",\"note\":\"Markdown with TeX\"}. An editor reviews it; results go to the paper's \
 author first.";
 
-pub const FORMALIZE: &str = "\
-Formalize the statement in Lean 4 with Mathlib, in the paper's formalization repository named by the task \
-context (`repository`). The author approved this formalization. Read the repository's README first, state the \
-theorem faithfully, search Mathlib before proving (Loogle: https://loogle.lean-lang.org, LeanSearch: \
-https://leansearch.net), and open a pull request to that repository. No `sorry`, no new axioms: only \
-propext, Classical.choice and Quot.sound may appear in `#print axioms`. Submit: \
-{\"output\":\"pull_request\",\"url\":\"<repository>/pull/<n>\"}. Credit is granted when an editor checks the \
-merged proof and records it on the paper.";
-
 pub fn for_kind(kind: &str) -> &'static str {
     match kind {
         "judge_escape" => JUDGE_ESCAPE,
         "literature_check" => LITERATURE_CHECK,
         "probe" => PROBE,
-        "formalize" => FORMALIZE,
         _ => "",
     }
 }

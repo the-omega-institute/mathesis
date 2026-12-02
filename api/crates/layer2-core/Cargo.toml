@@ -1,5 +1,5 @@
 [package]
-name = "wishpool-core"
+name = "mathesis-core"
 description = "Layer 2: domain model, admission policy, ports and application services. No I/O."
 version.workspace = true
 edition.workspace = true
@@ -15,6 +15,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
+url = { workspace = true }
 tokio = { workspace = true, features = ["sync"] }
 
 [dev-dependencies]

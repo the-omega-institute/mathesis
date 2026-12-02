@@ -90,6 +90,7 @@ describe('createApiClient', () => {
       subject: 'Edited subject',
       body: 'Edited body',
       note: 'Edited note',
+      assessment: 'major_revision',
     });
     const calls = fetchImpl.mock.calls as unknown as [string, RequestInit][];
     expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
@@ -102,6 +103,7 @@ describe('createApiClient', () => {
       subject: 'Edited subject',
       body: 'Edited body',
       note: 'Edited note',
+      assessment: 'major_revision',
     });
     expect(calls.every(([, init]) => init.credentials === 'same-origin')).toBe(true);
     await api.sendFeedback('s/1', { subject: 'Subject', body: 'Body' });
@@ -178,14 +180,7 @@ describe('createApiClient', () => {
     await api.setVisibility('s1', 'public');
     await api.setContributors('s1', false);
     await api.respondFormalization('s1', 'C1', { approve: false, reason: 'not yet' });
-    await api.verifyFormalization('s1', 'C1', {
-      artifact: {
-        repository: 'https://github.com/a/b',
-        commit: 'f'.repeat(40),
-        declarations: ['x'],
-      },
-      axioms: [],
-    });
+
     await api.updateConjecture('s1', 'C3', { state: 'taken_up' });
     await api.listPapers({ limit: 5 });
     await api.getPaper('WP-2026-0001');
@@ -199,7 +194,6 @@ describe('createApiClient', () => {
       'PUT /api/v1/submissions/s1/visibility',
       'PUT /api/v1/submissions/s1/contributors',
       'POST /api/v1/submissions/s1/formalization/items/C1/response',
-      'POST /api/v1/submissions/s1/formalization/items/C1/verification',
       'PUT /api/v1/submissions/s1/conjectures/C3',
       'GET /api/v1/papers?limit=5',
       'GET /api/v1/papers/WP-2026-0001',
@@ -207,7 +201,7 @@ describe('createApiClient', () => {
     ]);
     expect(JSON.parse(calls[4]?.[1].body as string)).toEqual({ visibility: 'public' });
     expect(JSON.parse(calls[5]?.[1].body as string)).toEqual({ open: false });
-    expect(JSON.parse(calls[8]?.[1].body as string)).toEqual({ state: { state: 'taken_up' } });
+    expect(JSON.parse(calls[7]?.[1].body as string)).toEqual({ state: { state: 'taken_up' } });
   });
 
   it('links the PDF and the source of a version', () => {
@@ -228,12 +222,30 @@ describe('createApiClient', () => {
     });
   });
 
-  it('maps a network failure to code "network"', async () => {
-    const api = createApiClient(async () => {
-      throw new TypeError('Failed to fetch');
-    });
-    await expect(api.policy()).rejects.toMatchObject({ status: 0, code: 'network' });
-  });
+  it.each(['read', 'decision', 'visibility', 'upload'] as const)(
+    'maps a %s network failure to neutral guidance without retry advice',
+    async (operation) => {
+      const api = createApiClient(async () => {
+        throw new TypeError('Failed to fetch');
+      });
+      const request =
+        operation === 'read'
+          ? api.policy()
+          : operation === 'decision'
+            ? api.applyDecision('s1')
+            : operation === 'visibility'
+              ? api.setVisibility('s1', 'public')
+              : api.uploadVersion('s1', new File(['x'], 'v2.tex'), 'A correction');
+      const error = await request.catch((error: unknown) => error);
+      expect(error).toMatchObject({
+        status: 0,
+        code: 'network',
+        detail:
+          'The server could not be reached. The request could not be confirmed; reload the page data when your connection is back to see the current state.',
+      });
+      expect((error as ApiError).detail).not.toMatch(/try again/i);
+    },
+  );
 
   it('returns undefined for 204 (logout)', async () => {
     const api = createApiClient(async () => new Response(null, { status: 204 }));
@@ -288,5 +300,51 @@ describe('helpers', () => {
     expect(signInHref('/submissions/s1?x=1')).toBe(
       '/auth/login?return_to=%2Fsubmissions%2Fs1%3Fx%3D1',
     );
+  });
+});
+
+describe('finite proof-work client contract', () => {
+  it('uses the shared routes and preserves total allowance and immutable contribution selection', async () => {
+    const fetchImpl = vi.fn(async () => problem(200, {}, 'application/json'));
+    const api = createApiClient(fetchImpl);
+    const control = {
+      target_digest: 'exact-target',
+      total_generations: 4,
+      expires_at: '2026-11-02T00:00:00Z',
+      paused: false,
+    };
+    const helper = {
+      expected_target: 'exact-target',
+      intermediate: {
+        name: 'Saved.helper',
+        title: 'Bridge',
+        proposition: 'True',
+        license: 'Apache-2.0',
+      },
+      modules: { 'Saved.Work': 'exact source bytes' },
+    };
+    const reuse = {
+      expected_target: 'exact-target',
+      solution: 'adapter',
+      contributions: ['original-helper'],
+    };
+    await api.formalizationWork('record/1', 'C 1');
+    await api.controlFormalization('record/1', 'C 1', control);
+    await api.checkedContributions('record/1', 'C 1');
+    await api.submitIntermediate('record/1', 'C 1', helper);
+    await api.submitReusingAttempt('record/1', 'C 1', reuse);
+    await api.resultUses('record/1', 'C 1');
+    const calls = fetchImpl.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => `${init.method} ${url}`)).toEqual([
+      'GET /api/v1/papers/record%2F1/statements/C%201/work',
+      'PUT /api/v1/papers/record%2F1/statements/C%201/work',
+      'GET /api/v1/papers/record%2F1/statements/C%201/contributions',
+      'POST /api/v1/papers/record%2F1/statements/C%201/contributions',
+      'POST /api/v1/papers/record%2F1/statements/C%201/reuse',
+      'GET /api/v1/papers/record%2F1/statements/C%201/uses',
+    ]);
+    expect(JSON.parse(calls[1]![1].body as string)).toEqual(control);
+    expect(JSON.parse(calls[3]![1].body as string)).toEqual(helper);
+    expect(JSON.parse(calls[4]![1].body as string)).toEqual(reuse);
   });
 });

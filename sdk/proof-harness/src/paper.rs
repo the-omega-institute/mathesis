@@ -1,0 +1,1030 @@
+//! Paper-owned targets and their independent proof evidence.
+use crate::{Identity, Result, Tree, kernel::KernelCheck};
+use mathesis_verifier::{Checker, Environment, Receipt, Request, Verdict, digest};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+};
+
+pub mod install;
+pub mod source_review;
+// One Core-owned wire validator, shared without coupling the independent SDK
+// to the API workspace or introducing a second implementation of its policy.
+#[path = "../../../api/crates/layer2-core/src/model/paper_origin.rs"]
+pub mod origin;
+
+pub const REGISTRY: &str = "lean/targets.json";
+pub const REGISTRY_SCHEMA: &str = "mathesis.paper-targets.v1";
+pub const SCHEMA: &str = "mathesis.paper-contribution.v1";
+pub const RECORD_SCHEMA: &str = "mathesis.paper-accepted-proof.v1";
+pub const PROOF_PREFIX: &str = "lean/proofs/";
+pub const PROOF_WORKFLOW: &str = ".github/workflows/paper-proof.yml";
+pub const PUBLISH_WORKFLOW: &str = ".github/workflows/paper-publish.yml";
+const ENVIRONMENT_DIR: &str = "lean/environment";
+const SOURCE_CAP: usize = 2 * 1024 * 1024;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Registry {
+    pub schema: String,
+    pub repository: String,
+    pub branch: String,
+    pub harness_revision: String,
+    pub auto_merge: bool,
+    pub environment: Environment,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub primary: Option<String>,
+    pub targets: BTreeMap<String, Target>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Kind {
+    WrittenResult,
+    OpenQuestion,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum State {
+    Preparing,
+    Ready,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Source {
+    pub revision: String,
+    pub path: String,
+    pub sha256: String,
+    pub locator: String,
+    pub authors: Vec<String>,
+    pub prior_credit: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Reading {
+    pub title: String,
+    pub statement: String,
+    pub value: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Review {
+    pub source_sha256: String,
+    pub target_digest: String,
+    pub preparer: String,
+    pub reviewer: String,
+    pub correspondence: crate::FaithfulnessReview,
+    pub domains: String,
+    pub boundary_cases: String,
+    pub nonvacuity: String,
+    pub dependencies: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub evidence: Option<source_review::Evidence>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RequestAlias {
+    pub request: u64,
+    pub request_source_digest: String,
+    pub target_digest: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct Target {
+    pub kind: Kind,
+    pub state: State,
+    pub source: Source,
+    pub target_digest: String,
+    pub reading: BTreeMap<String, Reading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub review: Option<Review>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub request_alias: Option<RequestAlias>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Plan {
+    pub schema: String,
+    pub identity: Identity,
+    pub branch: String,
+    pub auto_merge: bool,
+    pub maintenance: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repository_continuity: Option<origin::PaperRepositoryContinuity>,
+    pub shards: Vec<Shard>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Shard {
+    pub id: String,
+    pub title: String,
+    pub target: Target,
+    pub environment: Environment,
+    pub environment_files: BTreeMap<String, String>,
+    pub input_digest: String,
+    pub verification: Request,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ContributionReceipt {
+    pub schema: String,
+    pub identity: Identity,
+    pub target: String,
+    pub kind: Kind,
+    pub source: Source,
+    pub input_digest: String,
+    pub receipt: Receipt,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<KernelCheck>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum Outcome {
+    Proved,
+    Disproved,
+    SourceConflict,
+}
+
+impl Outcome {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Proved => "proved",
+            Self::Disproved => "disproved",
+            Self::SourceConflict => "source-conflict",
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct AcceptedProof {
+    pub schema: String,
+    pub contribution: ContributionReceipt,
+    pub outcome: Outcome,
+    pub execution: Execution,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Execution {
+    pub run_id: u64,
+    pub run_attempt: u64,
+    pub run_url: String,
+    pub workflow_id: u64,
+    pub artifact_digest: String,
+}
+
+pub fn repository_name(name: &str) -> bool {
+    name.split_once('/').is_some_and(|(owner, repo)| {
+        crate::github_login(owner)
+            && !owner.ends_with("[bot]")
+            && !repo.is_empty()
+            && repo.len() <= 100
+            && !matches!(repo, "." | "..")
+            && repo
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    })
+}
+
+pub(crate) fn branch_name(name: &str) -> bool {
+    name.len() <= 100
+        && !name.contains("..")
+        && name.split('/').all(|part| {
+            !part.is_empty()
+                && !part.starts_with(['.', '-'])
+                && !part.ends_with('.')
+                && !part.ends_with(".lock")
+                && part
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+        })
+}
+
+fn hex_digest(s: &str) -> bool {
+    s.len() == 64
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+fn source_path(path: &str) -> bool {
+    !path.starts_with("lean/")
+        && !path.starts_with(".github/")
+        && path.len() <= 512
+        && path.split('/').all(|p| {
+            !matches!(p, "" | "." | "..") && !p.chars().any(|c| c.is_control() || c == '\\')
+        })
+}
+
+fn json<T: serde::de::DeserializeOwned>(source: &str) -> Result<T> {
+    serde_json::from_str(source).map_err(|error| error.to_string())
+}
+
+impl Registry {
+    /// Validate wire metadata. Owner admission also checks the original Git blobs and Lean.
+    pub fn validate(&self) -> Result<()> {
+        if self.schema != REGISTRY_SCHEMA
+            || !repository_name(&self.repository)
+            || !branch_name(&self.branch)
+            || !crate::sha(&self.harness_revision)
+            || self.targets.len() > 2000
+            || self
+                .primary
+                .as_ref()
+                .is_some_and(|id| !self.targets.contains_key(id))
+        {
+            return Err("invalid paper target registry".into());
+        }
+        install::profile_for(&self.environment)?;
+        let mut names = BTreeSet::new();
+        let mut aliases = BTreeSet::new();
+        for (id, target) in &self.targets {
+            if !crate::component(id) || !names.insert(id.to_ascii_lowercase()) {
+                return Err("invalid or colliding paper target ID".into());
+            }
+            if target
+                .request_alias
+                .as_ref()
+                .is_some_and(|alias| !aliases.insert(alias.request))
+            {
+                return Err("duplicate canonical request alias in paper registry".into());
+            }
+            target
+                .validate()
+                .map_err(|error| format!("{id}: {error}"))?;
+        }
+        Ok(())
+    }
+}
+
+impl Target {
+    /// Presentation and audit annotations do not change a checked proposition.
+    pub fn same_statement(&self, other: &Self) -> bool {
+        self.kind == other.kind
+            && self.source == other.source
+            && self.target_digest == other.target_digest
+            && self.request_alias == other.request_alias
+    }
+
+    fn validate(&self) -> Result<()> {
+        let source = &self.source;
+        if !crate::sha(&source.revision)
+            || !source_path(&source.path)
+            || !hex_digest(&source.sha256)
+            || !hex_digest(&self.target_digest)
+            || !crate::reviewed_text(&source.locator)
+            || !crate::reviewed_text(&source.prior_credit)
+            || source.authors.is_empty()
+            || source.authors.len() > 128
+            || !source.authors.iter().all(|name| crate::reviewed_text(name))
+            || self.reading.len() != 2
+            || ["en", "zh"].iter().any(|locale| {
+                self.reading.get(*locale).is_none_or(|r| {
+                    [&r.title, &r.statement, &r.value]
+                        .iter()
+                        .any(|s| !crate::reviewed_text(s))
+                })
+            })
+        {
+            return Err(
+                "incomplete source, statement identity or bilingual mathematical reading".into(),
+            );
+        }
+        if self.request_alias.as_ref().is_some_and(|alias| {
+            alias.request == 0
+                || !hex_digest(&alias.request_source_digest)
+                || alias.target_digest != self.target_digest
+        }) {
+            return Err("invalid exact shared request alias".into());
+        }
+        if self.state == State::Ready && self.review.is_none() {
+            return Err("ready targets require an independent correspondence review".into());
+        }
+        if let Some(r) = &self.review {
+            let c = &r.correspondence;
+            if r.target_digest != self.target_digest
+                || r.source_sha256 != source.sha256
+                || !crate::reviewed_text(&r.preparer)
+                || !crate::reviewed_text(&r.reviewer)
+                || r.preparer.eq_ignore_ascii_case(&r.reviewer)
+                || c.reviewer != r.reviewer
+                || [
+                    &r.domains,
+                    &r.boundary_cases,
+                    &r.nonvacuity,
+                    &r.dependencies,
+                    &c.source_statement,
+                    &c.definitions,
+                    &c.hypotheses,
+                    &c.conclusion,
+                    &c.correspondence,
+                    &c.scope,
+                ]
+                .iter()
+                .any(|s| !crate::reviewed_text(s))
+            {
+                return Err("stale or incomplete independent source correspondence review".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn check_lean(&self, source: &str) -> Result<()> {
+        if digest(source) != self.target_digest {
+            return Err("Lean target differs from its recorded digest".into());
+        }
+        mathesis_verifier::validate_target(source).map_err(|error| {
+            format!("paper targets support the fixed Mathlib proposition language: {error}")
+        })
+    }
+}
+
+fn read_registry(tree: &Tree<'_>) -> Result<Registry> {
+    let registry: Registry = json(&tree.source(REGISTRY, 32 * 1024 * 1024)?)?;
+    registry.validate()?;
+    Ok(registry)
+}
+
+fn target_path(id: &str) -> String {
+    format!("lean/targets/{id}/Target.lean")
+}
+
+fn check_source(repo: &Path, revision: &str, source: &Source) -> Result<()> {
+    crate::git(
+        repo,
+        &["merge-base", "--is-ancestor", &source.revision, revision],
+        1024,
+    )
+    .map_err(|_| "recorded paper source commit is unavailable or outside the checked history")?;
+    let reference = format!("{}:{}", source.revision, source.path);
+    // Resolve a single exact Git entry instead of re-reading the whole source tree.
+    let entry = crate::git(
+        repo,
+        &[
+            "ls-tree",
+            "-z",
+            &source.revision,
+            "--",
+            &format!(":(literal){}", source.path),
+        ],
+        4096,
+    )?;
+    let entry = std::str::from_utf8(&entry).map_err(|_| "invalid paper source entry")?;
+    if !entry.starts_with("100644 blob ") || !entry.ends_with(&format!("\t{}\0", source.path)) {
+        return Err("paper source must be an exact regular, non-executable Git blob".into());
+    }
+    let bytes = crate::git(repo, &["cat-file", "blob", &reference], SOURCE_CAP)?;
+    let source_text = std::str::from_utf8(&bytes).map_err(|_| "UTF-8 paper source is required")?;
+    if digest(source_text) != source.sha256 {
+        return Err("paper source bytes differ from the recorded digest".into());
+    }
+    Ok(())
+}
+
+pub fn plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
+    plan_inner(repo, event, harness, false)
+}
+
+/// Reconstruct an original v1 receipt input, including pre-artifact-admission
+/// registries. This grants no new readiness or proof acceptance.
+pub fn historical_plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
+    plan_inner(repo, event, harness, true)
+}
+
+fn read_continuity(tree: &Tree<'_>) -> Result<Option<origin::PaperRepositoryContinuity>> {
+    if !tree.entries.contains_key(origin::PAPER_CONTINUITY_PATH) {
+        return Ok(None);
+    }
+    let record: origin::PaperRepositoryContinuity =
+        json(&tree.source(origin::PAPER_CONTINUITY_PATH, 16 * 1024)?)?;
+    record.validate()?;
+    Ok(Some(record))
+}
+
+fn check_continuity_anchor(
+    repo: &Path,
+    revision: &str,
+    registry: &Registry,
+    record: &origin::PaperRepositoryContinuity,
+) -> Result<()> {
+    if record.origin_repository != registry.repository {
+        return Err("continuity cannot reassign the immutable paper origin".into());
+    }
+    crate::git(
+        repo,
+        &[
+            "merge-base",
+            "--is-ancestor",
+            &record.anchor_revision,
+            revision,
+        ],
+        1024,
+    )?;
+    let anchor = Tree::read(repo, &record.anchor_revision)?;
+    if digest(&anchor.source(REGISTRY, 32 * 1024 * 1024)?) != record.anchor_registry_sha256
+        || read_registry(&anchor)?.repository != record.origin_repository
+        || anchor.entries.contains_key(origin::PAPER_CONTINUITY_PATH)
+    {
+        return Err("continuity anchor differs from the original registry and history".into());
+    }
+    Ok(())
+}
+
+fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Result<Plan> {
+    let identity = crate::event_identity(event, harness);
+    let base = Tree::read(repo, &identity.base)?;
+    let registry = read_registry(&base)?;
+    let continuity = read_continuity(&base)?;
+    if let Some(record) = &continuity {
+        check_continuity_anchor(repo, &identity.base, &registry, record)?;
+        if !record.contains(&identity.repository)
+            || event["repository"]["id"].as_u64() != Some(record.repository_id)
+            || event["pull_request"]["base"]["repo"]["id"].as_u64() != Some(record.repository_id)
+        {
+            return Err("paper event does not identify the admitted GitHub repository".into());
+        }
+    }
+    if !valid_identity(&identity)
+        || continuity.is_none() && identity.repository != registry.repository
+        || registry.harness_revision != harness
+        || event["pull_request"]["base"]["ref"] != registry.branch
+        || event["repository"]["full_name"] != identity.repository
+        || event["repository"]["default_branch"] != registry.branch
+    {
+        return Err(
+            "paper PR must target the registered repository, default branch and checker".into(),
+        );
+    }
+    let head = Tree::read(repo, &identity.head)?;
+    let ancestor = crate::merge_base(repo, &identity)?;
+    let original = Tree::read(repo, &ancestor)?;
+    let changed = crate::changed_paths(&original, &head);
+    if changed.is_empty() {
+        return Err("empty contribution".into());
+    }
+    let mut plan = Plan {
+        schema: SCHEMA.into(),
+        identity,
+        branch: registry.branch.clone(),
+        auto_merge: registry.auto_merge,
+        maintenance: true,
+        repository_continuity: continuity.clone(),
+        shards: vec![],
+    };
+    if !changed.iter().any(|path| path.starts_with(PROOF_PREFIX)) {
+        if ancestor != plan.identity.base {
+            return Err(
+                "update the maintenance branch to the trusted base before checking it".into(),
+            );
+        }
+        let proposed = read_registry(&head)?;
+        if proposed.repository != registry.repository || proposed.branch != registry.branch {
+            return Err("paper origin cannot be reassigned in a maintenance PR".into());
+        }
+        let next_continuity = read_continuity(&head)?;
+        if continuity.is_some() {
+            if base.entries.get(origin::PAPER_CONTINUITY_PATH)
+                != head.entries.get(origin::PAPER_CONTINUITY_PATH)
+            {
+                return Err("the admitted finite continuity record is immutable".into());
+            }
+        } else if let Some(record) = &next_continuity {
+            // Enrol before the rename, through a separate owner maintenance PR.
+            // A copied foreign registry cannot bootstrap its own compatibility.
+            if changed.len() != 1
+                || changed[0].as_str() != origin::PAPER_CONTINUITY_PATH
+                || record.origin_repository != plan.identity.repository
+                || record.anchor_revision != plan.identity.base
+                || record.anchor_registry_sha256
+                    != digest(&base.source(REGISTRY, 32 * 1024 * 1024)?)
+                || record.owner_pull_request != plan.identity.pull_request
+                || event["repository"]["id"].as_u64() != Some(record.repository_id)
+                || event["pull_request"]["base"]["repo"]["id"].as_u64()
+                    != Some(record.repository_id)
+            {
+                return Err("continuity enrollment requires the exact original provider repository and a separate owner PR".into());
+            }
+        }
+        for (id, target) in &registry.targets {
+            if base
+                .entries
+                .contains_key(&format!("{PROOF_PREFIX}{id}/Solution.lean"))
+                && proposed
+                    .targets
+                    .get(id)
+                    .is_none_or(|next| !target.same_statement(next))
+            {
+                return Err(
+                    "a preserved proof keeps its original target and source binding".into(),
+                );
+            }
+            if let Some(next) = proposed.targets.get(id)
+                && next.state == State::Ready
+                && (next.source != target.source || next.target_digest != target.target_digest)
+                && next.review.as_ref().map(|r| &r.correspondence)
+                    == target.review.as_ref().map(|r| &r.correspondence)
+            {
+                return Err("a revised ready target needs a fresh correspondence review".into());
+            }
+        }
+        return Ok(plan);
+    }
+    let id = changed[0]
+        .strip_prefix(PROOF_PREFIX)
+        .and_then(|p| p.split_once('/'))
+        .map(|(id, _)| id)
+        .ok_or("proof submissions may edit only their own solution and helpers")?;
+    let target = registry
+        .targets
+        .get(id)
+        .filter(|t| t.state == State::Ready)
+        .ok_or("this paper target is not ready for contributions")?;
+    let prefix = format!("{PROOF_PREFIX}{id}/");
+    if base.entries.contains_key(&format!("{prefix}Solution.lean")) {
+        return Err("this paper target already has a preserved solution".into());
+    }
+    let origin_registry = read_registry(&original)?;
+    let files = foundation_files(&base, &registry.environment)?;
+    if origin_registry.targets.get(id) != Some(target)
+        || original.entries.get(origin::PAPER_CONTINUITY_PATH)
+            != base.entries.get(origin::PAPER_CONTINUITY_PATH)
+        || origin_registry.environment != registry.environment
+        || origin_registry.harness_revision != registry.harness_revision
+        || origin_registry.auto_merge != registry.auto_merge
+        || foundation_files(&original, &origin_registry.environment)? != files
+        || [PROOF_WORKFLOW, PUBLISH_WORKFLOW]
+            .iter()
+            .any(|name| original.entries.get(*name) != base.entries.get(*name))
+    {
+        return Err(
+            "paper target or trusted policy changed; update from the protected base".into(),
+        );
+    }
+    install::check_workflows(&base, &registry)?;
+    check_source(repo, &plan.identity.base, &target.source)?;
+    let lean = base.source(&target_path(id), 800_000)?;
+    target.check_lean(&lean)?;
+    if !historical
+        || target
+            .review
+            .as_ref()
+            .and_then(|r| r.evidence.as_ref())
+            .is_some()
+    {
+        source_review::check(&base, &registry, id, target, &lean)?;
+    }
+    let verification = crate::proof_project(
+        &head,
+        &changed,
+        &prefix,
+        lean,
+        target.target_digest.clone(),
+        &registry.environment,
+    )?;
+    let mut shard = Shard {
+        id: id.into(),
+        title: target.reading["en"].title.clone(),
+        target: target.clone(),
+        environment: registry.environment,
+        environment_files: file_digests(&files),
+        input_digest: String::new(),
+        verification,
+    };
+    plan.maintenance = false;
+    shard.input_digest = input_digest(&plan, &shard);
+    plan.shards.push(shard);
+    Ok(plan)
+}
+
+fn valid_identity(identity: &Identity) -> bool {
+    repository_name(&identity.repository)
+        && identity.pull_request > 0
+        && identity.contributor_id > 0
+        && crate::github_login(&identity.contributor)
+        && [&identity.base, &identity.head, &identity.harness_revision]
+            .iter()
+            .all(|s| crate::sha(s))
+}
+
+fn input_digest(plan: &Plan, shard: &Shard) -> String {
+    let original = crate::hash(&(
+        SCHEMA,
+        &plan.identity,
+        &plan.branch,
+        plan.auto_merge,
+        &shard.id,
+        &shard.target,
+        &shard.environment,
+        &shard.environment_files,
+        &shard.verification,
+    ));
+    match &plan.repository_continuity {
+        Some(record) => crate::hash(&(original, record)),
+        None => original,
+    }
+}
+
+fn proof_shard(plan: &Plan) -> Result<&Shard> {
+    let [shard] = plan.shards.as_slice() else {
+        return Err("one paper proof shard is required".into());
+    };
+    if plan.schema != SCHEMA
+        || plan.maintenance
+        || !valid_identity(&plan.identity)
+        || !branch_name(&plan.branch)
+        || !crate::component(&shard.id)
+        || shard.target.state != State::Ready
+        || shard.input_digest != input_digest(plan, shard)
+        || shard.verification.target_digest != shard.target.target_digest
+        || shard.verification.toolchain != shard.environment.label()
+        || shard.verification.required_declaration.is_some()
+        || !shard.verification.inspect_constants.is_empty()
+    {
+        return Err("invalid or mismatched paper proof input".into());
+    }
+    if let Some(record) = &plan.repository_continuity {
+        record.validate()?;
+        if !record.contains(&plan.identity.repository) {
+            return Err("proof input is outside its admitted repository continuity".into());
+        }
+    }
+    shard.target.validate()?;
+    if shard.title != shard.target.reading["en"].title {
+        return Err("proof shard title differs from the registered target".into());
+    }
+    if shard.verification.modules.keys().any(|name| {
+        name.split('.')
+            .next()
+            .is_some_and(|root| root.eq_ignore_ascii_case("Challenge"))
+    }) {
+        return Err("supporting modules cannot shadow the Comparator challenge".into());
+    }
+    shard.target.check_lean(&shard.verification.target)?;
+    let profile = install::profile_for(&shard.environment)?;
+    if shard.environment_files != file_digests(&profile.files) {
+        return Err("invalid paper proof environment lock identity".into());
+    }
+    Ok(shard)
+}
+
+pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceipt> {
+    let shard = proof_shard(plan)?;
+    check_environment_files(
+        &checker.workspace,
+        &shard.environment,
+        &shard.environment_files,
+    )?;
+    let (receipt, comparison) =
+        crate::verify_project(&shard.verification, &shard.environment, checker).await;
+    Ok(ContributionReceipt {
+        schema: SCHEMA.into(),
+        identity: plan.identity.clone(),
+        target: shard.id.clone(),
+        kind: shard.target.kind.clone(),
+        source: shard.target.source.clone(),
+        input_digest: shard.input_digest.clone(),
+        receipt,
+        comparison,
+    })
+}
+
+pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
+    let shard = proof_shard(plan)?;
+    let verdict = mathesis_verifier::preflight_prepared_project(
+        &shard.verification.solution,
+        &shard.verification.modules,
+        &shard.environment.libraries,
+    )?;
+    if result.schema != SCHEMA
+        || crate::hash(&result.identity) != crate::hash(&plan.identity)
+        || result.target != shard.id
+        || result.kind != shard.target.kind
+        || result.source != shard.target.source
+        || result.input_digest != shard.input_digest
+        || result.receipt.verdict != verdict
+        || !crate::proof_receipt_matches(
+            &shard.verification,
+            &shard.environment,
+            &result.receipt,
+            result.comparison.as_ref(),
+        )
+    {
+        return Err("missing, stale or mismatched paper proof receipt".into());
+    }
+    let imports: BTreeSet<_> = std::iter::once(&shard.verification.solution)
+        .chain(shard.verification.modules.values())
+        .flat_map(|source| {
+            source.lines().filter_map(|line| {
+                let mut words = line.split_whitespace();
+                (words.next() == Some("import"))
+                    .then(|| words.next())
+                    .flatten()
+            })
+        })
+        .map(|module| module.split('.').next().unwrap_or_default())
+        .collect();
+    let expected = shard
+        .environment
+        .libraries
+        .iter()
+        .filter(|lib| lib.roots.iter().any(|root| imports.contains(root.as_str())))
+        .map(|lib| mathesis_verifier::LibraryPin {
+            name: lib.name.clone(),
+            revision: lib.revision.clone(),
+            url: lib.url.clone(),
+        })
+        .collect::<Vec<_>>();
+    if expected.as_slice()
+        != result
+            .receipt
+            .library_use
+            .as_ref()
+            .map(|u| u.libraries.as_slice())
+            .unwrap_or_default()
+        || expected.is_empty() && result.receipt.library_use.is_some()
+    {
+        return Err("compiler receipt differs from the prepared library imports".into());
+    }
+    Ok(match (verdict, &result.kind) {
+        (Verdict::Proved, _) => Outcome::Proved,
+        (Verdict::Disproved, Kind::OpenQuestion) => Outcome::Disproved,
+        (Verdict::Disproved, Kind::WrittenResult) => Outcome::SourceConflict,
+        _ => return Err("the checker did not verify a proof or disproof".into()),
+    })
+}
+
+fn file_digests(files: &BTreeMap<String, String>) -> BTreeMap<String, String> {
+    files
+        .iter()
+        .map(|(name, source)| (name.clone(), digest(source)))
+        .collect()
+}
+
+fn foundation_files(
+    tree: &Tree<'_>,
+    environment: &Environment,
+) -> Result<BTreeMap<String, String>> {
+    let expected = install::profile_for(environment)?.files;
+    for (name, content) in &expected {
+        if tree.source(&format!("{ENVIRONMENT_DIR}/{name}"), 1_048_576)? != *content {
+            return Err(format!(
+                "paper environment {name} differs from the pinned profile"
+            ));
+        }
+    }
+    if tree
+        .entries
+        .keys()
+        .filter(|path| path.starts_with(&format!("{ENVIRONMENT_DIR}/")))
+        .count()
+        != expected.len()
+    {
+        return Err("unexpected file in the paper environment profile".into());
+    }
+    Ok(expected)
+}
+
+pub(super) fn check_environment_files(
+    workspace: &Path,
+    environment: &Environment,
+    expected: &BTreeMap<String, String>,
+) -> Result<()> {
+    if &Environment::read(workspace)? != environment
+        || &file_digests(&install::profile_for(environment)?.files) != expected
+    {
+        return Err("prepared paper environment differs from the admitted profile".into());
+    }
+    for (name, identity) in expected {
+        if digest(&fs::read_to_string(workspace.join(name)).map_err(|e| e.to_string())?)
+            != *identity
+        {
+            return Err(format!(
+                "prepared {name} differs from the pinned paper profile"
+            ));
+        }
+    }
+    Ok(())
+}
+
+pub fn foundation(repo: &Path, revision: &str, output: &Path) -> Result<()> {
+    let tree = Tree::read(repo, revision)?;
+    let registry = read_registry(&tree)?;
+    let files = foundation_files(&tree, &registry.environment)?;
+    let directory = output.join("environment");
+    fs::create_dir(output)
+        .and_then(|()| fs::create_dir(&directory))
+        .map_err(|e| e.to_string())?;
+    for (name, content) in files {
+        fs::write(directory.join(name), content).map_err(|e| e.to_string())?;
+    }
+    if !registry.environment.libraries.is_empty() {
+        let baseline = output.join("mathlib/environment");
+        fs::create_dir_all(&baseline).map_err(|e| e.to_string())?;
+        for (name, content) in install::profile(install::Profile::Mathlib)?.files {
+            fs::write(baseline.join(name), content).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+pub fn targets(repo: &Path, revision: &str, output: &Path) -> Result<()> {
+    let tree = Tree::read(repo, revision)?;
+    let registry = read_registry(&tree)?;
+    let files = file_digests(&foundation_files(&tree, &registry.environment)?);
+    let mut sources = BTreeMap::new();
+    for (id, target) in &registry.targets {
+        check_source(repo, revision, &target.source)?;
+        let lean = tree.source(&target_path(id), 800_000)?;
+        target.check_lean(&lean)?;
+        sources.insert(id, lean);
+    }
+    fs::create_dir(output).map_err(|e| e.to_string())?;
+    for (id, source) in sources {
+        fs::write(output.join(format!("{id}.lean")), source).map_err(|e| e.to_string())?;
+    }
+    for (name, value) in [
+        (
+            "environment.json",
+            serde_json::to_value(&registry.environment),
+        ),
+        ("environment-files.json", serde_json::to_value(&files)),
+    ] {
+        fs::write(
+            output.join(name),
+            serde_json::to_vec_pretty(&value.map_err(|e| e.to_string())?)
+                .map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+pub fn source_review(repo: &Path, revision: &str, id: &str) -> Result<()> {
+    let tree = Tree::read(repo, revision)?;
+    let registry = read_registry(&tree)?;
+    let target = registry.targets.get(id).ok_or("unknown paper target")?;
+    check_source(repo, revision, &target.source)?;
+    let lean = tree.source(&target_path(id), 800_000)?;
+    target.check_lean(&lean)?;
+    source_review::check(&tree, &registry, id, target, &lean)
+}
+
+/// Replay the exact target-only record against a registry with the same pinned profile.
+pub(crate) fn validate_elaboration(registry: &Registry, record: &Value) -> Result<()> {
+    registry.validate()?;
+    let profile = install::profile_for(&registry.environment)?;
+    let targets: BTreeMap<_, _> = registry
+        .targets
+        .iter()
+        .map(|(id, target)| (id, &target.target_digest))
+        .collect();
+    if record["schema"] != "mathesis.target-elaboration.v1"
+        || record["closed_prop_guard"] != true
+        || record["environment"]
+            != serde_json::to_value(&registry.environment).map_err(|e| e.to_string())?
+        || record["environment_files"]
+            != serde_json::to_value(file_digests(&profile.files)).map_err(|e| e.to_string())?
+        || record["targets"] != serde_json::to_value(targets).map_err(|e| e.to_string())?
+        || record["checked_at"]
+            .as_str()
+            .is_none_or(|at| chrono::DateTime::parse_from_rfc3339(at).is_err())
+    {
+        return Err(
+            "elaboration record does not bind exact closed propositions and pinned environment"
+                .into(),
+        );
+    }
+    Ok(())
+}
+
+pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<Value> {
+    let environment =
+        json(&fs::read_to_string(directory.join("environment.json")).map_err(|e| e.to_string())?)?;
+    let files = json(
+        &fs::read_to_string(directory.join("environment-files.json")).map_err(|e| e.to_string())?,
+    )?;
+    crate::elaborate_project(directory, workspace, environment, files, true).await
+}
+
+pub fn prepare(repo: &Path, id: &str) -> Result<PathBuf> {
+    let repo = repo.canonicalize().map_err(|e| e.to_string())?;
+    let registry: Registry =
+        json(&fs::read_to_string(repo.join(REGISTRY)).map_err(|e| e.to_string())?)?;
+    registry.validate()?;
+    let target = registry
+        .targets
+        .get(id)
+        .filter(|t| t.state == State::Ready)
+        .ok_or("choose a ready target from lean/targets.json")?;
+    let lean = fs::read_to_string(repo.join(target_path(id))).map_err(|e| e.to_string())?;
+    target.check_lean(&lean)?;
+    let environment = repo.join(ENVIRONMENT_DIR);
+    check_environment_files(
+        &environment,
+        &registry.environment,
+        &file_digests(&install::profile_for(&registry.environment)?.files),
+    )?;
+    let workspace = crate::workspace::prepare_project(&repo, Path::new("lean"), id, lean)?;
+    install::prepare_guides(&workspace)?;
+    Ok(workspace)
+}
+
+/// Run actual independent checks using purely synthetic inputs in hosted CI.
+pub async fn self_test(workspace: &Path) -> Result<()> {
+    mathesis_verifier::workspace_ready(workspace)?;
+    let environment = Environment::read(workspace)?;
+    let foundation = install::profile_for(&environment)?;
+    check_environment_files(workspace, &environment, &file_digests(&foundation.files))?;
+    let checker = Checker {
+        workspace: workspace.into(),
+        scratch: std::env::temp_dir(),
+        timeout: std::time::Duration::from_secs(1200),
+    };
+    let target =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∀ n : Nat, n + 0 = n\n";
+    let mut request = Request {
+        required_declaration: None,
+        inspect_constants: vec![],
+        modules: BTreeMap::new(),
+        target: target.into(),
+        target_digest: digest(target),
+        toolchain: environment.label(),
+        solution: "import Target\ntheorem wishpool_solution : wishpool_target_prop := by intro n; exact Nat.add_zero n\n".into(),
+    };
+    let (receipt, comparison) = crate::verify_project(&request, &environment, &checker).await;
+    if receipt.verdict != Verdict::Proved
+        || !crate::proof_receipt_matches(&request, &environment, &receipt, comparison.as_ref())
+    {
+        return Err(format!(
+            "paper sandbox rejected its exact proof: {}",
+            receipt.reason
+        ));
+    }
+    request.solution = "import Target\ntheorem wishpool_solution : True := by trivial\n".into();
+    let (receipt, comparison) = crate::verify_project(&request, &environment, &checker).await;
+    if receipt.verdict != Verdict::Rejected
+        || comparison.is_some()
+        || !receipt
+            .reason
+            .contains("Comparator did not accept this proof")
+    {
+        return Err(format!(
+            "paper sandbox wrong-statement fixture failed: {}",
+            receipt.reason
+        ));
+    }
+    if !environment.libraries.is_empty() {
+        let fixture: Value = json(include_str!("../../../infra/verifier/library-proof.json"))?;
+        let field = |key: &str| {
+            fixture[key]
+                .as_str()
+                .ok_or("invalid prepared library fixture")
+        };
+        request.target = field("target")?.into();
+        request.target_digest = digest(&request.target);
+        let module = field("module")?;
+        let direct = field("solution")?;
+        let helper = format!(
+            "import {module}\ntheorem paper_helper : ∀ y b : ℝ, -y ^ 2 / 2 + b * y = -(y - b) ^ 2 / 2 + b ^ 2 / 2 := {}\n",
+            field("declaration")?
+        );
+        request.modules.insert("FixtureHelper".into(), helper);
+        request.solution = direct
+            .replace(&format!("import {module}"), "import FixtureHelper")
+            .replace(field("declaration")?, "paper_helper");
+        let (receipt, comparison) = crate::verify_project(&request, &environment, &checker).await;
+        let library_used = receipt.library_use.as_ref().is_some_and(|evidence| {
+            evidence.declarations.iter().any(|declaration| {
+                declaration.library == "trureturing"
+                    && Some(declaration.name.as_str()) == fixture["declaration"].as_str()
+            })
+        });
+        if receipt.verdict != Verdict::Proved
+            || !library_used
+            || !crate::proof_receipt_matches(&request, &environment, &receipt, comparison.as_ref())
+        {
+            return Err(format!(
+                "prepared library fixture failed in independent checks: {}",
+                receipt.reason
+            ));
+        }
+    }
+    println!("Paper proof sandbox fixtures passed. Fixtures carry no contribution credit.");
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

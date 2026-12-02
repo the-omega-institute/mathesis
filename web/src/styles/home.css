@@ -1,0 +1,227 @@
+.page.home {
+  max-width: 100%;
+  margin-inline: auto;
+}
+
+/* The home page introduces the work before it asks readers to browse it. */
+.home-hero {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  grid-template-areas: 'introduction cycle';
+  column-gap: clamp(2rem, 4vw, 3rem);
+  padding: 1.5rem 0 3rem;
+}
+.home-introduction {
+  grid-area: introduction;
+}
+.home-hero h1 {
+  max-width: none;
+  font-size: clamp(2.5rem, 4.6vw, 4.1rem);
+  font-weight: 400;
+  letter-spacing: -0.045em;
+  line-height: 1.05;
+  margin-bottom: var(--space-5);
+  text-wrap: balance;
+}
+.home-hero .lede {
+  max-width: 62ch;
+  font-family: var(--font-serif);
+  font-size: clamp(1.1rem, 1rem + 0.35vw, 1.3rem);
+  line-height: 1.65;
+  margin-bottom: var(--space-4);
+}
+.home-primary-action {
+  margin-block: 1.5rem 1.75rem;
+}
+.home-submit {
+  min-width: 14rem;
+  min-height: 3.5rem;
+  padding: 1rem 1.75rem;
+  font-size: 1.1rem;
+  font-weight: 600;
+}
+.home-cycle {
+  grid-area: cycle;
+  align-self: center;
+  width: 100%;
+  max-width: 40rem;
+  margin: 0;
+}
+.home-cycle figcaption {
+  margin-bottom: 0.75rem;
+  color: var(--ink-soft);
+  font-size: 0.85rem;
+  text-align: center;
+}
+.home-cycle svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  overflow: visible;
+}
+.home-cycle-paths,
+.home-cycle marker path {
+  fill: none;
+  stroke: var(--accent);
+  stroke-width: 1.25;
+}
+.home-cycle-paths {
+  opacity: 0.6;
+}
+.home-cycle-labels {
+  fill: var(--ink);
+  font-family: var(--font-serif);
+  font-size: 20px;
+}
+.home-cycle-labels .home-cycle-detail {
+  fill: var(--muted);
+  font-family: var(--font-sans);
+  font-size: 13px;
+}
+.home-cycle-center {
+  fill: var(--ink-soft);
+  font-family: var(--font-serif);
+  font-size: 20px;
+}
+.home-reading {
+  max-width: 55ch;
+  color: var(--ink-soft);
+  line-height: 1.7;
+}
+.home-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.5rem;
+  margin-top: 1.5rem;
+  font-size: 0.9rem;
+}
+.home-participation {
+  padding-block: 1rem 1.5rem;
+}
+.home-participation h2,
+.home-research h2,
+.home-subjects h2 {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  font-size: 1.5rem;
+  font-weight: 400;
+}
+.home-paths {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1.5rem clamp(2rem, 6vw, 6rem);
+  margin-top: 1.5rem;
+}
+.home-paths h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.2rem;
+  font-weight: 400;
+}
+.home-paths h3 a {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+.home-paths p {
+  margin: 0;
+  max-width: 58ch;
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+  line-height: 1.7;
+}
+.home-invitation {
+  margin-top: 1.75rem;
+  color: var(--muted);
+  font-size: 0.85rem;
+}
+.home-research {
+  margin-top: 1.5rem;
+}
+.section-heading {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.home-research .section-heading {
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+.home-papers {
+  display: grid;
+  gap: 1.25rem;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.home-papers li {
+  min-width: 0;
+}
+.home-papers h3 {
+  margin: 0;
+  max-width: 65ch;
+  font-family: var(--font-serif);
+  font-size: 1.2rem;
+  font-weight: 400;
+  line-height: 1.4;
+}
+.home-papers .entry-meta {
+  column-gap: 1.5rem;
+}
+.home-papers .author-line {
+  margin: 0;
+}
+.home-research a,
+.home-subjects a {
+  text-decoration: none;
+}
+.home-research a:hover,
+.home-subjects a:hover {
+  text-decoration: underline;
+}
+.home-subjects {
+  margin-top: 2.5rem;
+}
+
+@media (max-width: 64rem) {
+  .home-hero {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      'introduction'
+      'cycle';
+  }
+  .home-cycle {
+    max-width: 38rem;
+    justify-self: center;
+    margin-top: 2rem;
+  }
+}
+@media (max-width: 48rem) {
+  .home-hero {
+    padding-top: var(--space-4);
+    padding-bottom: 2rem;
+  }
+  .home-paths {
+    grid-template-columns: 1fr;
+  }
+}
+@media (max-width: 32rem) {
+  .home-submit {
+    width: 100%;
+    min-width: 0;
+  }
+  .home-cycle {
+    display: none;
+  }
+}
+
+.home-contribution {
+  padding-block: 0.8rem;
+}
+.home-contribution h3 {
+  margin-block: 0.3rem;
+}
+.home-contribution p {
+  margin-block: 0.35rem;
+}

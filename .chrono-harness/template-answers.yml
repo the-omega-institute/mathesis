@@ -1,0 +1,40 @@
+_commit: v0.1.62
+_src_path: gh:chrono-harness/chrono-harness-copier
+dependabot_updates: []
+dev_branch: develop
+features:
+- cache
+- ci
+- diagnostics
+- distribution
+- harness
+- host-bootstrap
+- host-release
+- inputs
+- instructions
+- judge-ci
+- judge-cost
+- judge-filemap
+- judge-mixed
+- judge-projects
+- registration
+- judge-routes
+- judge-workflow
+- pr
+- test-git
+- worktree
+- verus
+generate_check: false
+github_templates: false
+local_check_retention: false
+manage_roadmap: false
+native_check_keep_seconds: 0
+project_guide: Mathesis maintains its Rust API and contributor SDK, web application,
+    and Lean verifier. See docs/CHRONO_HARNESS.md for the local engineering tool entry
+    point.
+release_plan: {}
+repository: the-omega-institute/mathesis
+required_check: check
+strict_host_adapters: {}
+tool_install_channels: pinned
+tool_versions: {}

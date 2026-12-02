@@ -1,3 +1,5 @@
+import { t } from '../i18n/locale';
+import { Link } from '../routing/router';
 import type { ReactNode } from 'react';
 import { isApiError, errorMessage, signIn } from '../api/client';
 import type { AsyncState } from '../api/useAsync';
@@ -17,7 +19,7 @@ export function Badge({
   title?: string;
 }) {
   return (
-    <span className={`badge badge-${tone}`} title={title}>
+    <span className={`badge badge-${tone}`} title={title ? t(title) : undefined}>
       {children}
     </span>
   );
@@ -49,7 +51,7 @@ export function DateText({ iso, withTime = false }: { iso: string; withTime?: bo
 export function Loading({ label = 'Loading…' }: { label?: string }) {
   return (
     <p className="muted loading" role="status">
-      {label}
+      {t(label)}
     </p>
   );
 }
@@ -59,9 +61,9 @@ export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () =
   if (isApiError(error) && error.code === 'not_authenticated') {
     return (
       <div className="notice notice-info" role="alert">
-        <p>You need to sign in to see this.</p>
+        <p>{t('You need to sign in to see this.')}</p>
         <button type="button" className="button" onClick={() => signIn()}>
-          Sign in
+          {t('Sign in')}
         </button>
       </div>
     );
@@ -75,11 +77,11 @@ export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () =
   return (
     <div className="notice notice-error" role="alert">
       <p>
-        <strong>{heading}.</strong> {errorMessage(error)}
+        <strong>{t(heading)}.</strong> {errorMessage(error)}
       </p>
       {onRetry ? (
         <button type="button" className="button button-quiet" onClick={onRetry}>
-          Try again
+          {t('Reload page data')}
         </button>
       ) : null}
     </div>
@@ -130,7 +132,7 @@ export function Field({
 }) {
   return (
     <div className="field">
-      <label htmlFor={htmlFor}>{label}</label>
+      <label htmlFor={htmlFor}>{t(label)}</label>
       {children}
       {hint ? <p className="hint">{hint}</p> : null}
     </div>
@@ -140,9 +142,11 @@ export function Field({
 export function MscList({ codes }: { codes: readonly string[] }) {
   if (codes.length === 0) return null;
   return (
-    <span className="msc" aria-label="MSC 2020 codes">
+    <span className="msc" aria-label={t('MSC 2020 codes')}>
       {codes.map((code) => (
-        <code key={code}>{code}</code>
+        <Link key={code} to={{ kind: 'papers', msc: code }}>
+          {code}
+        </Link>
       ))}
     </span>
   );
@@ -151,9 +155,12 @@ export function MscList({ codes }: { codes: readonly string[] }) {
 export function SignInPrompt({ what }: { what: string }) {
   return (
     <div className="notice notice-info">
-      <p>Sign in to {what}.</p>
+      <p>
+        {t('Sign in to ')}
+        {t(what)}.
+      </p>
       <button type="button" className="button" onClick={() => signIn()}>
-        Sign in
+        {t('Sign in')}
       </button>
     </div>
   );
@@ -165,18 +172,20 @@ export function Fold({
   title,
   hint,
   className,
+  open = false,
   children,
 }: {
   id: string;
   title: string;
   hint?: ReactNode;
   className?: string;
+  open?: boolean;
   children: ReactNode;
 }) {
   return (
-    <details className={className ? `fold ${className}` : 'fold'}>
+    <details open={open} className={className ? `fold ${className}` : 'fold'}>
       <summary>
-        <h2 id={id}>{title}</h2>
+        <h2 id={id}>{t(title)}</h2>
         {hint !== undefined ? <span className="fold-hint">{hint}</span> : null}
       </summary>
       <div className="fold-body">{children}</div>

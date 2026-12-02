@@ -9,6 +9,9 @@ use crate::{CoreError, CoreResult, ids::ClaimId};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ClaimKind {
+    /// Source-bound prose used for whole-manuscript review. This is not a
+    /// mathematical proposition or an assertion that the excerpt is proved.
+    Contribution,
     Theorem,
     Proposition,
     Lemma,
@@ -57,7 +60,8 @@ pub struct Claim {
     /// The statement as LaTeX.
     pub statement: String,
     pub role: ClaimRole,
-    /// A proof follows the statement in the paper.
+    /// Source extraction recognized proof markup. False does not establish
+    /// absence of a proof; the source audit can recognize proofs in prose.
     #[serde(default)]
     pub has_proof: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -155,6 +159,7 @@ fn has_cycle(claims: &[Claim]) -> bool {
 pub enum ProofShape {
     BindOnly,
     Content,
+    Undetermined,
 }
 
 /// An exact fraction; escape rates are reported only as exact readings.
@@ -206,6 +211,12 @@ impl EscapeRateReading {
 /// The escape judgement of one claim.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EscapeAssessment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub methodology: Option<super::MethodologyReading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub conjecture: Option<super::ConjectureReading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub correctness: Option<super::referee::Correctness>,
     pub claim: ClaimId,
     pub shape: ProofShape,
     /// New propositions on the live proof path that prior results do not
@@ -221,24 +232,38 @@ impl EscapeAssessment {
     pub fn validate(&self) -> CoreResult<()> {
         require_text("rationale", &self.rationale, 10_000)?;
         match self.shape {
-            ProofShape::Content if self.witnesses.is_empty() => Err(CoreError::invalid(format!(
-                "content claim {} must name at least one escape witness",
-                self.claim
-            ))),
-            ProofShape::BindOnly if !self.witnesses.is_empty() => Err(CoreError::invalid(format!(
-                "bind-only claim {} cannot list escape witnesses",
-                self.claim
-            ))),
+            ProofShape::Content if self.witnesses.is_empty() && self.conjecture.is_none() => {
+                Err(CoreError::invalid(format!(
+                    "content claim {} must name at least one escape witness",
+                    self.claim
+                )))
+            }
+            ProofShape::BindOnly | ProofShape::Undetermined if !self.witnesses.is_empty() => {
+                Err(CoreError::invalid(format!(
+                    "bind-only claim {} cannot list escape witnesses",
+                    self.claim
+                )))
+            }
             _ => Ok(()),
         }?;
         if let Some(reading) = &self.escape_rate {
             reading.validate()?;
         }
+        if let Some(reading) = &self.methodology {
+            reading.validate(self.conjecture.is_some())?;
+        }
         Ok(())
     }
 
     pub fn has_escape_content(&self) -> bool {
-        self.shape == ProofShape::Content && !self.witnesses.is_empty()
+        self.correctness
+            .is_none_or(|c| c == super::referee::Correctness::Correct)
+            && self.shape == ProofShape::Content
+            && !self.witnesses.is_empty()
+            && self
+                .methodology
+                .as_ref()
+                .is_none_or(|reading| reading.supports_content(false))
     }
 }
 

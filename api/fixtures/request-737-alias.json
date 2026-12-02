@@ -1,0 +1,1102 @@
+{
+  "scope": "Immutable actual request/source/proof identity fixture only; no paper registry, checker, owner admission or new receipt is asserted. All test replays earn zero research credit.",
+  "canonical": {
+    "source_digest": "8a9673409d3a5701aef521f028d342e9b5c8ec180cdedcafe6f01d454f09205e",
+    "number": 737,
+    "title": "[Formalization] Neither 15 nor 30 has a set of distinct positive divisors invariant under complementation and summing to twice the number. | DOI:10.48550/arxiv.2312.11661 | p. 17, Question 38 and its fixed-odd-part family",
+    "body": "## Exact mathematical statement\n\nNeither 15 nor 30 has a set of distinct positive divisors invariant under complementation and summing to twice the number.\n\n## Source and exact location\n\n- DOI: https://doi.org/10.48550/arxiv.2312.11661\n- arXiv: https://arxiv.org/abs/2312.11661v4\n- Public source: https://arxiv.org/abs/2312.11661v4\n- Source location: p. 17, Question 38 and its fixed-odd-part family\n- Note location: Theorem 1, sharp start\n\n## Why formalize it\n\nTogether with the existing positive statement, these exclusions certify the exact exponent set for odd part 15.\n\n<!-- outreach-formalization:680cb292f7389f26cec45434c78d8177a6fafe3195157387aef4aacd653d5268 -->",
+    "comments": [],
+    "url": "https://github.com/the-omega-institute/trureturing-requests/issues/737",
+    "state": "open",
+    "updated_at": "2026-11-30T18:18:38.740879+00:00",
+    "requested_by": "mathesis-agent",
+    "claimants": [],
+    "completions": [],
+    "paper_repository": null,
+    "lean_source": "https://github.com/mathesis-papers/contribute/blob/55905d6478f771ff9285819c0cabc6e7cee29863/proofs/request-737/Solution.lean",
+    "contribution_target": null,
+    "admitted_target": {
+      "request_source_digest": "8a9673409d3a5701aef521f028d342e9b5c8ec180cdedcafe6f01d454f09205e",
+      "target_digest": "9fb6cfd2d7a1f940fa84df361bebb6bb39e05587845a255a99d66f71afea3a72",
+      "source_url": "https://arxiv.org/html/2312.11661v4",
+      "toolchain": "leanprover/lean4:v4.35.0, Mathlib 56a005855ea17e0b0958f73ec801ae140b0a1679"
+    }
+  },
+  "prepared_target": {
+    "request_source_digest": "8a9673409d3a5701aef521f028d342e9b5c8ec180cdedcafe6f01d454f09205e",
+    "id": "request-737",
+    "revision": "d2444ca036e29d490278023cffd383e517b5ad96",
+    "lean": "import Mathlib.NumberTheory.Divisors\nimport Mathlib.Data.Finset.Powerset\n\nopen scoped BigOperators\n\n/-- A set of distinct positive divisors, invariant under d ↦ n / d,\nwhose sum is twice n. No endpoint membership is imposed. -/\ndef complementaryDivisorWitness (n : ℕ) : Prop :=\n  ∃ s ∈ n.divisors.powerset,\n    (∀ d ∈ n.divisors, d ∈ s ↔ n / d ∈ s) ∧\n    ∑ d ∈ s, d = 2 * n\n\ndef wishpool_target_prop : Prop :=\n  ¬ complementaryDivisorWitness 15 ∧ ¬ complementaryDivisorWitness 30\n",
+    "target_digest": "9fb6cfd2d7a1f940fa84df361bebb6bb39e05587845a255a99d66f71afea3a72",
+    "toolchain": "leanprover/lean4:v4.35.0, Mathlib 56a005855ea17e0b0958f73ec801ae140b0a1679",
+    "source_url": "https://arxiv.org/html/2312.11661v4",
+    "review": {
+      "reviewer": "Mathesis",
+      "source_statement": "Neither $15$ nor $30$ has a set of distinct positive divisors invariant under $d\\mapsto n/d$ whose sum is $2n$. Both exclusions are required, without an endpoint-membership assumption.",
+      "definitions": "For each fixed positive natural n, n.divisors is Mathlib’s finset of its positive divisors. Membership in its powerset expresses an arbitrary set of distinct such divisors. The biconditional for every divisor expresses invariance under complementation, and the finite sum is over the selected set. The source definitions are on pp. 5 and 15; pp. 17–18 give Question 38 and the stronger endpoint-containing variant. The reusable helper is interpreted on positive n. At n=0, Mathlib defines n.divisors as empty, so this helper alone is true via the empty set; it is not a general positive-integer predicate at zero.",
+      "hypotheses": "There are no additional hypotheses. The two natural numbers are fixed as 15 and 30, so positivity is automatic. The empty set is permitted by the definition but cannot have sum 2n. Neither 1 nor n is required to belong to the set. Both fixed inputs are positive and nonzero, so the zero convention cannot make either exclusion vacuous. No witness-existence, endpoint-membership or extra pseudoperfectness premise is assumed.",
+      "conclusion": "The conjunction rules out such a divisor set for 15 and separately for 30. It does not merely test one selected subset or prove failure of the stronger endpoint-containing property.",
+      "correspondence": "Compared with canonical request #737 and the strongly pseudoperfect definition and Question 38 in McCormack and Zelinsky, arXiv:2312.11661v4, pp. 17–18. The source explicitly distinguishes the ordinary property from the stronger property requiring n in the set. Inspected the versioned HTML definition and question. The registered request supplies the finite exclusions, rather than a theorem asserted in that source. Independent finite enumeration inspected all 16 subsets of the divisors of 15 and all 256 subsets of the divisors of 30, with no witness. A scoped read of the available StrongPseudoperfectDensity and StrongPseudoperfectEulerDensity Lean modules found the general definition and density results, without either explicit finite exclusion. Boundary and non-vacuity audit: the full divisor sum for 15 is 24<30. For 30, the four complement-pair sums are 31,17,13,11, totaling 72; a sum-60 witness would require omitted pairs totaling 12, which is impossible. The empty subset sums to zero, not 2n. Both endpoint-free exclusions were independently checked and already have a kernel/NanoDa-accepted proof.",
+      "scope": "Formalize only the two sharp-start exclusions in shared request #737. This does not prove the positive 60·2^j family or classify all strongly pseudoperfect numbers. Preserve Tim McCormack and Joshua Zelinsky’s credit for the source definition and question, and Mathlib’s authorship for the finite-set and divisor foundations."
+    }
+  },
+  "paper_source": {
+    "work": "mccormack-zelinsky-2023-question-38",
+    "version": 2,
+    "paper_title": "McCormack and Zelinsky's Question 38 and a carry graph for strongly pseudoperfect families",
+    "authors": [
+      "Haobo Ma",
+      "Wenlin Zhang"
+    ],
+    "source_url": "https://github.com/mathesis-papers/mccormack-zelinsky-2023-question-38/blob/c3b4b07ecd0106382e153d51e913e87f2b2d9adf/versions/v2/manuscript/note.tex",
+    "source_location": "Theorem 1, sharp-start exclusion clause",
+    "source_sha256": "32ea0c35efe6f0aecdccaef83dc0098ac67cdd75877210737a0c2dc2d79d5ce9",
+    "source_blob_sha256": "26d7e38ac826aba8771c66b7c38cb28ead27c23152a3a3f5068afab8284c6727",
+    "repository_url": "https://github.com/mathesis-papers/mccormack-zelinsky-2023-question-38",
+    "environment": {
+      "lean_toolchain": "leanprover/lean4:v4.35.0",
+      "mathlib_revision": "56a005855ea17e0b0958f73ec801ae140b0a1679"
+    },
+    "target_sha256": "9fb6cfd2d7a1f940fa84df361bebb6bb39e05587845a255a99d66f71afea3a72",
+    "reading": {
+      "title": "Theorem 1, exclusions at 15 and 30",
+      "statement": "Neither 15 nor 30 has a set of distinct positive divisors invariant under d ↦ n/d whose elements sum to 2n.",
+      "value": "The two excluded exponents, together with the paper's positive construction, give the sharp starting exponent for strongly pseudoperfect numbers with odd part 15."
+    }
+  },
+  "original_proof": {
+    "identity": {
+      "repository": "mathesis-papers/contribute",
+      "pull_request": 10,
+      "contributor": "AlyciaBHZ",
+      "contributor_id": 50111876,
+      "base": "5db6db78bbbd5d5f180a1bf321d8fcf13ce74062",
+      "head": "55905d6478f771ff9285819c0cabc6e7cee29863",
+      "harness_revision": "384f9bc058062e5158c5972a5d74e2601342054b"
+    },
+    "receipt": {
+      "verdict": "proved",
+      "reason": "Lean checked the imported target and standard axioms",
+      "target_digest": "9fb6cfd2d7a1f940fa84df361bebb6bb39e05587845a255a99d66f71afea3a72",
+      "solution_digest": "28fc1b7a5565a7617d601ee365e7b723b8fa402d31af274528c728037e23c04e",
+      "toolchain": "leanprover/lean4:v4.35.0, Mathlib 56a005855ea17e0b0958f73ec801ae140b0a1679",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "checked_at": "2026-11-28T22:40:47.368248764Z",
+      "duration": 53622
+    },
+    "receipt_sha256": "77124178f03677bbffeb7b0693214dead22c72ddf0ba2f2d22267971b785e913",
+    "receipt_url": "https://github.com/mathesis-papers/contribute/releases/tag/proof-pr-10-55905d6478f771ff9285819c0cabc6e7cee29863",
+    "proof_url": "https://github.com/mathesis-papers/contribute/blob/55905d6478f771ff9285819c0cabc6e7cee29863/proofs/request-737/Solution.lean",
+    "pull_url": "https://github.com/mathesis-papers/contribute/pull/10",
+    "run_url": "https://github.com/mathesis-papers/contribute/actions/runs/46197300385"
+  },
+  "legacy_ready_render_scope": "Render-only excerpt of current donor targets.json and target-priorities.json. Lean/review bytes omitted; this data cannot admit targets or establish source fidelity.",
+  "legacy_ready_render_rows": [
+    {
+      "number": 97,
+      "title": "A proper factor of a proposed Pell-prime candidate",
+      "state": "open",
+      "source_digest": "0830828d3399c63dcc083da8bd9c7e61dd473a9d0bc01abdebe7b71e642bac79",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/97",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-97",
+        "request_source_digest": "0830828d3399c63dcc083da8bd9c7e61dd473a9d0bc01abdebe7b71e642bac79",
+        "target_digest": "4e39f1c6167a2175ab3f6697e0e1204e02bd761d0557ee48940cd0e51a9ecfb9"
+      },
+      "priority": {
+        "target_id": "request-97",
+        "target_digest": "4e39f1c6167a2175ab3f6697e0e1204e02bd761d0557ee48940cd0e51a9ecfb9",
+        "source_digest": "0830828d3399c63dcc083da8bd9c7e61dd473a9d0bc01abdebe7b71e642bac79",
+        "group": "start_here",
+        "dependencies": [],
+        "reading": {
+          "label": "Start here",
+          "why": "A bounded modular certificate for 1310719 dividing r₆₅₅₃₆ offers a concrete entry to the four conclusions. It must be linked to the original recurrence by the doubling chain and accompanied by both proper-factor bounds.",
+          "prerequisites": [
+            "Second-order recurrences, divisibility and monotonicity",
+            "Lean natural-number induction, modular arithmetic and kernel-checked finite certificates"
+          ],
+          "effort": "A fixed arithmetic certificate with a substantive recurrence bridge; the index 65536 requires structured computation rather than direct expansion."
+        },
+        "translations": {
+          "zh": {
+            "label": "Start here",
+            "why": "1310719整除r₆₅₅₃₆的有限模数证书，为四个结论提供具体入口。必须通过倍增链把证书连接回原始递推，并证明因子严格介于1和该递推项之间。",
+            "prerequisites": [
+              "数学背景：二阶整数递推与倍增恒等式；整除、模运算和严格单调性",
+              "Lean 背景：Nat递推归纳及自然减法边界；Nat.ModEq/整除转换；有限证书的内核可检验证明与Nat.Prime"
+            ],
+            "effort": "结论范围固定；关键是递推桥接与有限算术证书，指数65536不能视为普通小整数示例。"
+          }
+        }
+      }
+    },
+    {
+      "number": 251,
+      "title": "General spin quadrupole normalization, including spin zero and one-half",
+      "state": "open",
+      "source_digest": "74ba57ad89c36db1f7d0f832b5d5d5f24dd36237b289eda2cda28ce2e0131372",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/251",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-251",
+        "request_source_digest": "74ba57ad89c36db1f7d0f832b5d5d5f24dd36237b289eda2cda28ce2e0131372",
+        "target_digest": "4500db7e4d2bda11c8ef6e5f118ae22e0f7bd02f7598385f529bc79ffffd130c"
+      },
+      "priority": {
+        "target_id": "request-251",
+        "target_digest": "4500db7e4d2bda11c8ef6e5f118ae22e0f7bd02f7598385f529bc79ffffd130c",
+        "source_digest": "74ba57ad89c36db1f7d0f832b5d5d5f24dd36237b289eda2cda28ce2e0131372",
+        "group": "start_here",
+        "dependencies": [],
+        "reading": {
+          "label": "Start here",
+          "why": "For finite-dimensional Hermitian spin representations, the Casimir identity computes the quadrupole-square sum used for trace-preserving Kraus normalization when its scalar is nonzero. This separates reusable noncommutative algebra from the source's spin-four counterexample.",
+          "prerequisites": [
+            "su(2) commutators, Casimir identities and Hermitian quadratic tensors",
+            "Noncommutative matrix expansion, finite triple sums and real/complex scalar conversions"
+          ],
+          "effort": "Finite algebra and index sums; retain the zero scalar at spin zero and one-half rather than dividing by it."
+        },
+        "translations": {
+          "zh": {
+            "label": "Start here",
+            "why": "对有限维Hermitian自旋表示，Casimir恒等式算出四极矩平方和，并在所得标量非零时给出Kraus算子的保迹归一化。这把可复用的非交换代数与原文具体的自旋四反例分开。",
+            "prerequisites": [
+              "数学背景：su(2)对易子与Casimir；非交换多项式展开；Hermitian二次张量",
+              "Lean 背景：Matrix环与非交换恒等式；有限三指标求和；实/复标量与Hermitian"
+            ],
+            "effort": "书面论证集中于非交换代数和有限指标求和；必须保留自旋0与1/2的零标量边界，不能隐含除以该标量。"
+          }
+        }
+      }
+    },
+    {
+      "number": 563,
+      "title": "Low coefficients of a power with a coprime exponent",
+      "state": "open",
+      "source_digest": "bcdbce5a579b1d02b652d024985509dd8256b605e059085e2a8f91803c411045",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/563",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-563",
+        "request_source_digest": "bcdbce5a579b1d02b652d024985509dd8256b605e059085e2a8f91803c411045",
+        "target_digest": "669eec3f275db0c5fcff5dd1107741693a47cf2a30ed2ed8c32ab70cd910f2a3"
+      },
+      "priority": {
+        "target_id": "request-563",
+        "target_digest": "669eec3f275db0c5fcff5dd1107741693a47cf2a30ed2ed8c32ab70cd910f2a3",
+        "source_digest": "bcdbce5a579b1d02b652d024985509dd8256b605e059085e2a8f91803c411045",
+        "group": "start_here",
+        "dependencies": [],
+        "reading": {
+          "label": "Start here",
+          "why": "Binomial divisibility and low-degree truncation for B=1+U give the coefficient congruences used in request #565's integral construction. The same construction method then supports request #570's feedback extension.",
+          "prerequisites": [
+            "Coprime cancellation, factorial divisibility and binomial expansion",
+            "Mathlib PowerSeries coefficients, truncation and integer/natural-number conversions"
+          ],
+          "effort": "A short written argument with coefficient and coercion work in Lean; retain exponent one, composite exponents and the top degree j=N."
+        },
+        "translations": {
+          "zh": {
+            "label": "Start here",
+            "why": "二项式系数整除与B=1+U的低次项截断给出系数同余，直接用于565的整系数构造；同一构造方法随后支持570的反馈推广。",
+            "prerequisites": [
+              "数学背景：二项式系数恒等式；互素消去与阶乘整除；形式幂级数的次数截断",
+              "Lean 背景：Nat.Coprime与Int整除桥接；Finset二项式展开；PowerSeries.coeff和X幂整除"
+            ],
+            "effort": "书面证明较短，Lean工作集中在整数/自然数转换及系数截断；必须覆盖m=1、合数m和j=N。"
+          }
+        }
+      }
+    },
+    {
+      "number": 622,
+      "title": "Let F=N/D be a rational formal power series over Q, with N,D coprime and D(0)=1. If a homogeneous constant-coefficient recurren… | No DOI | A229532 revision 8, Formula field, line 8, is the application; the general rational-series argument ",
+      "state": "open",
+      "source_digest": "37011fa75f32cfd54f41d110a7cd3d896601107e8b3af135e075671b127213f1",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/622",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-622",
+        "request_source_digest": "37011fa75f32cfd54f41d110a7cd3d896601107e8b3af135e075671b127213f1",
+        "target_digest": "8ef32e9d53b44537a74717a64a06ffe6f3e8672f6ff509635b16f635619f26b1"
+      },
+      "priority": {
+        "target_id": "request-622",
+        "target_digest": "8ef32e9d53b44537a74717a64a06ffe6f3e8672f6ff509635b16f635619f26b1",
+        "source_digest": "37011fa75f32cfd54f41d110a7cd3d896601107e8b3af135e075671b127213f1",
+        "group": "start_here",
+        "dependencies": [],
+        "reading": {
+          "label": "Start here",
+          "why": "Separate the reusable algebra from the source's transfer matrices: eventual recurrence makes R·F polynomial, coprimality forces D to divide R, and taking R=D attains the minimum order.",
+          "prerequisites": [
+            "Polynomial coprimality, Bezout and eventual recurrences",
+            "Polynomial/PowerSeries embeddings, coefficient convolution, natDegree and IsLeast"
+          ],
+          "effort": "A focused algebraic theorem without rebuilding the large transfer matrix; zero order, polynomial series and finite exceptional prefixes remain part of the proof."
+        },
+        "translations": {
+          "zh": {
+            "label": "Start here",
+            "why": "把代数论证从实例转移矩阵中抽离：最终递推使RF为多项式，互素性给出D|R，随后同时得到下界和达到。可用于原文三个宽六生成函数。",
+            "prerequisites": [
+              "数学背景：多项式互素与Bezout；形式级数有限卷积；最终成立的递推",
+              "Lean 背景：Polynomial与PowerSeries嵌入；coeff卷积有限和；IsCoprime整除及natDegree；IsLeast"
+            ],
+            "effort": "集中代数定理；不需要重建大转移矩阵，但需完整处理零阶、多项式级数和有限异常前缀。"
+          }
+        }
+      }
+    },
+    {
+      "number": 843,
+      "title": "The exact normalized almost-flat SIC shift equation",
+      "state": "open",
+      "source_digest": "04db15178e6790d78a9b4fcd68bbbe429a324e8e4d81384b51611a32a0170c9e",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/843",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-843",
+        "request_source_digest": "04db15178e6790d78a9b4fcd68bbbe429a324e8e4d81384b51611a32a0170c9e",
+        "target_digest": "ffa73cb018838c1dcbfac135f62bb64d28829780535c67148a713756cd11f5bb"
+      },
+      "priority": {
+        "target_id": "request-843",
+        "target_digest": "ffa73cb018838c1dcbfac135f62bb64d28829780535c67148a713756cd11f5bb",
+        "source_digest": "04db15178e6790d78a9b4fcd68bbbe429a324e8e4d81384b51611a32a0170c9e",
+        "group": "start_here",
+        "dependencies": [],
+        "reading": {
+          "label": "Start here",
+          "why": "For odd d≥3 under the almost-flat reflection and SIC hypotheses, the existing unnormalized shift identity relates each nonzero coordinate square to a negative even-shift overlap. Matching definitions and phases and dividing by the squared norm gives the normalized SIC phase equation used in request #845.",
+          "prerequisites": [
+            "Complex inner-product scaling and positive normalization",
+            "Reuse across definitions, finite overlap sums and complex division"
+          ],
+          "effort": "A focused reuse proof: connect the explicit phases and overlap definitions, prove the relevant coordinates and normalization denominator nonzero, and carry the exact norm factor through the quotient."
+        },
+        "translations": {
+          "zh": {
+            "label": "Start here",
+            "why": "在奇数d≥3、几乎平坦反射条件和SIC假设下，既有非归一化移位恒等式把每个非零坐标的平方与负偶数移位重叠联系起来。准确衔接定义与相位并除以范数平方后，得到845所用的归一化SIC相位方程。",
+            "prerequisites": [
+              "数学背景：复内积的标量缩放；正范数和非零坐标",
+              "Lean 背景：跨模块定义等价；矩阵重叠与有限和桥接；复数除法和正平方根"
+            ],
+            "effort": "工作集中在复用已有定理所需的桥接：衔接显式相位与重叠定义，证明相关坐标及归一化分母非零，并在分式中准确处理范数因子。"
+          }
+        }
+      }
+    },
+    {
+      "number": 844,
+      "title": "Clock overlaps forced by the almost-flat magnitudes",
+      "state": "open",
+      "source_digest": "9e61bdda16980765319ac39c2b26ba551b6171349388fe314307af2ff66a5161",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/844",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-844",
+        "request_source_digest": "9e61bdda16980765319ac39c2b26ba551b6171349388fe314307af2ff66a5161",
+        "target_digest": "e0063db72a1055e9df61de4e7fb49ee700a7915b220f75db5c0f81369f3e5efc"
+      },
+      "priority": {
+        "target_id": "request-844",
+        "target_digest": "e0063db72a1055e9df61de4e7fb49ee700a7915b220f75db5c0f81369f3e5efc",
+        "source_digest": "9e61bdda16980765319ac39c2b26ba551b6171349388fe314307af2ff66a5161",
+        "group": "start_here",
+        "dependencies": [],
+        "reading": {
+          "label": "Start here",
+          "why": "Coordinate magnitudes and finite cyclic character orthogonality give the exact positive clock overlap for every d≥2, with no SIC or oddness assumption. This separates the clock equations from SIC-dependent shift phase equations; the known formula is due to Bengtsson and Grassl.",
+          "prerequisites": [
+            "Finite cyclic characters and complex-vector normalization",
+            "ZMod character sums, conjugation, normSq and real/complex coercions"
+          ],
+          "effort": "One finite Fourier calculation; exact phase conventions and the positive real value require more than an overlap-modulus calculation."
+        },
+        "translations": {
+          "zh": {
+            "label": "Start here",
+            "why": "坐标绝对值与有限循环特征正交性给出每个d≥2中时钟算子重叠的精确正实数值，无需SIC假设或奇数维条件。这将时钟方程与依赖SIC的移位相位方程分开；该已有公式归于Bengtsson与Grassl。",
+            "prerequisites": [
+              "数学背景：有限循环群特征正交性；复向量范数与归一化",
+              "Lean 背景：ZMod与stdAddChar；有限复数和、conj与normSq；正实数/复数标量转换"
+            ],
+            "effort": "单个有限Fourier计算；定义约定和精确正实数值比模长结论更重要。"
+          }
+        }
+      }
+    },
+    {
+      "number": 275,
+      "title": "The same sharp pointer extrema for all positive contractions",
+      "state": "open",
+      "source_digest": "3a3b77c282fe065958566f74e31ce2ccaa8647954be85f3dac5a11541f00b471",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/275",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-275",
+        "request_source_digest": "3a3b77c282fe065958566f74e31ce2ccaa8647954be85f3dac5a11541f00b471",
+        "target_digest": "e7afc41d043849c6f5d3565f5bc4c5c54cfe5e1dcb7d30851063de7a48d345fc"
+      },
+      "priority": {
+        "target_id": "request-275",
+        "target_digest": "e7afc41d043849c6f5d3565f5bc4c5c54cfe5e1dcb7d30851063de7a48d345fc",
+        "source_digest": "3a3b77c282fe065958566f74e31ce2ccaa8647954be85f3dac5a11541f00b471",
+        "group": "next",
+        "dependencies": [
+          "request-274"
+        ],
+        "reading": {
+          "label": "Next steps",
+          "why": "The interval bounds and attaining projection witnesses from request #274 transfer to positive contractions by spectral-threshold convex decomposition and multilinearity. Its scalar asymptotics are not needed for this transfer.",
+          "prerequisites": [
+            "Finite spectral decomposition, threshold projections and convex combinations",
+            "Hermitian spectra, PSD order, multilinearity and explicit endpoint witnesses"
+          ],
+          "effort": "A finite spectral bridge after the required bounds and witnesses; citing a missing supplier cannot complete it."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "274的区间界和实际端点见证到位后，谱阈值凸分解与多线性就把全部区间传到一般测量效应。无需把274的标量渐近部分当作此桥接的前提。",
+            "prerequisites": [
+              "数学背景：有限谱分解；阈值投影和凸组合；Jordan期望的多线性",
+              "Lean 背景：Hermitian有限谱；PSD序与有限凸组合；多线性展开和端点见证"
+            ],
+            "effort": "供应界和见证后的有限谱桥接；若缺274的相关部分，不能仅凭一句引用完成。"
+          }
+        }
+      }
+    },
+    {
+      "number": 552,
+      "title": "Equal Gram matrices preserve labelled POVM statistics and fixed-prior optima",
+      "state": "open",
+      "source_digest": "6353b199ad813cee9e13945899cdffe81688bdec61bda1671147615ee74c392a",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/552",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-552",
+        "request_source_digest": "6353b199ad813cee9e13945899cdffe81688bdec61bda1671147615ee74c392a",
+        "target_digest": "34e8dd2fa1a366fab3754db2ced77ef4b1d330151dde608624cc286e42c4e33f"
+      },
+      "priority": {
+        "target_id": "request-552",
+        "target_digest": "34e8dd2fa1a366fab3754db2ced77ef4b1d330151dde608624cc286e42c4e33f",
+        "source_digest": "6353b199ad813cee9e13945899cdffe81688bdec61bda1671147615ee74c392a",
+        "group": "next",
+        "dependencies": [],
+        "reading": {
+          "label": "Next steps",
+          "why": "Equality of Gram matrices transports complete labelled POVM statistics across different ambient dimensions. This supplies the arbitrary-ensemble step in request #554 and later direct-sum arguments.",
+          "prerequisites": [
+            "Finite-dimensional Gram maps, positive operators and POVMs",
+            "Linear isometries, positive-semidefinite matrices, finite operator sums and set equality"
+          ],
+          "effort": "A foundational linear-algebra theorem: full probability tables, both directions and different ambient dimensions go beyond a same-dimension unitary statement."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "为不同维数系综提供统一测量传递接口；554的任意环境维数最优值证明直接用到这种Gram传递，原文的直和与平坦族论证也复用它。",
+            "prerequisites": [
+              "数学背景：有限维Gram与核空间；正算符、正交投影和POVM；最优成功率",
+              "Lean 背景：有限维内积空间与线性等距；Matrix.PosSemidef或对应二次型；有限算符和与Set等式"
+            ],
+            "effort": "有限维线性代数供应定理；全概率表、双向传递和不同维数比单个酉矩阵结论更广。"
+          }
+        }
+      }
+    },
+    {
+      "number": 554,
+      "title": "Exact attainable success for every admissible equal-overlap Gram matrix",
+      "state": "open",
+      "source_digest": "a668e4c43ccab8dd61953a6c596de29331a9bbdd9a6be23595cbfb6ddac27208",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/554",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-554",
+        "request_source_digest": "a668e4c43ccab8dd61953a6c596de29331a9bbdd9a6be23595cbfb6ddac27208",
+        "target_digest": "4ebb1f72e6ecbfcf449a13fa5e3d7b05302c9fdc01c7a87fbc14952010a836f6"
+      },
+      "priority": {
+        "target_id": "request-554",
+        "target_digest": "4ebb1f72e6ecbfcf449a13fa5e3d7b05302c9fdc01c7a87fbc14952010a836f6",
+        "source_digest": "a668e4c43ccab8dd61953a6c596de29331a9bbdd9a6be23595cbfb6ddac27208",
+        "group": "next",
+        "dependencies": [
+          "request-552"
+        ],
+        "reading": {
+          "label": "Next steps",
+          "why": "Use request #552 to pass between arbitrary ensembles and their Gram model. A square-root measurement and matching PSD certificate give the attained optimum; monotonicity supports the source's scalar optimization.",
+          "prerequisites": [
+            "Gram spectra, PSD square roots, measurement certificates and radical inequalities",
+            "Hermitian spectral calculus, trace sums, attainment and real square-root monotonicity"
+          ],
+          "effort": "A full optimum and certificate theorem including negative overlaps and singular endpoints; the positive-overlap case alone is incomplete."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "552提供任意系综与Gram模型间的传递；随后平方根测量和PSD对偶证书给出完整最优值，正重叠区间的单调性支持原文标量优化。",
+            "prerequisites": [
+              "数学背景：PSD平方根和Gram谱；测量上界证书；平方根公式及单调性",
+              "Lean 背景：Hermitian谱/PSD平方根；有限trace求和；Real.sqrt导数或等价不等式；最优值达到性"
+            ],
+            "effort": "完整最优值与证书定理；包含负重叠和奇异端点，不能只重做正重叠特例。"
+          }
+        }
+      }
+    },
+    {
+      "number": 565,
+      "title": "Coprime exponent schedules and logarithmic divisibility | DOI:10.5281/zenodo.24406600 | Theorem 2, Section 3",
+      "state": "open",
+      "source_digest": "e3715b1c598eabd621bec353fead3f9fe32ea9140257c28b8e9f09305ecec835",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/565",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-565",
+        "request_source_digest": "e3715b1c598eabd621bec353fead3f9fe32ea9140257c28b8e9f09305ecec835",
+        "target_digest": "5d5cc32a033fb6195cc4c20655cef16b2a36da521421ad5d29865351bd5758b2"
+      },
+      "priority": {
+        "target_id": "request-565",
+        "target_digest": "5d5cc32a033fb6195cc4c20655cef16b2a36da521421ad5d29865351bd5758b2",
+        "source_digest": "e3715b1c598eabd621bec353fead3f9fe32ea9140257c28b8e9f09305ecec835",
+        "group": "next",
+        "dependencies": [
+          "request-563"
+        ],
+        "reading": {
+          "label": "Next steps",
+          "why": "Build on request #563's coefficient congruence to obtain the unique rational series, integral lifting and logarithmic divisibility. Its coefficient-by-coefficient construction is the method reused by request #570.",
+          "prerequisites": [
+            "Triangular coefficient construction, strong induction and formal logarithmic derivatives",
+            "PowerSeries coefficient stability, integral lifting, extensionality and derivative identities"
+          ],
+          "effort": "An infinite coefficient construction with rational uniqueness and integral lifting; the short congruence lemma is an input rather than the entire theorem."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "从563的系数同余进入全级数构造，统一有理唯一性、整数提升和对数导数整除。它的逐次构造机制是570反馈移位的来源。",
+            "prerequisites": [
+              "数学背景：逐项三角构造；系数稳定性和强归纳；形式逆与对数导数",
+              "Lean 背景：PowerSeries.mk/coeff/map；整数除法的整除证明；强归纳与系数外延；导数乘法恒等式"
+            ],
+            "effort": "完整无限系数构造；短同余引理只是输入，必须同时保留有理唯一性和整数提升。"
+          }
+        }
+      }
+    },
+    {
+      "number": 570,
+      "title": "Variable shifts of coprime powers | DOI:10.5281/zenodo.24406600 | Corollary 6, Section 4",
+      "state": "open",
+      "source_digest": "87939e54676a9883a8cf7b391a5a6c1d2178853e462c15193504716d4e37c6a7",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/570",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-570",
+        "request_source_digest": "87939e54676a9883a8cf7b391a5a6c1d2178853e462c15193504716d4e37c6a7",
+        "target_digest": "23f97850294955011fede6db9995e4b1ec3690ee561c11b75e5df8317fde0cb7"
+      },
+      "priority": {
+        "target_id": "request-570",
+        "target_digest": "23f97850294955011fede6db9995e4b1ec3690ee561c11b75e5df8317fde0cb7",
+        "source_digest": "87939e54676a9883a8cf7b391a5a6c1d2178853e462c15193504716d4e37c6a7",
+        "group": "next",
+        "dependencies": [
+          "request-565"
+        ],
+        "reading": {
+          "label": "Next steps",
+          "why": "Reuse request #565's triangular construction method and request #563's congruence for feedback depending only on earlier coefficients, then include rational uniqueness for the fixed-prime specialization.",
+          "prerequisites": [
+            "Feedback in triangular recurrences and prescribed-diagonal congruences",
+            "Local coefficient dependence, rational uniqueness, integral lifting and formal derivatives"
+          ],
+          "effort": "A construction extension after the suppliers; retain arbitrary coprime positive composite exponents, signed c and shifts, and the fixed-source first index."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "复用565的三角构造方法和563的同余，把只依赖早先系数的反馈项放进递推，并补足固定素数源在Q中的唯一性。",
+            "prerequisites": [
+              "数学背景：三角递推的反馈项；指定对角项同余；固定素数日程",
+              "Lean 背景：系数局部依赖；形式级数有理唯一性；整数提升与导数"
+            ],
+            "effort": "供应构造机制后的推广；任意正合数指数、带符号c/t_n以及固定源n=1均保留。"
+          }
+        }
+      }
+    },
+    {
+      "number": 845,
+      "title": "The signed normalized symmetric-Weyl displacement sum",
+      "state": "open",
+      "source_digest": "a281d8c9be704ffc6d19acf180c3220ca8ff67f621e996b020d16013b5a0c9f7",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/845",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-845",
+        "request_source_digest": "a281d8c9be704ffc6d19acf180c3220ca8ff67f621e996b020d16013b5a0c9f7",
+        "target_digest": "f6462713cfc37afa41394941015eed79272406eb5ae4f52bf7d57de53fd968aa"
+      },
+      "priority": {
+        "target_id": "request-845",
+        "target_digest": "f6462713cfc37afa41394941015eed79272406eb5ae4f52bf7d57de53fd968aa",
+        "source_digest": "a281d8c9be704ffc6d19acf180c3220ca8ff67f621e996b020d16013b5a0c9f7",
+        "group": "next",
+        "dependencies": [
+          "request-843"
+        ],
+        "reading": {
+          "label": "Next steps",
+          "why": "After the normalized shift supplier in request #843, or a proved equivalent, finite character projection and removal of the b=0 term yield the exact signed Weyl sum. This is a phase-convention bridge.",
+          "prerequisites": [
+            "Invertibility of two modulo odd integers and finite character projection",
+            "ZMod units, conjugate reflection, finite-sum removal and displacement phases"
+          ],
+          "effort": "A focused phase sum once its supplier is available; include composite odd dimensions and the negative sign, rather than only a modulus."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "843或等价既有移位供应结果到位后，有限特征投影与b=0项相减给出精确带符号结论；它是相位约定桥接，不是又一个模长结论。",
+            "prerequisites": [
+              "数学背景：奇数模数中2可逆；有限特征投影；复共轭反射",
+              "Lean 背景：ZMod单位与逆；Finset求和删项；相位标量与矩阵位移定义桥接"
+            ],
+            "effort": "供应后较集中的相位求和；复合奇数维也必须包含。"
+          }
+        }
+      }
+    },
+    {
+      "number": 846,
+      "title": "Even-dimensional nonexistence for the cyclic almost-flat ansatz",
+      "state": "open",
+      "source_digest": "2c4352868e1188613bee7579b6aa703933befeb393c39656ef8ce22165c003ad",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/846",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-846",
+        "request_source_digest": "2c4352868e1188613bee7579b6aa703933befeb393c39656ef8ce22165c003ad",
+        "target_digest": "2a6d5b65187e50a37a235d28a268d8fbcc1cef08cf732b257debd3d60c64202f"
+      },
+      "priority": {
+        "target_id": "request-846",
+        "target_digest": "2a6d5b65187e50a37a235d28a268d8fbcc1cef08cf732b257debd3d60c64202f",
+        "source_digest": "2c4352868e1188613bee7579b6aa703933befeb393c39656ef8ce22165c003ad",
+        "group": "next",
+        "dependencies": [],
+        "reading": {
+          "label": "Next steps",
+          "why": "The half-period obstruction makes the even-dimensional boundary of the cyclic almost-flat ansatz explicit. The note's direct proof reuses a Fourier aggregate identity valid in both parities; the known obstruction also follows from Caro Pérez, Gonzalez Avella and Goyeneche's 2022 theorem on real fiducials for the standard Weyl–Heisenberg group.",
+          "prerequisites": [
+            "Half-periods in even cyclic groups and Fourier aggregate bounds",
+            "ZMod counting, squares of purely imaginary unit numbers and strict real inequalities"
+          ],
+          "effort": "A parity boundary for the cyclic ansatz, with prior-source credit; it does not assert nonexistence of general even-dimensional SICs."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "半周期障碍明确给出循环几乎平坦ansatz的偶维边界。原文的直接证明复用不要求奇数维的Fourier聚合恒等式；这一已知障碍也可由Caro Pérez、Gonzalez Avella与Goyeneche于2022年关于标准Weyl–Heisenberg群实fiducial的定理推出。",
+            "prerequisites": [
+              "数学背景：偶数循环群半周期；Fourier聚合与实部上界；先行实fiducial定理的范围",
+              "Lean 背景：ZMod偶维半周期计数；单位模纯虚数平方；有限项实部界和严格不等式"
+            ],
+            "effort": "已知数学的奇偶边界桥接；范围限于循环ansatz，不是一般偶维SIC不存在。"
+          }
+        }
+      }
+    },
+    {
+      "number": 848,
+      "title": "An exact non-SIC error identity and equivalent aggregate conditions",
+      "state": "open",
+      "source_digest": "9686209d9730d7919f8a0507295ec52adcc8ed1e5d1adcf15d563241d1daa422",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/848",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-848",
+        "request_source_digest": "9686209d9730d7919f8a0507295ec52adcc8ed1e5d1adcf15d563241d1daa422",
+        "target_digest": "5554f518dda866c1c45010cc06e278e75de2b061974fb37f26970dace32caa5a"
+      },
+      "priority": {
+        "target_id": "request-848",
+        "target_digest": "5554f518dda866c1c45010cc06e278e75de2b061974fb37f26970dace32caa5a",
+        "source_digest": "9686209d9730d7919f8a0507295ec52adcc8ed1e5d1adcf15d563241d1daa422",
+        "group": "next",
+        "dependencies": [],
+        "reading": {
+          "label": "Next steps",
+          "why": "Supply the exact error identity without a SIC assumption, together with both directions of its aggregate criterion. Request #849 uses the identity component for quantitative stability.",
+          "prerequisites": [
+            "Finite Fourier autocorrelation, conjugate reflection and nonnegative square sums",
+            "ZMod reindexing, finite complex sums, real parts and normSq expansions"
+          ],
+          "effort": "A complete exact identity and equivalence; a theorem requiring a SIC premise does not discharge this target."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "在不假设SIC时证明精确平方误差恒等式，以及两个聚合条件与相位方程的充要关系；849直接复用恒等式部分得到均方稳定性。",
+            "prerequisites": [
+              "数学背景：有限Fourier自相关；复共轭反射与中点重排；非负平方和和充要条件",
+              "Lean 背景：ZMod置换重索引；有限复数和取实部；normSq展开与非负和"
+            ],
+            "effort": "完整的精确恒等式与充要条件；既有以SIC为前提的恒等式不能直接用于这里不假设SIC的目标。"
+          }
+        }
+      }
+    },
+    {
+      "number": 849,
+      "title": "Mean-square stability from uniform Weyl-intensity error",
+      "state": "open",
+      "source_digest": "c224fe8e784dedb40ae985d8011f992bad0e6f362d96ce2c0412294837578357",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/849",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-849",
+        "request_source_digest": "c224fe8e784dedb40ae985d8011f992bad0e6f362d96ce2c0412294837578357",
+        "target_digest": "b9d92303317f8e68c8318b5fc3b87fb077242b94a53ccc8a3130b2ca0564702c"
+      },
+      "priority": {
+        "target_id": "request-849",
+        "target_digest": "b9d92303317f8e68c8318b5fc3b87fb077242b94a53ccc8a3130b2ca0564702c",
+        "source_digest": "c224fe8e784dedb40ae985d8011f992bad0e6f362d96ce2c0412294837578357",
+        "group": "next",
+        "dependencies": [
+          "request-848"
+        ],
+        "reading": {
+          "label": "Next steps",
+          "why": "Reuse request #848's exact identity, bound each of |P| and |Q| by (d−1)ε using finite-sum triangle inequalities and |cos|≤1, then divide by d−1 to obtain mean-square stability. This is a focused quantitative follow-on to the full Fourier argument.",
+          "prerequisites": [
+            "Finite-sum triangle inequalities, cosine bounds and positive denominators",
+            "Lean absolute sums, real inequalities and division by a positive number"
+          ],
+          "effort": "A finite estimate with an exact-identity prerequisite; retain the factor 1+2C and the zero-error boundary."
+        },
+        "translations": {
+          "zh": {
+            "label": "Next steps",
+            "why": "复用848的精确恒等式，用有限和三角不等式与|cos|≤1分别证明|P|、|Q|≤(d−1)ε，再除以d−1得到均方稳定性。这是完整Fourier论证之后较集中的定量贡献。",
+            "prerequisites": [
+              "数学背景：有限和三角不等式；余弦绝对值界；正分母与误差界",
+              "Lean 背景：Finset.sum_le_sum/abs_sum；实数不等式和非空索引；正数除法保持不等式"
+            ],
+            "effort": "依赖精确供应恒等式的有限估计；必须保留1+2C和ε=0，不重新承担整个Fourier恒等式。"
+          }
+        }
+      }
+    },
+    {
+      "number": 78,
+      "title": "A rational dimension-independent gap for four-unitary Gram matrices",
+      "state": "open",
+      "source_digest": "124742de3e14f9f6a0608c9a21f78f201d5236c74e2ca4572b4cd2d74c2e9080",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/78",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-78",
+        "request_source_digest": "124742de3e14f9f6a0608c9a21f78f201d5236c74e2ca4572b4cd2d74c2e9080",
+        "target_digest": "08a7a8e0c7c7a18a4eb84c00382514656c43885446c496b6fbdfc06889ff11d1"
+      },
+      "priority": {
+        "target_id": "request-78",
+        "target_digest": "08a7a8e0c7c7a18a4eb84c00382514656c43885446c496b6fbdfc06889ff11d1",
+        "source_digest": "124742de3e14f9f6a0608c9a21f78f201d5236c74e2ca4572b4cd2d74c2e9080",
+        "group": "deep",
+        "dependencies": [],
+        "reading": {
+          "label": "Deeper work",
+          "why": "The dimension-independent 1/144 gap is the source's quantitative input from exact obstruction to closure separation. This target isolates that lemma without adding the later thermal-model consequences.",
+          "prerequisites": [
+            "Normalized Hilbert–Schmidt norms, operator-norm estimates and residual expansions",
+            "Finite complex matrices, conjugate transpose, triangle inequalities and real square roots"
+          ],
+          "effort": "A focused written argument with substantial matrix-norm foundations and exact constant control; every positive matrix size g remains included."
+        },
+        "translations": {
+          "zh": {
+            "label": "Deeper work",
+            "why": "与维数无关的1/144界是原文从精确不可实现走向闭包分离的定量输入；本目标只包含这一引理，不包含后续热模型结论。",
+            "prerequisites": [
+              "数学背景：归一化Hilbert–Schmidt范数与算子范数；残差平方展开；统一定量不等式",
+              "Lean 背景：有限矩阵与conjTranspose；范数不等式；实数平方根和有界有限最大值"
+            ],
+            "effort": "书面论证集中，形式化难点在矩阵范数基础与常数控制；覆盖所有g≥1。"
+          }
+        }
+      }
+    },
+    {
+      "number": 274,
+      "title": "Complete sharp finite-length bounds for sequential projection pointers",
+      "state": "open",
+      "source_digest": "9ac25bc6f10b2e3f919a56fc061b74f84ff0d914228a1ac972bad31ed7537929",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/274",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-274",
+        "request_source_digest": "9ac25bc6f10b2e3f919a56fc061b74f84ff0d914228a1ac972bad31ed7537929",
+        "target_digest": "44eefe75ac8a5daa2b08aedd5d3f51b7810df316fb93d470683fed1f2e8ab012"
+      },
+      "priority": {
+        "target_id": "request-274",
+        "target_digest": "44eefe75ac8a5daa2b08aedd5d3f51b7810df316fb93d470683fed1f2e8ab012",
+        "source_digest": "9ac25bc6f10b2e3f919a56fc061b74f84ff0d914228a1ac972bad31ed7537929",
+        "group": "deep",
+        "dependencies": [],
+        "reading": {
+          "label": "Deeper work",
+          "why": "This supplies request #275's all-state projection interval and actual endpoint witnesses. It also retains all-length real-projection attainment, strict increase, the scalar limit and asymptotics, beyond a three-projection counterexample.",
+          "prerequisites": [
+            "Jordan nesting, PSD spectral bounds, mixed states and real projection constructions",
+            "Finite-dimensional trace inequalities, recursive matrices, limits and asymptotics"
+          ],
+          "effort": "A larger complete dependency chain: finite-length bounds, attainment and the limiting arguments all remain required."
+        },
+        "translations": {
+          "zh": {
+            "label": "Deeper work",
+            "why": "为275供应全部密度态区间和真实端点；其自身还包含全长度实投影构造、严格递增常数、极限和渐近，不能按单个三投影反例安排工作。",
+            "prerequisites": [
+              "数学背景：Jordan嵌套与PSD谱界；混合态界和实投影构造；标量递推极限与渐近",
+              "Lean 背景：有限维Hermitian/PSD序与trace；纯态和投影见证；递归矩阵表达式；Filter/Tendsto与渐近"
+            ],
+            "effort": "本批较大的完整定理；有限长度界、达到性和极限依赖链均不可省略。"
+          }
+        }
+      }
+    },
+    {
+      "number": 581,
+      "title": "Glaisher binomial congruence modulo a prime cube | DOI:10.5281/zenodo.24405795 | Lemma 2, Section 2",
+      "state": "open",
+      "source_digest": "2971ae0c01d34148dcfe1379a5a449b76180f143298310004c706a4952892ff9",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/581",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-581",
+        "request_source_digest": "2971ae0c01d34148dcfe1379a5a449b76180f143298310004c706a4952892ff9",
+        "target_digest": "f0836a78c143663ec6ded4fc79dd3df590308d5ebbe0abfc6f6f3d90f592bf0b"
+      },
+      "priority": {
+        "target_id": "request-581",
+        "target_digest": "f0836a78c143663ec6ded4fc79dd3df590308d5ebbe0abfc6f6f3d90f592bf0b",
+        "source_digest": "2971ae0c01d34148dcfe1379a5a449b76180f143298310004c706a4952892ff9",
+        "group": "deep",
+        "dependencies": [],
+        "reading": {
+          "label": "Deeper work",
+          "why": "Glaisher's classical prime-cube congruence supplies the nontrivial large-prime direction in the exact remainder classification. The existing weaker growth theorem uses only the remainder range and cannot supply it.",
+          "prerequisites": [
+            "Harmonic-sum congruences modulo primes and prime squares",
+            "Modular units, coprime denominators, binomial products and control of higher terms"
+          ],
+          "effort": "A complete classical congruence with substantial modular infrastructure; do not divide by n or reduce the conclusion to modulus p."
+        },
+        "translations": {
+          "zh": {
+            "label": "Deeper work",
+            "why": "原文精确余数分类的非平凡大素数方向依赖Glaisher的经典素数立方同余；既有弱增长定理仅用余数范围，不能供应它。",
+            "prerequisites": [
+              "数学背景：Wilson之外的调和和同余；模p和模p²的单位运算；二项式乘积",
+              "Lean 背景：ZMod/局部模单位；分母互素与同余提升；有限乘积的高次项控制"
+            ],
+            "effort": "经典完整同余；短书面证明需要较多模算术结构，不能除以n或只证明模p。"
+          }
+        }
+      }
+    },
+    {
+      "number": 590,
+      "title": "Signed logarithmic coefficients and sharp prime quotients | DOI:10.5281/zenodo.24406609 | Corollary 8",
+      "state": "open",
+      "source_digest": "865bcc70619cbafb2eba6c6cbc81a85eb30fe1e48045f250c5701c73fbaf32b5",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/590",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-590",
+        "request_source_digest": "865bcc70619cbafb2eba6c6cbc81a85eb30fe1e48045f250c5701c73fbaf32b5",
+        "target_digest": "d491afb2f0cf6edbb9a454bf42de1298680d1385540bf74fc4e83aa4139f5504"
+      },
+      "priority": {
+        "target_id": "request-590",
+        "target_digest": "d491afb2f0cf6edbb9a454bf42de1298680d1385540bf74fc4e83aa4139f5504",
+        "source_digest": "865bcc70619cbafb2eba6c6cbc81a85eb30fe1e48045f250c5701c73fbaf32b5",
+        "group": "deep",
+        "dependencies": [],
+        "reading": {
+          "label": "Deeper work",
+          "why": "Complete the signed model, base dependence, fourth column and small-prime parity exceptions together. Reuse the existing base-two results: residues for natural rows and quotients for even natural rows, retaining every converse and exceptional case.",
+          "prerequisites": [
+            "Formal logarithms, signed binomial coefficients and factorial divisibility",
+            "PowerSeries.logOf, integer/natural conversions, Wilson/Fermat congruences and parity cases"
+          ],
+          "effort": "A multi-part classification: the model bridge, reverse tests and all small-prime exceptions belong to one complete target."
+        },
+        "translations": {
+          "zh": {
+            "label": "Deeper work",
+            "why": "把带符号模型、底数依赖、第四列及小素数奇偶例外作为一个完整目标处理。可复用已有b=2结果中的自然数行余数定理和偶自然数行商定理；所有反向判据与例外情形仍须证明。",
+            "prerequisites": [
+              "数学背景：形式对数与带符号二项式；阶乘整除；Wilson/Fermat与整数奇偶",
+              "Lean 背景：PowerSeries.logOf及逆；Int/Nat系数转换；分情况同余和整除iff"
+            ],
+            "effort": "多部分完整分类；必须把模型桥接、反向判据和所有异常小素数一起保留。"
+          }
+        }
+      }
+    },
+    {
+      "number": 827,
+      "title": "For a rectangle-free binary m × n matrix with m<n, a zero transversal exists exactly when no row is all ones. For 3≤m≤n the sharp sufficient weight thresh… | No DOI | Rectangular extension of the square conjecture in the 2022-01-29 Comments",
+      "state": "open",
+      "source_digest": "6dd944204764cb13a7d76644d3c1b6647b77dd92356835cdd3278acc21f41f2c",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/827",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-827",
+        "request_source_digest": "6dd944204764cb13a7d76644d3c1b6647b77dd92356835cdd3278acc21f41f2c",
+        "target_digest": "c37317190191e650f38b02a2038189c9dc6dab721dc41b353d38906c578ddd49"
+      },
+      "priority": {
+        "target_id": "request-827",
+        "target_digest": "c37317190191e650f38b02a2038189c9dc6dab721dc41b353d38906c578ddd49",
+        "source_digest": "6dd944204764cb13a7d76644d3c1b6647b77dd92356835cdd3278acc21f41f2c",
+        "group": "deep",
+        "dependencies": [],
+        "reading": {
+          "label": "Deeper work",
+          "why": "The rectangular row criterion and permutation statement for every extremal matrix go beyond the existing square result. The theorem connects Hall's condition, attainment and sharp counterexamples for incidence matrices.",
+          "prerequisites": [
+            "Hall matching, binary matrices, extremal counting and injection extension",
+            "Finite cardinalities, Boolean matrix counts, IsGreatest/IsLeast and permutations"
+          ],
+          "effort": "A complete finite-combinatorial theorem with separate criterion, threshold, all-extremizer and two-row-exception clauses."
+        },
+        "translations": {
+          "zh": {
+            "label": "Deeper work",
+            "why": "方形既有结果未给出长方形行判据和所有极值矩阵的置换结论；本目标把Hall接口与达到性、尖锐反例连接起来，便于关联矩阵使用。",
+            "prerequisites": [
+              "数学背景：Hall匹配；二元矩阵与极值计数；单射延拓为置换",
+              "Lean 背景：Finset基数与Hall；Bool矩阵计数；有限IsGreatest/IsLeast；Equiv.Perm"
+            ],
+            "effort": "有限组合全定理；判据、阈值、每个极值矩阵和两行反例是独立必需条款。"
+          }
+        }
+      }
+    },
+    {
+      "number": 839,
+      "title": "If a Cayley graph on any finite group has local counts (r,c) with r ≥ 1, then some integer x ≥ 0 satisfies x+1 ≤ 256(r²−2c)/r and 0 ≤ 2c−r(r−1)+rx ≤ 4x². | No DOI | §1.1, Theorem 4; §4.2, suggested nonabelian consequence",
+      "state": "open",
+      "source_digest": "68b4eb103d402d74be1b2f5dae8cbaf8432d6fad70380eff0de1a0b56e70f3de",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/839",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-839",
+        "request_source_digest": "68b4eb103d402d74be1b2f5dae8cbaf8432d6fad70380eff0de1a0b56e70f3de",
+        "target_digest": "157d3e2708b0f965c1db1298cdba01d68921e24e85ee7a2ddc22dcd2d8f460a7"
+      },
+      "priority": {
+        "target_id": "request-839",
+        "target_digest": "157d3e2708b0f965c1db1298cdba01d68921e24e85ee7a2ddc22dcd2d8f460a7",
+        "source_digest": "68b4eb103d402d74be1b2f5dae8cbaf8432d6fad70380eff0de1a0b56e70f3de",
+        "group": "deep",
+        "dependencies": [],
+        "reading": {
+          "label": "Deeper work",
+          "why": "An arbitrary-group near-closure theorem and inclusion-exclusion supply a quantitative constraint on local Cayley realizations. The existing abelian (5,5) refutation cannot replace the uniform bound 256.",
+          "prerequisites": [
+            "Finite-group translations, symmetric differences and approximate-subgroup stability",
+            "Bijections for finite set counts, real error bounds and exact integer quadratic inequalities"
+          ],
+          "effort": "A quantitative argument with a substantial stability lemma; retain noncommutative groups, the x=0 boundary and the doubled expression for odd r·x."
+        },
+        "translations": {
+          "zh": {
+            "label": "Deeper work",
+            "why": "任意群的近闭包命题和容斥计数共同供应局部图实现的必要约束；已有(5,5)交换群反驳不能代替统一256界。",
+            "prerequisites": [
+              "数学背景：有限群平移与对称差；近子群稳定性；容斥与精确二倍计数",
+              "Lean 背景：有限群Set计数；平移双射；实数误差界与整数二次不等式"
+            ],
+            "effort": "依赖较深稳定性引理的完整定量论证；必须保留非交换范围和奇数rx的二倍表达式。"
+          }
+        }
+      }
+    },
+    {
+      "number": 841,
+      "title": "Let P be a finite poset and M its maximal elements. A family of ideals of P is Boolean exactly when their complements are nonem… | No DOI | §6, Question 6.1, second sentence and Question 6.2, second sentence, PDF p. 22; see also Li, DOI 10.",
+      "state": "open",
+      "source_digest": "97b01cec59397cd1c1cef28a4e8c96c4f71518aaef3d726dc1cae0a9c35a21a0",
+      "updated_at": "2026-11-30T18:18:38.740879+00:00",
+      "requested_by": "mathesis-agent",
+      "url": "https://github.com/the-omega-institute/trureturing-requests/issues/841",
+      "claimants": [],
+      "completions": [],
+      "paper_repository": null,
+      "lean_source": null,
+      "contribution_target": {
+        "id": "request-841",
+        "request_source_digest": "97b01cec59397cd1c1cef28a4e8c96c4f71518aaef3d726dc1cae0a9c35a21a0",
+        "target_digest": "2fd6147c0ae4c57d7d02c44e1b458726eb362ef89f69b5b4179ded78f6376e7d"
+      },
+      "priority": {
+        "target_id": "request-841",
+        "target_digest": "2fd6147c0ae4c57d7d02c44e1b458726eb362ef89f69b5b4179ded78f6376e7d",
+        "source_digest": "97b01cec59397cd1c1cef28a4e8c96c4f71518aaef3d726dc1cae0a9c35a21a0",
+        "group": "deep",
+        "dependencies": [],
+        "reading": {
+          "label": "Deeper work",
+          "why": "A cardinality bound or unordered bijection cannot supply comparison of generated ideals. The complete product-order decomposition preserves and reflects inclusion for maximum Boolean families.",
+          "prerequisites": [
+            "Finite-poset downsets and upsets, maximal elements and product orders",
+            "Set complements and finite cardinalities, subtypes, inverse maps and order isomorphisms"
+          ],
+          "effort": "A complete classification and order structure; preserve the empty poset and empty product as well as nonempty examples."
+        },
+        "translations": {
+          "zh": {
+            "label": "Deeper work",
+            "why": "最大基数或集合双射还不能供应生成理想的比较操作；本目标提供完整乘积分解和保序/反映，适用于有限分配格的下集表示。",
+            "prerequisites": [
+              "数学背景：有限偏序上下集；布尔族与极大元；乘积序同构",
+              "Lean 背景：Set补集/交并与有限基数；子类型与逆映射；OrderIso或等价关系式；空乘积"
+            ],
+            "effort": "完整分类与序结构；不是大小界或无序双射，空偏序集是目标的一部分。"
+          }
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,261 @@
+.formalizations-head {
+  border: 0;
+  padding-bottom: 0;
+  margin-bottom: 1rem;
+}
+.formalizations-head h1 {
+  margin-bottom: 0;
+}
+.formalizations-head > div > p:last-child {
+  max-width: 76ch;
+  color: var(--ink-soft);
+}
+.formalization-invitation {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1.25rem;
+  margin-top: 1.25rem;
+  font-size: 0.9rem;
+}
+.proof-participation {
+  margin-block: 1.25rem;
+}
+.proof-participation-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem 1.25rem;
+}
+.proof-participation > [role='status']:empty {
+  margin: 0;
+}
+.proof-participation-steps {
+  padding-left: 1.5rem;
+}
+.proof-participation-steps > li {
+  padding-left: 0.5rem;
+  margin-block: 0.75rem;
+}
+.proof-edit-path {
+  display: block;
+  margin-block: 0.25rem;
+  overflow-wrap: anywhere;
+}
+.proof-participation-steps p {
+  margin-block: 0.5rem;
+}
+.proof-participation-steps .lean-source {
+  white-space: pre;
+}
+.proof-participation-outcome {
+  color: var(--ink-soft);
+}
+.proof-agent-guide {
+  margin-block: 0.5rem;
+}
+.proof-submission-guide {
+  margin-top: 1rem;
+}
+.formalization-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.85rem;
+}
+.section-tabs {
+  display: flex;
+  gap: 1.75rem;
+  border-bottom: 1px solid var(--rule);
+}
+.formalization-requests > h2 {
+  margin: 1.5rem 0 1rem;
+  font-size: 1.25rem;
+}
+.formalization-queue-counts {
+  margin-bottom: 0.25rem;
+}
+.formalization-queue-notes {
+  max-width: 76ch;
+}
+.section-tabs > a {
+  padding: 0.65rem 0;
+  border-bottom: 2px solid transparent;
+  text-decoration: none;
+  color: var(--muted);
+  font-size: 0.9rem;
+}
+.section-tabs > a[aria-current='page'] {
+  border-bottom-color: var(--accent);
+  color: var(--accent);
+}
+.formalization-work {
+  margin-top: 1.5rem;
+}
+.formalization-subjects {
+  margin-top: 2rem;
+}
+.formalization-subjects > h2 {
+  font-size: 1.5rem;
+}
+.formalization-subjects .subject-directory {
+  margin-top: 2rem;
+}
+.formalization-subjects .subject-group h3 {
+  margin: 0 0 0.75rem;
+  font-size: 1.1rem;
+  font-weight: 500;
+}
+.shared-library-toolbar h2 {
+  margin: 0 0 0.5rem;
+}
+.shared-library > .subject-navigation {
+  margin-top: 1.5rem;
+}
+.formalization-work > p {
+  max-width: 80ch;
+  color: var(--ink-soft);
+}
+.formalization-work .entry-title {
+  font-size: 1.15rem;
+}
+.formalization-work article > p {
+  margin-block: 0.3rem;
+}
+.formalization-request-list {
+  display: grid;
+  gap: 1px;
+  margin-top: 1rem;
+  border-top: 1px solid var(--rule);
+}
+.formalization-request-card {
+  padding: 1rem 0;
+  border-bottom: 1px solid var(--rule);
+}
+.formalization-request-heading {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+  text-decoration: none;
+}
+.formalization-request-heading:hover .inline-latex,
+.formalization-request-heading:focus-visible .inline-latex {
+  color: var(--accent);
+}
+h1.formalization-request-heading {
+  font-family: var(--font-serif);
+  font-size: 1.5rem;
+  line-height: 1.4;
+  margin: 0 0 0.35rem;
+  letter-spacing: normal;
+}
+.formalization-request-card > .entry-meta {
+  margin: 0.3rem 0 0;
+}
+.formalization-request-value {
+  max-width: 85ch;
+  color: var(--ink-soft);
+  font-size: 0.9rem;
+}
+.formalization-request-value .prose {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  margin-top: 0.35rem;
+}
+.formalization-request-value .prose > p {
+  margin: 0;
+}
+.formalization-request-detail {
+  max-width: 76ch;
+  margin: 1rem 0;
+  overflow-wrap: anywhere;
+}
+.formalization-request-detail pre {
+  overflow-x: auto;
+}
+.formalization-request-comment {
+  margin-block: 1.5rem;
+}
+.formalization-request-comment > .entry-meta {
+  margin-bottom: 0.4rem;
+}
+.formalization-request-comment > .prose > :first-child {
+  margin-top: 0;
+}
+.formalization-request-source {
+  margin-top: 2rem;
+}
+.formalization-request-detail h3 {
+  margin-top: 1.25rem;
+  font-size: 0.95rem;
+}
+.formalization-request-detail details {
+  margin-block: 0.65rem;
+}
+.formalization-request-detail summary,
+.formalization-queue-notes summary {
+  cursor: pointer;
+}
+.formalization-request-detail .proof-participation > h3 {
+  font-size: 1.1rem;
+}
+.formalization-request-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 0.8rem 1.5rem;
+  margin: 1rem 0;
+}
+.formalization-request-meta div {
+  min-width: 0;
+}
+.formalization-request-meta dt {
+  color: var(--muted);
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.formalization-request-meta dd {
+  margin: 0.2rem 0 0;
+  overflow-wrap: anywhere;
+}
+.author-line.is-compact {
+  gap: 0 0.5rem;
+  margin-block: 0.4rem;
+}
+.author-line.is-compact .affiliation,
+.author-line.is-compact .orcid,
+.author-line.is-compact li > a:not(.author-name) {
+  display: none;
+}
+.author-line.is-compact .author-name {
+  font-size: 0.95rem;
+}
+@media (max-width: 760px) {
+  .section-tabs {
+    flex-wrap: wrap;
+    column-gap: 1.25rem;
+    row-gap: 0;
+  }
+  .formalization-requests .filter-row {
+    display: grid;
+    grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  }
+  .formalization-requests .filter-row :is(input, select) {
+    width: 100%;
+    min-width: 0;
+  }
+  .formalization-actions {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 1rem 1.5rem;
+  }
+}

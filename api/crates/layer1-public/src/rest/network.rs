@@ -5,28 +5,35 @@ use std::sync::Arc;
 
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{DefaultBodyLimit, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
 };
-use serde::Deserialize;
-use wishpool_core::{
+use mathesis_core::{
     app::App,
     ids::{PersonId, SubmissionId},
     model::{ContributionMode, GrantStatus, NewContribution, TaskKind},
     ports::{ContributionFilter, TaskFilter},
 };
+use serde::Deserialize;
 
 use super::{ApiResult, AppState, Body, Path, Query};
 use crate::auth::AuthenticatedCaller;
+
+const MAX_LEASE_BODY_BYTES: usize = 1024;
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/submissions/{id}/tasks", post(generate_tasks))
         .route("/tasks", get(list_tasks))
         .route("/tasks/{id}", get(task_context))
-        .route("/tasks/{id}/lease", post(lease_task).delete(release_task))
+        .route(
+            "/tasks/{id}/lease",
+            post(lease_task)
+                .layer(DefaultBodyLimit::max(MAX_LEASE_BODY_BYTES))
+                .delete(release_task),
+        )
         .route("/tasks/{id}/contributions", post(submit_contribution))
         .route("/contributions", get(list_contributions))
         .route("/contributions/{id}/review", post(review_contribution))
@@ -94,12 +101,13 @@ async fn lease_task(
     body: axum::body::Bytes,
 ) -> ApiResult<impl IntoResponse> {
     // The body is optional: `{"mode": "hosted"}` or nothing.
+    if body.len() > MAX_LEASE_BODY_BYTES {
+        return Err(mathesis_core::CoreError::invalid("lease body exceeds 1024 bytes").into());
+    }
     let body: LeaseBody = if body.is_empty() {
         LeaseBody::default()
     } else {
-        serde_json::from_slice(&body).map_err(|e| {
-            crate::problems::Problem(wishpool_core::CoreError::Invalid(e.to_string()))
-        })?
+        Json::<LeaseBody>::from_bytes(&body)?.0
     };
     let mode = body.mode.unwrap_or(ContributionMode::OwnAgent);
     Ok(Json(app.lease_task(&caller, &id, mode).await?))

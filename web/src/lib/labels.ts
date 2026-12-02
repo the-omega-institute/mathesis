@@ -1,3 +1,4 @@
+import { getLocale, t } from '../i18n/locale';
 import type {
   AdmissionBasis,
   AiUseLevel,
@@ -26,8 +27,11 @@ import type {
   Feasibility,
   StepState,
   ProbeOutcome,
+  RefereeAudit,
 } from '../api/types';
+import { canonicalAuthorName } from './authorName';
 import { sourceLabel } from './links';
+import { texToText } from './texText';
 
 export const RECOMMENDATION_LABELS: { readonly [K in Recommendation]: string } = {
   accept: 'accept',
@@ -72,10 +76,33 @@ export const STEP_STATE_LABELS: { readonly [K in StepState<unknown>['state']]: s
   failed: 'Failed',
   skipped: 'Skipped',
 };
+/** Author wording for a review stage's state (progress list and compute history). */
+export const AUTHOR_STEP_STATE_LABELS: { readonly [K in StepState<unknown>['state']]: string } = {
+  pending: 'Waiting to start',
+  running: 'In progress',
+  done: 'Complete',
+  failed: 'Could not finish',
+  skipped: 'Not required',
+};
+/** Compute attempts use the same words as review stages. */
+export const CMA_ATTEMPT_STATUS_LABELS: Readonly<Record<string, string>> = {
+  running: AUTHOR_STEP_STATE_LABELS.running,
+  succeeded: AUTHOR_STEP_STATE_LABELS.done,
+  failed: AUTHOR_STEP_STATE_LABELS.failed,
+};
+
+export const AUDIT_FINDING_LABELS: {
+  readonly [K in RefereeAudit['concerns'][number]['status']]: string;
+} = {
+  confirmed: 'Confirmed',
+  refuted: 'Refuted',
+  not_checkable: 'Further evidence needed',
+};
 
 export const SUBMISSION_STATE_LABELS: { readonly [K in SubmissionStatus['state']]: string } = {
   draft: 'Draft — statements to confirm',
   in_review: 'In review',
+  review_complete: 'Private review',
   accepted: 'Accepted',
   not_accepted: 'Not accepted',
   withdrawn: 'Withdrawn',
@@ -93,9 +120,17 @@ export const AI_USE_DESCRIPTIONS: { readonly [K in AiUseLevel]: string } = {
   substantial: 'AI systems produced substantial parts of the proofs or text.',
   primarily: 'The mathematics was produced primarily by AI systems.',
 };
+/** The compact disclosure stored when an author chooses an AI-use level. */
+export const AI_DISCLOSURE_STATEMENTS: { readonly [K in AiUseLevel]: string } = {
+  none: 'No AI system contributed to the mathematics or the text.',
+  assisted: 'AI tools assisted with search, editing or routine steps.',
+  substantial: 'AI systems produced substantial parts of the proofs or text.',
+  primarily: 'The mathematics was produced primarily by AI systems.',
+};
 export const AI_USES = Object.keys(AI_USE_LABELS) as AiUseLevel[];
 
 export const CLAIM_KIND_LABELS: { readonly [K in ClaimKind]: string } = {
+  contribution: 'Contribution',
   theorem: 'Theorem',
   proposition: 'Proposition',
   lemma: 'Lemma',
@@ -104,7 +139,9 @@ export const CLAIM_KIND_LABELS: { readonly [K in ClaimKind]: string } = {
   conjecture: 'Conjecture',
   question: 'Question',
 };
-export const CLAIM_KINDS = Object.keys(CLAIM_KIND_LABELS) as ClaimKind[];
+export const CLAIM_KINDS = (Object.keys(CLAIM_KIND_LABELS) as ClaimKind[]).filter(
+  (kind) => kind !== 'contribution',
+);
 
 /** Conjectures and questions are open statements: the paper does not prove them. */
 export function isOpenKind(kind: ClaimKind): boolean {
@@ -112,12 +149,14 @@ export function isOpenKind(kind: ClaimKind): boolean {
 }
 
 export const BASIS_LABELS: { readonly [K in AdmissionBasis]: string } = {
-  escape_witness: 'Escape witness',
+  escape_witness: 'New mathematical content',
+  open_conjecture: 'Open conjecture',
   open_problem_settlement: 'Open-problem settlement',
 };
 export const BASIS_DESCRIPTIONS: { readonly [K in AdmissionBasis]: string } = {
   escape_witness:
-    'A main result carries an escape witness (judged content) and no prior work states or directly implies it.',
+    'A main result is judged to contain new mathematical content, and no identified prior work states or directly implies it.',
+  open_conjecture: 'Open conjecture',
   open_problem_settlement:
     'A main result settles a named, sourced open problem that the literature had not settled.',
 };
@@ -138,18 +177,20 @@ export const SOURCE_KIND_LABELS: { readonly [K in SourceKind]: string } = {
   oeis: 'OEIS',
   url: 'URL',
   personal: 'Personal communication',
+  named_work: 'Named work',
 };
 export const SOURCE_KINDS = Object.keys(SOURCE_KIND_LABELS) as SourceKind[];
 
 export const SHAPE_LABELS: { readonly [K in ProofShape]: string } = {
-  bind_only: 'Bind-only',
+  undetermined: 'Undetermined',
+  bind_only: 'Follows from known results',
   content: 'Content',
 };
 export const SHAPE_DESCRIPTIONS: { readonly [K in ProofShape]: string } = {
-  bind_only:
-    'The proof instantiates, projects or normalises prior results; no new proposition appears on its proof path.',
+  undetermined: 'The evidence does not show whether the proof goes beyond applying prior results.',
+  bind_only: 'The proof applies prior results directly; no new proposition appears along the way.',
   content:
-    'The proof path contains escape witnesses: new propositions that prior results do not give by binding alone.',
+    'The proof establishes new propositions that the cited results do not give by applying them directly.',
 };
 
 export const RELATION_LABELS: { readonly [K in PriorRelation]: string } = {
@@ -221,9 +262,17 @@ export function rejectReasonText(reason: RejectReason): string {
     case 'known_result':
       return `Known result: statement ${reason.claim} is stated in, or directly implied by, ${sourceLabel(reason.prior)}.`;
     case 'bind_only':
-      return 'Bind-only: no main result carries new content; each follows from prior results by instantiation, projection or normalisation.';
+      return 'No new result: each main result follows from known results by applying them directly; publication needs a proof that adds something the cited results do not already give.';
     case 'no_main_result':
       return 'No main result: the paper marks no proved statement as a main result.';
+    case 'incorrect_result':
+      return `Main result ${reason.claim} has an audited error or proof gap; revise it before publication.`;
+    case 'unchecked_result':
+      return `Main result ${reason.claim} has not been checked; its correctness must be assessed before publication.`;
+    case 'insufficient_evidence':
+    case 'insufficient_utility':
+      return reason.detail;
+    case 'conjecture':
     case 'out_of_scope':
       return `Out of scope: ${reason.detail}`;
   }
@@ -258,9 +307,9 @@ export function decisionHeadline(decision: Decision, nameOf: (stage: Stage) => s
   }
 }
 
-/** `A. One, B. Two and C. Three`. */
+/** `A. One, B. Two and C. Three`, each name in its canonical written form. */
 export function formatAuthors(authors: readonly Author[]): string {
-  const names = authors.map((a) => a.name.trim()).filter((n) => n !== '');
+  const names = authors.map((a) => texToText(canonicalAuthorName(a.name))).filter((n) => n !== '');
   if (names.length <= 1) return names[0] ?? '';
   return `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`;
 }
@@ -285,4 +334,18 @@ export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export const SUBMISSION_KIND_LABELS = {
+  paper: 'Paper',
+  note: 'Short note',
+  conjecture: 'Conjecture',
+  methodology: 'Methodology',
+} as const;
+
+/** "1 new result", "3 new results". */
+export function newResults(n: number): string {
+  return getLocale() === 'zh'
+    ? t('{n} new results', { n })
+    : `${n} new result${n === 1 ? '' : 's'}`;
 }

@@ -1,0 +1,1 @@
+{"program": "cargo", "args": ["fmt", "--check"], "timeout_seconds": 60, "output_limit_bytes": 262144}

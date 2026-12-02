@@ -10,14 +10,12 @@ use axum::{
     response::IntoResponse,
     routing::{post, put},
 };
-use serde::Deserialize;
-use wishpool_core::{
+use mathesis_core::{
     app::{App, FiledBy},
     ids::{ClaimId, SubmissionId},
-    model::{
-        ConjectureState, FormalArtifact, NewEndorsement, NewLetter, ProofShape, ReportDraft, Stage,
-    },
+    model::{ConjectureState, NewEndorsement, NewLetter, ProofShape, ReportDraft, Stage},
 };
+use serde::Deserialize;
 
 use super::{ApiResult, AppState, Body, Path};
 use crate::auth::AuthenticatedCaller;
@@ -25,7 +23,20 @@ use crate::auth::AuthenticatedCaller;
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/submissions/{id}/referee", axum::routing::get(referee))
+        .route(
+            "/submissions/{id}/review-summary",
+            axum::routing::get(review_summary),
+        )
+        .route(
+            "/submissions/{id}/referee/knowledge/{receipt}",
+            axum::routing::get(knowledge_response),
+        )
         .route("/submissions/{id}/referee/restart", post(restart_referee))
+        .route("/submissions/{id}/referee/resume", post(resume_referee))
+        .route(
+            "/submissions/{id}/review/responses",
+            post(respond_to_finding),
+        )
         .route("/submissions/{id}/referee/letters", post(send_feedback))
         .route(
             "/submissions/{id}/stages/{stage}/reports",
@@ -44,22 +55,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/submissions/{id}/decision",
             axum::routing::get(preview_decision).post(decide),
         )
-        .route(
-            "/submissions/{id}/formalization/repository",
-            put(set_repository),
-        )
         .route("/submissions/{id}/formalization/items", post(propose))
         .route(
             "/submissions/{id}/formalization/items/{claim}/response",
             post(respond),
-        )
-        .route(
-            "/submissions/{id}/formalization/items/{claim}/start",
-            post(start),
-        )
-        .route(
-            "/submissions/{id}/formalization/items/{claim}/verification",
-            post(verify),
         )
         .route(
             "/submissions/{id}/conjectures/{claim}",
@@ -171,24 +170,6 @@ async fn decide(
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RepositoryBody {
-    repository: String,
-}
-
-async fn set_repository(
-    State(app): AppState,
-    AuthenticatedCaller(caller): AuthenticatedCaller,
-    Path(id): Path<String>,
-    Body(body): Body<RepositoryBody>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        app.set_formalization_repository(&caller, &SubmissionId(id), body.repository)
-            .await?,
-    ))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
 struct ProposeBody {
     claim: String,
     reason: String,
@@ -237,46 +218,6 @@ async fn respond(
     ))
 }
 
-async fn start(
-    State(app): AppState,
-    AuthenticatedCaller(caller): AuthenticatedCaller,
-    Path((id, claim)): Path<(String, String)>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        app.start_formalization(&caller, &SubmissionId(id), &ClaimId(claim))
-            .await?,
-    ))
-}
-
-#[derive(Debug, Deserialize)]
-#[serde(deny_unknown_fields)]
-struct VerifyBody {
-    artifact: FormalArtifact,
-    #[serde(default)]
-    axioms: Vec<String>,
-    #[serde(default)]
-    contribution: Option<String>,
-}
-
-async fn verify(
-    State(app): AppState,
-    AuthenticatedCaller(caller): AuthenticatedCaller,
-    Path((id, claim)): Path<(String, String)>,
-    Body(body): Body<VerifyBody>,
-) -> ApiResult<impl IntoResponse> {
-    Ok(Json(
-        app.verify_formalization(
-            &caller,
-            &SubmissionId(id),
-            &ClaimId(claim),
-            body.artifact,
-            body.axioms,
-            body.contribution,
-        )
-        .await?,
-    ))
-}
-
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ConjectureBody {
@@ -303,12 +244,55 @@ async fn referee(
     Ok(Json(app.referee(&caller, &SubmissionId(id)).await?))
 }
 
+async fn review_summary(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.review_summary(&caller, &SubmissionId(id)).await?))
+}
+
 async fn restart_referee(
     State(app): AppState,
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(app.restart_referee(&caller, &SubmissionId(id)).await?))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResumeReferee {
+    round: u32,
+}
+
+async fn resume_referee(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<String>,
+    Body(body): Body<ResumeReferee>,
+) -> ApiResult<impl IntoResponse> {
+    app.resume_referee(&caller, &SubmissionId(id), body.round)
+        .await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+async fn knowledge_response(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path((id, receipt)): Path<(String, String)>,
+) -> ApiResult<impl IntoResponse> {
+    let bytes = app
+        .knowledge_response(&caller, &SubmissionId(id), &receipt)
+        .await?
+        .ok_or_else(|| mathesis_core::CoreError::not_found("knowledge response", receipt))?;
+    Ok((
+        [
+            ("content-type", "application/json"),
+            ("cache-control", "private, no-store"),
+        ],
+        bytes,
+    ))
 }
 
 async fn send_feedback(
@@ -320,5 +304,17 @@ async fn send_feedback(
     Ok((
         StatusCode::CREATED,
         Json(app.send_feedback(&caller, &SubmissionId(id), new).await?),
+    ))
+}
+
+async fn respond_to_finding(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<String>,
+    Body(body): Body<mathesis_core::model::NewFindingResponse>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.respond_to_finding(&caller, &SubmissionId(id), body)
+            .await?,
     ))
 }

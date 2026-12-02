@@ -12,6 +12,7 @@
 pub mod archive;
 pub mod compile;
 pub mod parse;
+pub mod pdf;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
@@ -32,6 +33,8 @@ pub type LatexResult<T> = Result<T, LatexError>;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StatementKind {
+    /// A source excerpt locating a prose contribution for manuscript review.
+    Contribution,
     Theorem,
     Proposition,
     Lemma,
@@ -92,6 +95,10 @@ pub struct Statement {
     pub has_proof: bool,
     /// The section the statement appears in.
     pub section: Option<String>,
+    /// Literal local references in the statement and an attached proof.
+    /// This is manuscript syntax, not independently checked proof use.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub references: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -107,3 +114,5 @@ pub struct ParsedPaper {
     /// Inputs that could not be resolved, and similar notes.
     pub warnings: Vec<String>,
 }
+
+pub mod bibliography;

@@ -1,0 +1,86 @@
+{
+  "schema": "mathesis.paper-targets.v1",
+  "repository": "fixture/paper",
+  "branch": "main",
+  "harness_revision": "cccccccccccccccccccccccccccccccccccccccc",
+  "auto_merge": false,
+  "environment": {
+    "lean_toolchain": "leanprover/lean4:v4.35.0",
+    "mathlib_revision": "56a005855ea17e0b0958f73ec801ae140b0a1679"
+  },
+  "primary": "add-zero",
+  "targets": {
+    "add-zero": {
+      "kind": "written-result",
+      "state": "ready",
+      "source": {
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "path": "source.md",
+        "sha256": "513aa7f4492e83fa19e067e3c088e10b96441706c26f495261c94a9c6eb9029a",
+        "locator": "Written-result case",
+        "authors": ["Synthetic author"],
+        "prior_credit": "Synthetic protocol example without contribution credit"
+      },
+      "target_digest": "f6af5ccb6a6c4903484141ef1c26f3beff52e219bb9f32280861089dd5ef945f",
+      "reading": {
+        "en": {"title": "Right identity for addition", "statement": "For every natural number n, n + 0 = n.", "value": "This identity removes the zero summand."},
+        "zh": {"title": "加法的右单位元", "statement": "对每个自然数 n，均有 n + 0 = n。", "value": "这个等式允许去掉为零的加数。"}
+      },
+      "review": {
+        "source_sha256": "513aa7f4492e83fa19e067e3c088e10b96441706c26f495261c94a9c6eb9029a",
+        "target_digest": "f6af5ccb6a6c4903484141ef1c26f3beff52e219bb9f32280861089dd5ef945f",
+        "preparer": "fixture-preparer",
+        "reviewer": "fixture-reviewer",
+        "domains": "The quantified variable ranges over Nat.",
+        "boundary_cases": "The identity includes n = 0.",
+        "nonvacuity": "There are natural numbers and no extra hypotheses.",
+        "dependencies": "Mathlib.Data.Nat.Basic",
+        "correspondence": {
+          "reviewer": "fixture-reviewer",
+          "source_statement": "Right addition by zero leaves every natural number unchanged.",
+          "definitions": "Natural-number addition and zero have their usual meanings.",
+          "hypotheses": "The variable ranges over every natural number.",
+          "conclusion": "The sum equals the input natural number.",
+          "correspondence": "The universal quantifier and equality transcribe the complete fixture statement.",
+          "scope": "Synthetic written-result case."
+        }
+      }
+    },
+    "zero-equals-one": {
+      "kind": "open-question",
+      "state": "ready",
+      "source": {
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "path": "source.md",
+        "sha256": "513aa7f4492e83fa19e067e3c088e10b96441706c26f495261c94a9c6eb9029a",
+        "locator": "Question case",
+        "authors": ["Synthetic author"],
+        "prior_credit": "Synthetic protocol example without contribution credit"
+      },
+      "target_digest": "029689e4edf9866be0f235d6333c3993a3ec9befff1e6f9f068e12e799930620",
+      "reading": {
+        "en": {"title": "Zero and one", "statement": "Does zero equal one as a natural number?", "value": "The synthetic question exercises the disproof route."},
+        "zh": {"title": "零与一", "statement": "作为自然数，零是否等于一？", "value": "此示例用于检查反证流程。"}
+      },
+      "review": {
+        "source_sha256": "513aa7f4492e83fa19e067e3c088e10b96441706c26f495261c94a9c6eb9029a",
+        "target_digest": "029689e4edf9866be0f235d6333c3993a3ec9befff1e6f9f068e12e799930620",
+        "preparer": "fixture-preparer",
+        "reviewer": "fixture-reviewer",
+        "domains": "The constants are natural numbers.",
+        "boundary_cases": "The question concerns exactly the two specified constants.",
+        "nonvacuity": "The proposition is a closed equality without hypotheses.",
+        "dependencies": "Mathlib.Data.Nat.Basic",
+        "correspondence": {
+          "reviewer": "fixture-reviewer",
+          "source_statement": "Whether zero equals one as natural numbers.",
+          "definitions": "Zero and one are the usual natural-number constants.",
+          "hypotheses": "There are no hypotheses.",
+          "conclusion": "Zero equals one.",
+          "correspondence": "The equality is the complete proposition posed by the fixture question.",
+          "scope": "Synthetic question case for a known disproof."
+        }
+      }
+    }
+  }
+}

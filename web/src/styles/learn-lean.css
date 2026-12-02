@@ -1,0 +1,85 @@
+.learn-lean-page > .page-head {
+  padding-bottom: 0;
+  border: 0;
+  margin-bottom: 1.75rem;
+}
+.learning-parent {
+  margin-bottom: 1rem;
+  font-size: 0.875rem;
+}
+.learn-lean-page .lede {
+  max-width: 80ch;
+}
+.learning-contents {
+  margin-bottom: 2.25rem;
+  font-size: 0.875rem;
+}
+.learning-contents > p:first-child {
+  font-weight: 600;
+}
+.learning-contents ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  list-style: none;
+  padding: 0;
+  margin-block: 0.75rem 1rem;
+}
+.learning-note,
+.learning-resource-detail {
+  color: var(--muted);
+  font-size: 0.875rem;
+}
+.learning-reading {
+  max-width: 68rem;
+}
+.learning-reading p {
+  max-width: 84ch;
+}
+.learning-reading > section + section {
+  margin-top: 2.5rem;
+}
+.learning-reading h2 {
+  margin-top: 0;
+  font-size: 1.6rem;
+  scroll-margin-top: 1.5rem;
+}
+.learning-introduction {
+  color: var(--ink-soft);
+}
+.learning-code {
+  max-width: 100%;
+  overflow-x: auto;
+  padding: 1rem 1.25rem;
+  background: var(--surface);
+  font-size: 0.875rem;
+  line-height: 1.65;
+}
+.learning-resources {
+  list-style: none;
+  padding: 0;
+  margin-block: 1.75rem 0;
+}
+.learning-resources > li + li {
+  margin-top: 1.75rem;
+}
+.learning-resources h3 {
+  font-size: 1.2rem;
+  margin-bottom: 0.35rem;
+}
+.learning-resource-detail {
+  margin-bottom: 0.45rem;
+}
+.learning-contribution-steps {
+  padding-left: 1.25rem;
+}
+.learning-contribution-steps li {
+  margin-block: 0.75rem;
+  padding-left: 0.25rem;
+}
+.learning-next {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.65rem 1.5rem;
+  margin-top: 1.5rem;
+}

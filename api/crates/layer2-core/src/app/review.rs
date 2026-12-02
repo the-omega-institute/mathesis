@@ -90,7 +90,8 @@ impl App {
             filed_at: self.ports.clock.now(),
         });
         let endorsements = self.ports.endorsements.for_submission(id).await?;
-        submission.decision = Some(self.policy.decide(&submission, &endorsements));
+        submission.decision = (submission.purpose == SubmissionPurpose::Publication)
+            .then(|| self.policy.decide(&submission, &endorsements));
         self.save(&mut submission).await?;
         if let Some(next) = self.policy.next_machine_stage(&submission) {
             self.ports.queue.enqueue(id, JobKind::Stage(next)).await?;
@@ -235,6 +236,9 @@ impl App {
                     let shape = c.shape.unwrap_or(ProofShape::BindOnly);
                     let source = mine.iter().rev().find(|j| j.shape == shape);
                     assessments.push(EscapeAssessment {
+                        methodology: None,
+                        conjecture: None,
+                        correctness: None,
                         claim: claim.id.clone(),
                         shape,
                         witnesses: if shape == ProofShape::Content {
@@ -315,6 +319,11 @@ impl App {
         id: &SubmissionId,
     ) -> CoreResult<Decision> {
         let submission = self.submission(caller, id).await?;
+        if submission.purpose == SubmissionPurpose::ReviewOnly {
+            return Err(CoreError::conflict(
+                "private review requests do not have publication decisions",
+            ));
+        }
         let endorsements = self.ports.endorsements.for_submission(id).await?;
         Ok(self.policy.decide(&submission, &endorsements))
     }
@@ -323,7 +332,30 @@ impl App {
     /// the others keep a private report and may be revised.
     pub async fn decide(&self, caller: &Caller, id: &SubmissionId) -> CoreResult<Submission> {
         caller.require(Role::Editor)?;
-        let mut submission = self.submission(caller, id).await?;
+        let submission = self.submission(caller, id).await?;
+        self.apply_decision(caller, submission).await
+    }
+
+    /// Shared decision application, including recovery after record insertion.
+    pub(super) async fn apply_decision(
+        &self,
+        caller: &Caller,
+        mut submission: Submission,
+    ) -> CoreResult<Submission> {
+        if submission.purpose == SubmissionPurpose::ReviewOnly {
+            return Err(CoreError::conflict(
+                "private review requests cannot be published",
+            ));
+        }
+        let id = &submission.id.clone();
+        if matches!(
+            submission.status,
+            SubmissionStatus::Accepted { .. } | SubmissionStatus::NotAccepted
+        ) {
+            // A retry must recover an enqueue failure after acceptance was saved.
+            self.enqueue_accepted_explanation(&submission).await?;
+            return Ok(submission);
+        }
         if !submission.is_open() {
             return Err(CoreError::conflict(format!(
                 "the paper is {}",
@@ -348,16 +380,25 @@ impl App {
             Decision::NotAccepted { .. } => submission.status = SubmissionStatus::NotAccepted,
             Decision::Accept { basis } => {
                 let year = now.year();
-                let record = Record {
-                    id: RecordId::format(year, self.ports.records.next_sequence(year).await?),
-                    submission: submission.id.clone(),
-                    title: submission.title.clone(),
-                    authors: submission.authors.clone(),
-                    basis: *basis,
-                    accepted_by: caller.person.clone(),
-                    accepted_at: now,
+                let record = if let Some(record) = self.ports.records.for_submission(id).await? {
+                    record
+                } else {
+                    let proposed = Record {
+                        kind: submission.kind,
+                        publication: Some(Box::new(submission.clone())),
+                        id: RecordId::format(year, self.ports.records.next_sequence(year).await?),
+                        submission: submission.id.clone(),
+                        title: submission.title.clone(),
+                        authors: submission.authors.clone(),
+                        basis: *basis,
+                        accepted_by: caller.person.clone(),
+                        accepted_at: now,
+                    };
+                    match self.ports.records.insert(&proposed).await {
+                        Ok(()) => proposed,
+                        Err(error) => self.ports.records.for_submission(id).await?.ok_or(error)?,
+                    }
                 };
-                self.ports.records.insert(&record).await?;
                 submission.status = SubmissionStatus::Accepted { record: record.id };
                 submission.conjectures = submission
                     .claims
@@ -372,7 +413,72 @@ impl App {
             }
         }
         submission.decision = Some(decision);
+        if matches!(submission.status, SubmissionStatus::Accepted { .. })
+            && let Some(version) = submission.current_version()
+        {
+            // Advance the public input only at an applied acceptance. A mutable
+            // status, recompiled PDF or a new draft never rewrites that snapshot.
+            let mut snapshot = submission.clone();
+            if let Some(previous) = submission
+                .published_progress
+                .as_ref()
+                .and_then(|p| p.publication.as_deref())
+            {
+                for prior in &previous.versions {
+                    if prior.number < version.number
+                        && let Some(saved) = snapshot
+                            .versions
+                            .iter_mut()
+                            .find(|v| v.number == prior.number)
+                    {
+                        *saved = prior.clone();
+                    }
+                }
+            }
+            snapshot.published_progress = None;
+            submission.published_progress = Some(PublishedProgress {
+                version: version.number,
+                claims_revision: submission.claims_revision,
+                formalization: submission.formalization.clone(),
+                conjectures: submission.conjectures.clone(),
+                publication: Some(Box::new(snapshot)),
+            });
+        }
+        if matches!(submission.status, SubmissionStatus::Accepted { .. })
+            && submission.kind != SubmissionKind::Conjecture
+            && submission.analysis_visibility == Visibility::Public
+        {
+            submission.problem_check_requested = true;
+        }
         self.save(&mut submission).await?;
+        self.enqueue_accepted_explanation(&submission).await?;
+        if matches!(submission.status, SubmissionStatus::Accepted { .. })
+            && submission.kind != SubmissionKind::Conjecture
+            && submission.analysis_visibility == Visibility::Public
+        {
+            self.ports
+                .queue
+                .enqueue(&submission.id, crate::ports::JobKind::OpenProblems)
+                .await?;
+        }
         Ok(submission)
+    }
+
+    async fn enqueue_accepted_explanation(&self, paper: &Submission) -> CoreResult<()> {
+        if matches!(paper.status, SubmissionStatus::Accepted { .. })
+            && paper.current_version().is_some_and(|v| {
+                !v.plain_language.as_ref().is_some_and(|e| {
+                    e.version == v.number
+                        && e.claims_revision == paper.claims_revision
+                        && e.source_sha256 == v.archive.sha256
+                })
+            })
+        {
+            self.ports
+                .queue
+                .enqueue(&paper.id, crate::ports::JobKind::PaperExplanation)
+                .await?;
+        }
+        Ok(())
     }
 }

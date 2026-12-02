@@ -1,9 +1,12 @@
+import { t, setLocale, useLocale } from '../i18n/locale';
+import { ArchiveSearch } from './ArchiveSearch';
 import { useState } from 'react';
-import { currentPath, devSignInHref, errorMessage } from '../api/client';
+import { errorMessage } from '../api/client';
 import { hasRole, useSession } from '../auth/session';
-import { ROLE_LABELS } from '../lib/labels';
 import { Link, useRouter } from '../routing/router';
 import type { Route } from '../routing/routes';
+import { BrandMark } from './BrandMark';
+import { GitHubLink } from './GitHubLink';
 
 function NavLink({ to, label, active }: { to: Route; label: string; active: boolean }) {
   return (
@@ -12,41 +15,15 @@ function NavLink({ to, label, active }: { to: Route; label: string; active: bool
       className={active ? 'nav-link active' : 'nav-link'}
       aria-current={active ? 'page' : undefined}
     >
-      {label}
+      {t(label)}
     </Link>
   );
 }
 
-/** Local preview identities: one click signs in as `dev:<name>`. */
-const PREVIEW_IDENTITIES = [
-  { name: 'author', label: 'Author' },
-  { name: 'editor', label: 'Editor' },
-  { name: 'helper', label: 'Contributor' },
-  { name: 'bob', label: 'Second contributor' },
-] as const;
-
-function PreviewBar({ current }: { current: string | null }) {
-  return (
-    <div className="preview-bar" role="region" aria-label="Local preview">
-      <span>Local preview, view as:</span>
-      {PREVIEW_IDENTITIES.map(({ name, label }) =>
-        current === `dev:${name}` ? (
-          <strong key={name} aria-current="true">
-            {label}
-          </strong>
-        ) : (
-          <a key={name} href={devSignInHref(name, currentPath())}>
-            {label}
-          </a>
-        ),
-      )}
-    </div>
-  );
-}
-
 export function Header() {
+  const locale = useLocale();
   const { route } = useRouter();
-  const { session, person, devSignIn, signIn, signOut } = useSession();
+  const { session, person, signIn, signOut } = useSession();
   const [menuOpen, setMenuOpen] = useState(false);
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const k = route.kind;
@@ -54,47 +31,77 @@ export function Header() {
 
   return (
     <header className="site-header">
-      {devSignIn ? <PreviewBar current={person?.id ?? null} /> : null}
-      <div className="site-header-inner">
+      <div className={`site-header-inner${staff ? ' has-staff-navigation' : ''}`}>
         <Link to={{ kind: 'home' }} className="wordmark">
-          wishpool
+          <BrandMark />
+          Mathesis
         </Link>
-        <nav className="site-nav" aria-label="Main">
+        <nav className="site-nav" aria-label={t('Main')}>
           <NavLink
             to={{ kind: 'papers' }}
-            label="Papers"
-            active={k === 'papers' || k === 'paper'}
+            label={t('Papers')}
+            active={k === 'papers' || k === 'paper' || k === 'result'}
           />
-          <NavLink to={{ kind: 'policy' }} label="Policy" active={k === 'policy'} />
-          <NavLink to={{ kind: 'submit' }} label="Submit" active={k === 'submit'} />
+          <NavLink
+            to={{ kind: 'conjectures' }}
+            label={t('Conjectures')}
+            active={k === 'conjectures' || k === 'conjecture'}
+          />
+          <NavLink
+            to={{ kind: 'formalizations' }}
+            label={t('Formalizations')}
+            active={
+              k === 'formalizations' ||
+              k === 'research_graph' ||
+              k === 'statement' ||
+              k === 'learn_lean'
+            }
+          />
+          <NavLink to={{ kind: 'submit' }} label={t('Submit')} active={k === 'submit'} />
           {person ? (
             <NavLink
               to={{ kind: 'submissions' }}
-              label="My papers"
-              active={k === 'submissions' || (k === 'submission' && !staff)}
+              label={t('My work')}
+              active={k === 'submissions' || (k === 'submission' && !route.staff)}
             />
           ) : null}
-          <NavLink
-            to={{ kind: 'contribute' }}
-            label="Contribute"
-            active={k === 'contribute' || k === 'tasks' || k === 'task' || k === 'contributors'}
-          />
           {staff ? (
             <NavLink
               to={{ kind: 'queue' }}
-              label="Review queue"
-              active={k === 'queue' || (k === 'submission' && staff)}
+              label={t('Review queue')}
+              active={k === 'queue' || (k === 'submission' && !!route.staff)}
             />
           ) : null}
           {hasRole(person, 'admin') ? (
-            <NavLink to={{ kind: 'people' }} label="People" active={k === 'people'} />
+            <NavLink to={{ kind: 'people' }} label={t('Accounts')} active={k === 'people'} />
           ) : null}
         </nav>
+        <ArchiveSearch />
+        <GitHubLink compact />
+        <div className="language-choice" role="group" aria-label={t('Language')}>
+          <button
+            type="button"
+            lang="en"
+            aria-pressed={locale === 'en'}
+            onClick={() => setLocale('en')}
+          >
+            English
+          </button>
+          <span aria-hidden="true">/</span>
+          <button
+            type="button"
+            lang="zh-Hans"
+            aria-pressed={locale === 'zh'}
+            onClick={() => setLocale('zh')}
+          >
+            中文
+          </button>
+        </div>
         <div className="account">
           {session.status === 'loading' ? <span className="muted small">…</span> : null}
           {session.status === 'anonymous' || session.status === 'error' ? (
             <button type="button" className="button button-quiet" onClick={() => signIn()}>
-              Sign in
+              {t('Sign in')}
             </button>
           ) : null}
           {person ? (
@@ -112,11 +119,9 @@ export function Header() {
                 <div className="user-panel">
                   <p className="user-name">{person.display_name}</p>
                   {person.email ? <p className="muted small">{person.email}</p> : null}
-                  <p className="small">
-                    {person.roles.length === 0
-                      ? 'No editorial roles'
-                      : person.roles.map((r) => ROLE_LABELS[r]).join(', ')}
-                  </p>
+                  {hasRole(person, 'admin') ? (
+                    <p className="small muted">{t('Administrator')}</p>
+                  ) : null}
                   <button
                     type="button"
                     className="button button-quiet"
@@ -128,7 +133,7 @@ export function Header() {
                       );
                     }}
                   >
-                    Sign out
+                    {t('Sign out')}
                   </button>
                   {signOutError ? <p className="form-error">{signOutError}</p> : null}
                 </div>

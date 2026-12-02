@@ -1,4 +1,54 @@
+import type { ResearchProblem, ResearchProblemSummary } from './types';
 import type {
+  FormalizationWork,
+  FormalizationControl,
+  CheckedContribution,
+  NewIntermediate,
+  ReusingAttempt,
+  ResultUse,
+} from './types';
+import type { ResearchGraph } from './types';
+import type {
+  FeedbackKind,
+  FeedbackPreview,
+  FeedbackProposal,
+  FeedbackView,
+  FeedbackExport,
+  FeedbackReadbackRequest,
+} from './types';
+import type { BindingProfileEntry } from './types';
+import type {
+  PrivateBindingView,
+  PublicBindingBoard,
+  NewBindingBoard,
+  NewBindingContribution,
+  NewBindingChallenge,
+  BindingDirectoryEntry,
+} from './types';
+import type {
+  KnowledgeCapabilities,
+  ResearchView,
+  NewResearchObligation,
+  ResearchAttemptInput,
+  ResearchAttempt,
+  LeanPreflight,
+} from './types';
+import type {
+  LeanDeposit,
+  FormalizationOpportunity,
+  NewLeanDeposit,
+  MyCmaStatus,
+  ErrorReport,
+  NewErrorReport,
+  StatementDetail,
+  Supporter,
+  ConjectureSummary,
+  ConjectureDetail,
+  Entrant,
+  AttemptView,
+  LeaderboardRow,
+  EntrantProfile,
+  SolveNotification,
   ClaimConfirmation,
   Contribution,
   ContributionMode,
@@ -9,13 +59,15 @@ import type {
   DonationGrant,
   DonationPatch,
   FileReport,
-  FormalVerification,
   Listing,
   NewContribution,
   NewJudgement,
   NewPaper,
+  PrepareSubmission,
+  SubmitPrepared,
   PaperAnalysis,
   PaperSummary,
+  CollectedPaper,
   Person,
   PolicyDocument,
   Problem,
@@ -156,12 +208,20 @@ export function buildQuery(params: { [key: string]: QueryValue }): string {
   return text === '' ? '' : `?${text}`;
 }
 
+export interface PaperQuery extends PageParams {
+  q?: string;
+  author?: string;
+  msc?: string;
+  kind?: 'paper' | 'note' | 'conjecture' | 'methodology' | '';
+  exclude_kind?: 'paper' | 'note' | 'conjecture' | 'methodology';
+}
+
 export interface PageParams {
   before?: string | null;
   limit?: number;
 }
 
-export type SubmissionScope = 'mine' | 'queue';
+export type SubmissionScope = 'mine' | 'queue' | 'removed' | 'all';
 
 export interface TaskQuery extends PageParams {
   kind?: TaskKind | '';
@@ -190,31 +250,131 @@ export const UPLOAD_FIELDS = { metadata: 'metadata', source: 'source', note: 'no
  * The multipart body of `POST /submissions`: `metadata` is the JSON text of
  * `NewPaper`, `source` the LaTeX file (.tex, .zip or .tar.gz).
  */
-export function uploadBody(metadata: NewPaper, source: File): FormData {
+export function uploadBody(metadata: NewPaper | PrepareSubmission, source?: File): FormData {
   const form = new FormData();
   form.append(UPLOAD_FIELDS.metadata, JSON.stringify(metadata));
-  form.append(UPLOAD_FIELDS.source, source, source.name);
+  if (source) form.append(UPLOAD_FIELDS.source, source, source.name);
   return form;
 }
 
 /** The multipart body of `POST /submissions/{id}/versions`. */
-export function versionBody(source: File, note: string): FormData {
+export function versionBody(source: File, note: string, processingConsent?: string): FormData {
   const form = new FormData();
   form.append(UPLOAD_FIELDS.source, source, source.name);
   form.append(UPLOAD_FIELDS.note, note);
+  if (processingConsent) form.append('processing_consent', processingConsent);
   return form;
 }
 
 export interface ApiClient {
+  paperResearch(
+    record: string,
+    version?: number,
+    options?: RequestOptions,
+  ): Promise<import('./types').PaperResearch>;
+  sharedFormalizationRequests(
+    options?: RequestOptions,
+  ): Promise<import('./types').SharedRequestsSnapshot>;
+  requestDiscussion(
+    number: number,
+    before?: string,
+    options?: RequestOptions,
+  ): Promise<Listing<import('./types').RequestDiscussionComment>>;
+  postRequestDiscussion(
+    number: number,
+    input: { nonce: string; body: string },
+  ): Promise<import('./types').RequestDiscussionComment>;
+  sharedRequestLeaderboard(
+    period: 'all' | 'month',
+    options?: RequestOptions,
+  ): Promise<import('./types').SharedRequestBoard>;
+  listResearchProblems(
+    page?: PageParams,
+    options?: RequestOptions,
+  ): Promise<Listing<ResearchProblemSummary>>;
+  getResearchProblem(
+    id: string,
+    options?: RequestOptions,
+    before?: string,
+  ): Promise<ResearchProblem>;
+
+  feedbackObservation(
+    id: string,
+    key: string,
+    request: string,
+    o?: RequestOptions,
+  ): Promise<Record<string, unknown>>;
+  feedbacks(id: string, o?: RequestOptions): Promise<FeedbackProposal[]>;
+  feedback(id: string, key: string, o?: RequestOptions): Promise<FeedbackView>;
+  previewFeedback(id: string, input: FeedbackKind): Promise<FeedbackPreview>;
+  prepareFeedback(
+    id: string,
+    input: { kind: FeedbackKind; preview_digest: string; preparation_consent: string },
+  ): Promise<FeedbackView>;
+  authorizeFeedback(
+    id: string,
+    key: string,
+    input: { digest: string; license: string; consent: string; rights_asserted: boolean },
+  ): Promise<FeedbackView>;
+  revokeFeedback(id: string, key: string, reason: string): Promise<{ revoked: boolean }>;
+  exportFeedback(id: string, key: string): Promise<FeedbackExport>;
+  feedbackReadback(id: string, key: string, input: FeedbackReadbackRequest): Promise<FeedbackView>;
+  bindingProfile(
+    person: string,
+    before?: string,
+    o?: RequestOptions,
+  ): Promise<Listing<BindingProfileEntry>>;
+  bindings(before?: string, o?: RequestOptions): Promise<Listing<BindingDirectoryEntry>>;
+  binding(id: string, key: string, o?: RequestOptions): Promise<PublicBindingBoard>;
+  privateBindings(id: string, o?: RequestOptions): Promise<PrivateBindingView>;
+  publishBinding(id: string, input: NewBindingBoard): Promise<PublicBindingBoard>;
+  revokeBinding(id: string, key: string, reason: string): Promise<{ revoked: boolean }>;
+  contributeBinding(
+    id: string,
+    key: string,
+    input: NewBindingContribution,
+  ): Promise<PublicBindingBoard>;
+  challengeBinding(
+    id: string,
+    key: string,
+    input: NewBindingChallenge,
+  ): Promise<PublicBindingBoard>;
+  knowledgeCapabilities(o?: RequestOptions): Promise<KnowledgeCapabilities>;
+  research(id: string, o?: RequestOptions): Promise<ResearchView>;
+  adoptResearch(id: string, input: NewResearchObligation): Promise<ResearchView>;
+  stopResearch(id: string, key: string, reason: string): Promise<ResearchView>;
+  respondResearchTarget(
+    id: string,
+    key: string,
+    input: { digest: string; confirm: boolean; comment?: string },
+  ): Promise<ResearchView>;
+  submitResearchAttempt(
+    id: string,
+    key: string,
+    input: ResearchAttemptInput,
+  ): Promise<ResearchView>;
+  researchAttempt(
+    id: string,
+    key: string,
+    attempt: string,
+  ): Promise<{ attempt: ResearchAttempt; solution: string; modules: Record<string, string> }>;
+  recheckResearch(id: string, key: string, attempt: string): Promise<{ requested: boolean }>;
+
+  getCma(options?: RequestOptions): Promise<MyCmaStatus>;
+  setCmaWorkspace(input: { workspace_id: string; expected_revision: number }): Promise<MyCmaStatus>;
+  disconnectCma(): Promise<MyCmaStatus>;
   session(options?: RequestOptions): Promise<Session>;
   logout(): Promise<void>;
   policy(options?: RequestOptions): Promise<PolicyDocument>;
+  processingStatus(options?: RequestOptions): Promise<import('./types').ProcessingLane[]>;
   me(options?: RequestOptions): Promise<Person>;
   listPeople(page?: PageParams, options?: RequestOptions): Promise<Listing<Person>>;
   setRoles(id: string, roles: Role[]): Promise<Person>;
 
   // Authors.
-  createSubmission(metadata: NewPaper, source: File): Promise<Submission>;
+  prepareSubmission(metadata: PrepareSubmission, source: File): Promise<Submission>;
+  submitPrepared(id: string, request: SubmitPrepared): Promise<Submission>;
+  createSubmission(metadata: NewPaper, source?: File): Promise<Submission>;
   listSubmissions(
     scope: SubmissionScope,
     page?: PageParams,
@@ -222,15 +382,24 @@ export interface ApiClient {
   ): Promise<Listing<Submission>>;
   getSubmission(id: string, options?: RequestOptions): Promise<Submission>;
   confirmClaims(id: string, claims: ClaimConfirmation[]): Promise<Submission>;
-  uploadVersion(id: string, source: File, note: string): Promise<Submission>;
+  uploadVersion(
+    id: string,
+    source: File,
+    note: string,
+    processingConsent?: string,
+  ): Promise<Submission>;
   withdrawSubmission(id: string): Promise<Submission>;
+  removeSubmission(id: string): Promise<Submission>;
+  restoreSubmission(id: string): Promise<Submission>;
   setContributors(id: string, open: boolean): Promise<Submission>;
   setVisibility(
     id: string,
     visibility: Exclude<AnalysisVisibility, 'undecided'>,
   ): Promise<Submission>;
+  grantArchiveConsent(id: string): Promise<Submission>;
   getAnalysis(id: string, options?: RequestOptions): Promise<PaperAnalysis>;
   previewDecision(id: string, options?: RequestOptions): Promise<Decision>;
+  reviewSummary(id: string, options?: RequestOptions): Promise<import('./types').ReviewSummary>;
   referee(id: string, options?: RequestOptions): Promise<RefereeFile>;
   respondFormalization(
     id: string,
@@ -238,27 +407,128 @@ export interface ApiClient {
     response: { approve: boolean; reason?: string },
   ): Promise<Submission>;
 
+  respondLeanStatement(
+    id: string,
+    response: { digest: string; confirm: boolean; comment?: string },
+  ): Promise<Submission>;
+
   // Editors.
   fileReport(id: string, stage: ReportedStage, report: FileReport): Promise<Submission>;
   judgeClaim(id: string, claim: string, judgement: NewJudgement): Promise<ClaimJudgement>;
   adoptJudgements(id: string): Promise<Submission>;
   applyDecision(id: string): Promise<Submission>;
-  setFormalRepository(id: string, repository: string): Promise<Submission>;
   proposeFormalization(id: string, claim: string, reason: string): Promise<Submission>;
-  startFormalization(id: string, claim: string): Promise<Submission>;
-  verifyFormalization(
-    id: string,
-    claim: string,
-    verification: FormalVerification,
-  ): Promise<Submission>;
   updateConjecture(id: string, claim: string, state: ConjectureState): Promise<Submission>;
   generateTasks(id: string): Promise<TaskGeneration>;
+  respondToFinding(
+    id: string,
+    response: import('./types').NewFindingResponse,
+  ): Promise<RefereeFile>;
   restartReferee(id: string): Promise<RefereeFile>;
   sendFeedback(id: string, letter: SendFeedback): Promise<FeedbackLetter>;
 
+  supporters(options?: RequestOptions): Promise<Supporter[]>;
+  getStatement(record: string, claim: string, options?: RequestOptions): Promise<StatementDetail>;
+  reportError(record: string, body: NewErrorReport): Promise<ErrorReport>;
+  errorReports(record: string, options?: RequestOptions): Promise<ErrorReport[]>;
+  errorNotifications(options?: RequestOptions): Promise<ErrorReport[]>;
+  submitStatementAttempt(
+    record: string,
+    claim: string,
+    solution: string,
+    as_agent?: string,
+    note?: string,
+  ): Promise<AttemptView>;
+  myStatementAttempts(
+    record: string,
+    claim: string,
+    options?: RequestOptions,
+  ): Promise<AttemptView[]>;
+  listConjectures(
+    page?: PageParams & { status?: 'open' | 'solved' | 'disproved' },
+    options?: RequestOptions,
+  ): Promise<Listing<ConjectureSummary>>;
+
+  formalizationWork(
+    record: string,
+    claim: string,
+    options?: RequestOptions,
+  ): Promise<FormalizationWork>;
+  controlFormalization(
+    record: string,
+    claim: string,
+    body: FormalizationControl,
+  ): Promise<FormalizationWork>;
+  checkedContributions(
+    record: string,
+    claim: string,
+    options?: RequestOptions,
+  ): Promise<CheckedContribution[]>;
+  submitIntermediate(record: string, claim: string, body: NewIntermediate): Promise<AttemptView>;
+  submitReusingAttempt(record: string, claim: string, body: ReusingAttempt): Promise<AttemptView>;
+  resultUses(record: string, claim: string, options?: RequestOptions): Promise<ResultUse[]>;
+  getConjecture(record: string, claim: string, options?: RequestOptions): Promise<ConjectureDetail>;
+  submitAttempt(
+    record: string,
+    claim: string,
+    solution: string,
+    as_agent?: string,
+    note?: string,
+  ): Promise<AttemptView>;
+  getAttempt(id: string, options?: RequestOptions): Promise<AttemptView>;
+  myAttempts(record: string, claim: string, options?: RequestOptions): Promise<AttemptView[]>;
+  leaderboard(
+    period?: 'all' | 'month',
+    entrants?: 'all' | 'people' | 'agents',
+    options?: RequestOptions,
+  ): Promise<LeaderboardRow[]>;
+  entrantProfile(id: string, options?: RequestOptions): Promise<EntrantProfile>;
+  formalizationLeaderboard(
+    period?: 'all' | 'month',
+    entrants?: 'all' | 'people' | 'agents',
+    options?: RequestOptions,
+  ): Promise<LeaderboardRow[]>;
+  agents(options?: RequestOptions): Promise<Entrant[]>;
+  createAgent(name: string): Promise<Entrant>;
+  renameAgent(id: string, name: string): Promise<Entrant>;
+  retireAgent(id: string): Promise<Entrant>;
+  notifications(options?: RequestOptions): Promise<SolveNotification[]>;
+
+  formalizationOpportunities(
+    query?: PageParams & { q?: string; kind?: string; status?: string; basis?: string },
+    options?: RequestOptions,
+  ): Promise<Listing<FormalizationOpportunity>>;
+  submitFormalization(body: NewLeanDeposit): Promise<LeanDeposit>;
+  preflightFormalization(body: NewLeanDeposit): Promise<LeanPreflight>;
+  formalizations(page?: PageParams, options?: RequestOptions): Promise<Listing<LeanDeposit>>;
+  verifyFormalization(
+    id: string,
+    record: string,
+    claim: string,
+    expectedTarget?: string,
+    solution?: string,
+  ): Promise<AttemptView>;
   // Public papers.
-  listPapers(page?: PageParams, options?: RequestOptions): Promise<Listing<PaperSummary>>;
+  listPapers(page?: PaperQuery, options?: RequestOptions): Promise<Listing<PaperSummary>>;
   getPaper(record: string, options?: RequestOptions): Promise<PublicPaper>;
+  listCollectedPapers(
+    page?: PaperQuery,
+    options?: RequestOptions,
+  ): Promise<Listing<CollectedPaper>>;
+  getCollectedPaper(
+    record: string,
+    version?: string,
+    options?: RequestOptions,
+  ): Promise<CollectedPaper>;
+  collectedKnowledge(
+    record: string,
+    version: string,
+    options?: RequestOptions,
+  ): Promise<import('./types').CollectedKnowledge>;
+  researchGraph(
+    query?: { focus?: string; q?: string; before?: string; limit?: number },
+    options?: RequestOptions,
+  ): Promise<ResearchGraph>;
 
   // Contributors.
   listTasks(query?: TaskQuery, options?: RequestOptions): Promise<Listing<Task>>;
@@ -304,7 +574,8 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
       throw new ApiError({
         status: 0,
         code: 'network',
-        detail: 'The server could not be reached. Check your connection and try again.',
+        detail:
+          'The server could not be reached. The request could not be confirmed; reload the page data when your connection is back to see the current state.',
       });
     }
     if (!response.ok) throw await parseErrorResponse(response);
@@ -327,6 +598,51 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
   const page = (p: PageParams) => ({ before: p.before, limit: p.limit });
 
   const client: ApiClient = {
+    feedbackObservation: (id, key, r, o) =>
+      request('GET', sub(id, `/feedback/${seg(key)}/observations/${seg(r)}`), undefined, o),
+    feedbacks: (id, o) => request('GET', sub(id, '/feedback'), undefined, o),
+    feedback: (id, key, o) => request('GET', sub(id, `/feedback/${seg(key)}`), undefined, o),
+    previewFeedback: (id, input) => request('POST', sub(id, '/feedback/preview'), input),
+    prepareFeedback: (id, input) => request('POST', sub(id, '/feedback'), input),
+    authorizeFeedback: (id, key, input) =>
+      request('POST', sub(id, `/feedback/${seg(key)}/authorize`), input),
+    revokeFeedback: (id, key, reason) =>
+      request('POST', sub(id, `/feedback/${seg(key)}/revoke`), { reason }),
+    exportFeedback: (id, key) => request('POST', sub(id, `/feedback/${seg(key)}/export`), {}),
+    feedbackReadback: (id, key, input) =>
+      request('POST', sub(id, `/feedback/${seg(key)}/readback`), input),
+    bindingProfile: (person, before, o) =>
+      request(
+        'GET',
+        api(`/binding-contributors/${seg(person)}`) + (before ? '?before=' + seg(before) : ''),
+        undefined,
+        o,
+      ),
+    bindings: (before, o) =>
+      request('GET', api('/bindings') + (before ? '?before=' + seg(before) : ''), undefined, o),
+    binding: (id, key, o) => request('GET', api(`/bindings/${seg(id)}/${seg(key)}`), undefined, o),
+    privateBindings: (id, o) => request('GET', sub(id, '/bindings'), undefined, o),
+    publishBinding: (id, input) => request('POST', sub(id, '/bindings'), input),
+    revokeBinding: (id, key, reason) =>
+      request('POST', sub(id, `/bindings/${seg(key)}/revoke`), { reason }),
+    contributeBinding: (id, key, input) =>
+      request('POST', api(`/bindings/${seg(id)}/${seg(key)}/contributions`), input),
+    challengeBinding: (id, key, input) =>
+      request('POST', api(`/bindings/${seg(id)}/${seg(key)}/challenges`), input),
+    processingStatus: (o) => request('GET', api('/staff/processing'), undefined, o),
+    knowledgeCapabilities: (o) => request('GET', api('/knowledge/capabilities'), undefined, o),
+    research: (id, o) => request('GET', sub(id, '/research'), undefined, o),
+    adoptResearch: (id, input) => request('POST', sub(id, '/research'), input),
+    stopResearch: (id, key, reason) =>
+      request('POST', sub(id, `/research/${seg(key)}/stop`), { reason }),
+    respondResearchTarget: (id, key, input) =>
+      request('POST', sub(id, `/research/${seg(key)}/target/response`), input),
+    submitResearchAttempt: (id, key, input) =>
+      request('POST', sub(id, `/research/${seg(key)}/attempts`), input),
+    researchAttempt: (id, key, attempt) =>
+      request('GET', sub(id, `/research/${seg(key)}/attempts/${seg(attempt)}`)),
+    recheckResearch: (id, key, attempt) =>
+      request('POST', sub(id, `/research/${seg(key)}/attempts/${seg(attempt)}/recheck`)),
     session: (o) => request('GET', '/auth/session', undefined, o),
     logout: () => request('POST', '/auth/logout'),
     policy: (o) => request('GET', api('/policy'), undefined, o),
@@ -334,22 +650,35 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
     listPeople: (p = {}, o) => request('GET', api(`/people${buildQuery(page(p))}`), undefined, o),
     setRoles: (id, roles) => request('PUT', api(`/people/${seg(id)}/roles`), { roles }),
 
+    prepareSubmission: (metadata, source) =>
+      request('POST', api('/submissions/prepare'), uploadBody(metadata, source)),
+    submitPrepared: (id, input) => request('POST', sub(id, '/submit'), input),
     createSubmission: (metadata, source) =>
       request('POST', api('/submissions'), uploadBody(metadata, source)),
     listSubmissions: (scope, p = {}, o) =>
       request('GET', api(`/submissions${buildQuery({ scope, ...page(p) })}`), undefined, o),
     getSubmission: (id, o) => request('GET', sub(id), undefined, o),
     confirmClaims: (id, claims) => request('POST', sub(id, '/claims'), { claims }),
-    uploadVersion: (id, source, note) =>
-      request('POST', sub(id, '/versions'), versionBody(source, note)),
+    uploadVersion: (id, source, note, processingConsent) =>
+      request('POST', sub(id, '/versions'), versionBody(source, note, processingConsent)),
     withdrawSubmission: (id) => request('POST', sub(id, '/withdraw')),
+    removeSubmission: (id) => request('DELETE', sub(id)),
+    restoreSubmission: (id) => request('POST', sub(id, '/restore')),
     setContributors: (id, open) => request('PUT', sub(id, '/contributors'), { open }),
     setVisibility: (id, visibility) => request('PUT', sub(id, '/visibility'), { visibility }),
+    grantArchiveConsent: (id) =>
+      request('POST', sub(id, '/archive-consent'), {
+        marker: 'public-archive-2026-11-12',
+      }),
     getAnalysis: (id, o) => request('GET', sub(id, '/analysis'), undefined, o),
     previewDecision: (id, o) => request('GET', sub(id, '/decision'), undefined, o),
+    reviewSummary: (id, o) => request('GET', sub(id, '/review-summary'), undefined, o),
     referee: (id, o) => request('GET', sub(id, '/referee'), undefined, o),
     respondFormalization: (id, claim, response) =>
       request('POST', sub(id, `/formalization/items/${seg(claim)}/response`), response),
+
+    respondLeanStatement: (id, response) =>
+      request('POST', sub(id, '/lean-statement/response'), response),
 
     fileReport: (id, stage, report) =>
       request('POST', sub(id, `/stages/${seg(stage)}/reports`), report),
@@ -357,22 +686,160 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
       request('POST', sub(id, `/claims/${seg(claim)}/judgements`), judgement),
     adoptJudgements: (id) => request('POST', sub(id, '/escape/adopt')),
     applyDecision: (id) => request('POST', sub(id, '/decision')),
-    setFormalRepository: (id, repository) =>
-      request('PUT', sub(id, '/formalization/repository'), { repository }),
     proposeFormalization: (id, claim, reason) =>
       request('POST', sub(id, '/formalization/items'), { claim, reason }),
-    startFormalization: (id, claim) =>
-      request('POST', sub(id, `/formalization/items/${seg(claim)}/start`)),
-    verifyFormalization: (id, claim, verification) =>
-      request('POST', sub(id, `/formalization/items/${seg(claim)}/verification`), verification),
     updateConjecture: (id, claim, state) =>
       request('PUT', sub(id, `/conjectures/${seg(claim)}`), { state }),
     generateTasks: (id) => request('POST', sub(id, '/tasks')),
+    respondToFinding: (id, response) => request('POST', sub(id, '/review/responses'), response),
     restartReferee: (id) => request('POST', sub(id, '/referee/restart')),
     sendFeedback: (id, letter) => request('POST', sub(id, '/referee/letters'), letter),
 
-    listPapers: (p = {}, o) => request('GET', api(`/papers${buildQuery(page(p))}`), undefined, o),
+    formalizationWork: (r, c, o) =>
+      request('GET', api(`/papers/${seg(r)}/statements/${seg(c)}/work`), undefined, o),
+    controlFormalization: (r, c, body) =>
+      request('PUT', api(`/papers/${seg(r)}/statements/${seg(c)}/work`), body),
+    checkedContributions: (r, c, o) =>
+      request('GET', api(`/papers/${seg(r)}/statements/${seg(c)}/contributions`), undefined, o),
+    submitIntermediate: (r, c, body) =>
+      request('POST', api(`/papers/${seg(r)}/statements/${seg(c)}/contributions`), body),
+    submitReusingAttempt: (r, c, body) =>
+      request('POST', api(`/papers/${seg(r)}/statements/${seg(c)}/reuse`), body),
+    resultUses: (r, c, o) =>
+      request('GET', api(`/papers/${seg(r)}/statements/${seg(c)}/uses`), undefined, o),
+    getConjecture: (r, c, o) =>
+      request('GET', api(`/conjectures/${seg(r)}/${seg(c)}`), undefined, o),
+    submitAttempt: (r, c, solution, as_agent, note = '') =>
+      request('POST', api(`/conjectures/${seg(r)}/${seg(c)}/attempts`), {
+        solution,
+        as_agent,
+        note,
+      }),
+    getAttempt: (id, o) => request('GET', api(`/attempts/${seg(id)}`), undefined, o),
+    myAttempts: (r, c, o) =>
+      request('GET', api(`/conjectures/${seg(r)}/${seg(c)}/attempts/mine`), undefined, o),
+    leaderboard: (period = 'all', entrants = 'all', o) =>
+      request('GET', api(`/leaderboard${buildQuery({ period, entrants })}`), undefined, o),
+    entrantProfile: (id, o) => request('GET', api(`/entrants/${seg(id)}`), undefined, o),
+    paperResearch: (record, version, o) =>
+      request(
+        'GET',
+        api(`/papers/${seg(record)}/research${buildQuery({ version })}`),
+        undefined,
+        o,
+      ),
+    sharedFormalizationRequests: (o) =>
+      request('GET', api('/formalization-requests'), undefined, o),
+    requestDiscussion: (number, before, o) =>
+      request(
+        'GET',
+        api(`/formalization-requests/${number}/discussion${buildQuery({ before })}`),
+        undefined,
+        o,
+      ),
+    postRequestDiscussion: (number, input) =>
+      request('POST', api(`/formalization-requests/${number}/discussion`), input),
+    sharedRequestLeaderboard: (period, o) =>
+      request(
+        'GET',
+        api(
+          `/formalization-requests/leaderboard${buildQuery({ period, include_paper_targets: 'true' })}`,
+        ),
+        undefined,
+        o,
+      ),
+    formalizationLeaderboard: (period = 'all', entrants = 'all', o) =>
+      request(
+        'GET',
+        api(`/leaderboard/formalizations${buildQuery({ period, entrants })}`),
+        undefined,
+        o,
+      ),
+    agents: (o) => request('GET', api('/me/agents'), undefined, o),
+    createAgent: (name) => request('POST', api('/me/agents'), { name }),
+    renameAgent: (id, name) => request('PATCH', api(`/me/agents/${seg(id)}`), { name }),
+    retireAgent: (id) => request('DELETE', api(`/me/agents/${seg(id)}`)),
+    notifications: (o) => request('GET', api('/me/notifications'), undefined, o),
+    supporters: (o) => request('GET', api('/supporters'), undefined, o),
+    getStatement: (r, c, o) =>
+      request('GET', api(`/papers/${seg(r)}/statements/${seg(c)}`), undefined, o),
+    reportError: (r, b) => request('POST', api(`/papers/${seg(r)}/errors`), b),
+    errorReports: (r, o) => request('GET', api(`/papers/${seg(r)}/errors`), undefined, o),
+    errorNotifications: (o) => request('GET', api('/me/error-notifications'), undefined, o),
+    submitStatementAttempt: (r, c, solution, as_agent, note) =>
+      request('POST', api(`/papers/${seg(r)}/statements/${seg(c)}/attempts`), {
+        solution,
+        as_agent,
+        note,
+      }),
+    myStatementAttempts: (r, c, o) =>
+      request('GET', api(`/papers/${seg(r)}/statements/${seg(c)}/attempts/mine`), undefined, o),
+    listResearchProblems: (p = {}, o) =>
+      request('GET', api(`/research-problems${buildQuery(page(p))}`), undefined, o),
+    getResearchProblem: (id, o, before) =>
+      request('GET', api(`/research-problems/${seg(id)}${buildQuery({ before })}`), undefined, o),
+    listConjectures: (p = {}, o) =>
+      request(
+        'GET',
+        api(`/conjectures${buildQuery({ ...page(p), status: p.status })}`),
+        undefined,
+        o,
+      ),
+    formalizationOpportunities: (p = {}, o) =>
+      request(
+        'GET',
+        api(
+          `/formalizations/opportunities${buildQuery({ ...page(p), q: p.q, kind: p.kind, status: p.status, basis: p.basis })}`,
+        ),
+        undefined,
+        o,
+      ),
+    preflightFormalization: (body) => request('POST', api('/formalizations/preflight'), body),
+    submitFormalization: (body) => request('POST', api('/formalizations'), body),
+    formalizations: (p = {}, o) =>
+      request('GET', api(`/formalizations${buildQuery(page(p))}`), undefined, o),
+    verifyFormalization: (id, record, claim, expectedTarget, solution) =>
+      request('POST', api(`/formalizations/${encodeURIComponent(id)}/attempts`), {
+        record,
+        claim,
+        expected_target: expectedTarget,
+        solution,
+      }),
+    listPapers: (p = {}, o) =>
+      request(
+        'GET',
+        api(
+          `/papers${buildQuery({ ...page(p), q: p.q, author: p.author, msc: p.msc, kind: p.kind, exclude_kind: p.exclude_kind })}`,
+        ),
+        undefined,
+        o,
+      ),
+    researchGraph: (query, o) =>
+      request('GET', api(`/research-graph${buildQuery(query ?? {})}`), undefined, o),
     getPaper: (record, o) => request('GET', api(`/papers/${seg(record)}`), undefined, o),
+    collectedKnowledge: (record, version, o) =>
+      request(
+        'GET',
+        api(`/collected-papers/${seg(record)}/knowledge${buildQuery({ version })}`),
+        undefined,
+        o,
+      ),
+    listCollectedPapers: (p = {}, o) =>
+      request(
+        'GET',
+        api(
+          `/collected-papers${buildQuery({ ...page(p), q: p.q, author: p.author, msc: p.msc, kind: p.kind, exclude_kind: p.exclude_kind })}`,
+        ),
+        undefined,
+        o,
+      ),
+    getCollectedPaper: (record, version, o) =>
+      request(
+        'GET',
+        api(`/collected-papers/${seg(record)}${buildQuery({ version })}`),
+        undefined,
+        o,
+      ),
 
     listTasks: (q = {}, o) =>
       request(
@@ -413,6 +880,9 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
       request('POST', api(`/contributions/${seg(id)}/review`), review),
     listContributors: (contributor, o) =>
       request('GET', api(`/contributors${buildQuery({ contributor })}`), undefined, o),
+    getCma: (o) => request('GET', api('/me/cma'), undefined, o),
+    setCmaWorkspace: (input) => request('PUT', api('/me/cma'), input),
+    disconnectCma: () => request('DELETE', api('/me/cma')),
     getDonation: (o) => request('GET', api('/donation'), undefined, o),
     updateDonation: (patch) => request('PATCH', api('/donation'), patch),
   };

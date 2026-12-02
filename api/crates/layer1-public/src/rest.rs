@@ -8,19 +8,27 @@ use axum::{
     response::IntoResponse,
     routing::{get, put},
 };
-use serde::{Deserialize, Serialize};
-use wishpool_core::{
+use mathesis_core::{
     app::App,
     ids::PersonId,
     model::{Role, Stage},
     policy::Policy,
 };
+use serde::{Deserialize, Serialize};
 
 use crate::{auth::AuthenticatedCaller, problems::Problem};
 
+mod bindings;
+mod cma;
+mod collected;
+mod deposits;
+mod feedback;
 mod network;
 mod papers;
+mod research;
 mod review;
+mod shared_requests;
+mod solving;
 
 pub(crate) type AppState = State<Arc<App>>;
 pub(crate) type ApiResult<T> = Result<T, Problem>;
@@ -39,13 +47,42 @@ pub(crate) struct Query<T>(pub(crate) T);
 
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .merge(solving::routes())
+        .merge(shared_requests::routes())
         .merge(papers::routes())
+        .merge(collected::routes())
         .merge(review::routes())
+        .merge(research::routes())
+        .merge(bindings::routes())
+        .merge(feedback::routes())
         .merge(network::routes())
+        .merge(cma::routes())
+        .merge(deposits::routes())
+        .route(
+            "/openapi.json",
+            get(|| async {
+                axum::response::Response::builder()
+                    .header("content-type", "application/json")
+                    .body(axum::body::Body::from(include_str!("openapi.json")))
+                    .unwrap()
+            }),
+        )
+        .route("/research-graph", get(research_graph))
+        .route("/knowledge/capabilities", get(knowledge_capabilities))
         .route("/policy", get(policy))
+        .route("/staff/processing", get(processing_status))
         .route("/me", get(me))
         .route("/people", get(list_people))
         .route("/people/{id}/roles", put(set_roles))
+        .layer(axum::middleware::map_response(
+            |mut response: axum::response::Response| async move {
+                response
+                    .headers_mut()
+                    .entry(axum::http::header::CACHE_CONTROL)
+                    .or_insert(axum::http::HeaderValue::from_static("no-store"));
+                response
+            },
+        ))
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -88,9 +125,20 @@ const STAGES: [(Stage, &str, &str); 4] = [
     (
         Stage::Escape,
         "Escape analysis",
-        "Each proved statement is judged bind-only or content. A content statement names escape witnesses: new propositions on its proof path that prior results do not give by instantiation, projection or normalisation.",
+        "Each proved statement is judged content, bind-only or undetermined against explicit prerequisites. Live intermediate or conclusion witnesses, literature evidence and mathematical utility are assessed separately.",
     ),
 ];
+
+async fn knowledge_capabilities(State(app): AppState) -> impl IntoResponse {
+    Json(app.knowledge_capabilities())
+}
+
+async fn processing_status(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+) -> ApiResult<Json<Vec<mathesis_core::ports::ProcessingLane>>> {
+    Ok(Json(app.processing_status(&caller).await?))
+}
 
 async fn policy(State(app): AppState) -> impl IntoResponse {
     let stages = STAGES
@@ -145,3 +193,13 @@ async fn set_roles(
 
 #[cfg(test)]
 mod tests;
+
+async fn research_graph(
+    State(app): AppState,
+    Query(query): Query<mathesis_core::app::ResearchGraphQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok((
+        [(axum::http::header::CACHE_CONTROL, "no-store")],
+        Json(app.research_graph(query).await?),
+    ))
+}

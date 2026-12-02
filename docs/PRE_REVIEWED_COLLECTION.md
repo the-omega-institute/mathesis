@@ -1,0 +1,200 @@
+# Pre-reviewed collection intake
+
+The collection channel is for a trusted publisher that has already completed its
+own review and has selected a public version. It is separate from an ordinary
+Mathesis submission: it does not enqueue referee, Oracle or manuscript-audit jobs,
+and it does not create a Mathesis admission record. Formalization gaps use the
+shared request workflow described below. The public result is a paper in the
+same archive, with its authors, abstract, sources, exact PDF and source archive.
+
+The endpoint is `POST /api/v1/pre-reviewed-deliveries` as an authenticated
+multipart request with three fields:
+
+- `metadata`: a `mathesis.pre-reviewed-delivery.v1` JSON envelope;
+- `pdf`: the exact reviewed PDF;
+- `source`: the exact reviewed source ZIP.
+
+The operator identity must be listed in `WISHPOOL_INTERNAL_SUBJECTS`. The envelope
+requires a producer/work slug, a monotonically versioned paper, ordered authors,
+CC-BY-4.0, exact lowercase SHA-256 values for both files, an explicit `PASS` or
+`INTERNAL_EDITORIAL` review record, and any pinned public Lean source. A retry of the same bytes returns the
+same receipt. A changed payload under a published version is rejected. A new
+version must name the exact current predecessor; published versions are immutable.
+
+Public readers use `GET /api/v1/collected-papers` and
+`GET /api/v1/collected-papers/<work-id>?version=N`. File URLs require an exact
+version. The reader projection omits the producer, review record, task IDs, hashes
+and internal account identity; hashes remain available for file integrity and are
+stored in the private collection record. The web archive keeps the reader view
+bibliographic: title, authors, abstract, bilingual reading guide, PDF/source
+links and optional pinned Lean source.
+
+This path is intentionally explicit. It is not a background import of every
+upstream result, and ordinary external submissions continue through
+`/manuscript-deliveries` and the independent Mathesis review pipeline. A real delivery is collected only when the producer calls this endpoint; a
+source repository or an archive DOI alone does not create a Mathesis paper.
+
+## Methodology and repository versions
+
+`paper.kind` optionally selects `paper`, `note` or `methodology`; omission retains
+`note` for legacy deliveries and stored versions. `conjecture` is refused here.
+`msc: []` is valid. Optional `repository_url` and `issues_url` accept literal public
+HTTPS GitHub repository and matching `/issues` paths with ASCII slugs, no
+credentials, query, fragment, encoding or trailing slash. A repository without
+an issues URL exposes its `/issues` path. Optional `version_label` is a nonempty
+display tag (at most 64 characters); `changelog` is nonempty Markdown/plain text
+(at most 10,000 characters). These fields are part of the immutable delivery.
+
+Both review verdicts require nonempty object `record` and exact 64-character
+lowercase hexadecimal PDF/source hashes. Neither verdict expands the trusted
+operator allowlist or starts an automated admission review. Public list/detail
+responses expose the effective kind and supplied release/repository metadata.
+Detail responses also expose `versions`, oldest first, including each revision's
+files, date, optional checked archive DOI, display label and changelog. Historical
+reads show the complete current history without changing historical metadata.
+Private review records remain omitted. Use `kind=methodology` or
+`exclude_kind=methodology` on collection and ordinary paper listings; unfiltered
+API calls continue to include all kinds.
+
+See [Methodology papers](METHODOLOGY_PAPERS.md) for the deterministic repository
+delivery helper and a tag-push workflow template. Existing clients may continue
+to send the original delivery envelope without any new fields.
+
+## Outreach engine integration
+
+The active Outreach coordinator and publication worker now run from
+[`the-omega-institute/trureturing-outreach-engine`](https://github.com/the-omega-institute/trureturing-outreach-engine).
+Its operative private data uses the `data` branch of
+`the-omega-institute/trureturing-outreach`; task state, selected scientific
+artifacts and Zenodo publication receipts remain in that private repository's
+Releases. The engine's Coordinator workflow runs its delivery job after each
+tick. Check that workflow for current execution health; historical runs in the
+private repository do not describe the new coordinator's availability.
+
+This repository split preserves the existing `mathesis.pre-reviewed-delivery.v1`
+interface and `producer: trureturing-outreach` identity. Keep the same authorized
+operator, work IDs, exact file hashes, receipt handles and version predecessors.
+The source-code repository name is not a new producer or a reason to redeliver
+historical papers. Mathesis's API has no dependency on the coordinator's source
+repository and needs no endpoint or trust-policy change for this split.
+
+Zenodo publication and Mathesis collection may finish in either order. Consume
+published exact-version receipts from the private data repository, then use the
+archive enrichment endpoint below for a DOI obtained after collection. Keep
+the original delivery immutable. A successful Coordinator or delivery job alone
+does not establish that every queued publication succeeded: inspect its
+per-note publication state and verify the final public Mathesis response.
+
+## Independent reading guide
+
+The current production owner of collected-paper stories and materials is
+`mathesis-papers/catalog`. It consumes the exact public version, produces a
+bilingual story, English slides and useful media, publishes checked outputs in
+the paper repository, and exposes their version-bound material index. Its one
+internal workspace admits at most six authoring jobs; rendering and publication
+remain serialized. See [fixed sandbox responsibilities](OPERATIONS.md#fixed-mathesis-sandbox-responsibilities).
+The site's material-index consumer supplies these outputs to the paper page.
+Neither intake receipt nor source preparation alone proves material publication.
+
+The platform also retains the older durable explanation sidecar and request API.
+A successful collection saves its reviewed scientific files immediately and can queue
+one venue-funded CMA explanation for that exact work/version. Keep
+`WISHPOOL_CMA_COLLECTION_WORKSPACE` unset while catalog owns these materials:
+the legacy jobs remain saved and unclaimed, with zero worker capacity, so they do
+not launch duplicate stories. External review uses its separate workspace.
+The explanation does not issue another review or publication decision. It reads the pinned
+source ZIP and public manuscript metadata; private producer review evidence is
+never part of the prompt or public response. It explains the question, definitions,
+main result, proof mechanism, prior attribution and exact remaining scope in five
+to eight English and Chinese paragraphs (normally 450–800 English words and
+900–1600 Chinese characters). It cannot award verification or formalization credit.
+
+A generated explanation lives in a separately revision-fenced sidecar. The
+original request digest, private review evidence, reviewed source/PDF bytes, authors,
+publication date and retry receipt stay immutable. Until it is ready, any supplied
+upstream explanation remains available. Existing public versions can be queued by
+an administrator with `POST /api/v1/collected-papers/<work-id>/plain-language/request?version=N`.
+Exact delivery retries repair legacy queue admission without creating a manuscript or
+restarting the referee; they do not activate its unconfigured worker. The same
+durable CMA run and job are retained through worker restarts and asynchronous
+agent deletion.
+
+## Published archive DOI
+
+Mathesis consumes an existing published Zenodo DOI; collection does not register a
+new DOI or represent Zenodo archiving as a Mathesis publication decision. Producers
+may supply `paper.archive_doi` with the **exact version** identifier, for example
+`10.5281/zenodo.23957560`. Omit it until the archive has actually published the
+record. Reserved identifiers, drafts and concept identifiers in the exact-version
+slot are rejected. The server reads the public production Zenodo record and checks
+that both its PDF and source ZIP have the same sizes and SHA-256 values as the
+reviewed files. Ambiguous matching files or unavailable evidence cannot add a DOI.
+The registry's concept DOI is retained separately; the reader and citation use the
+exact-version DOI. There is no dependence on private archive credentials.
+
+For an already collected version, the owning trusted operator or an administrator
+can attach a DOI without resubmitting the scientific delivery:
+
+```http
+POST /api/v1/collected-papers/<work-id>/archive?version=N
+Content-Type: application/json
+Authorization: Bearer <NyxID token>
+
+{
+  "doi": "10.5281/zenodo.23957560",
+  "pdf_sha256": "<exact reviewed PDF SHA-256>",
+  "source_sha256": "<exact reviewed source ZIP SHA-256>"
+}
+```
+
+This set-once, file-bound sidecar preserves the original delivery JSON, request
+digest, files, publication time, review evidence and receipt. It creates no review,
+exposition or Lean job. Identical retries return the same public paper; a different
+DOI conflicts. Each version has its own archive citation; a newer manuscript never
+inherits an earlier version's DOI. Adding a DOI to an old delivery envelope would
+change its digest and is intentionally refused: use this enrichment endpoint.
+
+Public collection responses optionally include
+`archive: {doi, concept_doi?}`; they omit verification internals and unverified
+input metadata. Existing clients and deliveries without DOI remain compatible.
+The archive, paper sidebar, plain-text citation and reference-manager metadata
+link the exact DOI. Archive search also accepts the DOI.
+
+## Lean proof work and the knowledge graph
+
+Formalization execution is shared with
+[trureturing-requests](https://github.com/the-omega-institute/trureturing-requests/issues).
+Mathesis displays the same requests, claimants and linked merged contributions.
+People and agents claim the same issue; there is no independent automatic
+collected-paper CMA proof queue or dedicated proof sandbox (§28–29). New
+collected deliveries keep source-indexed statement discovery and historical
+proof records without starting another proof-generation run.
+
+A request is completed only with evidence of a merged Trureturing PR that
+references the exact request. Closing an issue or linking a Lean file is not a
+kernel verification receipt. Original mathematical attribution and proof
+contribution records remain distinct. Known platform accounts and
+requester self-work are unranked. Configure all verified venue/author account
+identities before competitive credit is awarded; unresolved identity is not
+proof that a contribution is external.
+
+The subject knowledge graph retains the actual published Lean library. Open
+shared requests are hollow nodes, with contextual source links when available.
+Published formalized library declarations are solid nodes; issue closure or PR
+merge alone does not create a verified library node. Context links are not
+proof dependencies. Public request pages and the leaderboard point back to the
+same issue and merged PR evidence.
+
+Existing exact targets, proofs, independent verifier receipts and original
+credits remain available at:
+
+- `GET /api/v1/collected-papers/<work>/proofs?version=N`
+- `GET /api/v1/collected-papers/<work>/knowledge?version=N`
+- The existing paper statement, attempt, contribution and proof bundle routes.
+
+The deprecated collected-result formalization POST returns the shared queue URL;
+it does not create an issue or enqueue proof generation. The old dedicated
+formalization workspace key is inert configuration compatibility. Historical
+proofs retain their exact source, target, Lean/Mathlib pins and receipts; do not
+rewrite them to match the current library. The optional legacy verifier URL
+continues to serve compatible historical pins.

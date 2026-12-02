@@ -1,0 +1,64 @@
+# Copy to .github/workflows/deliver.yml in a paper repository.
+# Commit paper.pdf, manuscript/ and mathesis.json before tagging.
+# Configure repository variables MATHESIS_URL and MATHESIS_DELIVERY_REVISION
+# (an exact reviewed 40-character Mathesis commit), and secret MATHESIS_TOKEN.
+name: Deliver editorial methodology paper
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: mathesis-delivery-${{ github.repository }}
+  cancel-in-progress: false
+jobs:
+  deliver:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.sha }}
+          path: paper
+          persist-credentials: false
+      - name: Require a pinned delivery helper
+        env:
+          HELPER_REVISION: ${{ vars.MATHESIS_DELIVERY_REVISION }}
+        run: '[[ "$HELPER_REVISION" =~ ^[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@v4
+        with:
+          repository: the-omega-institute/mathesis
+          ref: ${{ vars.MATHESIS_DELIVERY_REVISION }}
+          path: mathesis
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Test and build the pinned native helper
+        id: ops
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f mathesis/sdk/operations/Cargo.toml && -f mathesis/sdk/operations/src/main.rs ]]; then
+            ops_dir=mathesis/sdk/operations
+            collection_tests=collection
+          elif [[ -f mathesis/sdk/catalog/Cargo.toml && -f mathesis/sdk/catalog/src/ops_main.rs ]]; then
+            ops_dir=mathesis/sdk/catalog
+            collection_tests=operations::collection
+          else
+            echo 'MATHESIS_DELIVERY_REVISION has no native mathesis-ops helper. Pin a reviewed revision containing the operations SDK or its legacy catalog helper.' >&2
+            exit 1
+          fi
+          cargo test --locked --manifest-path "$ops_dir/Cargo.toml" "$collection_tests"
+          cargo build --locked --release --manifest-path "$ops_dir/Cargo.toml" --target-dir "$ops_dir/target" --bin mathesis-ops
+          echo "binary=$ops_dir/target/release/mathesis-ops" >> "$GITHUB_OUTPUT"
+      - name: Validate and deliver immutable version
+        env:
+          OPS_BINARY: ${{ steps.ops.outputs.binary }}
+          MATHESIS_URL: ${{ vars.MATHESIS_URL }}
+          MATHESIS_TOKEN: ${{ secrets.MATHESIS_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          "$OPS_BINARY" deliver paper --dry-run > /dev/null
+          "$OPS_BINARY" deliver paper --auto-previous-version

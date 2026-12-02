@@ -24,6 +24,10 @@ pub struct Author {
     pub orcid: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub affiliation: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub google_scholar: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub website: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +56,23 @@ pub struct BlobRef {
 /// One uploaded version of the source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaperVersion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plain_language: Option<super::PaperExplanation>,
+    #[serde(default)]
+    pub explanation_generation: u32,
+    /// None means a legacy version was never indexed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bibliography: Option<super::Bibliography>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub delivery: Option<super::ManuscriptVersion>,
+    #[serde(default)]
+    pub evidence: Vec<super::EvidenceAttachment>,
+    /// The author's exact archive-consent marker for this source version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_consent: Option<ArchiveConsent>,
+    /// A verified permanent archive citation for this exact version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_record: Option<PaperArchive>,
     pub number: u32,
     pub archive: BlobRef,
     pub filename: String,
@@ -77,6 +98,8 @@ pub enum SubmissionStatus {
     /// Statements read from the source await the author's confirmation.
     Draft,
     InReview,
+    /// A private commissioned review has an audited result; no publication decision.
+    ReviewComplete,
     Accepted {
         record: RecordId,
     },
@@ -91,6 +114,7 @@ impl SubmissionStatus {
         match self {
             Self::Draft => "draft",
             Self::InReview => "in_review",
+            Self::ReviewComplete => "review_complete",
             Self::Accepted { .. } => "accepted",
             Self::NotAccepted => "not_accepted",
             Self::Withdrawn => "withdrawn",
@@ -102,8 +126,108 @@ impl SubmissionStatus {
     }
 }
 
-/// Who may read the analysis of an accepted paper. The author decides after
-/// acceptance; until then it is private.
+/// All submissions use the same sequence and review pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubmissionKind {
+    #[default]
+    Paper,
+    Note,
+    Conjecture,
+    Methodology,
+}
+
+/// Publication is the legacy default. Review-only requests never create public records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SubmissionPurpose {
+    #[default]
+    Publication,
+    ReviewOnly,
+}
+
+/// Typed conjectures become ordinary LaTeX sources before reading and storage.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TypedConjecture {
+    pub title: String,
+    pub statement: String,
+    #[serde(default)]
+    pub background: String,
+    #[serde(default)]
+    pub origin: String,
+}
+
+impl TypedConjecture {
+    pub fn source(&self, authors: &[Author]) -> CoreResult<Vec<u8>> {
+        require_text("title", &self.title, 1_000)?;
+        require_text("statement", &self.statement, 20_000)?;
+        if self.background.chars().count() > 50_000 || self.origin.chars().count() > 2_000 {
+            return Err(CoreError::invalid(
+                "background or origin exceeds its length limit",
+            ));
+        }
+        // The statement/background are untrusted TeX, just like uploaded source.
+        // Keep the generated wrapper intact so exactly one conjecture is read.
+        for text in [&self.statement, &self.background] {
+            if text.contains("\\begin{conjecture}")
+                || text.contains("\\end{conjecture}")
+                || text.contains("\\begin{document}")
+                || text.contains("\\end{document}")
+            {
+                return Err(CoreError::invalid(
+                    "type the mathematical text without document or conjecture environments",
+                ));
+            }
+        }
+        fn plain(text: &str) -> String {
+            text.chars()
+                .map(|c| match c {
+                    '\\' => "\\textbackslash{}".into(),
+                    '{' | '}' | '%' | '&' | '#' | '_' | '$' => format!("\\{c}"),
+                    '^' => "\\textasciicircum{}".into(),
+                    '~' => "\\textasciitilde{}".into(),
+                    _ => c.to_string(),
+                })
+                .collect()
+        }
+        Ok(format!(
+            r"\documentclass{{article}}
+\usepackage{{amsmath,amssymb,amsthm}}
+\newtheorem{{conjecture}}{{Conjecture}}
+\title{{{}}}
+\author{{{}}}
+\begin{{document}}
+\maketitle
+\begin{{abstract}}
+{}
+\end{{abstract}}
+\begin{{conjecture}}
+{}
+\end{{conjecture}}
+\paragraph{{Origin}} {}
+\end{{document}}
+",
+            plain(&self.title),
+            authors
+                .iter()
+                .map(|a| plain(&a.name))
+                .collect::<Vec<_>>()
+                .join(r" \and "),
+            self.background,
+            self.statement,
+            plain(&self.origin)
+        )
+        .into_bytes())
+    }
+}
+
+fn public_by_default() -> bool {
+    true
+}
+
+/// Public mathematical details after acceptance, selected at upload and
+/// changeable later. Legacy documents retain their undecided state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Visibility {
@@ -146,8 +270,108 @@ pub struct ConjectureFollowUp {
     pub updated_at: DateTime<Utc>,
 }
 
+/// Follow-up state for the immutable publication, retained when its author revises.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PublishedProgress {
+    pub version: u32,
+    pub claims_revision: u64,
+    pub formalization: FormalizationPlan,
+    pub conjectures: Vec<ConjectureFollowUp>,
+    /// Most recently accepted inputs, preserved before a new private revision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub publication: Option<Box<Submission>>,
+}
+
+pub const AI_PROCESSING_CONSENT_VERSION: &str = "ai-review-2026-10-11";
+/// Upload/submit action in the AI-review service; no separate checkbox receipt.
+pub const AI_PROCESSING_REQUEST_VERSION: &str = "ai-review-request-2026-10-29";
+/// Exact consent marker for publication of the accepted manuscript in a public archive.
+pub const PUBLIC_ARCHIVE_CONSENT_VERSION: &str = "public-archive-2026-11-12";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveConsent {
+    pub marker: String,
+    pub at: DateTime<Utc>,
+    pub version: u32,
+    pub source_sha256: String,
+}
+
+/// A DOI checked against both stored files of an accepted author version.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PaperArchive {
+    pub citation: super::ArchiveCitation,
+    pub pdf_sha256: String,
+    pub source_sha256: String,
+    pub checked_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveIndexEntry {
+    pub kind: ArchiveIndexKind,
+    pub id: String,
+    pub version: u32,
+    pub doi: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArchiveIndexKind {
+    Record,
+    Collected,
+}
+
+pub fn validate_public_archive_consent(marker: Option<&str>) -> CoreResult<()> {
+    if marker.is_some_and(|value| value != PUBLIC_ARCHIVE_CONSENT_VERSION) {
+        return Err(CoreError::invalid("invalid public archive consent marker"));
+    }
+    Ok(())
+}
+
+pub fn validate_processing_request(version: Option<&str>) -> CoreResult<&str> {
+    match version {
+        Some(version @ (AI_PROCESSING_CONSENT_VERSION | AI_PROCESSING_REQUEST_VERSION)) => {
+            Ok(version)
+        }
+        _ => Err(CoreError::invalid(
+            "a current AI review request version is required",
+        )),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessingConsent {
+    pub version: String,
+    pub at: DateTime<Utc>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Submission {
+    /// Reversible removal of a withdrawn submission from the author's work list.
+    /// Source bytes and producer delivery identity remain available for recovery.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub removed_from_work_at: Option<DateTime<Utc>>,
+    /// Upload-first draft; review is fenced until the author submits its metadata.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub intake: Option<SubmissionIntake>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub manuscript: Option<super::ManuscriptIdentity>,
+    #[serde(default)]
+    pub purpose: SubmissionPurpose,
+    /// Author-requested focus, bounded and treated as untrusted context.
+    #[serde(default)]
+    pub review_scope: String,
+    #[serde(default)]
+    pub processing_consent: Option<ProcessingConsent>,
+    /// Explicitly requested at new acceptance or by staff; legacy documents do
+    /// not opt into a backfill merely because reconciliation visits them.
+    #[serde(default)]
+    pub problem_check_requested: bool,
+    #[serde(default)]
+    pub conjecture_dependencies: Vec<super::ConfirmedDependency>,
+    #[serde(default)]
+    pub kind: SubmissionKind,
+    #[serde(default)]
+    pub lean_statements: Vec<super::LeanStatementAttempt>,
     pub id: SubmissionId,
     pub submitter: PersonId,
     pub title: String,
@@ -182,6 +406,8 @@ pub struct Submission {
     pub formalization: FormalizationPlan,
     #[serde(default)]
     pub conjectures: Vec<ConjectureFollowUp>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub published_progress: Option<PublishedProgress>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
     pub revision: u64,
@@ -190,6 +416,26 @@ pub struct Submission {
 /// Metadata the author supplies with an upload.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewPaper {
+    #[serde(default)]
+    pub title: Option<String>,
+    #[serde(default)]
+    pub abstract_text: Option<String>,
+    #[serde(default)]
+    pub purpose: SubmissionPurpose,
+    /// Author-requested focus, bounded and treated as untrusted context.
+    #[serde(default)]
+    pub review_scope: String,
+    #[serde(default)]
+    pub processing_consent: Option<String>,
+    /// Optional exact author consent. Absence preserves legacy/API behaviour.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive_consent: Option<String>,
+    #[serde(default)]
+    pub kind: SubmissionKind,
+    #[serde(default = "public_by_default")]
+    pub make_public_after_acceptance: bool,
+    #[serde(default)]
+    pub typed_conjecture: Option<TypedConjecture>,
     pub ai_disclosure: AiDisclosure,
     /// Overrides the authors read from `\author`.
     #[serde(default)]
@@ -204,17 +450,42 @@ pub struct NewPaper {
 
 impl NewPaper {
     pub fn validate(&self) -> CoreResult<()> {
+        if let Some(title) = &self.title {
+            require_text("title", title, 1000)?;
+        }
+        if self
+            .abstract_text
+            .as_ref()
+            .is_some_and(|text| text.chars().count() > 20_000)
+        {
+            return Err(CoreError::invalid("abstract exceeds 20000 characters"));
+        }
+        if self.review_scope.chars().count() > 5000 {
+            return Err(CoreError::invalid("review scope exceeds 5000 characters"));
+        }
+        if self.purpose == SubmissionPurpose::ReviewOnly && self.open_to_contributors {
+            return Err(CoreError::invalid(
+                "private review requests cannot invite public contributors",
+            ));
+        }
+        validate_processing_request(self.processing_consent.as_deref())?;
+        validate_public_archive_consent(self.archive_consent.as_deref())?;
+        if self.archive_consent.is_some()
+            && (self.purpose == SubmissionPurpose::ReviewOnly || !self.make_public_after_acceptance)
+        {
+            return Err(CoreError::invalid(
+                "public archive consent requires a public publication request",
+            ));
+        }
+        if self.typed_conjecture.is_some() && self.kind != SubmissionKind::Conjecture {
+            return Err(CoreError::invalid("typed input is only for conjectures"));
+        }
         require_text(
             "AI disclosure statement",
             &self.ai_disclosure.statement,
             5_000,
         )?;
-        for author in &self.authors {
-            require_text("author name", &author.name, 200)?;
-        }
-        if self.authors.len() > 50 {
-            return Err(CoreError::invalid("at most 50 authors"));
-        }
+        validate_authors(&self.authors)?;
         if let Some(value) = &self.doi {
             let id = normalise_doi(value);
             if !id.is_empty() && !is_doi(&id) {
@@ -234,9 +505,30 @@ impl NewPaper {
     }
 }
 
+fn valid_orcid(value: &str) -> bool {
+    let id = value
+        .trim()
+        .strip_prefix("https://orcid.org/")
+        .or_else(|| value.trim().strip_prefix("http://orcid.org/"))
+        .unwrap_or(value.trim());
+    let parts: Vec<&str> = id.split('-').collect();
+    parts.len() == 4
+        && parts[..3]
+            .iter()
+            .all(|part| part.len() == 4 && part.chars().all(|c| c.is_ascii_digit()))
+        && parts[3].len() == 4
+        && parts[3][..3].chars().all(|c| c.is_ascii_digit())
+        && parts[3]
+            .chars()
+            .last()
+            .is_some_and(|c| c.is_ascii_digit() || c == 'X')
+}
+
 /// The author's confirmation of one extracted statement.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClaimConfirmation {
+    #[serde(default)]
+    pub depends_on_conjectures: Vec<super::ConjectureRef>,
     pub id: ClaimId,
     pub kind: ClaimKind,
     pub role: ClaimRole,
@@ -260,6 +552,19 @@ impl Submission {
                 .authors
                 .iter()
                 .any(|a| a.person.as_ref() == Some(person))
+    }
+
+    pub fn approved_statement(&self, claim: &ClaimId) -> bool {
+        self.kind != SubmissionKind::Conjecture
+            && self.claim(claim).is_some_and(|c| !c.kind.is_open())
+            && self.formalization.item(claim).is_some_and(|i| {
+                matches!(
+                    i.state,
+                    super::ItemState::Approved
+                        | super::ItemState::InProgress
+                        | super::ItemState::Verified { .. }
+                )
+            })
     }
 
     pub fn is_open(&self) -> bool {
@@ -301,6 +606,15 @@ mod tests {
 
     fn new_paper(doi: Option<&str>) -> NewPaper {
         NewPaper {
+            title: None,
+            abstract_text: None,
+            purpose: Default::default(),
+            review_scope: Default::default(),
+            processing_consent: Some("ai-review-2026-10-11".into()),
+            archive_consent: None,
+            kind: crate::model::SubmissionKind::Paper,
+            make_public_after_acceptance: true,
+            typed_conjecture: None,
             ai_disclosure: AiDisclosure {
                 level: AiUse::None,
                 statement: "No AI was used.".into(),
@@ -352,4 +666,109 @@ mod tests {
         let paper: NewPaper = serde_json::from_value(json).unwrap();
         assert_eq!(paper.doi, None);
     }
+    #[test]
+    fn upload_checkbox_defaults_public_and_all_kinds_round_trip() {
+        let mut value = serde_json::to_value(new_paper(None)).unwrap();
+        value.as_object_mut().unwrap().remove("kind");
+        value
+            .as_object_mut()
+            .unwrap()
+            .remove("make_public_after_acceptance");
+        let legacy: NewPaper = serde_json::from_value(value).unwrap();
+        assert_eq!(legacy.kind, SubmissionKind::Paper);
+        assert!(legacy.make_public_after_acceptance);
+        for kind in [
+            SubmissionKind::Paper,
+            SubmissionKind::Note,
+            SubmissionKind::Conjecture,
+            SubmissionKind::Methodology,
+        ] {
+            let mut new = legacy.clone();
+            new.kind = kind;
+            assert_eq!(
+                serde_json::from_value::<NewPaper>(serde_json::to_value(&new).unwrap()).unwrap(),
+                new
+            );
+        }
+    }
+    #[test]
+    fn typed_input_has_limits_and_keeps_the_wrapper_intact() {
+        let mut typed = TypedConjecture {
+            title: "A title".into(),
+            statement: "$x = y$".into(),
+            background: String::new(),
+            origin: "my own".into(),
+        };
+        assert!(typed.source(&[]).is_ok());
+        typed.statement = "x".repeat(20_001);
+        assert!(typed.source(&[]).is_err());
+        typed.statement = "$x = y$".into();
+        typed.background = "x".repeat(50_001);
+        assert!(typed.source(&[]).is_err());
+        typed.background.clear();
+        typed.statement = r"\end{conjecture}".into();
+        assert!(typed.source(&[]).is_err());
+    }
+}
+
+/// The source is saved and compiled before bibliographic metadata is confirmed.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SubmissionIntake {
+    pub confirmed_request: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareSubmission {
+    pub kind: SubmissionKind,
+    pub purpose: SubmissionPurpose,
+    pub processing_consent: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SubmitPrepared {
+    pub version: u32,
+    pub source_sha256: String,
+    pub claims_revision: u64,
+    pub metadata: NewPaper,
+    pub claims: Vec<super::ClaimConfirmation>,
+}
+
+/// Shared validation for submitted and collected scholarly metadata.
+pub(crate) fn validate_authors(authors: &[Author]) -> CoreResult<()> {
+    for author in authors {
+        require_text("author name", &author.name, 200)?;
+        if let Some(value) = &author.affiliation
+            && value.chars().count() > 300
+        {
+            return Err(CoreError::invalid(
+                "author affiliation exceeds 300 characters",
+            ));
+        }
+        if let Some(value) = author.orcid.as_deref()
+            && (value.chars().count() > 2_000 || !valid_orcid(value) || value.trim().is_empty())
+        {
+            return Err(CoreError::invalid("author ORCID is not valid"));
+        }
+        for (field, value) in [
+            (
+                "author Google Scholar URL",
+                author.google_scholar.as_deref(),
+            ),
+            ("author website", author.website.as_deref()),
+        ] {
+            if let Some(value) = value
+                && (!crate::model::common::is_web_url(value) || value.chars().count() > 2_000)
+            {
+                return Err(CoreError::invalid(format!(
+                    "{field} is not a valid web URL"
+                )));
+            }
+        }
+    }
+    if authors.len() > 50 {
+        return Err(CoreError::invalid("at most 50 authors"));
+    }
+    Ok(())
 }

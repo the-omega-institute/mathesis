@@ -53,11 +53,15 @@ pub trait PersonStore: Send + Sync {
 pub struct SubmissionFilter {
     pub involving: Option<PersonId>,
     pub status: Option<String>,
+    /// None includes both; Some selects before cursor pagination.
+    pub removed_from_work: Option<bool>,
 }
 
 #[async_trait]
 pub trait SubmissionStore: Send + Sync {
     async fn insert(&self, submission: &Submission) -> CoreResult<()>;
+    /// Unique owner/producer/work/purpose identity for resumable manuscript delivery.
+    async fn manuscript(&self, key: &str) -> CoreResult<Option<Submission>>;
     async fn get(&self, id: &SubmissionId) -> CoreResult<Option<Submission>>;
     async fn list(
         &self,
@@ -78,6 +82,22 @@ pub trait EndorsementStore: Send + Sync {
 
 #[async_trait]
 pub trait RecordStore: Send + Sync {
+    /// Select matching immutable inputs under live public visibility BEFORE
+    /// pagination. No unrelated source prefix may limit discovery. Implementations
+    /// bound output and execution time; a deadline is an error, not empty coverage.
+    async fn search_research(
+        &self,
+        search: &crate::model::ResearchSearch,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<Record>>;
+    async fn search(
+        &self,
+        search: &crate::model::PaperSearch,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<Record>>;
+    async fn for_submission(&self, id: &SubmissionId) -> CoreResult<Option<Record>>;
     async fn next_sequence(&self, year: i32) -> CoreResult<u64>;
     async fn insert(&self, record: &Record) -> CoreResult<()>;
     async fn get(&self, id: &RecordId) -> CoreResult<Option<Record>>;
@@ -87,13 +107,17 @@ pub trait RecordStore: Send + Sync {
 /// Opaque file storage for source archives and PDFs.
 #[async_trait]
 pub trait BlobStore: Send + Sync {
+    /// Each write allocates a fresh id, including writes of identical bytes.
     async fn put(&self, bytes: &[u8], content_type: &str) -> CoreResult<BlobRef>;
     async fn get(&self, id: &str) -> CoreResult<Option<Vec<u8>>>;
+    /// Discard a write only after the caller establishes that no saved object references it.
+    async fn discard(&self, id: &str) -> CoreResult<()>;
 }
 
 /// One statement environment read from the source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadStatement {
+    pub references: Vec<String>,
     pub kind: ClaimKind,
     pub display_name: String,
     pub title: Option<String>,
@@ -106,6 +130,8 @@ pub struct ReadStatement {
 /// What reading an uploaded LaTeX source yields.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadPaper {
+    pub bibliography: Option<crate::model::Bibliography>,
+    pub evidence: Vec<crate::model::EvidenceAttachment>,
     pub main_file: String,
     pub title: Option<String>,
     pub authors: Vec<String>,
@@ -118,6 +144,13 @@ pub struct ReadPaper {
 
 /// Reads LaTeX sources (a `.tex`, `.zip` or `.tar.gz`).
 pub trait PaperReader: Send + Sync {
+    fn files(
+        &self,
+        _bytes: &[u8],
+        _filename: &str,
+    ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
+        Err("archive extraction is unavailable".into())
+    }
     /// Read the structure; `Err` carries the reason for the author.
     fn read(&self, bytes: &[u8], filename: &str) -> Result<ReadPaper, String>;
 }
@@ -130,6 +163,121 @@ pub enum JobKind {
     Stage(Stage),
     Compile,
     Referee,
+    PaperExplanation,
+    CollectedExplanation,
+    CollectedFormalization,
+    /// The independent verifier reads a curated problem's Lean target.
+    CollectedProblemTarget,
+    LeanStatement,
+    ResearchTarget,
+    BindingAudit,
+    FeedbackReadback,
+    VerifyResearch,
+    OpenProblems,
+    VerifyAttempt,
+    ErrorReports,
+    AgentAttempt,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobLane {
+    Compile,
+    Review,
+    Collection,
+    Verify,
+}
+
+/// Staff-only observations of durable work, not manuscript decisions.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessingWorker {
+    pub worker: String,
+    pub lane: JobLane,
+    pub capacity: u32,
+    pub workspace: Option<String>,
+    pub observed_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobObservation {
+    pub submission: SubmissionId,
+    pub stage: String,
+    pub at: DateTime<Utc>,
+    pub reason: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProcessingLane {
+    pub lane: JobLane,
+    pub queued: u64,
+    pub running: u64,
+    pub failed: u64,
+    pub retries: u64,
+    pub oldest_queued_at: Option<DateTime<Utc>>,
+    pub last_success: Option<JobObservation>,
+    pub last_failure: Option<JobObservation>,
+    pub workers: Vec<ProcessingWorker>,
+}
+
+impl JobKind {
+    pub fn lane(self) -> JobLane {
+        match self {
+            Self::Compile => JobLane::Compile,
+            Self::CollectedExplanation | Self::CollectedFormalization => JobLane::Collection,
+            Self::VerifyAttempt | Self::VerifyResearch | Self::CollectedProblemTarget => {
+                JobLane::Verify
+            }
+            _ => JobLane::Review,
+        }
+    }
+}
+
+/// A job together with the opaque lease token that fences its worker.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LeasedJob {
+    pub submission: SubmissionId,
+    pub kind: JobKind,
+    pub attempts: u32,
+    /// Fences completion and renewal against a lease that has since been
+    /// re-issued to another worker.
+    pub lease: String,
+}
+
+/// Durable review-job lease operations. Implementations must match the lease
+/// token on every mutation; a stale worker may never renew or settle a job.
+#[async_trait]
+pub trait JobLease: Send + Sync {
+    /// Lease the oldest available job.
+    async fn claim(&self) -> CoreResult<Option<LeasedJob>> {
+        self.claim_in(None).await
+    }
+    async fn claim_in(&self, lane: Option<JobLane>) -> CoreResult<Option<LeasedJob>>;
+    /// Renew the lease for another lease length. `false` means the token no
+    /// longer owns the job and the worker must discard any pending result.
+    async fn renew(&self, job: &LeasedJob) -> CoreResult<bool>;
+    async fn complete(&self, job: &LeasedJob) -> CoreResult<()>;
+    /// Release a waiting job without recording a failure or consuming an attempt.
+    async fn defer(&self, job: &LeasedJob, delay: std::time::Duration) -> CoreResult<()>;
+    /// Return the job for a later retry, or park it as failed after the
+    /// implementation's retry limit.
+    async fn retry(&self, job: &LeasedJob, error: &str) -> CoreResult<()>;
+    /// Preserve a terminal operational failure; it is not a successful result.
+    async fn fail(&self, job: &LeasedJob, _error: &str) -> CoreResult<()> {
+        self.complete(job).await
+    }
+    async fn wait(
+        &self,
+        job: &LeasedJob,
+        delay: std::time::Duration,
+        _reason: &str,
+    ) -> CoreResult<()> {
+        self.defer(job, delay).await
+    }
+    /// Short-lived worker heartbeat. Capacity expires if its worker disappears.
+    async fn observe_worker(&self, _worker: &ProcessingWorker) -> CoreResult<()> {
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -143,6 +291,11 @@ pub struct ReviewJob {
 pub trait ReviewQueue: Send + Sync {
     /// Enqueue unless an unfinished job of the same kind exists.
     async fn enqueue(&self, submission: &SubmissionId, kind: JobKind) -> CoreResult<()>;
+    async fn processing_status(&self) -> CoreResult<Vec<ProcessingLane>> {
+        Err(crate::CoreError::Unavailable(
+            "processing observations unavailable".into(),
+        ))
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -198,6 +351,40 @@ pub trait JudgementStore: Send + Sync {
 
 #[async_trait]
 pub trait RefereeStore: Send + Sync {
+    /// Atomic, idempotent admission shared across all binding discussions: five
+    /// contribution/challenge requests per person in a rolling 24-hour window.
+    async fn admit_binding_submission(
+        &self,
+        person: &PersonId,
+        request: &str,
+        at: DateTime<Utc>,
+    ) -> CoreResult<()>;
+    /// Small directory of histories with binding boards, including revoked boards
+    /// for cleanup. The application rechecks current authorization on every read.
+    async fn binding_sources(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<SubmissionId>>;
+    /// Small private proposal directory for recovering saved observation intents.
+    async fn feedback_sources(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<SubmissionId>>;
+    /// Small read projection; stores may derive and persist it under the history revision.
+    async fn summary(
+        &self,
+        id: &SubmissionId,
+        version: Option<u32>,
+        claims_revision: u64,
+    ) -> CoreResult<crate::model::ReviewSummary> {
+        Ok(self
+            .get(id)
+            .await?
+            .unwrap_or_else(|| RefereeFile::new(id.clone()))
+            .summary_for(version, claims_revision))
+    }
     async fn get(&self, submission: &SubmissionId) -> CoreResult<Option<RefereeFile>>;
     async fn insert(&self, file: &RefereeFile) -> CoreResult<()>;
     async fn replace(&self, file: &RefereeFile, expected: u64) -> CoreResult<()>;
@@ -205,6 +392,7 @@ pub trait RefereeStore: Send + Sync {
 
 #[async_trait]
 pub trait GrantStore: Send + Sync {
+    async fn all_grants(&self) -> CoreResult<Vec<DonationGrant>>;
     async fn get(&self, donor: &PersonId) -> CoreResult<Option<DonationGrant>>;
     async fn insert(&self, grant: &DonationGrant) -> CoreResult<()>;
     async fn replace(&self, grant: &DonationGrant, expected: u64) -> CoreResult<()>;
@@ -212,7 +400,51 @@ pub trait GrantStore: Send + Sync {
 }
 
 /// Everything Layer 2 needs, bundled for composition.
+#[async_trait]
+pub trait MaterialsStore: Send + Sync {
+    async fn has_shared_request(&self, request: u64) -> CoreResult<bool>;
+    async fn request_discussion(
+        &self,
+        request: u64,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::RequestDiscussionComment>>;
+    /// Atomic insert-or-return by request/person/nonce; changed retry bodies conflict.
+    async fn post_request_discussion(
+        &self,
+        key: &str,
+        comment: &crate::model::RequestDiscussionComment,
+    ) -> CoreResult<crate::model::RequestDiscussionComment>;
+
+    async fn load_shared_requests(&self) -> CoreResult<crate::model::SharedRequestsSnapshot>;
+    async fn load_paper_targets(&self) -> CoreResult<crate::model::PaperTargetsSnapshot>;
+    async fn replace_paper_targets(
+        &self,
+        snapshot: &crate::model::PaperTargetsSnapshot,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn replace_shared_requests(
+        &self,
+        snapshot: &crate::model::SharedRequestsSnapshot,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn load_materials(&self) -> CoreResult<crate::model::MaterialsSidecar>;
+    async fn replace_materials(
+        &self,
+        sidecar: &crate::model::MaterialsSidecar,
+        expected: u64,
+    ) -> CoreResult<()>;
+}
+
 pub struct Ports {
+    pub materials: Arc<dyn MaterialsStore>,
+    pub archives: Arc<dyn ArchiveRegistry>,
+    pub collected: Arc<dyn CollectedPaperStore>,
+    pub collected_problems: Arc<dyn CollectedProblemStore>,
+    pub deposits: Arc<dyn LeanDepositStore>,
+    pub cma_bindings: Arc<dyn CmaBindingStore>,
+    pub cma_setup: Arc<dyn CmaSetup>,
+    pub solving: Arc<dyn SolvingStore>,
+    pub verifier: Arc<dyn Verifier>,
     pub clock: Arc<dyn Clock>,
     pub people: Arc<dyn PersonStore>,
     pub submissions: Arc<dyn SubmissionStore>,
@@ -226,4 +458,212 @@ pub struct Ports {
     pub judgements: Arc<dyn JudgementStore>,
     pub grants: Arc<dyn GrantStore>,
     pub referees: Arc<dyn RefereeStore>,
+}
+
+#[async_trait]
+pub trait SolvingStore: Send + Sync {
+    /// Candidate discovery only. Composition rechecks public source and target validity.
+    async fn list_formalization_candidates(
+        &self,
+        limit: u32,
+        before: Option<String>,
+        include_preparing: bool,
+    ) -> CoreResult<Listing<crate::model::SolveFile>>;
+    async fn report_files(&self) -> CoreResult<Vec<crate::model::ErrorReportFile>>;
+    async fn insert_report_file(&self, file: &crate::model::ErrorReportFile) -> CoreResult<()>;
+    async fn replace_report_file(
+        &self,
+        file: &crate::model::ErrorReportFile,
+        expected: u64,
+    ) -> CoreResult<()>;
+
+    async fn get(&self, id: &str) -> CoreResult<Option<crate::model::SolveFile>>;
+    async fn all(&self) -> CoreResult<Vec<crate::model::SolveFile>>;
+    async fn insert(&self, file: &crate::model::SolveFile) -> CoreResult<()>;
+    async fn replace(&self, file: &crate::model::SolveFile, expected: u64) -> CoreResult<()>;
+    async fn agents(&self) -> CoreResult<Vec<crate::model::Entrant>>;
+    async fn insert_agent(&self, agent: &crate::model::Entrant) -> CoreResult<()>;
+    async fn replace_agent(&self, agent: &crate::model::Entrant, expected: u64) -> CoreResult<()>;
+}
+#[async_trait]
+pub trait Verifier: Send + Sync {
+    async fn toolchain(&self) -> CoreResult<String> {
+        Err(crate::CoreError::Unavailable(
+            "verifier environment is unavailable".into(),
+        ))
+    }
+    /// Libraries beyond Mathlib prepared in the verifier workspace, which
+    /// solutions and supporting modules may import. Default: none.
+    async fn libraries(&self) -> CoreResult<Vec<crate::model::PreparedLibrary>> {
+        Ok(vec![])
+    }
+    async fn verify(
+        &self,
+        request: &crate::model::VerificationRequest,
+    ) -> CoreResult<crate::model::VerificationReceipt>;
+}
+pub struct UnavailableVerifier;
+#[async_trait]
+impl Verifier for UnavailableVerifier {
+    async fn verify(
+        &self,
+        _: &crate::model::VerificationRequest,
+    ) -> CoreResult<crate::model::VerificationReceipt> {
+        Err(crate::CoreError::Unavailable(
+            "verifier is not configured".into(),
+        ))
+    }
+}
+
+#[async_trait]
+pub trait CmaBindingStore: Send + Sync {
+    async fn get(&self, person: &PersonId) -> CoreResult<Option<crate::model::CmaBinding>>;
+    async fn replace(&self, binding: &crate::model::CmaBinding, expected: u64) -> CoreResult<()>;
+}
+#[async_trait]
+pub trait CmaSetup: Send + Sync {
+    async fn revoke(&self, _: &PersonId, _: u64) -> CoreResult<()> {
+        Ok(())
+    }
+    fn enabled(&self) -> bool {
+        false
+    }
+    fn setup_url(&self) -> String {
+        String::new()
+    }
+    async fn validate(
+        &self,
+        binding: &crate::model::CmaBinding,
+        workspace: &str,
+    ) -> CoreResult<crate::model::CmaWorkspaceCheck>;
+}
+pub struct UnavailableCmaSetup;
+#[async_trait]
+impl CmaSetup for UnavailableCmaSetup {
+    async fn validate(
+        &self,
+        _: &crate::model::CmaBinding,
+        _: &str,
+    ) -> CoreResult<crate::model::CmaWorkspaceCheck> {
+        Err(crate::CoreError::Unavailable(
+            "CMA connection is disabled".into(),
+        ))
+    }
+}
+
+#[async_trait]
+pub trait LeanDepositStore: Send + Sync {
+    async fn get(&self, id: &str) -> CoreResult<Option<crate::model::LeanDeposit>>;
+    async fn insert(&self, value: &crate::model::LeanDeposit) -> CoreResult<()>;
+    async fn replace(&self, value: &crate::model::LeanDeposit, expected: u64) -> CoreResult<()>;
+    async fn list(
+        &self,
+        owner: &PersonId,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::LeanDeposit>>;
+}
+
+/// Immutable reviewed publication versions. Implementations enforce unique work/version
+/// and work/predecessor pairs atomically; list filters only the latest version.
+#[async_trait]
+pub trait CollectedPaperStore: Send + Sync {
+    /// Set once for this exact version; concurrent identical retries are idempotent.
+    async fn attach_archive(
+        &self,
+        work: &str,
+        version: u32,
+        archive: &crate::model::CollectedArchive,
+    ) -> CoreResult<()>;
+    async fn save_source_index(
+        &self,
+        work: &str,
+        version: u32,
+        index: &crate::model::CollectedSourceIndex,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn search_research(
+        &self,
+        search: &crate::model::ResearchSearch,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::CollectedVersion>>;
+    async fn save_explanation(
+        &self,
+        work: &str,
+        version: u32,
+        explanation: &crate::model::CollectedExplanation,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn get(
+        &self,
+        work: &str,
+        version: Option<u32>,
+    ) -> CoreResult<Option<crate::model::CollectedVersion>>;
+    async fn insert(&self, version: &crate::model::CollectedVersion) -> CoreResult<()>;
+    async fn list(
+        &self,
+        search: &crate::model::PaperSearch,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::CollectedVersion>>;
+}
+
+/// Immutable curated problem versions. Implementations enforce unique
+/// problem/version, problem/predecessor and key/predecessor pairs atomically, so
+/// one slug has one unforked chain and one library entry has one slug.
+#[async_trait]
+pub trait CollectedProblemStore: Send + Sync {
+    /// This exact version, or the problem's current one.
+    async fn get(
+        &self,
+        problem: &str,
+        version: Option<u32>,
+    ) -> CoreResult<Option<crate::model::CollectedProblemVersion>>;
+    /// The current version of the library entry with this key.
+    async fn get_by_key(
+        &self,
+        key: &str,
+    ) -> CoreResult<Option<crate::model::CollectedProblemVersion>>;
+    async fn insert(&self, version: &crate::model::CollectedProblemVersion) -> CoreResult<()>;
+    /// Attaches the target check of this exact version once. A version that
+    /// already carries a check keeps it.
+    async fn attach_target_check(
+        &self,
+        problem: &str,
+        version: u32,
+        check: &crate::model::CuratedTargetCheck,
+    ) -> CoreResult<()>;
+    /// Every problem at its current version, in descending key order; the cursor is a key.
+    async fn list(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::CollectedProblemVersion>>;
+}
+
+/// Reads a public published record and checks its archived file bytes against this version.
+#[async_trait]
+pub trait ArchiveRegistry: Send + Sync {
+    async fn verify(
+        &self,
+        doi: &str,
+        pdf: &BlobRef,
+        source: &BlobRef,
+    ) -> CoreResult<crate::model::ArchiveCitation>;
+}
+
+pub struct UnavailableArchiveRegistry;
+#[async_trait]
+impl ArchiveRegistry for UnavailableArchiveRegistry {
+    async fn verify(
+        &self,
+        _: &str,
+        _: &BlobRef,
+        _: &BlobRef,
+    ) -> CoreResult<crate::model::ArchiveCitation> {
+        Err(crate::CoreError::Unavailable(
+            "archive registry is unavailable".into(),
+        ))
+    }
 }

@@ -1,3 +1,4 @@
+import type { PaperMaterials } from '../api/types';
 import type {
   Claim,
   DonationGrant,
@@ -143,7 +144,7 @@ export const reports: StageReport[] = [
     stage: 'literature',
     outcome: { outcome: 'pass' },
     summary: 'Old leads.',
-    payload: { stage: 'literature', prior: [], searched: ['OpenAlex'] },
+    payload: { stage: 'literature', prior: [], searched: ['Reported sources'] },
     evidence: [],
     reviewer: human,
     claims_revision: 0,
@@ -172,7 +173,7 @@ export const reports: StageReport[] = [
   {
     stage: 'literature',
     outcome: { outcome: 'pass' },
-    summary: 'Machine leads from OpenAlex.',
+    summary: 'Machine leads from Reported sources.',
     payload: {
       stage: 'literature',
       prior: [
@@ -183,7 +184,7 @@ export const reports: StageReport[] = [
           note: 'A weaker bound.',
         },
       ],
-      searched: ['OpenAlex'],
+      searched: ['Reported sources'],
     },
     evidence: [],
     reviewer: machine,
@@ -193,6 +194,8 @@ export const reports: StageReport[] = [
 ];
 
 export const submission: Submission = {
+  kind: 'paper',
+  lean_statements: [],
   id: 'sub-1',
   submitter: author.id,
   title: 'On sums of integers',
@@ -317,6 +320,7 @@ export const analysis: PaperAnalysis = {
 };
 
 export const paperSummary: PaperSummary = {
+  kind: 'paper',
   record: 'WP-2026-0001',
   submission: 'sub-acc',
   title: 'On sums of integers',
@@ -327,21 +331,20 @@ export const paperSummary: PaperSummary = {
   basis: 'escape_witness',
   accepted_at: '2026-10-05T00:00:00Z',
   main_results: 1,
+  new_results: 1,
   lean_verified: 1,
 };
 
 export const publicPaper: PublicPaper = {
   summary: paperSummary,
-  ai_disclosure: { level: 'assisted', statement: 'A model checked the algebra.' },
-  versions: [
-    { number: 1, uploaded_at: '2026-10-01T12:00:00Z', has_pdf: true, note: 'Initial upload' },
-  ],
+  versions: [{ number: 1, uploaded_at: '2026-10-01T12:00:00Z', has_pdf: true }],
   claims: [
     {
       id: 'C1',
       kind: 'theorem',
       role: 'main',
       label: 'Theorem 1.1',
+      depends_on: [],
       statement: 'For every $n \\ge 1$ we have $\\sum_{k=1}^n k = n(n+1)/2$.',
       lean: {
         repository: 'https://github.com/ada/sums-lean',
@@ -354,12 +357,13 @@ export const publicPaper: PublicPaper = {
       kind: 'conjecture',
       role: 'supporting',
       label: 'Conjecture 4.1',
+      depends_on: [],
       statement: 'There are infinitely many twin primes.',
     },
   ],
   formalization_repository: 'https://github.com/ada/sums-lean',
   macros: {},
-  conjectures: [],
+  new_content: [],
 };
 
 export const task: Task = {
@@ -400,4 +404,29 @@ export const grant: DonationGrant = {
   created_at: '2026-10-01T00:00:00Z',
   updated_at: '2026-10-05T00:00:00Z',
   revision: 2,
+};
+
+export const paperMaterials: PaperMaterials = {
+  version: 1,
+  repository_url: 'https://github.com/mathesis-papers/paper',
+  site_url: 'https://papers.trureturing.org/paper/',
+  reading: {
+    en: 'https://papers.trureturing.org/paper/en/',
+    zh: 'https://papers.trureturing.org/paper/zh/',
+  },
+  slides: [
+    {
+      id: 'seminar',
+      language: 'en',
+      pdf_url: 'https://papers.trureturing.org/paper/slides.pdf',
+      notes_url: 'https://papers.trureturing.org/paper/notes/',
+    },
+    {
+      id: 'seminar',
+      language: 'zh',
+      pdf_url: null,
+      notes_url: 'https://papers.trureturing.org/paper/zh/notes/',
+    },
+  ],
+  visualizations: [{ id: 'parity-demo', url: 'https://papers.trureturing.org/paper/demo/' }],
 };

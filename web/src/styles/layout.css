@@ -1,0 +1,673 @@
+/* Use desktop space for related content, keeping mobile in document order. */
+.submission-form,
+.lean-deposit-form {
+  margin-top: var(--space-5);
+}
+.submission-manuscript,
+.submission-options,
+.report-discussion > * {
+  min-width: 0;
+}
+.submission-form h2,
+.lean-deposit-form h2 {
+  margin-top: 0;
+  margin-bottom: var(--space-5);
+}
+.submission-form fieldset,
+.submission-page .project-intake,
+.submission-page .evidence-picker {
+  border: 0;
+  border-radius: 0;
+  padding: var(--space-3) 0;
+}
+.submission-form legend {
+  padding: 0;
+}
+.submission-options > .field,
+.submission-options > fieldset,
+.submission-options > .form-row {
+  margin-bottom: var(--space-5);
+}
+.submission-options > .button {
+  margin: var(--space-3) var(--space-3) var(--space-3) 0;
+}
+.submission-options > .button-row {
+  margin-top: var(--space-5);
+}
+.referee-report .prose,
+.workspace .abstract,
+.paper .abstract {
+  max-width: 88ch;
+}
+.abstract-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow: hidden;
+}
+.report-discussion {
+  margin-block: var(--space-5);
+}
+.report-discussion ul {
+  padding-left: 1.25rem;
+}
+.report-discussion li + li {
+  margin-top: var(--space-3);
+}
+
+@media (min-width: 64rem) {
+  .submission-form,
+  .lean-deposit-form {
+    display: grid;
+    grid-template-columns: minmax(0, 1.55fr) minmax(20rem, 1fr);
+    gap: var(--space-5) clamp(2rem, 4vw, 5rem);
+    align-items: start;
+  }
+  .submission-form > .notice {
+    grid-column: 1 / -1;
+    margin: 0;
+  }
+  .submission-manuscript,
+  .submission-options {
+    grid-column: 1 / -1;
+  }
+  .submission-options {
+    border-top: 1px solid var(--rule);
+    padding-top: var(--space-5);
+  }
+  .workspace:has(> .standing),
+  .paper:has(> .paper-abstract) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(19rem, 26%);
+    column-gap: clamp(2rem, 4vw, 4rem);
+    align-items: start;
+  }
+  .workspace > *,
+  .paper > * {
+    min-width: 0;
+    grid-column: 1 / -1;
+  }
+  .workspace:has(> .standing) > .record-head {
+    grid-column: 1 / -1;
+    grid-row: 1;
+  }
+  .workspace > .standing {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin: 0 0 var(--space-5);
+    padding: var(--space-5);
+    border-left-width: 2px;
+  }
+  .workspace > .standing .standing-title {
+    font-size: 1.65rem;
+  }
+  .paper:has(> .paper-abstract) > .paper-abstract {
+    grid-column: 1;
+    grid-row: 2;
+  }
+  .paper:has(> .paper-abstract) > .citation {
+    grid-column: 2;
+    grid-row: 2;
+    padding-left: var(--space-5);
+    border-left: 1px solid var(--rule);
+  }
+  .report-discussion:has(> .report-strengths):has(> .report-concerns > div) {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.3fr);
+    gap: clamp(2rem, 4vw, 4rem);
+  }
+}
+
+/* Align submission with the archive; keep fields at a readable measure. */
+.submission-page {
+  width: 100%;
+}
+.submission-heading.page-head {
+  align-items: baseline;
+  margin-bottom: 1rem;
+  padding-bottom: 0;
+  border: 0;
+}
+.submission-heading h1 {
+  font-size: 1.75rem;
+}
+.submission-kind-link {
+  font-size: 0.875rem;
+}
+.submission-wizard.form {
+  display: block;
+  max-width: none;
+}
+.submission-tabs {
+  display: flex;
+  gap: clamp(1rem, 3vw, 2.75rem);
+  border-bottom: 1px solid var(--rule);
+  overflow-x: auto;
+}
+.submission-tabs [role='tab'] {
+  display: flex;
+  gap: 0.65rem;
+  align-items: center;
+  padding: 0.65rem 0.15rem;
+  background: transparent;
+  color: var(--muted);
+  border: 0;
+  border-bottom: 2px solid transparent;
+  white-space: nowrap;
+  font: inherit;
+  cursor: pointer;
+}
+.submission-tabs [aria-selected='true'] {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+.step-number {
+  font-size: 0.8rem;
+}
+.submission-panel {
+  max-width: 60rem;
+  margin-inline: 0;
+  padding-block: 1.5rem;
+}
+.submission-panel h2 {
+  border: 0;
+  font-size: 1.3rem;
+  margin-bottom: 0.75rem;
+}
+.submission-panel .field {
+  margin-block: 0.8rem;
+}
+.submission-panel .author-fields {
+  display: block;
+  padding: 0;
+  margin: 1.5rem 0 2rem;
+  min-width: 0;
+  border: 0;
+}
+.author-fields legend {
+  padding: 0;
+  font-weight: 600;
+}
+.author-profiles > .hint {
+  margin: 0.75rem 0 0;
+}
+.author-profiles .form-row {
+  margin-top: 0;
+}
+.manuscript-upload {
+  padding: 0;
+  background: transparent;
+  border: 0;
+}
+.upload-files {
+  padding: 0;
+  list-style: none;
+}
+.upload-files li {
+  display: flex;
+  justify-content: space-between;
+  gap: 1rem;
+  overflow-wrap: anywhere;
+}
+.upload-files span {
+  color: var(--muted);
+  white-space: nowrap;
+}
+.submission-summary {
+  display: grid;
+  grid-template-columns: 7rem minmax(0, 1fr);
+  gap: 0.8rem 1.5rem;
+  padding-block: 1rem;
+}
+.submission-summary dt {
+  color: var(--muted);
+}
+.submission-summary dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.submission-navigation > div:empty {
+  display: none;
+}
+.submission-navigation {
+  display: flex;
+  justify-content: flex-start;
+  gap: 0.75rem;
+  margin-top: 1.5rem;
+}
+@media (max-width: 40rem) {
+  .submission-tabs {
+    gap: 1rem;
+  }
+  .submission-panel {
+    padding-block: 1.5rem;
+  }
+  .manuscript-upload {
+    padding: 1rem;
+  }
+}
+
+.site-header-inner {
+  column-gap: clamp(1rem, 2vw, 2rem);
+}
+.site-nav {
+  gap: 0.25rem 1.15rem;
+  flex-basis: auto;
+}
+.global-search {
+  display: flex;
+  align-items: stretch;
+  margin-inline-start: auto;
+  width: clamp(12rem, 18vw, 19rem);
+  border: 1px solid var(--rule);
+  border-radius: 3px;
+  background: var(--surface);
+}
+.global-search:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.global-search input[type='search'] {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  padding: 0.5rem 0.65rem;
+}
+.global-search input[type='search']:focus {
+  outline: none;
+  box-shadow: none;
+}
+.global-search-submit {
+  flex: 0 0 2.5rem;
+  display: grid;
+  place-items: center;
+  border: 0;
+  padding: 0.5rem;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+}
+.global-search-submit:hover {
+  color: var(--accent);
+}
+.global-search-submit svg {
+  width: 1.1rem;
+  height: 1.1rem;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+}
+.language-choice {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.language-choice button {
+  border: 0;
+  background: none;
+  color: var(--muted);
+  padding: 0.3rem 0.1rem;
+  cursor: pointer;
+  font: inherit;
+}
+.language-choice button[aria-pressed='true'] {
+  color: var(--ink);
+  text-decoration: underline;
+  text-underline-offset: 0.25em;
+}
+.site-header .account {
+  margin-left: auto;
+}
+@media (min-width: 48rem) {
+  .has-staff-navigation .site-nav {
+    order: 3;
+    flex-basis: 100%;
+  }
+}
+@media (min-width: 64rem) {
+  .lean-deposit-form {
+    grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  }
+  .lean-deposit-form .submission-manuscript {
+    grid-column: 1;
+  }
+  .lean-deposit-form .submission-options {
+    grid-column: 2;
+    border-top: 0;
+    padding-top: 0;
+  }
+}
+@media (max-width: 47.99rem) {
+  .site-nav {
+    column-gap: 0.65rem;
+  }
+  .language-choice {
+    margin-inline-start: auto;
+    font-size: 0.72rem;
+    gap: 0.2rem;
+  }
+  .site-header-inner {
+    column-gap: 0.75rem;
+  }
+  .site-header .account > .button {
+    font-size: 0.8rem;
+    padding-inline: 0.4rem;
+    min-height: 2.5rem;
+  }
+  .site-header .user-button {
+    max-width: 5rem;
+    font-size: 0.8rem;
+    padding-inline: 0.4rem;
+  }
+}
+.archive-search-advanced {
+  margin-top: 1rem;
+}
+.archive-search-advanced summary {
+  cursor: pointer;
+  color: var(--muted);
+}
+.archive-search-filters {
+  margin-top: 1rem;
+}
+@media (max-width: 65rem) {
+  .global-search {
+    order: 4;
+    flex: 1 1 100%;
+  }
+  .global-search input[type='search'] {
+    flex: 1;
+  }
+}
+
+.community-proof-intro {
+  max-width: 48rem;
+  margin: 2rem 0;
+}
+.name-entries {
+  border: 0;
+  padding: 0;
+  margin-block: 1.5rem;
+}
+.name-entry {
+  display: flex;
+  gap: 0.5rem;
+  margin-block: 0.5rem;
+}
+.name-entry input {
+  flex: 1;
+  min-width: 0;
+}
+.final-review-report {
+  max-width: 88ch;
+}
+.final-review-report > .prose,
+.final-review-report .review-analysis,
+.final-review-report .formalization-opportunities {
+  max-width: 88ch;
+}
+.final-review-report .section-heading {
+  align-items: center;
+}
+.review-analysis {
+  margin-block: 2rem;
+}
+.current-execution {
+  margin-block: 2rem;
+}
+
+.submission-instruction {
+  max-width: 48rem;
+  color: var(--ink-soft);
+  margin-bottom: 1rem;
+}
+.submission-tabs button:disabled {
+  cursor: default;
+  color: var(--muted);
+  opacity: 0.65;
+}
+.submission-panel select {
+  max-width: 22rem;
+}
+.submission-panel .form-row select {
+  max-width: none;
+}
+.submission-panel .plain-details {
+  margin-block: 1rem;
+}
+.plain-details summary {
+  cursor: pointer;
+  color: var(--ink-soft);
+}
+.text-button {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  font: inherit;
+  color: var(--link);
+  background: transparent;
+  text-decoration: underline;
+  text-underline-offset: 0.2em;
+  cursor: pointer;
+}
+.pdf-heading {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 1rem;
+  margin-bottom: 1rem;
+}
+.pdf-heading p {
+  color: var(--muted);
+  font-size: 0.875rem;
+  overflow-wrap: anywhere;
+}
+.manuscript-pdf {
+  display: block;
+  width: 100%;
+  height: 68vh;
+  min-height: 28rem;
+  border: 1px solid var(--rule);
+  margin-bottom: 1.5rem;
+  background: var(--surface);
+}
+.preparation-status {
+  padding-block: 2rem;
+}
+.extraction-notes {
+  margin-block: 1rem;
+  font-size: 0.875rem;
+  color: var(--ink-soft);
+}
+.manuscript-summary {
+  margin-block: 1.5rem 2rem;
+}
+.manuscript-summary h3 {
+  font-size: 1.5rem;
+}
+.intake-claim {
+  margin-block: 1.5rem;
+}
+.intake-alternative {
+  margin-top: 1rem;
+}
+@media (max-width: 40rem) {
+  .manuscript-pdf {
+    min-height: 22rem;
+    height: 60vh;
+  }
+  .pdf-heading {
+    display: block;
+  }
+}
+.workspace.workspace-author {
+  display: block;
+}
+.workspace.workspace-author > .record-head {
+  border-bottom: 0;
+}
+.workspace.workspace-author > .standing {
+  border: 0;
+  padding: 0;
+  margin: var(--space-5) 0;
+}
+.workspace.workspace-author > .standing .standing-title {
+  font-size: 1.35rem;
+}
+
+/* Public records use the familiar abstract, bibliography and version order. */
+.paper.academic-paper {
+  display: block;
+}
+.paper-access {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1.5rem;
+  margin-block: 1rem 1.5rem;
+}
+.academic-paper .paper-abstract,
+.academic-paper .paper-metadata {
+  max-width: 88ch;
+}
+.paper-metadata {
+  display: grid;
+  grid-template-columns: 6rem minmax(0, 1fr);
+  gap: 0.5rem 1rem;
+  margin-block: 1.5rem;
+}
+.paper-metadata dt {
+  font-weight: 600;
+}
+.paper-metadata dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.paper-versions h2 {
+  font-size: 1.2rem;
+}
+.paper.academic-paper > .citation {
+  padding: 0;
+  border: 0;
+  margin-block: 1.5rem 2rem;
+}
+.citation summary {
+  font-weight: 600;
+  cursor: pointer;
+}
+.citation-format {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-block: 1rem;
+}
+.citation-format select {
+  width: auto;
+}
+.citation-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+.cite {
+  overflow-wrap: anywhere;
+}
+.result-list {
+  list-style: none;
+  padding: 0;
+}
+.result-list > li {
+  padding-block: 0.75rem 1rem;
+}
+.result-list h3 {
+  margin: 0 0 0.5rem;
+  font-size: 1.15rem;
+}
+.result-excerpt {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow: hidden;
+  max-width: 88ch;
+}
+.result-page > section,
+.result-statement {
+  max-width: 88ch;
+}
+.result-statement {
+  margin-block: 1.75rem;
+  font-size: 1.1rem;
+}
+.result-relations ul {
+  padding-left: 1.25rem;
+}
+.result-relations h3 {
+  font: 600 1rem var(--font-sans);
+}
+.formalization-opportunities {
+  margin-top: 1.5rem;
+}
+@media (max-width: 30rem) {
+  .paper-metadata {
+    grid-template-columns: 1fr;
+    gap: 0.25rem;
+  }
+  .paper-metadata dd {
+    margin-bottom: 0.75rem;
+  }
+}
+
+/* A selected result and its immediate neighbors; ordinary document links. */
+.result-neighborhood {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 2rem;
+  align-items: start;
+  margin-block: 1.5rem;
+}
+.result-neighborhood-current {
+  text-align: center;
+}
+.result-neighborhood-current p {
+  font-weight: 600;
+}
+.contribution-history {
+  list-style: none;
+  padding: 0;
+}
+.contribution-history > li {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  gap: 1.5rem;
+  margin-block: 1.5rem;
+}
+.contribution-history h3,
+.contribution-history p {
+  margin-block: 0 0.5rem;
+}
+.contribution-names {
+  font-weight: 600;
+}
+@media (max-width: 650px) {
+  .result-neighborhood,
+  .contribution-history > li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.75rem;
+  }
+  .result-neighborhood-current {
+    text-align: left;
+  }
+}
+
+html:lang(zh-Hans) {
+  --font-serif: var(--font-serif-cjk);
+}
+.page.home:lang(zh-Hans) .home-hero h1 {
+  line-height: 1.3;
+  letter-spacing: 0;
+}
