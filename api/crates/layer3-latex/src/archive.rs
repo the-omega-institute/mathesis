@@ -95,6 +95,9 @@ pub fn unpack(bytes: &[u8], upload_name: &str, limits: Limits) -> LatexResult<Fi
     if bytes.starts_with(b"PK\x03\x04") {
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes))
             .map_err(|e| LatexError::Archive(e.to_string()))?;
+        archive.validate_header_consistency().map_err(|error| {
+            LatexError::Archive(format!("inconsistent ZIP source headers: {error}"))
+        })?;
         for i in 0..archive.len() {
             let mut entry = archive
                 .by_index(i)
@@ -204,6 +207,41 @@ mod tests {
         }
         let files = unpack(buffer.get_ref(), "upload.zip", Limits::default()).unwrap();
         assert_eq!(files.keys().collect::<Vec<_>>(), ["src/main.tex"]);
+    }
+
+    #[test]
+    fn zip_headers_must_agree_before_source_members_are_returned() {
+        let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("first.tex", options).unwrap();
+        writer.write_all(b"First source member.").unwrap();
+        writer.start_file("claim.tex", options).unwrap();
+        writer
+            .write_all(b"The claim has one source identity.")
+            .unwrap();
+        let mut bytes = writer.finish().unwrap().into_inner();
+        let valid = unpack(&bytes, "source.zip", Limits::default()).unwrap();
+        assert_eq!(valid.len(), 2);
+        assert_eq!(valid["first.tex"], b"First source member.");
+        assert_eq!(valid["claim.tex"], b"The claim has one source identity.");
+
+        let local = {
+            let mut archive = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+            let entry = archive.by_index(1).unwrap();
+            assert_eq!(entry.name_raw(), b"claim.tex");
+            entry.header_start() as usize
+        };
+        assert_eq!(&bytes[local..local + 4], b"PK\x03\x04");
+        assert_eq!(&bytes[local + 30..local + 39], b"claim.tex");
+        // Safe, equal-length names isolate the header discrepancy from the
+        // existing path, size and duplicate-member controls.
+        bytes[local + 30..local + 39].copy_from_slice(b"other.tex");
+        let mut central = zip::ZipArchive::new(Cursor::new(&bytes)).unwrap();
+        assert_eq!(central.by_index(1).unwrap().name_raw(), b"claim.tex");
+        let error = unpack(&bytes, "source.zip", Limits::default()).unwrap_err();
+        assert!(
+            matches!(error, LatexError::Archive(message) if message.contains("inconsistent ZIP source headers"))
+        );
     }
 
     #[test]
