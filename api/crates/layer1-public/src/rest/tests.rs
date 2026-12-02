@@ -322,6 +322,20 @@ async fn lease_body_is_optional_strict_and_bounded() {
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{json}");
         assert_eq!(json["code"], "invalid");
     }
+    for (body, expected) in [
+        (r#"{"mode":"own_agent"}"#, StatusCode::NOT_FOUND),
+        (r#"{} {}"#, StatusCode::UNPROCESSABLE_ENTITY),
+        ("{", StatusCode::UNPROCESSABLE_ENTITY),
+    ] {
+        let request = Request::builder()
+            .method("POST")
+            .uri(uri)
+            .header("x-test-subject", "helper")
+            .body(Body::from(body))
+            .unwrap();
+        let (status, _, _) = send(&router, request).await;
+        assert_eq!(status, expected);
+    }
     let body = r#"{"mode":"own_agent"}"#;
     for (size, expected) in [
         (1024, StatusCode::NOT_FOUND),

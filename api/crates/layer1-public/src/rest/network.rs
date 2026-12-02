@@ -107,9 +107,7 @@ async fn lease_task(
     let body: LeaseBody = if body.is_empty() {
         LeaseBody::default()
     } else {
-        serde_json::from_slice(&body).map_err(|e| {
-            crate::problems::Problem(mathesis_core::CoreError::Invalid(e.to_string()))
-        })?
+        Json::<LeaseBody>::from_bytes(&body)?.0
     };
     let mode = body.mode.unwrap_or(ContributionMode::OwnAgent);
     Ok(Json(app.lease_task(&caller, &id, mode).await?))
