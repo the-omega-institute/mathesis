@@ -62,3 +62,43 @@ belongs to the Mathesis Rust code.
 [Adapter usage](../.chrono-harness/USAGE.md) ·
 [Rule selection](../.chrono-harness/rules.json) ·
 [Source and license](licenses/methodology-attribution.md)
+
+## File and project registration
+
+Mathesis adopts the engineering registration model of `chrono-app-template`
+from commit `4adb2b19252349e5b50c304ffe8e84ee05b989f7`. The Mathesis-owned
+registry records every tracked path, its owner and its declared runtime/test
+inputs. The API workspace, independent verifier package, web app and each of
+the five SDK packages retain their real manifest and test command.
+[Reference architecture](https://github.com/ChronoAIProject/chrono-app-template/blob/4adb2b19252349e5b50c304ffe8e84ee05b989f7/docs/architecture.md)
+
+The file graph includes cross-area consumers already visible in CI and the
+Cargo manifests. Web citation fixtures reach API tests, verifier files reach
+all SDK checks, layer 2 source reaches the catalog and operations SDKs, and
+infrastructure inputs reach API and web checks. Verifier infrastructure also
+reaches verifier and proof-harness checks. SDK changes cover the five package
+checks that CI already runs together.
+
+From a committed checkout after the ordinary tool setup, verify the native
+registration and exact candidate inventory.
+
+```sh
+mise exec -- sh .chrono-harness/verify-registration.sh
+```
+
+The Mathesis operations command uses the native Git reader and registration
+judge to verify the candidate tree, registry, project bindings and execution
+declarations. All registered Rust commands use Rust 1.95.0 and a shared target
+directory under `.chrono-harness/state/`. The profile inherits the caller's
+Cargo job, incremental and debug settings. The SDK CI job additionally runs
+this verification after its existing tests, using `--install-tools` to obtain
+the three exact native releases and verify their tracked checksums. This runs
+on pull requests selected by the existing SDK gate and on full branch pushes.
+
+The existing CI workflow remains the required validation path, including full
+tests on pushes, Cargo lint and deny checks,
+MongoDB and TeX services, web lint/type/build/audit gates, image builds, and
+prepared Lean verification. The registry's input closure is explicitly incomplete
+until those environment and deployment gates have equivalent registered inputs
+and operations. File-impact selection must be compared with those gates before
+it can control required checks.

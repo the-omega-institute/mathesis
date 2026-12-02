@@ -213,6 +213,8 @@ jobs:
             [ -f "$package/Cargo.toml" ] || continue
             (cd "$package" && cargo test --locked)
           done
+      - name: Validate registered candidate files and project dependencies
+        run: cargo run --locked --manifest-path sdk/operations/Cargo.toml -- verify-registration --install-tools
 
   web:
     name: Web (format, lint, types, tests, build, audit)
