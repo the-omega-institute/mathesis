@@ -66,7 +66,7 @@ fn call(g: &mut impl Github, args: &[&str]) -> Result<Vec<u8>> {
     g.call(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())?
         .ok_or_else(|| "GitHub object not found".into())
 }
-fn api(g: &mut impl Github, path: &str) -> Result<Value> {
+pub(crate) fn api(g: &mut impl Github, path: &str) -> Result<Value> {
     serde_json::from_slice(&call(g, &["api", path])?).map_err(|e| e.to_string())
 }
 #[derive(Clone, Copy)]

@@ -127,6 +127,163 @@ fn receipt(plan: &Plan) -> ContributionReceipt {
     }
 }
 
+struct MaintenanceGithub {
+    repository: serde_json::Value,
+    main: serde_json::Value,
+    pr: serde_json::Value,
+}
+
+impl MaintenanceGithub {
+    fn new(base: &str, head: &str) -> Self {
+        // GitHub repository and PR 18 provider identities observed after transfer.
+        let repository = json!({"id":1475848738,"full_name":"the-omega-institute/mathesis-contribute","default_branch":"main"});
+        Self {
+            main: json!({"ref":"refs/heads/main","object":{"type":"commit","sha":base}}),
+            pr: json!({"number":18,"state":"open","draft":false,"user":{"login":"AlyciaBHZ","id":50111876},
+                "base":{"ref":"main","sha":base,"repo":repository},
+                "head":{"ref":"docs/simple-lean-contribution-entry","sha":head,"repo":repository}}),
+            repository,
+        }
+    }
+}
+
+impl publisher::Github for MaintenanceGithub {
+    fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
+        assert_eq!(args[0], "api");
+        let result = match args[1].as_str() {
+            "repos/the-omega-institute/mathesis-contribute" => &self.repository,
+            "repos/the-omega-institute/mathesis-contribute/git/ref/heads/main" => &self.main,
+            "repos/the-omega-institute/mathesis-contribute/pulls/18" => &self.pr,
+            _ => panic!("unexpected maintenance provider read"),
+        };
+        Ok(Some(serde_json::to_vec(result).unwrap()))
+    }
+}
+
+fn maintenance_selection<'a>(base: &'a str, head: &'a str) -> maintenance::Selection<'a> {
+    maintenance::Selection {
+        pull_request: "18",
+        base,
+        head,
+        branch: "docs/simple-lean-contribution-entry",
+        workflow: head,
+        harness: "0123456789abcdef0123456789abcdef01234567",
+    }
+}
+
+#[test]
+fn transfer_maintenance_dispatch_checks_the_live_owned_pull_request_twice() {
+    let fixture = Fixture::new();
+    fixture.file(
+        ".github/workflows/proof.yml",
+        "name: Fixed-target contribution\n",
+    );
+    fixture.file("README.md", "Contribution instructions\n");
+    let head = fixture.commit();
+    let selection = maintenance_selection(&fixture.base, &head);
+    let mut github = MaintenanceGithub::new(&fixture.base, &head);
+    let event = json!({"repository":github.repository,"ref":selection.branch,"inputs":{
+        "maintenance_pr":selection.pull_request,"expected_base":selection.base,"expected_head":selection.head}});
+    let runtime = BTreeMap::from([
+        ("GITHUB_EVENT_NAME", "workflow_dispatch".into()),
+        (
+            "GITHUB_REPOSITORY",
+            "the-omega-institute/mathesis-contribute".into(),
+        ),
+        ("GITHUB_REPOSITORY_ID", "1475848738".into()),
+        ("GITHUB_SHA", head.clone()),
+        ("GITHUB_WORKFLOW_SHA", head.clone()),
+        (
+            "GITHUB_WORKFLOW_REF",
+            format!(
+                "the-omega-institute/mathesis-contribute/.github/workflows/proof.yml@refs/heads/{}",
+                selection.branch
+            ),
+        ),
+    ]);
+    maintenance::validate_dispatch(&selection, &event, |name| runtime.get(name).cloned()).unwrap();
+    let mut other_event = event.clone();
+    other_event["inputs"]["expected_head"] = json!(fixture.base);
+    assert!(
+        maintenance::validate_dispatch(&selection, &other_event, |name| runtime.get(name).cloned())
+            .is_err()
+    );
+    assert!(
+        maintenance::validate_dispatch(&selection, &event, |name| {
+            if name == "GITHUB_SHA" {
+                Some(fixture.base.clone())
+            } else {
+                runtime.get(name).cloned()
+            }
+        })
+        .is_err()
+    );
+    let repo = fixture.root.path();
+    let plan = maintenance::plan(repo, &selection, &mut github).unwrap();
+    assert!(plan.maintenance && plan.shards.is_empty());
+    assert_eq!(plan.identity.repository, github.repository["full_name"]);
+    maintenance::confirm(repo, &selection, &plan, &mut github).unwrap();
+    for path in [
+        "/base/sha",
+        "/head/sha",
+        "/head/ref",
+        "/state",
+        "/base/repo/id",
+        "/head/repo/id",
+        "/draft",
+    ] {
+        let original = github.pr.clone();
+        *github.pr.pointer_mut(path).unwrap() = json!(true);
+        assert!(
+            maintenance::confirm(repo, &selection, &plan, &mut github).is_err(),
+            "{path}"
+        );
+        github.pr = original;
+    }
+    github.main["object"]["sha"] = json!(head);
+    assert!(maintenance::confirm(repo, &selection, &plan, &mut github).is_err());
+    github.main["object"]["sha"] = json!(fixture.base);
+    github.repository["id"] = json!(1);
+    assert!(maintenance::confirm(repo, &selection, &plan, &mut github).is_err());
+    github.repository["id"] = json!(1475848738);
+    let old_workflow = maintenance::Selection {
+        workflow: &fixture.base,
+        ..selection
+    };
+    assert!(maintenance::confirm(repo, &old_workflow, &plan, &mut github).is_err());
+}
+
+#[test]
+fn transfer_maintenance_refuses_widened_paths_before_a_contribution_plan() {
+    for path in [
+        "proofs/request-1/Solution.lean",
+        "targets/request-1/Target.lean",
+        "targets.json",
+        "environment/lake-manifest.json",
+        "source-bindings.json",
+        "preparation/request-1/audit.json",
+        ".github/CODEOWNERS",
+    ] {
+        let fixture = Fixture::new();
+        fixture.file(
+            ".github/workflows/proof.yml",
+            "name: Fixed-target contribution\n",
+        );
+        fixture.file(path, "not allowed in bootstrap\n");
+        let head = fixture.commit();
+        let mut github = MaintenanceGithub::new(&fixture.base, &head);
+        let result = maintenance::plan(
+            fixture.root.path(),
+            &maintenance_selection(&fixture.base, &head),
+            &mut github,
+        );
+        assert!(
+            result.unwrap_err().contains("only accepts regular edits"),
+            "{path}"
+        );
+    }
+}
+
 #[test]
 fn plans_exact_target_from_base_and_complete_helpers_from_head() {
     let f = Fixture::new();

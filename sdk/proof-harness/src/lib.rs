@@ -12,6 +12,7 @@ const CAP: usize = 12 * 1024 * 1024;
 pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
 pub mod kernel;
+pub mod maintenance;
 pub mod paper;
 pub mod preparation;
 pub mod priority;

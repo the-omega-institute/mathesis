@@ -68,6 +68,11 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   They elaborate target statements but issue no proof receipt or credit.
   Protect registry/environment/workflow rules in the intake repository. The
   intake workflow does not replace Mathesis or the shared library's CI.
+  A maintainer may dispatch the intake proof workflow on a same-repository PR
+  to check a checker-pin migration. The native planner authenticates the
+  dispatch and live main/PR revisions, accepts only the two intake workflow
+  files and their listed documentation, and verifies the same plan and live
+  revisions again before the workflow reports its required check.
 - Shared-library integration records the original contribution PR and full
   source head revision in its reviewed body. Resolve both against the real
   merged contribution PR and exact shared request before crediting its author.
