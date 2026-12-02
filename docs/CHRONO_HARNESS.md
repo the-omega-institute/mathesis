@@ -1,7 +1,7 @@
 # Chrono Harness in Mathesis
 
 From the repository root, use `mise` to set up Chrono Harness.
-The default installer verifies the two release binaries against the tracked
+The default installer verifies the selected release binaries against the tracked
 version and SHA-256 for Linux x86-64 or macOS arm64. Setup also refreshes the
 selected instruction block in `CLAUDE.md`. [Tool pins](../.config/mise/conf.d/chrono-harness.toml)
 
@@ -32,13 +32,13 @@ and the Lean verifier and paper repositories own their proof checks.
 
 ## Updating the engineering scaffold
 
-The existing-project adapter is `chrono-harness-copier` v0.1.59 at commit
-`707bdb974fb34b35e4e0c8ff571d10dec0f72d41`. The corresponding template
+The existing-project adapter is `chrono-harness-copier` v0.1.62 at commit
+`91dc2df48326cc32d4d121a7d1af914ef590a535`. The corresponding template
 project was inspected at v0.1.8, commit
 `5557c0020143e777c2895c86594de3f28052664b`. The answers file records the
 actual Copier source and turns off generated business checks, roadmap,
 GitHub templates, Dependabot and release automation.
-[Copier release](https://github.com/chrono-harness/chrono-harness-copier/tree/707bdb974fb34b35e4e0c8ff571d10dec0f72d41) ·
+[Copier release](https://github.com/chrono-harness/chrono-harness-copier/tree/91dc2df48326cc32d4d121a7d1af914ef590a535) ·
 [Template release](https://github.com/chrono-harness/chrono-harness-template/tree/5557c0020143e777c2895c86594de3f28052664b) ·
 [Mathesis answers](../.chrono-harness/template-answers.yml)
 
