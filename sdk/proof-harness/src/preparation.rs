@@ -322,6 +322,17 @@ pub fn decide(input: &Value) -> Result<Value> {
             registry.validate()?;
             Ok(json!({"validated":true}))
         }
+        "paper-preparation-profile" => {
+            crate::paper::source_review::preparation_profile(string(input, "profile")?)
+        }
+        "paper-validate-independent" => crate::paper::source_review::prepare_independent(
+            string(input, "repository")?,
+            &input["profile"],
+            string(input, "target_id")?,
+            &input["proposal"],
+            &input["audit"],
+            string(input, "source")?,
+        ),
         "paper-validate" => {
             let registry: crate::paper::Registry =
                 serde_json::from_value(input["registry"].clone()).map_err(|e| e.to_string())?;
