@@ -108,7 +108,14 @@ proposal/audit digests, owner admission and original environment-file hashes.
 It persists one immutable request and reconciles before resuming. Each exact
 response is saved by digest. Source revisions and visibility are checked before
 mutating transport. A status read can recover a previous receipt after the
-source advances. See [Catalog #123](https://github.com/mathesis-papers/catalog/pull/123).
+source advances. The ordinary checked publisher invokes the native `reconcile`
+consumer when explicitly enabled. The private production-state repository
+stores requests, checkpoints and raw receipts under `lean4human/<externalKey>/`
+with existing Git compare-and-swap semantics. The caller uses a fresh App token
+scoped to that repository. It observes the oldest saved deliveries and admits
+one new unaliased waiting target per run. A changed source permits readback
+only, and a previous claim reservation fences new-version submission until
+supersession is supported. See [Catalog #123](https://github.com/mathesis-papers/catalog/pull/123).
 
 ## State and projection
 
