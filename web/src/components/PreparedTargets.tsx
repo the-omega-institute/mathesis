@@ -91,6 +91,11 @@ function Entry({ row, detail = false }: { row: PreparedPaperTarget; detail?: boo
           <h2>{t('Why formalize this result')}</h2>
           <Markdown text={reading.contribution} skipHtml literalRelativeLinks />
           <p>
+            {t(
+              'You can read or download the proposed statement while it awaits a Lean check and the paper owner’s approval to open proof submissions.',
+            )}
+          </p>
+          <p>
             <button type="button" className="text-button" onClick={() => downloadTarget(row)}>
               {t('Download Lean target')}
             </button>

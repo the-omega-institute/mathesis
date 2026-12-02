@@ -8,6 +8,8 @@ export const zh: Record<string, string> = {
   'Open mathematical question': '待解决的数学问题',
   'Statement prepared': '命题已准备',
   'Why formalize this result': '形式化这个结果的价值',
+  'You can read or download the proposed statement while it awaits a Lean check and the paper owner’s approval to open proof submissions.':
+    '可以先阅读或下载拟议的 Lean 命题，命题通过核对并获论文所有者批准后才开放证明提交。',
   'Download Lean target': '下载 Lean 目标',
   'Download target package': '下载目标包',
   'The target package could not be verified. Please try again.': '无法核对目标包，请重试。',
