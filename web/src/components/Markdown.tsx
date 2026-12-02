@@ -1,5 +1,5 @@
 import { createContext, useContext, type ReactNode } from 'react';
-import ReactMarkdown, { type Components, type Options } from 'react-markdown';
+import ReactMarkdown, { type Options } from 'react-markdown';
 import rehypeKatex from 'rehype-katex';
 import remarkGfm from 'remark-gfm';
 import remarkMath from 'remark-math';
@@ -27,14 +27,6 @@ export function MacrosProvider({ macros, children }: { macros: unknown; children
   );
 }
 
-const components: Components = {
-  a: ({ href, children }) => (
-    <a href={href} target="_blank" rel="noopener noreferrer">
-      {children}
-    </a>
-  ),
-};
-
 /**
  * Markdown with GFM and TeX (`$…$`, `$$…$$`). Raw HTML in the source is not
  * rendered, and react-markdown drops `javascript:` URLs.
@@ -45,6 +37,7 @@ export function Markdown({
   lineBreaks = false,
   texDelimiters = false,
   skipHtml = false,
+  literalRelativeLinks = false,
 }: {
   text: string;
   className?: string;
@@ -54,18 +47,40 @@ export function Markdown({
   texDelimiters?: boolean;
   /** Hide embedded HTML, including non-reader metadata comments from mirrored discussions. */
   skipHtml?: boolean;
+  /** Preserve coefficient notation such as [xⁿ](F) in detached mathematical readings. */
+  literalRelativeLinks?: boolean;
 }) {
   const macros = useContext(MacrosContext);
   const content = texDelimiters ? reportMath(text) : text;
+  const markdown = lineBreaks ? hardBreaks(content) : content;
   return (
     <div className={className ? `prose ${className}` : 'prose'}>
       <ReactMarkdown
         remarkPlugins={remarkPlugins}
         rehypePlugins={rehypePlugins(macros)}
-        components={components}
+        components={{
+          a: ({ href, children, node }) => {
+            const start = node?.position?.start.offset;
+            const end = node?.position?.end.offset;
+            if (
+              literalRelativeLinks &&
+              href &&
+              !/^(?:[a-z][a-z\d+.-]*:|[/#])/i.test(href) &&
+              start !== undefined &&
+              end !== undefined
+            ) {
+              return markdown.slice(start, end);
+            }
+            return (
+              <a href={href} target="_blank" rel="noopener noreferrer">
+                {children}
+              </a>
+            );
+          },
+        }}
         skipHtml={skipHtml}
       >
-        {lineBreaks ? hardBreaks(content) : content}
+        {markdown}
       </ReactMarkdown>
     </div>
   );

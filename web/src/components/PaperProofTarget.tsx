@@ -3,7 +3,7 @@ import { t, useLocale } from '../i18n/locale';
 import { Link } from '../routing/router';
 import { InlineLatex, Markdown } from './Markdown';
 import { ExternalLink } from './ui';
-import { ProofParticipation } from './ProofParticipation';
+import { ProofParticipation, ProofParticipationLink } from './ProofParticipation';
 
 const states = {
   preparing: 'Statement being prepared',
@@ -19,6 +19,10 @@ export function paperTargetRoute(identity: string) {
 
 export function paperTargetStatus(target: PaperProofTarget) {
   return t(states[target.state]);
+}
+
+export function canContributePaperProof(target: PaperProofTarget) {
+  return target.state === 'ready' && !!target.solution_path && !!target.contribution_url;
 }
 
 export function PaperProofTargetEntry({
@@ -45,6 +49,12 @@ export function PaperProofTargetEntry({
         {paperTargetStatus(target)} ·{' '}
         {t(target.kind === 'written_result' ? 'Written result' : 'Open question in the source')}
         {target.primary ? ` · ${t('Main target')}` : null}
+        {selected && canContributePaperProof(target) ? (
+          <>
+            {' · '}
+            <ProofParticipationLink target={target.identity} />
+          </>
+        ) : null}
         {!selected ? (
           <>
             {' '}
@@ -55,14 +65,14 @@ export function PaperProofTargetEntry({
       {selected ? (
         <div className="formalization-request-detail">
           <h3>{t('The result to formalize')}</h3>
-          <Markdown text={reading.statement} skipHtml />
+          <Markdown text={reading.statement} skipHtml literalRelativeLinks />
           <h3>{t('Why this result matters')}</h3>
-          <Markdown text={reading.value} skipHtml />
+          <Markdown text={reading.value} skipHtml literalRelativeLinks />
           <PaperProofTargetDetails target={target} />
         </div>
       ) : (
         <div className="formalization-request-value">
-          <Markdown text={reading.value} skipHtml />
+          <Markdown text={reading.value} skipHtml literalRelativeLinks />
         </div>
       )}
     </article>
@@ -78,10 +88,7 @@ export function PaperProofTargetDetails({
 }) {
   return (
     <>
-      {allowContribution &&
-      target.state === 'ready' &&
-      target.solution_path &&
-      target.contribution_url ? (
+      {allowContribution && canContributePaperProof(target) ? (
         <ProofParticipation paperTarget={target} />
       ) : null}
       {target.state === 'preparing' ? (

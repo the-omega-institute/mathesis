@@ -10,10 +10,11 @@ import { Async, DateText, ExternalLink } from './ui';
 import { InlineLatex, Markdown } from './Markdown';
 import { t, useLocale } from '../i18n/locale';
 import { Link, useRouter } from '../routing/router';
-import { ProofParticipation } from './ProofParticipation';
+import { ProofParticipation, ProofParticipationLink } from './ProofParticipation';
 import { RequestDiscussion } from './RequestDiscussion';
 import { currentPaperAlias, submittedProof } from '../lib/paperRequestAlias';
 import {
+  canContributePaperProof,
   PaperProofTargetDetails,
   PaperProofTargetEntry,
   paperTargetRoute,
@@ -81,7 +82,7 @@ function RequestValue({ row }: { row: SharedFormalizationRequest }) {
     curated?.translations[locale]?.motivation ||
     curated?.motivation ||
     (priority?.translations[locale] || priority?.reading)?.why;
-  return value ? <Markdown text={value} skipHtml /> : null;
+  return value ? <Markdown text={value} skipHtml literalRelativeLinks /> : null;
 }
 
 function CuratedReading({
@@ -111,7 +112,7 @@ function CuratedReading({
       {!target && statement ? (
         <>
           <h4>{t('The result to formalize')}</h4>
-          <Markdown text={statement} skipHtml />
+          <Markdown text={statement} skipHtml literalRelativeLinks />
         </>
       ) : null}
       <h3>{t('Why this result matters')}</h3>
@@ -447,6 +448,16 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                       />
                     );
                   const row = entry.request;
+                  const paperContribution = entry.ready
+                    ? entry.paperTargets.find(canContributePaperProof)
+                    : undefined;
+                  const sharedContribution =
+                    entry.ready &&
+                    entry.legacyActive &&
+                    !paperContribution &&
+                    row.contribution_target;
+                  const participation =
+                    paperContribution?.identity ?? (sharedContribution ? row.number : undefined);
                   return (
                     <article className="formalization-request-card" key={row.number}>
                       {selectedRequest === row.number ? (
@@ -496,6 +507,12 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                             ))}
                           </>
                         ) : null}
+                        {selectedRequest === row.number && participation !== undefined ? (
+                          <>
+                            {' · '}
+                            <ProofParticipationLink target={participation} />
+                          </>
+                        ) : null}
                         {currentPriority(row) ? (
                           <>
                             {' · '}
@@ -518,7 +535,11 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                           {row.contribution_target ? (
                             <section aria-label={t('Fixed proof target')}>
                               <h3>{t('The result to formalize')}</h3>
-                              <Markdown text={requestStatement(row, locale)} skipHtml />
+                              <Markdown
+                                text={requestStatement(row, locale)}
+                                skipHtml
+                                literalRelativeLinks
+                              />
                               <p>
                                 <ExternalLink href={row.contribution_target.source_url}>
                                   {t('Mathematical source')}
@@ -537,6 +558,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                       (target.translations?.[locale] ?? target.reading).statement
                                     }
                                     skipHtml
+                                    literalRelativeLinks
                                   />
                                 ) : null}
                                 <PaperProofTargetDetails
@@ -545,16 +567,8 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                 />
                               </section>
                             ))}
-                            {entry.ready &&
-                            entry.legacyActive &&
-                            row.contribution_target &&
-                            !entry.paperTargets.some(
-                              (target) =>
-                                target.state === 'ready' &&
-                                target.solution_path &&
-                                target.contribution_url,
-                            ) ? (
-                              <ProofParticipation key={row.contribution_target.id} row={row} />
+                            {sharedContribution ? (
+                              <ProofParticipation key={sharedContribution.id} row={row} />
                             ) : submittedProof(row) ? (
                               <div>
                                 <p>
