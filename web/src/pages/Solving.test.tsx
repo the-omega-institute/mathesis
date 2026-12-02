@@ -403,17 +403,12 @@ describe('solving pages', () => {
     expect(screen.queryByRole('link', { name: 'Fourth paper' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Third paper' })).toBeInTheDocument();
     const intro = screen
-      .getByRole('heading', { name: 'A venue for theoretical research' })
+      .getByRole('heading', { name: 'Mathematics and theoretical science, carried forward.' })
       .closest('header')!;
     expect(within(intro).queryByRole('search')).not.toBeInTheDocument();
     expect(
-      within(intro).getByRole('figure', { name: 'From manuscript to research record' }),
+      within(intro).getByRole('img', { name: 'People build a shared mathematical knowledge base' }),
     ).toBeInTheDocument();
-    expect(within(intro).getByText('Private report or public record')).toBeInTheDocument();
-    expect(within(intro).getByRole('link', { name: 'Submit a paper' })).toHaveAttribute(
-      'href',
-      '/submit',
-    );
     expect(screen.getByRole('link', { name: 'Submit a paper or note' })).toHaveAttribute(
       'href',
       '/submit',

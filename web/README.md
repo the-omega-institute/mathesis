@@ -46,16 +46,6 @@ the API first; sign-in goes through `/auth/login?return_to=…`.
 
 ## Layout
 
-- The application frame and home layout use the academic catalog design of
-  Lean4Human and the shared frame, navigation and typography of Chrono App
-  Template as references. The reference revisions are
-  [Chrono App Template 4adb2b1](https://github.com/ChronoAIProject/chrono-app-template/tree/4adb2b19252349e5b50c304ffe8e84ee05b989f7)
-  and [Lean4Human 0ae0093](https://github.com/the-omega-institute/lean4human/tree/0ae00934b53cd35ef9c27e29e0fbcee541b39308).
-  Mathesis owns the layout adaptation in `src/styles`, the home view, and its
-  existing route and account integrations. The Geist Variable font uses the
-  same pinned Fontsource package (5.3.0) as the template under the SIL Open Font
-  License, reproduced in `public/geist-font-license.txt`.
-
 - `src/api` — wire types (`types.ts`, copied from `docs/API.md`), the typed
   `fetch` client with `ApiError` problem parsing and multipart uploads, and
   data hooks.
