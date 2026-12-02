@@ -305,7 +305,10 @@ it('joins explicit paper aliases to the existing request and counts each ready t
   expect(screen.getByText(/1 ready targets · 0 preparing/)).toBeVisible();
   expect(screen.queryByRole('link', { name: target.reading.title })).toBeNull();
   expect(screen.queryByRole('link', { name: checkedRequest.title })).toBeNull();
-  await userEvent.type(screen.getByRole('searchbox'), target.reading.title);
+  await userEvent.type(
+    screen.getByRole('searchbox', { name: 'Search requests' }),
+    target.reading.title,
+  );
   expect(canonical).toBeVisible();
   await userEvent.click(canonical);
   expect(screen.queryByRole('link', { name: 'Open proof workspace' })).toBeNull();
@@ -359,7 +362,7 @@ it('joins explicit paper aliases to the existing request and counts each ready t
   expect(screen.getByRole('heading', { name: coefficientRequest.title, level: 1 })).toBeVisible();
   expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toBeVisible();
   await userEvent.click(screen.getByRole('link', { name: 'Back to awaiting formalization' }));
-  await userEvent.clear(screen.getByRole('searchbox'));
+  await userEvent.clear(screen.getByRole('searchbox', { name: 'Search requests' }));
   await userEvent.selectOptions(screen.getByLabelText('Status'), 'checked');
   await userEvent.click(screen.getByRole('link', { name: checkedRequest.title }));
   expect(screen.getByRole('link', { name: 'Original verification receipt' })).toHaveAttribute(

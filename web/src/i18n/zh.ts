@@ -1,5 +1,20 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Paper formalization targets': '论文形式化目标',
+  'Search targets': '搜索目标',
+  'No prepared targets match this selection.': '当前筛选下没有已准备的目标。',
+  'More targets': '更多目标',
+  'First page': '第一页',
+  'Open mathematical question': '待解决的数学问题',
+  'Statement prepared': '命题已准备',
+  'Why formalize this result': '形式化这个结果的价值',
+  'Download Lean target': '下载 Lean 目标',
+  'Download target package': '下载目标包',
+  'The target package could not be verified. Please try again.': '无法核对目标包，请重试。',
+  'Read the original manuscript': '阅读原稿',
+  'Mathematical source and prior work': '数学来源与已有工作',
+  'Use the fixed statement with your editor or AI. Its Lean environment and complete source are included below.':
+    '可以使用自己的编辑器或 AI 处理这个固定命题。下方提供 Lean 环境和完整命题源码。',
   'Explore checked results and contribute a missing proof.':
     '浏览已核验的结果，参与尚待完成的证明。',
   'About the queue and priorities': '任务状态与优先次序',

@@ -16,6 +16,8 @@ const empty = async () => ({ items: [], next_before: null });
 /** A client whose every call fails unless overridden. */
 export function fakeApi(overrides: Partial<ApiClient> = {}, person?: Person): ApiClient {
   const base: ApiClient = {
+    preparedTargets: vi.fn(empty),
+    preparedTarget: vi.fn(notFound),
     session: vi.fn(async () =>
       person ? { authenticated: true as const, person } : { authenticated: false as const },
     ),

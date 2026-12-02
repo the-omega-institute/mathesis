@@ -19,6 +19,8 @@ use tokio::sync::watch;
 const MAX_BYTES: usize = 8 * 1024 * 1024;
 const POLL: Duration = Duration::from_secs(300);
 
+mod codec;
+
 #[derive(Deserialize)]
 struct Feed {
     schema: String,
@@ -112,7 +114,9 @@ fn valid_elaboration(target: &PaperProofTarget) -> bool {
 }
 
 fn parse(bytes: &[u8]) -> Result<Feed, String> {
-    let mut feed: Feed = serde_json::from_slice(bytes).map_err(|_| "invalid paper target feed")?;
+    let document = codec::decode(bytes)?;
+    let mut feed: Feed =
+        serde_json::from_value(document).map_err(|_| "invalid paper target feed")?;
     if feed.schema != "mathesis.paper-targets-index.v1" || feed.targets.len() > 10_000 {
         return Err("unsupported paper target feed or target count".into());
     }

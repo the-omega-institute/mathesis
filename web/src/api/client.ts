@@ -1,4 +1,4 @@
-import type { ResearchProblem, ResearchProblemSummary } from './types';
+import type { PreparedPaperTarget, ResearchProblem, ResearchProblemSummary } from './types';
 import type {
   FormalizationWork,
   FormalizationControl,
@@ -267,6 +267,11 @@ export function versionBody(source: File, note: string, processingConsent?: stri
 }
 
 export interface ApiClient {
+  preparedTargets(
+    query?: { work?: string; version?: number; q?: string; limit?: number; before?: string },
+    options?: RequestOptions,
+  ): Promise<Listing<PreparedPaperTarget>>;
+  preparedTarget(identity: string, options?: RequestOptions): Promise<PreparedPaperTarget>;
   paperResearch(
     record: string,
     version?: number,
@@ -598,6 +603,10 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
   const page = (p: PageParams) => ({ before: p.before, limit: p.limit });
 
   const client: ApiClient = {
+    preparedTargets: (query = {}, options) =>
+      request('GET', api(`/prepared-targets${buildQuery(query)}`), undefined, options),
+    preparedTarget: (identity, options) =>
+      request('GET', api(`/prepared-targets/${encodeURIComponent(identity)}`), undefined, options),
     feedbackObservation: (id, key, r, o) =>
       request('GET', sub(id, `/feedback/${seg(key)}/observations/${seg(r)}`), undefined, o),
     feedbacks: (id, o) => request('GET', sub(id, '/feedback'), undefined, o),

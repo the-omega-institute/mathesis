@@ -20,6 +20,8 @@ mod shared_requests;
 pub use problem_library::*;
 mod paper_research;
 mod paper_targets;
+mod prepared_targets;
+pub use prepared_targets::{PreparedPaperSource, PreparedTargetsQuery};
 mod papers;
 pub use paper_research::{PaperRequest, PaperResearch, ResearchResult};
 mod preparation;
