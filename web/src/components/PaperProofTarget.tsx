@@ -93,8 +93,6 @@ export function PaperProofTargetDetails({
           <InlineLatex source={target.paper_title} />
         </ExternalLink>
         {' · '}
-        {target.source_location}
-        {' · '}
         {target.authors.join(', ')}
         {target.target_url && target.state !== 'preparing' ? (
           <>
@@ -105,6 +103,7 @@ export function PaperProofTargetDetails({
       </p>
       <details>
         <summary>{t('References and credit')}</summary>
+        <p>{target.source_location}</p>
         <p>{target.source_authors.join(', ')}</p>
         <Markdown text={target.prior_credit} skipHtml />
       </details>

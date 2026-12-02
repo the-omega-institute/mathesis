@@ -111,6 +111,15 @@ it('labels an uncurated request submitter without implying mathematical authorsh
 it('opens a paper-owned target from the same ready pool and keeps paper evidence at target scope', async () => {
   const repo = 'https://github.com/example/paper';
   const revision = 'a'.repeat(40);
+  const sourceLocation = [
+    'Theorem 2, source correspondence: definitions at bytes 120–294;',
+    'domain and quantifiers at bytes 306–488; hypotheses at bytes 490–726;',
+    'conclusion at bytes 728–914; boundary cases at bytes 930–1155;',
+    'nonvacuity at bytes 1160–1380; dependency scope at bytes 1400–1620;',
+    'source SHA-256 1111111111111111111111111111111111111111111111111111111111111111;',
+    'target SHA-256 2222222222222222222222222222222222222222222222222222222222222222;',
+    'the complete source audit retains each exact clause and its manuscript anchor.',
+  ].join(' ');
   const target: PaperProofTarget = {
     identity: 'example/paper:finite-bound',
     id: 'finite-bound',
@@ -132,7 +141,7 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
       zh: { title: '有限界', statement: '原文给出了证明。', value: '用于后续估计。' },
     },
     source_url: `${repo}/blob/${revision}/note.tex`,
-    source_location: 'Theorem 2',
+    source_location: sourceLocation,
     repository_url: repo,
     target_url: `${repo}/blob/${revision}/lean/targets/finite-bound/Target.lean`,
     solution_path: 'lean/proofs/finite-bound/Solution.lean',
@@ -183,6 +192,19 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
     'href',
     target.source_url,
   );
+  expect(screen.getByText(target.reading.statement)).toBeVisible();
+  expect(screen.getByText(target.reading.value)).toBeVisible();
+  expect(screen.getByText(target.solution_path!)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Fixed Lean target' })).toBeVisible();
+  const sourceEvidence = screen.getByText(sourceLocation, { exact: true });
+  expect(sourceEvidence).not.toBeVisible();
+  const references = screen.getByText('References and credit').closest('details')!;
+  expect(references).toContainElement(sourceEvidence);
+  expect(references).not.toHaveAttribute('open');
+  await userEvent.click(screen.getByText('References and credit'));
+  expect(sourceEvidence).toBeVisible();
+  expect(sourceEvidence).toHaveTextContent(sourceLocation);
+  expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toBeVisible();
   act(() => setLocale('zh'));
   expect(screen.getByRole('heading', { name: '有限界' })).toBeVisible();
   expect(screen.getByRole('link', { name: '在论文仓库提交证明' })).toBeVisible();
