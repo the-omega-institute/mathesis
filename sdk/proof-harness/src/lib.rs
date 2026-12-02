@@ -12,11 +12,14 @@ const CAP: usize = 12 * 1024 * 1024;
 pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
 pub mod kernel;
+pub mod maintenance;
 pub mod paper;
 pub mod preparation;
 pub mod priority;
 pub mod publisher;
 pub mod scaffold;
+#[path = "../../../api/crates/layer2-core/src/model/shared_proof_origin.rs"]
+mod shared_proof_origin;
 pub mod workspace;
 
 // Inspect the actual elaborated declaration: a textual `: Prop` can still
@@ -300,7 +303,10 @@ fn event_identity(event: &serde_json::Value, harness_revision: &str) -> Identity
 
 pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Identity> {
     let value = event_identity(event, harness_revision);
-    if value.repository != "mathesis-papers/contribute"
+    if !shared_proof_origin::shared_proof_provider(&event["repository"])
+        || !shared_proof_origin::shared_proof_provider(&event["pull_request"]["base"]["repo"])
+        || event["repository"]["full_name"] != value.repository
+        || event["pull_request"]["base"]["ref"] != "main"
         || value.pull_request == 0
         || !github_login(&value.contributor)
         || value.contributor_id == 0

@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::PaperProofTarget;
 
 pub const REQUEST_REPOSITORY: &str = "the-omega-institute/trureturing-requests";
-pub const PROOF_REPOSITORY: &str = "mathesis-papers/contribute";
+use super::shared_proof_origin::{shared_proof_name, shared_proof_url};
 
 /// Source-bound reading and preparation gaps, never a proof or admission receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -93,7 +93,7 @@ impl SharedFormalizationRequest {
     pub fn has_submitted_proof(&self) -> bool {
         self.contribution_target.is_none()
             && self.lean_source.as_deref().is_some_and(|source| {
-                source.starts_with(&format!("https://github.com/{PROOF_REPOSITORY}/blob/"))
+                shared_proof_url(source).is_some_and(|(_, path)| path.starts_with("blob/"))
             })
     }
 
@@ -285,7 +285,7 @@ impl PaperExportReference {
         self.repository
             .split_once('/')
             .is_some_and(|(owner, repo)| segment(owner) && segment(repo))
-            && self.repository != PROOF_REPOSITORY
+            && !shared_proof_name(&self.repository)
             && self.pull_request > 0
             && hex(&self.revision, 40)
             && hex(&self.receipt_sha256, 64)

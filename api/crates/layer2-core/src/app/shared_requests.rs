@@ -29,8 +29,10 @@ fn valid_revision(value: &str) -> bool {
     value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit())
 }
 fn submitted_proof(value: &str) -> bool {
-    let prefix = format!("https://github.com/{PROOF_REPOSITORY}/blob/");
-    let Some(rest) = value.strip_prefix(&prefix) else {
+    let Some((_, path)) = shared_proof_url(value) else {
+        return false;
+    };
+    let Some(rest) = path.strip_prefix("blob/") else {
         return false;
     };
     let parts: Vec<_> = rest.split('/').collect();
@@ -275,13 +277,13 @@ impl App {
                         !origin.valid() || completion.ranked || completion.proof_origin.is_some()
                     })
                     || completion.proof_origin.as_ref().is_some_and(|origin| {
-                        !origin
-                            .url
-                            .strip_prefix("https://github.com/mathesis-papers/contribute/pull/")
-                            .is_some_and(|n| n.parse::<u64>().is_ok_and(|n| n > 0))
-                            || !valid_revision(&origin.revision)
+                        !shared_proof_url(&origin.url).is_some_and(|(repository, path)| {
+                            path.strip_prefix("pull/").is_some_and(|number| {
+                                number.parse::<u64>().is_ok_and(|n| n > 0)
+                                    && origin.receipt_url == format!("https://github.com/{repository}/releases/tag/proof-pr-{number}-{}", origin.revision)
+                            })
+                        }) || !valid_revision(&origin.revision)
                             || !valid_person(&origin.integrator)
-                            || origin.receipt_url != format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/proof-pr-{}-{}",origin.url.rsplit('/').next().unwrap_or_default(),origin.revision)
                     })
                 {
                     return Err(CoreError::invalid("invalid request completion evidence"));

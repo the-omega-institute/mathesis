@@ -11,7 +11,8 @@ use std::{
 
 // Response identities stay canonical even when transport uses a proxy.
 const API: &str = "https://api.github.com";
-const CURATION_REPOSITORY: &str = "mathesis-papers/formalization";
+const CURATION_REPOSITORY: &str = "the-omega-institute/mathesis-formalization";
+const CURATION_REPOSITORY_ID: u64 = 1456642364;
 const LIBRARY: &str = "the-omega-institute/trureturing";
 
 struct GitHub {
@@ -107,8 +108,8 @@ impl GitHub {
             // It is not merged-PR evidence; other transport/auth failures stop refresh.
             if response.status() == reqwest::StatusCode::NOT_FOUND
                 && (path.contains("/pulls/")
-                    || path.starts_with("/repos/mathesis-papers/contribute/")
-                    || path.starts_with("/repos/mathesis-papers/formalization/"))
+                    || path.starts_with(&format!("/repos/{PROOF_REPOSITORY}/"))
+                    || path.starts_with(&format!("/repos/{CURATION_REPOSITORY}/")))
             {
                 return Ok(Value::Null);
             }
@@ -505,7 +506,45 @@ fn available_targets(
     Ok(result)
 }
 
+/// Retain the previously published immutable source link across the transfer.
+/// The current protected tree must still contain the same admitted target's proof.
+fn submitted_source(
+    prepared: &PreparedContributions,
+    number: u64,
+    previous: Option<&SharedFormalizationRequest>,
+) -> Option<String> {
+    let current = prepared.submitted.get(&number)?;
+    if let Some(previous) = previous {
+        let binding = prepared
+            .admitted
+            .get(&number)?
+            .current_binding(&previous.source_digest);
+        if binding.is_some() && previous.admitted_target == binding {
+            let path = |url: &str| {
+                let (_, path) = shared_proof_url(url)?;
+                let (revision, path) = path.strip_prefix("blob/")?.split_once('/')?;
+                (revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()))
+                    .then(|| path.to_owned())
+            };
+            if let Some(saved) = &previous.lean_source
+                && shared_proof_url(saved).is_some_and(|(name, _)| name == PROOF_ORIGIN_REPOSITORY)
+                && path(saved).is_some_and(|saved| path(current).as_ref() == Some(&saved))
+            {
+                return Some(saved.clone());
+            }
+        }
+    }
+    Some(current.clone())
+}
+
 async fn fetch_prepared_targets(github: &GitHub) -> Result<PreparedContributions, String> {
+    let repository = github.get(&format!("/repos/{PROOF_REPOSITORY}")).await?;
+    if !shared_proof_provider(&repository)
+        || repository["full_name"] != PROOF_REPOSITORY
+        || repository["default_branch"] != "main"
+    {
+        return Err("shared contribution transfer identity differs".into());
+    }
     let branch = github
         .get(&format!("/repos/{PROOF_REPOSITORY}/git/ref/heads/main"))
         .await?;
@@ -598,6 +637,9 @@ async fn fetch_curation(github: &GitHub) -> Result<Option<BTreeMap<u64, RequestC
     let info = github.get(&format!("/repos/{CURATION_REPOSITORY}")).await?;
     if info.is_null() {
         return Ok(None);
+    }
+    if info["id"] != CURATION_REPOSITORY_ID || info["full_name"] != CURATION_REPOSITORY {
+        return Err("curation publication transfer identity differs".into());
     }
     let branch = info["default_branch"]
         .as_str()
@@ -803,8 +845,9 @@ fn proof_origin_reference(body: &str) -> Option<(u64, String)> {
     if urls.len() != 1 || revisions.len() != 1 {
         return None;
     }
-    let number = urls[0]
-        .strip_prefix("https://github.com/mathesis-papers/contribute/pull/")?
+    let (_, path) = shared_proof_url(&urls[0])?;
+    let number = path
+        .strip_prefix("pull/")?
         .parse::<u64>()
         .ok()
         .filter(|n| *n > 0)?;
@@ -851,7 +894,7 @@ fn original_contributor(
 ) -> Option<RequestContributor> {
     if source["merged"] != true
         || source["head"]["sha"] != revision
-        || source["base"]["repo"]["full_name"] != PROOF_REPOSITORY
+        || !shared_proof_provider(&source["base"]["repo"])
         || !refers_to_request(source["body"].as_str().unwrap_or_default(), request)
     {
         return None;
@@ -872,8 +915,8 @@ fn released_proof(
         || release["author"]["type"] != "Bot"
         || release["draft"] == true
         || release["prerelease"] == true
-        || release["html_url"]
-            != format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/{tag}")
+        || shared_proof_url(release["html_url"].as_str().unwrap_or_default())
+            .is_none_or(|(_, path)| path != format!("releases/tag/{tag}"))
     {
         return None;
     }
@@ -894,7 +937,9 @@ fn released_proof(
     };
     if record["schema"] != "mathesis.accepted-proof.v1"
         || contribution["schema"] != "mathesis.proof-contribution.v1"
-        || identity["repository"] != PROOF_REPOSITORY
+        || !identity["repository"]
+            .as_str()
+            .is_some_and(shared_proof_name)
         || identity["pull_request"] != number
         || identity["head"] != revision
         || identity["contributor_id"].as_u64().is_none_or(|id| id == 0)
@@ -940,8 +985,15 @@ fn proof_execution_matches(record: &Value, run: &Value) -> bool {
         && run["conclusion"] == "success"
         && run["path"] == ".github/workflows/proof.yml"
         && run["head_sha"] == *head
-        && run["repository"]["full_name"] == PROOF_REPOSITORY
-        && run["html_url"] == execution["run_url"]
+        && shared_proof_provider(&run["repository"])
+        && shared_proof_url(run["html_url"].as_str().unwrap_or_default())
+            .is_some_and(|(_, path)| path == format!("actions/runs/{}", run["id"]))
+        && shared_proof_url(execution["run_url"].as_str().unwrap_or_default()).is_some_and(
+            |(name, path)| {
+                name == record["contribution"]["identity"]["repository"]
+                    && path == format!("actions/runs/{}", run["id"])
+            },
+        )
 }
 
 fn completion_ranked(
@@ -1045,12 +1097,13 @@ async fn fetch_from(
             } else {
                 None
             };
-            saved.lean_source = prepared.submitted.get(&number).cloned().or_else(|| {
-                link(
-                    &saved.body,
-                    "https://github.com/the-omega-institute/trureturing/blob/",
-                )
-            });
+            saved.lean_source = submitted_source(&prepared, number, old.get(&number).copied())
+                .or_else(|| {
+                    link(
+                        &saved.body,
+                        "https://github.com/the-omega-institute/trureturing/blob/",
+                    )
+                });
             if issue["state"] == "open" {
                 saved.state = if saved.claimants.is_empty() {
                     "open"
@@ -1119,11 +1172,16 @@ async fn fetch_from(
                         if !proof_execution_matches(&record, &run) {
                             continue;
                         }
+                        let original_repository = record["contribution"]["identity"]["repository"]
+                            .as_str()
+                            .expect("validated proof repository");
                         done.proof_origin = Some(RequestProofOrigin {
-                            url: format!("https://github.com/{PROOF_REPOSITORY}/pull/{original}"),
+                            url: format!(
+                                "https://github.com/{original_repository}/pull/{original}"
+                            ),
                             revision,
                             receipt_url: format!(
-                                "https://github.com/{PROOF_REPOSITORY}/releases/tag/{tag}"
+                                "https://github.com/{original_repository}/releases/tag/{tag}"
                             ),
                             integrator: done.contributor.clone(),
                         });
@@ -1173,12 +1231,14 @@ async fn fetch_from(
             completions,
             paper_repository: link(body, "https://github.com/mathesis-papers/")
                 .map(|s| s.split("/blob/").next().unwrap_or(&s).to_owned()),
-            lean_source: prepared.submitted.get(&number).cloned().or_else(|| {
-                link(
-                    body,
-                    "https://github.com/the-omega-institute/trureturing/blob/",
-                )
-            }),
+            lean_source: submitted_source(&prepared, number, old.get(&number).copied()).or_else(
+                || {
+                    link(
+                        body,
+                        "https://github.com/the-omega-institute/trureturing/blob/",
+                    )
+                },
+            ),
             contribution_target: if issue["state"] == "open" {
                 prepared
                     .targets
@@ -1633,7 +1693,7 @@ mod tests {
                     .all(|r| r.state == "claimed" && r.claimants[0].login == "participant")
             );
 
-            let first = format!("/repos/{PROOF_REPOSITORY}/git/ref/heads/main");
+            let first = format!("/repos/{PROOF_REPOSITORY}");
             let original = server.replies.lock().unwrap()[&first].clone();
             for reply in [
                 Reply::Raw(StatusCode::FORBIDDEN, marker()),
@@ -1745,6 +1805,10 @@ mod tests {
             format!("/repos/{PROOF_REPOSITORY}/git/trees/{revision}?recursive=1"),
             json!({"truncated":false,"tree":tree}),
         );
+        responses.insert(
+            format!("/repos/{PROOF_REPOSITORY}"),
+            json!({"full_name":PROOF_REPOSITORY,"id":PROOF_REPOSITORY_ID,"default_branch":"main"}),
+        );
         responses.insert(format!("/repos/{CURATION_REPOSITORY}"), Value::Null);
         responses.insert(format!("/repos/{REQUEST_REPOSITORY}/issues?state=all&sort=updated&direction=desc&per_page=100&page=1"), json!(issues));
         let comments: Vec<_> = if activity {
@@ -1826,16 +1890,21 @@ mod tests {
             "body":format!("Shared request: https://github.com/{REQUEST_REPOSITORY}/issues/735\nMathesis proof contribution: https://github.com/{PROOF_REPOSITORY}/pull/7\nMathesis proof revision: {revision}")
         }));
         responses.insert(format!("/repos/{PROOF_REPOSITORY}/pulls/7"), json!({
-            "merged":true,"head":{"sha":revision},"base":{"repo":{"full_name":PROOF_REPOSITORY}},
+            "merged":true,"head":{"sha":revision},"base":{"repo":{"full_name":PROOF_REPOSITORY,"id":PROOF_REPOSITORY_ID}},
             "body":format!("Shared request: https://github.com/{REQUEST_REPOSITORY}/issues/735"),
             "user":{"login":"formalizer","id":42,"type":"User"}
         }));
+        let mut historical = accepted_proof_record(735);
+        historical["contribution"]["identity"]["repository"] = json!(PROOF_ORIGIN_REPOSITORY);
+        historical["execution"]["run_url"] = json!(format!(
+            "https://github.com/{PROOF_ORIGIN_REPOSITORY}/actions/runs/8"
+        ));
         responses.insert(
             format!("/repos/{PROOF_REPOSITORY}/releases/tags/{tag}"),
             json!({
                 "author":{"login":"github-actions[bot]","type":"Bot"},"tag_name":tag,
                 "html_url":format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/{tag}"),
-                "body":accepted_proof_record(735).to_string()
+                "body":historical.to_string()
             }),
         );
         responses.insert(
@@ -1843,7 +1912,7 @@ mod tests {
             json!({
                 "id":8,"workflow_id":9,"event":"pull_request_target","conclusion":"success",
                 "path":".github/workflows/proof.yml","head_sha":revision,
-                "repository":{"full_name":PROOF_REPOSITORY},
+                "repository":{"full_name":PROOF_REPOSITORY,"id":PROOF_REPOSITORY_ID},
                 "html_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")
             }),
         );
@@ -2007,7 +2076,10 @@ mod tests {
         assert_eq!(completed.completions.len(), 1);
         assert_eq!(completed.completions[0].contributor.id, Some(42));
         assert!(completed.completions[0].ranked);
-        assert!(completed.completions[0].proof_origin.is_some());
+        assert_eq!(
+            completed.completions[0].proof_origin.as_ref().unwrap().url,
+            format!("https://github.com/{PROOF_ORIGIN_REPOSITORY}/pull/7")
+        );
         assert!(completed.lean_source.is_some());
         let mut previous_revision = baseline.revision;
         // Restore guidance before each optional failure, so stale cached values
@@ -2123,6 +2195,35 @@ mod tests {
             serde_json::to_vec(&(&registry, &evidence, &issues)).unwrap(),
             original_sources
         );
+    }
+
+    #[tokio::test]
+    async fn transfer_preserves_saved_submitted_source_and_original_credit() {
+        let (registry, evidence, issues) = source_fixture();
+        let set = BTreeSet::new();
+        let github = association_github(&registry, Some(&evidence), &issues, false);
+        let mut previous = fetch_from(&github, &SharedRequestsSnapshot::default(), &set, &set)
+            .await
+            .unwrap();
+        let submitted = previous
+            .requests
+            .iter_mut()
+            .find(|row| row.number == 737)
+            .unwrap();
+        assert!(submitted.admitted_target.is_some());
+        let historical = submitted
+            .lean_source
+            .as_ref()
+            .unwrap()
+            .replace(PROOF_REPOSITORY, PROOF_ORIGIN_REPOSITORY);
+        submitted.lean_source = Some(historical.clone());
+        let current = fetch_from(&github, &previous, &set, &set).await.unwrap();
+        let row = current
+            .requests
+            .iter()
+            .find(|row| row.number == 737)
+            .unwrap();
+        assert_eq!(row.lean_source.as_ref(), Some(&historical));
     }
 
     #[tokio::test]
@@ -2346,7 +2447,7 @@ mod tests {
         let responses = BTreeMap::from([
             (
                 format!("/repos/{CURATION_REPOSITORY}"),
-                json!({"default_branch":"main"}),
+                json!({"default_branch":"main","id":CURATION_REPOSITORY_ID,"full_name":CURATION_REPOSITORY}),
             ),
             (
                 format!("/repos/{CURATION_REPOSITORY}/git/ref/heads/main"),
@@ -2426,7 +2527,7 @@ mod tests {
         assert_eq!(proof_origin_reference(&body), Some((7, revision.clone())));
         assert!(proof_origin_reference(&body.replace("/pull/7", "/pull/7?fake")).is_none());
         assert!(proof_origin_reference(&format!("{body}{body}")).is_none());
-        let mut source = json!({"merged":true,"head":{"sha":revision},"base":{"repo":{"full_name":PROOF_REPOSITORY}},
+        let mut source = json!({"merged":true,"head":{"sha":revision},"base":{"repo":{"full_name":PROOF_REPOSITORY,"id":PROOF_REPOSITORY_ID}},
             "body":format!("Shared request: https://github.com/{REQUEST_REPOSITORY}/issues/97"),"user":{"login":"original-formalizer","type":"User"}});
         assert_eq!(
             original_contributor(&source, &revision, 97).unwrap().login,
@@ -2460,8 +2561,18 @@ mod tests {
         let release = |record: &Value| json!({"author":{"login":"github-actions[bot]","type":"Bot"},"tag_name":format!("proof-pr-7-{revision}"),"html_url":format!("https://github.com/{PROOF_REPOSITORY}/releases/tag/proof-pr-7-{revision}"),"body":record.to_string()});
         assert!(released_proof(&release(&record), &source, 7, &revision, 97).is_some());
         assert!(released_proof(&release(&record), &source, 7, &revision, 970).is_none());
-        let mut run = json!({"id":8,"workflow_id":9,"event":"pull_request_target","conclusion":"success","path":".github/workflows/proof.yml","head_sha":revision,"repository":{"full_name":PROOF_REPOSITORY},"html_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")});
+        let mut run = json!({"id":8,"workflow_id":9,"event":"pull_request_target","conclusion":"success","path":".github/workflows/proof.yml","head_sha":revision,"repository":{"full_name":PROOF_REPOSITORY,"id":PROOF_REPOSITORY_ID},"html_url":format!("https://github.com/{PROOF_REPOSITORY}/actions/runs/8")});
         assert!(proof_execution_matches(&record, &run));
+        let mut historical = record.clone();
+        historical["contribution"]["identity"]["repository"] = json!(PROOF_ORIGIN_REPOSITORY);
+        historical["execution"]["run_url"] = json!(format!(
+            "https://github.com/{PROOF_ORIGIN_REPOSITORY}/actions/runs/8"
+        ));
+        assert!(released_proof(&release(&historical), &source, 7, &revision, 97).is_some());
+        assert!(proof_execution_matches(&historical, &run));
+        run["repository"]["id"] = json!(1);
+        assert!(!proof_execution_matches(&historical, &run));
+        run["repository"]["id"] = json!(PROOF_REPOSITORY_ID);
         run["head_sha"] = record["contribution"]["identity"]["base"].clone();
         assert!(!proof_execution_matches(&record, &run));
         run["head_sha"] = json!(revision);
