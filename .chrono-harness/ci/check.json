@@ -1,0 +1,88 @@
+{
+  "schema": "chrono-ci-check/v3",
+  "judge": {
+    "program": "chrono-judge-ci",
+    "args": [],
+    "timeout_seconds": 2400,
+    "output_limit_bytes": 8388608
+  },
+  "report_path": ".chrono-harness/state/collection/check.json",
+  "policy": {
+    "execution_diagnostics": "chrono-log-stderr/v1",
+    "filemap": ".chrono-harness/FILEMAP.json",
+    "projects": ".chrono-harness/projects.json",
+    "artifacts": [
+      ".chrono-harness/state/",
+      "api/target/",
+      "web/node_modules/",
+      "web/dist/",
+      "web/dist-showcase/",
+      "web/coverage/",
+      "sdk/catalog/target/",
+      "sdk/catalog/projection/target/",
+      "sdk/contribute/target/",
+      "sdk/operations/target/",
+      "sdk/proof-harness/target/"
+    ],
+    "required_inputs": [
+      ".chrono-harness/ci/check.json",
+      ".chrono-harness/config.json"
+    ],
+    "operation_timeout_seconds": 600,
+    "operation_output_limit_bytes": 2097152,
+    "environment": {},
+    "registration_config": ".chrono-harness/config.json",
+    "facts_config": ".chrono-harness/config.json",
+    "units": {
+      "api": {
+        "tests": [
+          "test:api-tests"
+        ],
+        "report_path": ".chrono-harness/state/api/check.json"
+      },
+      "sdk-catalog": {
+        "tests": [
+          "test:sdk-catalog-tests"
+        ],
+        "report_path": ".chrono-harness/state/sdk-catalog/check.json"
+      },
+      "sdk-projection": {
+        "tests": [
+          "test:sdk-projection-tests"
+        ],
+        "report_path": ".chrono-harness/state/sdk-projection/check.json"
+      },
+      "sdk-contribute": {
+        "tests": [
+          "test:sdk-contribute-tests"
+        ],
+        "report_path": ".chrono-harness/state/sdk-contribute/check.json"
+      },
+      "sdk-operations": {
+        "tests": [
+          "test:sdk-operations-tests"
+        ],
+        "report_path": ".chrono-harness/state/sdk-operations/check.json"
+      },
+      "sdk-proof-harness": {
+        "tests": [
+          "test:sdk-proof-harness-tests"
+        ],
+        "report_path": ".chrono-harness/state/sdk-proof-harness/check.json"
+      },
+      "verifier": {
+        "tests": [
+          "test:verifier-tests"
+        ],
+        "report_path": ".chrono-harness/state/verifier/check.json"
+      },
+      "web": {
+        "tests": [
+          "test:web-tests"
+        ],
+        "report_path": ".chrono-harness/state/web/check.json"
+      }
+    },
+    "shared_operations": {}
+  }
+}
