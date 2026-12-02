@@ -1,8 +1,10 @@
 # Formalization delivery to Lean4Human
 
-Proposed integration design for review. The current Mathesis contracts in
-§§12, 17, 18, 28, 29, 35 and 36 continue to govern existing operations until
-both venues adopt and validate the delivery interface.
+Integration design and implementation contract. The receiver and sender are
+reviewable in [Lean4Human #38](https://github.com/the-omega-institute/lean4human/pull/38)
+and [Catalog #123](https://github.com/mathesis-papers/catalog/pull/123).
+The existing Mathesis contracts in §§12, 17, 18, 28, 29, 35 and 36 govern
+publication and contribution operations through the coordinated cutover.
 
 ## Responsibility and scope
 
@@ -31,9 +33,8 @@ pinned elaboration must bind its own repository and target identity.
 
 Generate a package from the native source preparation inventory and its
 original per-target proposal and independent audit. §36 defines their exact
-byte and source correspondence checks. The proposed package includes the
-following fields and artifacts. A receiving contract can choose its own wire
-encoding once both sides agree on these identities.
+byte and source correspondence checks. The v1 package carries the following
+fields and artifacts.
 
 | Field | Required binding |
 |---|---|
@@ -59,16 +60,16 @@ source/version fences from §17 and §18 where applicable.
 
 ## Durable delivery and receiving identity
 
-A future accepted contract must give the receiver a unique external identity
-for `(producer, work, source version, claims revision when applicable, claim or
-target ID)` and allow exact lookup and replay. The frozen package has a
-deterministic versioned SHA-256 request digest binding all exact artifacts and
-environment pins. Record the
-request and its digest before the first external effect. Repeating an exact
-request returns the existing destination identity and receipt. Different
-payloads under the same admitted identity conflict. A subsequent correction
-uses a new explicit revision linked to the previous one. The receiver must
-preserve the previous original references and confirm its current target state.
+The `mathesis.source-delivery.v1` key is lowercase SHA-256 of the UTF-8 compact
+JSON array `[schema, producer, workId, sourceVersion, claimsRevision, claimId,
+deliveryRevision]`. The IDs are strings, `claimsRevision` can be null and
+`deliveryRevision` begins at 1. The `claimId` for a paper-owned target is its
+stable original repository/target identity. The exact UTF-8 JSON request bytes
+have a separate SHA-256 digest. The sender durably records the original bytes,
+request digest and NyxID service and connection UUIDs before transport. An
+exact retry returns the original delivery identity. Changed bytes under the
+same key conflict. A subsequent correction requires associated supersession
+and withdrawal semantics before public action cutover.
 
 Persist the accepted mapping of the external identity and digest to the
 Lean4Human permanent problem number, provider repository ID and current URL,
@@ -82,11 +83,32 @@ unknown status until exact readback establishes its result.
 Rust owns delivery intent, durable state, recovery and receipt validation under
 the normal revision/lease fences. The existing manuscript delivery precedent in
 §18 uses an immutable request digest, predecessor and exact retry receipt.
-The future receiving interface must provide authenticated least-privilege
-machine authority and readback of the external identity. The receiving venue's
-existing administrator publication controls continue to govern approval and
-initialisation. Delivery is disabled until the two-sided contract has an actual
-implemented and tested consumer.
+The receiver uses the existing signed NyxID proxy assertion validator and
+configured exact producer-to-subject map `L4H_SOURCE_PUBLISHERS`. Each request
+requires a fresh service-bound assertion. The sender selects the specific
+NyxID service definition and organization connection by UUID. The receiver's
+browser administrator path retains its existing session and live role checks.
+
+`PUT /api/v1/source-deliveries/{key}` accepts `schema`, `identity`, `content`
+and `sourceEvidence` with the exact candidate Lean file and original evidence.
+New acceptance returns 202 with a durable problem number and `queued` stage.
+An exact replay returns 200. Conflicting input returns 409. `GET` reads the
+same key. `POST /api/v1/source-deliveries/{key}/recover` resumes the native
+persisted repository checkpoints. The response contains the original identity,
+`externalKey`, `requestDigest`, `problem` and `results`. `problem.target` is
+present on verified destination readiness. `results` contains the first
+persisted record for each independently checked outcome. The receiver stores
+source-delivered negative outcomes separately from historical positive proof
+records, retaining their authenticated evidence and author. See the [wire
+schema](https://github.com/the-omega-institute/lean4human/pull/38/files).
+
+The native Catalog `lean4human-delivery prepare/status/resume` control checks
+current source archive membership, exact registry, Lean bytes, original
+proposal/audit digests, owner admission and original environment-file hashes.
+It persists one immutable request and reconciles before resuming. Each exact
+response is saved by digest. Source revisions and visibility are checked before
+mutating transport. A status read can recover a previous receipt after the
+source advances. See [Catalog #123](https://github.com/mathesis-papers/catalog/pull/123).
 
 ## State and projection
 
@@ -144,9 +166,9 @@ on publishing a specific draft ID and revision, and recovery continues that
 same draft's generated repository and initialization. The administrator
 endpoints use a NyxID browser session and organisation admin role. The code
 explicitly rejects machine bearer and delegated identity-token headers.
-Creation assigns a new Mongo ObjectId each time. There is currently no external
-producer/claim key or machine-authenticated idempotent creation/readback
-contract. [Publishing interface](https://github.com/the-omega-institute/lean4human/blob/0ae00934b53cd35ef9c27e29e0fbcee541b39308/api/src/publishing.rs)
+At that baseline, creation assigns a new Mongo ObjectId each time. The new
+receiver adds a uniquely indexed external identity on the original numbered
+publication and producer-scoped signed proxy authorization. [Publishing interface](https://github.com/the-omega-institute/lean4human/blob/0ae00934b53cd35ef9c27e29e0fbcee541b39308/api/src/publishing.rs)
 [Authorization](https://github.com/the-omega-institute/lean4human/blob/0ae00934b53cd35ef9c27e29e0fbcee541b39308/api/src/auth.rs)
 
 The receiving verifier pins checker `55048672a6a06975ea8b588e2d4e93f374581cda`
@@ -160,12 +182,12 @@ prepared libraries, and those require individual compatibility and verification.
 [Proof verification](https://github.com/the-omega-institute/lean4human/blob/0ae00934b53cd35ef9c27e29e0fbcee541b39308/api/src/proofs/receipt.rs)
 
 Its public proof catalog admits the first checked `proved` receipt even on an
-open PR. `disproved` remains a private inbox outcome and the public status stays
-`unproved`. A receiver change or explicit jointly supported mapping is required
-before delivering open questions that require public refutation, or using
-those outcomes in Mathesis displays. The original evidence link, separate
-library integration and credit policies must be preserved when comparing the
-venues' contribution history. [Receipt contract](https://github.com/the-omega-institute/lean4human/blob/0ae00934b53cd35ef9c27e29e0fbcee541b39308/api/proofs.md)
+open PR. The new receiver preserves source-delivered `disproved` and
+`source_conflict` evidence in authenticated producer readback. Public status
+still follows the positive proof path. Public refutation semantics, current
+source withdrawal/supersession, and Mathesis action and credit projections
+remain coordinated cutover requirements. The original evidence link, separate
+library integration and credit policies remain authoritative. [Receipt contract](https://github.com/the-omega-institute/lean4human/blob/0ae00934b53cd35ef9c27e29e0fbcee541b39308/api/proofs.md)
 
 Real example repositories have original positive and negative native proof
 receipts. The initial production numbered problem and end-to-end external
@@ -176,14 +198,20 @@ on 2026-12-02 returned zero problems. [Example disproof](https://github.com/the-
 
 ## Acceptance and migration order
 
-1. Agree on the receiver's machine-authenticated external identity and exact
-   package/receipt contract. Verify stable lookup, authorisation, repeated
-   creation and publication, response loss, conflicts, version correction and
-   failed/repeated webhook readback with the existing native code.
-2. Compose one real authorised pending Mathesis target through the receiver's
-   generated repository, exact source/Lean import, destination owner admission
-   and independent elaboration. Read back the permanent problem, verify every
-   original/cross-venue reference and show one public proof action.
+1. Verify the v1 producer-authorized receiver and native sender. Repository
+   tests cover concurrent acceptance, exact request conflict, signed subject
+   isolation, response-loss reconciliation and negative receipt identity.
+   A read-only preparation of Hanna's ready unaliased target
+   `paper-2cfc89cc566a7db778963aac` at public edition 2 and registry
+   `736c011dde454fc82da1354f517586791459f1e0` produced a 20,637-byte package.
+   The production NyxID connection and dedicated producer subject still need
+   to be configured and verified.
+2. Deliver the real authorised target through the receiver's generated
+   repository. The current receiver writes the exact candidate file and
+   provenance into its preparation directory. Source member placement, native
+   proposal/independent audit, owner merge and actual pinned elaboration still
+   need destination-side preparation. Read back the permanent problem, verify
+   every original/cross-venue reference and show one public proof action.
 3. Obtain a real independent fixed-target proof receipt. Verify presentation,
    duplicate delivery, later failure and original attribution on both venues.
    Exercise public refutation and library-integration distinctions before
