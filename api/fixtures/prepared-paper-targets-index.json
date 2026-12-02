@@ -1,0 +1,81 @@
+{
+  "schema": "mathesis.prepared-paper-targets-index.v1",
+  "generated_at": "2026-12-02T00:00:00Z",
+  "targets": [
+    {
+      "identity": "mathesis-papers/example/main-result",
+      "status": "prepared",
+      "work": "a-note",
+      "version": 1,
+      "archive_sha256": "f00b7b51a5898bc58816f335115a28cc3bb1ef28dee51d0513517182fe30b686",
+      "repository": {
+        "id": 123,
+        "origin": "mathesis-papers/example",
+        "current": "mathesis-papers/example",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "tree": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      },
+      "source": {
+        "kind": "collected",
+        "url": "https://github.com/mathesis-papers/example/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/manuscript/main.tex",
+        "path": "manuscript/main.tex",
+        "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "sha256": "f00b7b51a5898bc58816f335115a28cc3bb1ef28dee51d0513517182fe30b686",
+        "bytes": 12,
+        "locator": "Theorem 1",
+        "authors": [
+          "Original Author"
+        ],
+        "prior_credit": "Synthetic fixture; no earlier result is claimed."
+      },
+      "target": {
+        "id": "main-result",
+        "kind": "written-result",
+        "sha256": "c18ca0afd81274450cb0e35ef180218a3f75591639064e8e775a718e403efb26",
+        "lean": "import Mathlib\ndef wishpool_target_prop : Prop := ∀ n : Nat, n = n\n",
+        "environment": {
+          "lean_toolchain": "leanprover/lean4:v4.24.0",
+          "mathlib_revision": "cccccccccccccccccccccccccccccccccccccccc"
+        },
+        "reading": {
+          "en": {
+            "title": "A precisely stated result",
+            "statement": "For every natural number n, n = n.",
+            "motivation": "The identity provides a small reproducible preparation example.",
+            "credit": "Synthetic fixture; no research claim.",
+            "contribution": "Prepare the exact proposition for later Lean elaboration."
+          },
+          "zh": {
+            "title": "测试：A precisely stated result",
+            "statement": "测试：For every natural number n, n = n.",
+            "motivation": "测试：The identity provides a small reproducible preparation example.",
+            "credit": "测试：Synthetic fixture; no research claim.",
+            "contribution": "测试：Prepare the exact proposition for later Lean elaboration."
+          }
+        }
+      },
+      "selection": {
+        "priority": "start_here",
+        "reason": {
+          "en": "A small complete source-bound proposition.",
+          "zh": "一个完整且绑定原文的测试命题。"
+        },
+        "dependencies": [
+
+        ]
+      },
+      "provenance": {
+        "whole_key": "1111111111111111111111111111111111111111111111111111111111111111",
+        "child_key": "2222222222222222222222222222222222222222222222222222222222222222",
+        "whole_proposal_sha256": "3333333333333333333333333333333333333333333333333333333333333333",
+        "whole_audit_sha256": "4444444444444444444444444444444444444444444444444444444444444444",
+        "proposal_sha256": "5555555555555555555555555555555555555555555555555555555555555555",
+        "audit_sha256": "6666666666666666666666666666666666666666666666666666666666666666"
+      },
+      "package": {
+        "path": "prepared-paper-targets/1e61fed5b1b7d0ce911a8f695546404bdbab10cb0a8bc068bf73d093b7d892d0.json",
+        "sha256": "7777777777777777777777777777777777777777777777777777777777777777"
+      }
+    }
+  ]
+}

@@ -16,6 +16,7 @@ const ROUTES: Route[] = [
   { kind: 'learn_lean' },
   { kind: 'formalizations', view: 'list', q: 'gaps' },
   { kind: 'formalizations', view: 'list', request: 575 },
+  { kind: 'formalizations', view: 'list', prepared: 'mathesis-papers/doi-title/window-separation' },
   { kind: 'leaderboard', category: 'formalization' },
   { kind: 'result', record: 'a-note', claim: 's1', version: '2' },
   { kind: 'submit', intake: 'lean', record: 'a-note', claim: 's1', version: '2' },

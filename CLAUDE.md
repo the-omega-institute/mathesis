@@ -453,6 +453,7 @@ one row here.
 | §34 | Public formalization content repository | [`docs/contract/34-formalization-repository.md`](docs/contract/34-formalization-repository.md) | `sdk/catalog` formalization snapshot/rendering, formalization publisher and build projections |
 | §35 | Fixed-target community proof contributions | [`docs/contract/35-fixed-target-contributions.md`](docs/contract/35-fixed-target-contributions.md) | `sdk/proof-harness`, prepared shared-request targets, original proof provenance and contribution entry |
 | §36 | Paper-owned proof targets | [`docs/contract/36-paper-target-contributions.md`](docs/contract/36-paper-target-contributions.md) | paper target registry/admission, original paper proof evidence, catalog discovery and global contribution credit |
+| §37 | Mathesis source preparations | [`docs/contract/37-prepared-paper-targets.md`](docs/contract/37-prepared-paper-targets.md) | prepared target feed, snapshot, importer and read-only routes |
 
 <!-- chrono-instructions:begin -->
 本文件由登记规则生成。请修改登记源后重新生成，不要单独编辑本文件。生成成功不代表规则已被遵守或检查已执行。

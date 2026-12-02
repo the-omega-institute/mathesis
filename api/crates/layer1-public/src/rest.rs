@@ -25,6 +25,7 @@ mod deposits;
 mod feedback;
 mod network;
 mod papers;
+mod prepared_targets;
 mod research;
 mod review;
 mod shared_requests;
@@ -50,6 +51,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .merge(solving::routes())
         .merge(shared_requests::routes())
         .merge(papers::routes())
+        .merge(prepared_targets::routes())
         .merge(collected::routes())
         .merge(review::routes())
         .merge(research::routes())

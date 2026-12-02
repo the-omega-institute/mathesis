@@ -26,6 +26,50 @@ export interface Problem {
 
 export type Listing<T> = { items: T[]; next_before: string | null };
 
+export type PreparedPaperTarget = {
+  identity: string;
+  status: 'prepared';
+  work: string;
+  version: number;
+  archive_sha256: string;
+  repository: { id: number; origin: string; current: string; revision: string; tree: string };
+  source: {
+    kind: 'collected' | 'record';
+    url: string;
+    path: string;
+    revision: string;
+    sha256: string;
+    bytes: number;
+    locator: string;
+    authors: string[];
+    prior_credit: string;
+  };
+  target: {
+    id: string;
+    kind: 'written-result' | 'open-question';
+    lean: string;
+    sha256: string;
+    environment: { lean_toolchain: string; mathlib_revision: string };
+    reading: Record<
+      'en' | 'zh',
+      {
+        title: string;
+        statement: string;
+        motivation: string;
+        credit: string;
+        contribution: string;
+      }
+    >;
+  };
+  selection: {
+    priority: 'start_here' | 'next' | 'deep';
+    reason: { en: string; zh: string };
+    dependencies: { entry_id: string; target_identity: string | null }[];
+  };
+  provenance: Record<string, string>;
+  package: { path: string; sha256: string };
+};
+
 // ── Referee rounds and editorial feedback ────────────────────────────────
 
 export type Recommendation = 'accept' | 'minor_revision' | 'major_revision' | 'reject';

@@ -36,6 +36,81 @@ pub fn prepare(
     if !crate::component(id) || registry.targets.contains_key(id) {
         return Err("choose a new paper target ID; existing targets are preserved".into());
     }
+    let target = checked_target(proposal, State::Ready)?;
+    let lean = proposal["target"]["lean"]
+        .as_str()
+        .ok_or("missing Lean target")?;
+    let validation = validate_packets(
+        (&registry.repository, &registry.environment),
+        id,
+        &target,
+        lean,
+        proposal,
+        audit,
+        original,
+    )?;
+    let mut candidate = registry.clone();
+    candidate.targets.insert(id.into(), target);
+    candidate.validate()?;
+    Ok(
+        serde_json::json!({"validation": validation, "registry": candidate,
+        "admitted": false, "proof_credit": false}),
+    )
+}
+
+/// Pure profile read from the same pins used by owner installation.
+pub fn preparation_profile(name: &str) -> Result<Value> {
+    let foundation = install::profile(name.parse()?)?;
+    let file_sha256: BTreeMap<_, _> = foundation
+        .files
+        .iter()
+        .map(|(path, bytes)| (path.clone(), digest(bytes)))
+        .collect();
+    Ok(
+        serde_json::json!({"schema":"mathesis.paper-preparation-profile.v1","profile":name,"environment":foundation.environment,"files":foundation.files,"file_sha256":file_sha256}),
+    )
+}
+
+/// Validate the exact proposed target and independent audit before any registry
+/// installation. This operation has no owner, registry, readiness or credit.
+pub fn prepare_independent(
+    repository: &str,
+    profile: &Value,
+    id: &str,
+    proposal: &Value,
+    audit: &Value,
+    original: &str,
+) -> Result<Value> {
+    if !repository_name(repository) || !crate::component(id) {
+        return Err("invalid source preparation repository or target identity".into());
+    }
+    let name = profile["profile"]
+        .as_str()
+        .ok_or("missing pinned preparation profile")?;
+    if *profile != preparation_profile(name)? {
+        return Err("saved preparation profile differs from pinned checker files".into());
+    }
+    let environment: Environment =
+        serde_json::from_value(profile["environment"].clone()).map_err(|e| e.to_string())?;
+    let target = checked_target(proposal, State::Preparing)?;
+    let lean = proposal["target"]["lean"]
+        .as_str()
+        .ok_or("missing Lean target")?;
+    let validation = validate_packets(
+        (repository, &environment),
+        id,
+        &target,
+        lean,
+        proposal,
+        audit,
+        original,
+    )?;
+    Ok(
+        serde_json::json!({"validation":validation,"state":if audit["disposition"] == "supported" {"prepared"} else {"requires_source_revision"},"target_digest":target.target_digest,"admitted":false,"proof_credit":false}),
+    )
+}
+
+fn checked_target(proposal: &Value, state: State) -> Result<Target> {
     let review: Review = serde_json::from_value(proposal["review_scope"].clone())
         .map_err(|e| format!("incomplete paper review scope: {e}"))?;
     if review.evidence.is_some() {
@@ -68,7 +143,7 @@ pub fn prepare(
         .collect::<Result<BTreeMap<_, _>>>()?;
     let target = Target {
         kind: serde_json::from_value(proposal["kind"].clone()).map_err(|e| e.to_string())?,
-        state: State::Ready,
+        state,
         source: serde_json::from_value(proposal["source"].clone()).map_err(|e| e.to_string())?,
         target_digest: proposal["target"]["target_digest"]
             .as_str()
@@ -83,18 +158,11 @@ pub fn prepare(
         .as_str()
         .ok_or("missing Lean target")?;
     target.check_lean(lean)?;
-    let validation = validate_packets(registry, id, &target, lean, proposal, audit, original)?;
-    let mut candidate = registry.clone();
-    candidate.targets.insert(id.into(), target);
-    candidate.validate()?;
-    Ok(
-        serde_json::json!({"validation": validation, "registry": candidate,
-        "admitted": false, "proof_credit": false}),
-    )
+    Ok(target)
 }
 
 fn validate_packets(
-    registry: &Registry,
+    origin: (&str, &Environment),
     id: &str,
     target: &Target,
     lean: &str,
@@ -102,6 +170,7 @@ fn validate_packets(
     audit: &Value,
     original: &str,
 ) -> Result<Value> {
+    let (repository, environment) = origin;
     let review = target
         .review
         .as_ref()
@@ -109,14 +178,14 @@ fn validate_packets(
     if proposal["schema"] != "mathesis.paper-target-proposal.v1"
         // Registry repository is semantic origin, including after a separately
         // authenticated same-repository location change. Never rewrite packets.
-        || proposal["repository"] != registry.repository
+        || proposal["repository"] != repository
         || proposal["target_id"] != id
         || proposal["source"] != serde_json::to_value(&target.source).map_err(|e| e.to_string())?
         || proposal["kind"] != serde_json::to_value(&target.kind).map_err(|e| e.to_string())?
         || proposal["target"]["lean"] != lean
         || proposal["target"]["target_digest"] != target.target_digest
         || proposal["environment"]
-            != serde_json::to_value(&registry.environment).map_err(|e| e.to_string())?
+            != serde_json::to_value(environment).map_err(|e| e.to_string())?
         || proposal["review_scope"] != scope(review)?
         || proposal["producer_operation"] != review.preparer
         || audit["reviewer_operation"] != review.reviewer
@@ -177,7 +246,15 @@ pub(crate) fn check(
         SOURCE_CAP,
     )?;
     let original = String::from_utf8(original).map_err(|_| "UTF-8 paper source is required")?;
-    validate_packets(registry, id, target, lean, &proposal, &audit, &original)?;
+    validate_packets(
+        (&registry.repository, &registry.environment),
+        id,
+        target,
+        lean,
+        &proposal,
+        &audit,
+        &original,
+    )?;
     Ok(())
 }
 
@@ -221,6 +298,50 @@ mod preflight_tests {
             audit["clauses"][0][field] = json!(ORIGINAL);
         }
         (registry, proposal, audit)
+    }
+
+    #[test]
+    fn independently_prepared_target_has_pinned_source_and_profile_without_registry() {
+        let (registry, proposal, audit) = fixture();
+        let profile = preparation_profile("mathlib").unwrap();
+        let result = prepare_independent(
+            &registry.repository,
+            &profile,
+            "add-zero",
+            &proposal,
+            &audit,
+            ORIGINAL,
+        )
+        .unwrap();
+        assert_eq!(result["state"], "prepared");
+        assert_eq!(result["target_digest"], digest(LEAN));
+        assert_eq!(result["admitted"], false);
+        assert_eq!(result["proof_credit"], false);
+        assert!(result.get("registry").is_none());
+        let mut altered = profile.clone();
+        altered["files"]["lean-toolchain"] = json!("another toolchain");
+        assert!(
+            prepare_independent(
+                &registry.repository,
+                &altered,
+                "add-zero",
+                &proposal,
+                &audit,
+                ORIGINAL
+            )
+            .is_err()
+        );
+        assert!(
+            prepare_independent(
+                &registry.repository,
+                &profile,
+                "add-zero",
+                &proposal,
+                &audit,
+                "modified source"
+            )
+            .is_err()
+        );
     }
 
     #[test]
