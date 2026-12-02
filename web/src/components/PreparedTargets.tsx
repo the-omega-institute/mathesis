@@ -206,7 +206,7 @@ export function PreparedTargets({
       [api, work, version, query, before],
     ),
   );
-  if (work && data.state.status === 'ok' && !data.state.value.items.length) return null;
+  if (work && !before && data.state.status === 'ok' && !data.state.value.items.length) return null;
   return (
     <section className="formalization-requests" aria-label={t('Paper formalization targets')}>
       <h2>{t('Paper formalization targets')}</h2>
@@ -239,15 +239,15 @@ export function PreparedTargets({
                   {t('More targets')}
                 </button>
               ) : null}
-              {before ? (
-                <button type="button" onClick={() => setBefore(undefined)}>
-                  {t('First page')}
-                </button>
-              ) : null}
             </>
           );
         }}
       </Async>
+      {before ? (
+        <button type="button" onClick={() => setBefore(undefined)}>
+          {t('First page')}
+        </button>
+      ) : null}
     </section>
   );
 }

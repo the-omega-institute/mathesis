@@ -115,3 +115,22 @@ it('refuses a downloaded package that differs from the target version digest', a
     redirect: 'error',
   });
 });
+
+it('can return to the first page after a source refresh invalidates its cursor', async () => {
+  const list = vi.fn(async ({ before }: { before?: string }) => {
+    if (before) throw new Error('prepared target cursor vanished; refresh the first page');
+    return { items: [row], next_before: row.identity };
+  });
+  renderWithApp(
+    <PreparedTargets work={row.work} version={2} />,
+    fakeApi({ preparedTargets: list }),
+  );
+  await userEvent.click(await screen.findByRole('button', { name: 'More targets' }));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  await userEvent.click(screen.getByRole('button', { name: 'First page' }));
+  expect(await screen.findByRole('link', { name: 'A conditional window bound' })).toBeVisible();
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ before: undefined }),
+    expect.anything(),
+  );
+});
