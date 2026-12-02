@@ -1,6 +1,7 @@
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import 'katex/dist/katex.min.css';
+import '@fontsource-variable/geist/wght.css';
 import './styles/tokens.css';
 import './styles/app.css';
 import './styles/layout.css';
