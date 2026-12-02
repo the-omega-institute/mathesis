@@ -98,7 +98,11 @@ describe('latexToMarkdown', () => {
 
   it('escapes Markdown syntax in text and leaves unknown commands visible', () => {
     expect(latexToMarkdown('a_b * c')).toBe('a\\_b \\* c');
-    expect(latexToMarkdown('\\foo bar')).toBe('\\foo bar');
+    expect(latexToMarkdown('\\foo bar')).toBe('\\\\foo bar');
+    const source = String.raw`\foo bar and \ref{section\_name}`;
+    const rendered = document.createElement('div');
+    rendered.innerHTML = renderToStaticMarkup(createElement(LatexText, { source }));
+    expect(rendered.textContent).toBe(String.raw`\foo bar and section\_name`);
   });
 
   it('splits math without treating an escaped dollar as a delimiter', () => {

@@ -172,7 +172,7 @@ function cleanMath(tex: string): string {
 
 /** Escape characters Markdown would read as syntax in plain text. */
 function escapeMarkdown(text: string): string {
-  return text.replace(/([*_`[\]<>#|])/g, '\\$1');
+  return text.replace(/([\\*_`[\]<>#|])/g, '\\$1');
 }
 
 const WRAPPERS: { [command: string]: [string, string] } = {
