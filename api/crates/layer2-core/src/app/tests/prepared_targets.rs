@@ -7,12 +7,21 @@ use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
 struct SourceReader;
+const RAW_TEX: &[u8] = b"\\documentclass{article}\n\\begin{document}Text.\\end{document}";
+
 impl PaperReader for SourceReader {
     fn read(&self, bytes: &[u8], filename: &str) -> Result<ReadPaper, String> {
         FakeReader.read(bytes, filename)
     }
-    fn files(&self, bytes: &[u8], _: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
-        Ok(BTreeMap::from([("main.tex".into(), bytes.to_vec())]))
+    fn files(&self, bytes: &[u8], filename: &str) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        let upload = if bytes.starts_with(b"PK\x03\x04\x14\x00") {
+            ("uploaded-note.tex", RAW_TEX)
+        } else if filename.ends_with(".tex") {
+            (filename, bytes)
+        } else {
+            ("main.tex", bytes)
+        };
+        Ok(BTreeMap::from([(upload.0.into(), upload.1.to_vec())]))
     }
 }
 fn fixture() -> Value {
@@ -152,6 +161,72 @@ async fn incorrect_members_archives_authors_and_version_do_not_enter_the_snapsho
             "{kind}"
         );
     }
+}
+
+#[tokio::test]
+async fn zipped_text_cannot_use_a_standalone_tex_alias() {
+    use sha2::{Digest, Sha256};
+    let (w, publisher) = world().await;
+    let (mut delivery, pdf, _) = super::collected::package(2);
+    // This ZIP contains one entry, uploaded-note.tex, with the RAW_TEX bytes.
+    let hex = concat!(
+        "504b0304140000000800000021006f0b1b1e2e0000003b0000001100000075706c6f616465642d6e6f74652e7465788b",
+        "49c94f2ecd4dcd2b49ce492c2eae4e2c2ac94cce49ade58a494a4dcfccab86c9d686a45694e8c5a4e6a5208400504b01",
+        "021403140000000800000021006f0b1b1e2e0000003b00000011000000000000000000000080010000000075706c6f61",
+        "6465642d6e6f74652e746578504b050600000000010001003f0000005d0000000000",
+    );
+    let source = Upload {
+        filename: "fixture.zip".into(),
+        bytes: (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect(),
+    };
+    delivery.review.source_sha256 = format!("{:x}", Sha256::digest(&source.bytes));
+    w.app
+        .collect_pre_reviewed(&publisher, delivery, pdf, source)
+        .await
+        .unwrap();
+    let saved = w.stores.get("a-note", Some(2)).await.unwrap().unwrap();
+    let mut feed = fixture();
+    feed["targets"][0]["version"] = json!(2);
+    feed["targets"][0]["archive_sha256"] = json!(saved.source.sha256);
+    feed["targets"][0]["source"]["sha256"] = json!(format!("{:x}", Sha256::digest(RAW_TEX)));
+    feed["targets"][0]["source"]["bytes"] = json!(RAW_TEX.len());
+    for (i, path, count) in [
+        (1, "main.tex", 0),
+        (2, "manuscript.tex", 0),
+        (3, "uploaded-note.tex", 1),
+    ] {
+        set_fixture_member(&mut feed, 2, path, i);
+        assert_eq!(
+            w.app
+                .reconcile_prepared_targets_index(&encoded(&feed))
+                .await
+                .unwrap(),
+            count
+        );
+    }
+    set_fixture_member(&mut feed, 2, "uploaded-note.tex", 4);
+    feed["targets"][0]["source"]["sha256"] = json!(saved.source.sha256);
+    assert_eq!(
+        w.app
+            .reconcile_prepared_targets_index(&encoded(&feed))
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+fn set_fixture_member(feed: &mut Value, version: u64, name: &str, second: u32) {
+    let source = &mut feed["targets"][0]["source"];
+    let old_path = source["path"].as_str().unwrap();
+    let original_url = source["url"].as_str().unwrap();
+    let root = original_url.strip_suffix(old_path).unwrap();
+    let path = format!("versions/v{version}/manuscript/{name}");
+    source["url"] = json!(format!("{root}{path}"));
+    source["path"] = json!(path);
+    feed["generated_at"] = json!(format!("2026-12-02T00:00:{second:02}Z"));
 }
 
 #[test]
@@ -324,6 +399,10 @@ async fn accepted_author_sources_require_live_consent_and_public_current_version
     let submitted = w.submit(&author, "t", false).await;
     let record_id = RecordId("WP-2026-0001".into());
     let mut paper = submitted.clone();
+    let raw = w.app.ports.blobs.put(RAW_TEX, "text/plain").await.unwrap();
+    let version = paper.versions.last_mut().unwrap();
+    version.filename = "uploaded-note.tex".into();
+    version.archive = raw;
     paper.status = SubmissionStatus::Accepted {
         record: record_id.clone(),
     };
@@ -390,6 +469,20 @@ async fn accepted_author_sources_require_live_consent_and_public_current_version
         1
     );
     assert!(w.app.prepared_target(&identity).await.is_ok());
+    for (i, path, count) in [
+        (2, "manuscript.tex", 1),
+        (3, "another-name.tex", 0),
+        (4, "main.tex", 1),
+    ] {
+        set_fixture_member(&mut feed, 1, path, i);
+        assert_eq!(
+            w.app
+                .reconcile_prepared_targets_index(&encoded(&feed))
+                .await
+                .unwrap(),
+            count
+        );
+    }
     let previous = paper.revision;
     paper.analysis_visibility = Visibility::Private;
     paper.revision += 1;
