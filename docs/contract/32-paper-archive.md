@@ -25,3 +25,9 @@ port checks the public archive record and both stored file hashes. The sidecar i
 set once and bound to the accepted version. A public HTTPS archive-index file may
 also request this same verification for accepted author records with consent and for
 collected works; malformed entries are skipped and no unverified citation is stored.
+
+The organization publisher may retain the original source bytes under the fixed
+Zenodo key `source.archive`, including single-file TeX or PDF intake. Historical
+ZIP source keys remain supported. File selection requires one matching source
+candidate, and the downloaded length and SHA-256 must match the accepted source
+blob exactly; the neutral archive name establishes no format or proof claim.
