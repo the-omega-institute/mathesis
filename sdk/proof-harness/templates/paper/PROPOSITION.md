@@ -61,7 +61,7 @@ The preserved proposal uses `mathesis.paper-target-proposal.v1` with
 `producer_operation`, `target` (`state: preparing`, `lean`, `target_digest`), the
 registry's complete `environment`, `sources`, `clauses`, `reading`, and
 `review_scope`. The scope is the native `review` object with `evidence` omitted.
-The proposal reading uses `en` and `zh`, each with `statement`, `motivation`,
+The proposal reading uses `en` and `zh`, each with `title`, `statement`, `motivation`,
 `credit`, `contribution`; these are intentionally different from registry readings.
 
 For each source clause, copy this object and substitute exact excerpts and Lean
