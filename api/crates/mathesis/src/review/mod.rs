@@ -23,6 +23,7 @@ mod materials;
 mod methodology_tests;
 mod open_problems;
 pub(crate) mod paper_targets;
+pub(crate) mod prepared_targets;
 mod referee;
 mod research;
 pub(crate) mod shared_requests;

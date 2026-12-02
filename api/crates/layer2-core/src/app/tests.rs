@@ -11,6 +11,7 @@ mod manuscripts;
 mod materials;
 mod paper_research;
 mod preparation;
+mod prepared_targets;
 mod problem_library;
 mod removal;
 mod research;

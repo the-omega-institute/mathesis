@@ -182,6 +182,7 @@ pub struct Config {
     /// Optional public catalog of exact-version reading and media links.
     pub materials_index_url: Option<String>,
     pub paper_targets_index_url: Option<String>,
+    pub prepared_targets_index_url: Option<String>,
     /// Trusted HTTPS origin/prefix for the existing read-only GitHub adapter.
     pub requests_github_api_base: RequestsGitHubApiBase,
     /// Optional file containing the Bearer credential for the selected API base.
@@ -725,6 +726,7 @@ impl Config {
             archive_index_url,
             materials_index_url: public_index_url("WISHPOOL_MATERIALS_INDEX_URL")?,
             paper_targets_index_url: public_index_url("WISHPOOL_PAPER_TARGETS_INDEX_URL")?,
+            prepared_targets_index_url: public_index_url("WISHPOOL_PREPARED_TARGETS_INDEX_URL")?,
             // Preserve raw input so the transport parser can reject noncanonical bases.
             requests_github_api_base: RequestsGitHubApiBase::parse(
                 lookup("WISHPOOL_REQUESTS_GITHUB_API_BASE").as_deref(),
@@ -965,6 +967,7 @@ mod tests {
         ];
         let defaults = config(&base).unwrap();
         assert!(defaults.paper_targets_index_url.is_none());
+        assert!(defaults.prepared_targets_index_url.is_none());
         assert!(defaults.paper_credit_identities.contributors.is_empty());
         let identities = serde_json::json!({
             "contributors": {"42": "existing-person", "43": "existing-agent"},
@@ -978,10 +981,15 @@ mod tests {
                 "WISHPOOL_PAPER_TARGETS_INDEX_URL",
                 "https://papers.trureturing.org/paper-targets-index.json",
             ),
+            (
+                "WISHPOOL_PREPARED_TARGETS_INDEX_URL",
+                "https://papers.trureturing.org/prepared-paper-targets-index.json",
+            ),
             ("WISHPOOL_PAPER_CREDIT_IDENTITIES", encoded.as_str()),
         ]);
         let configured = config(&values).unwrap();
         assert!(configured.paper_targets_index_url.is_some());
+        assert!(configured.prepared_targets_index_url.is_some());
         assert_eq!(
             configured.paper_credit_identities.contributors[&43],
             "existing-agent"
@@ -1010,6 +1018,9 @@ mod tests {
         ] {
             let mut values = base.to_vec();
             values.push(("WISHPOOL_PAPER_TARGETS_INDEX_URL", invalid));
+            assert!(config(&values).is_err(), "{invalid}");
+            let mut values = base.to_vec();
+            values.push(("WISHPOOL_PREPARED_TARGETS_INDEX_URL", invalid));
             assert!(config(&values).is_err(), "{invalid}");
         }
     }

@@ -3,7 +3,8 @@ use futures::TryStreamExt;
 use mathesis_core::{
     CoreError, CoreResult,
     model::{
-        MaterialsSidecar, PaperTargetsSnapshot, RequestDiscussionComment, SharedRequestsSnapshot,
+        MaterialsSidecar, PaperTargetsSnapshot, PreparedTargetsSnapshot, RequestDiscussionComment,
+        SharedRequestsSnapshot,
     },
     ports::{Listing, MaterialsStore},
 };
@@ -17,6 +18,56 @@ const PAPER_TARGETS: &str = "paper-targets";
 
 #[async_trait]
 impl MaterialsStore for MongoStore {
+    async fn load_prepared_targets(&self) -> CoreResult<PreparedTargetsSnapshot> {
+        self.raw(COLLECTION)
+            .find_one(doc! {"_id":"prepared-targets"})
+            .await
+            .map_err(unavailable)?
+            .map(from_document)
+            .transpose()
+            .map(Option::unwrap_or_default)
+    }
+    async fn replace_prepared_targets(
+        &self,
+        snapshot: &PreparedTargetsSnapshot,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if snapshot.revision != expected + 1 {
+            return Err(CoreError::invalid("invalid prepared target revision"));
+        }
+        let stale = || CoreError::StaleRevision {
+            kind: "prepared paper targets",
+            id: "prepared-targets".into(),
+        };
+        let mut document = to_document(snapshot)?;
+        document.insert("_id", "prepared-targets");
+        if expected == 0 {
+            return self
+                .raw(COLLECTION)
+                .insert_one(document)
+                .await
+                .map(|_| ())
+                .map_err(|e| {
+                    if is_duplicate_key(&e) {
+                        stale()
+                    } else {
+                        unavailable(e)
+                    }
+                });
+        }
+        let result = self
+            .raw(COLLECTION)
+            .replace_one(
+                doc! {"_id":"prepared-targets","revision":expected as i64},
+                document,
+            )
+            .await
+            .map_err(unavailable)?;
+        if result.matched_count != 1 {
+            return Err(stale());
+        }
+        Ok(())
+    }
     async fn load_paper_targets(&self) -> CoreResult<PaperTargetsSnapshot> {
         self.raw(COLLECTION)
             .find_one(doc! {"_id": PAPER_TARGETS})

@@ -3489,6 +3489,59 @@ async fn curated_problem_collection_is_idempotent_and_public_against_mongo() {
 }
 
 #[tokio::test]
+async fn prepared_target_sidecar_is_durable_atomic_and_separate_from_proof_admission() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let feed = parse_prepared_targets_index(include_bytes!(
+        "../../../../fixtures/prepared-paper-targets-index.json"
+    ))
+    .unwrap();
+    let snapshot = PreparedTargetsSnapshot {
+        revision: 1,
+        observed_at: Some(feed.generated_at),
+        targets: feed.targets,
+    };
+    let proof_feed: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../fixtures/paper-targets-catalog-feed.json"
+    ))
+    .unwrap();
+    let proof_snapshot = PaperTargetsSnapshot {
+        revision: 1,
+        observed_at: snapshot.observed_at,
+        targets: vec![serde_json::from_value(proof_feed["targets"][0].clone()).unwrap()],
+    };
+    db.store
+        .replace_paper_targets(&proof_snapshot, 0)
+        .await
+        .unwrap();
+    db.store
+        .replace_prepared_targets(&snapshot, 0)
+        .await
+        .unwrap();
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reopened.load_prepared_targets().await.unwrap(), snapshot);
+    assert!(matches!(
+        reopened.replace_prepared_targets(&snapshot, 0).await,
+        Err(CoreError::StaleRevision { .. })
+    ));
+    assert_eq!(reopened.load_paper_targets().await.unwrap(), proof_snapshot);
+    let empty = PreparedTargetsSnapshot {
+        revision: 2,
+        observed_at: snapshot.observed_at,
+        targets: vec![],
+    };
+    reopened.replace_prepared_targets(&empty, 1).await.unwrap();
+    assert_eq!(db.store.load_prepared_targets().await.unwrap(), empty);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn materials_sidecar_replacement_is_durable_atomic_and_revision_fenced() {
     let Some(db) = TestDb::open().await else {
         return;

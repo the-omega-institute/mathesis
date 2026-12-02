@@ -100,6 +100,8 @@ data:
   WISHPOOL_MATERIALS_INDEX_URL: ""
   # Optional public evidence feed for paper-owned exact targets.
   WISHPOOL_PAPER_TARGETS_INDEX_URL: ""
+  # Optional public source-preparation projection; independent of proof admission.
+  WISHPOOL_PREPARED_TARGETS_INDEX_URL: ""
   # Operator-verified identity inputs: contributors maps numeric GitHub IDs to
   # existing Mathesis entrant IDs. collected_authors may bind a complete author
   # person set to work, version and source_sha256. Missing bindings stay unknown.
