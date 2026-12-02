@@ -1,4 +1,4 @@
-import { render } from '@testing-library/react';
+import { render, screen } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { currentMacros, normaliseMacros } from '../lib/macros';
 import { KATEX_ERROR, MACROS } from '../test/katex';
@@ -79,5 +79,49 @@ f(n)=\begin{cases}n-1 & n>0\\0 & n=0\end{cases}
     const { container } = render(<LatexText source={String.raw`See \cite{Smith2026}.`} />);
     expect(container.querySelector('.katex')).toBeNull();
     expect(container).toHaveTextContent('[Smith2026]');
+  });
+});
+
+describe('mathematical target readings', () => {
+  it('preserves Unicode coefficient notation and nested parentheses from the original reading', () => {
+    const text =
+      'Define aₙ = [xⁿ⁻¹](F′/F) for every n ≥ 1. 对任意 n ≥ 1，令 aₙ = [xⁿ⁻¹](F′/F)。 Also [x^n](F^(m_n)).';
+    const { container } = render(<Markdown text={text} literalRelativeLinks />);
+    expect(container).toHaveTextContent(text);
+    expect(container.querySelector('a')).toBeNull();
+  });
+
+  it('keeps qualified citations, TeX, and code in the mathematical reading', () => {
+    const text =
+      '[Source](https://example.org/paper), [Mail](mailto:author@example.org), [Archive](/papers), [Section](#proof), $x^n$, and `[x](F)`.';
+    const { container } = render(<Markdown text={text} skipHtml literalRelativeLinks />);
+    expect(screen.getByRole('link', { name: 'Source' })).toHaveAttribute(
+      'href',
+      'https://example.org/paper',
+    );
+    expect(screen.getByRole('link', { name: 'Mail' })).toHaveAttribute(
+      'href',
+      'mailto:author@example.org',
+    );
+    expect(screen.getByRole('link', { name: 'Archive' })).toHaveAttribute('href', '/papers');
+    expect(screen.getByRole('link', { name: 'Section' })).toHaveAttribute('href', '#proof');
+    expect(container.querySelector('.katex')).not.toBeNull();
+    expect(container.querySelector('code')).toHaveTextContent('[x](F)');
+  });
+
+  it('retains the ordinary relative links used by other Markdown readers', () => {
+    render(<Markdown text="[Relative reference](reference.md)" />);
+    expect(screen.getByRole('link', { name: 'Relative reference' })).toHaveAttribute(
+      'href',
+      'reference.md',
+    );
+  });
+
+  it('preserves link safety and HTML skipping when the option is enabled', () => {
+    const { container } = render(
+      <Markdown text="[Unsafe](javascript:sample) <b>plain</b>" skipHtml literalRelativeLinks />,
+    );
+    expect(container.querySelector('a')).toHaveAttribute('href', '');
+    expect(container.querySelector('b')).toBeNull();
   });
 });

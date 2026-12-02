@@ -134,11 +134,15 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
     state: 'ready',
     reading: {
       title: 'The finite bound',
-      statement: 'The source has a written proof.',
-      value: 'Useful for a later estimate.',
+      statement: 'Define aₙ = [xⁿ⁻¹](F′/F) for every n ≥ 1.',
+      value: 'Use [xⁿ⁻¹](F′/F) for the later estimate.',
     },
     translations: {
-      zh: { title: '有限界', statement: '原文给出了证明。', value: '用于后续估计。' },
+      zh: {
+        title: '有限界',
+        statement: '对任意 n ≥ 1，令 aₙ = [xⁿ⁻¹](F′/F)。',
+        value: '用于后续估计。',
+      },
     },
     source_url: `${repo}/blob/${revision}/note.tex`,
     source_location: sourceLocation,
@@ -179,6 +183,8 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
   expect(await screen.findByRole('link', { name: coefficientRequest.title })).toBeVisible();
   expect(screen.queryByRole('link', { name: 'The second bound' })).toBeNull();
   const detail = screen.getByRole('link', { name: 'The finite bound' });
+  expect(screen.getByText(target.reading.value)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'How to contribute this proof' })).toBeNull();
   expect(
     new URL(detail.getAttribute('href')!, window.location.origin).searchParams.has('request'),
   ).toBe(false);
@@ -192,7 +198,12 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
     'href',
     target.source_url,
   );
-  expect(screen.getByText(target.reading.statement)).toBeVisible();
+  const statement = screen.getByText(target.reading.statement);
+  expect(statement).toBeVisible();
+  const jump = screen.getByRole('link', { name: 'How to contribute this proof' });
+  const contributionHeading = screen.getByRole('heading', { name: 'How to contribute this proof' });
+  expect(jump).toHaveAttribute('href', `#${contributionHeading.id}`);
+  expect(jump.compareDocumentPosition(statement)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
   expect(screen.getByText(target.reading.value)).toBeVisible();
   expect(screen.getByText(target.solution_path!)).toBeVisible();
   expect(screen.getByRole('link', { name: 'Fixed Lean target' })).toBeVisible();
@@ -207,6 +218,11 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
   expect(screen.getByRole('link', { name: 'Contribute in the paper repository' })).toBeVisible();
   act(() => setLocale('zh'));
   expect(screen.getByRole('heading', { name: '有限界' })).toBeVisible();
+  expect(screen.getByText(target.translations!.zh!.statement)).toBeVisible();
+  expect(screen.getByRole('link', { name: '如何贡献这条证明' })).toHaveAttribute(
+    'href',
+    `#${contributionHeading.id}`,
+  );
   expect(screen.getByRole('link', { name: '在论文仓库提交证明' })).toBeVisible();
   act(() => setLocale('en'));
   await userEvent.click(screen.getByRole('link', { name: 'Back to awaiting formalization' }));
@@ -218,6 +234,7 @@ it('opens a paper-owned target from the same ready pool and keeps paper evidence
     conflict.proofs![0]!.receipt_url,
   );
   expect(screen.queryByRole('link', { name: 'Contribute in the paper repository' })).toBeNull();
+  expect(screen.queryByRole('link', { name: 'How to contribute this proof' })).toBeNull();
 });
 
 it('joins explicit paper aliases to the existing request and counts each ready target once', async () => {
@@ -297,6 +314,10 @@ it('joins explicit paper aliases to the existing request and counts each ready t
     target.contribution_url,
   );
   expect(screen.getAllByRole('region', { name: 'How to contribute this proof' })).toHaveLength(1);
+  expect(screen.getByRole('link', { name: 'How to contribute this proof' })).toHaveAttribute(
+    'href',
+    `#participate-${target.identity}`,
+  );
   expect(screen.queryByRole('link', { name: 'Claim this target' })).toBeNull();
   const user = userEvent.setup();
   await user.click(screen.getByText('Proof rules and local setup'));
@@ -838,6 +859,10 @@ it('gives an unclaimed target the exact claim command and a usable browser proof
   expect(screen.getByText(/Local Lean checking is optional/)).toBeVisible();
   expect(screen.queryByText('Statement being prepared')).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Open proof workspace' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'How to contribute this proof' })).toHaveAttribute(
+    'href',
+    '#participate-575',
+  );
   const user = userEvent.setup();
   await user.click(screen.getByText('Read instructions for your AI'));
   vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValueOnce(new Error('denied'));

@@ -112,12 +112,20 @@ it('keeps the published library available when the shared request feed is unavai
 
 it('opens a ready paper target from the graph with its purpose and the same in-site proof route', async () => {
   const user = userEvent.setup();
+  const coefficientStatement = 'Define aₙ = [xⁿ⁻¹](F′/F) for every n ≥ 1.';
   const target = {
     ...paper737,
     identity: 'example/paper/ready',
     request_alias: undefined,
     work: 'hanna-a381355',
     state: 'ready' as const,
+    reading: {
+      ...paper737.reading,
+      statement: `${coefficientStatement}\n\n${String.raw`The constant coefficient is \(1\).
+
+\[F(0)=1\]`}`,
+      value: 'Use [xⁿ⁻¹](F′/F) in the divisibility argument.',
+    },
   };
   const api = fakeApi({
     sharedFormalizationRequests: vi.fn(async () => ({
@@ -127,10 +135,16 @@ it('opens a ready paper target from the graph with its purpose and the same in-s
       paper_targets: [target],
     })),
   });
-  renderWithApp(<SharedLibraryGraph msc="11" />, api);
+  const { container } = renderWithApp(<SharedLibraryGraph msc="11" />, api);
   await user.click(await screen.findByRole('button', { name: target.reading.title }));
   expect(screen.getByText(/Ready for a Lean proof/)).toBeVisible();
   expect(screen.getByRole('heading', { name: 'Why this result matters' })).toBeVisible();
+  expect(screen.getByText(coefficientStatement)).toBeVisible();
+  expect(container.querySelectorAll('.katex')).toHaveLength(2);
+  expect(container.querySelector('.katex annotation')).toHaveTextContent('1');
+  expect(container.querySelector('.katex-display annotation')).toHaveTextContent('F(0)=1');
+  expect(screen.getByText(target.reading.value)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'xⁿ⁻¹' })).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Contribute a Lean proof' })).toHaveAttribute(
     'href',
     `/formalizations?view=list&target=${encodeURIComponent(target.identity)}`,
@@ -204,8 +218,8 @@ it('uses the global language for paper target names, reading and participation l
     translations: {
       zh: {
         title: '两个起点的排除',
-        statement: '这里是完整命题。',
-        value: '这给出尖锐的起始指数。',
+        statement: '对任意 n ≥ 1，令 aₙ = [xⁿ⁻¹](F′/F)。',
+        value: '整除性论证中使用 [xⁿ⁻¹](F′/F)。',
       },
     },
   };
@@ -223,6 +237,7 @@ it('uses the global language for paper target names, reading and participation l
   expect(screen.getByRole('heading', { name: target.translations.zh.title })).toBeVisible();
   expect(screen.getByText(target.translations.zh.statement)).toBeVisible();
   expect(screen.getByText(target.translations.zh.value)).toBeVisible();
+  expect(screen.queryByRole('link', { name: 'xⁿ⁻¹' })).not.toBeInTheDocument();
   expect(screen.getByRole('link', { name: '贡献 Lean 证明' })).toHaveAttribute(
     'href',
     `/formalizations?view=list&target=${encodeURIComponent(target.identity)}`,

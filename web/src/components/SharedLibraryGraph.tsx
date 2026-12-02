@@ -461,7 +461,7 @@ function LibraryExplorer({
               {paperReading ? (
                 <>
                   <h4>{t('Why this result matters')}</h4>
-                  <Markdown text={paperReading.value} skipHtml />
+                  <Markdown text={paperReading.value} skipHtml literalRelativeLinks />
                 </>
               ) : null}
               <p>

@@ -60,6 +60,14 @@ Fork and clone mathesis-papers/contribute and change only proofs/${target.id}/So
 Open one proof-only PR against mathesis-papers/contribute:main, linking ${row.url}. Read Checks → Mathesis contribution for this revision and correct failures in the same PR. Do not claim success without the independent verification receipt. Report the target, PR, check link and original outcome (proved, disproved, rejected or pending), retaining the original receipt link. A green maintenance, elaboration or unrelated-target check does not accept this proof. Shared request completion and eligible ranking retain their shared-library admission rules. If incomplete, explain the remaining mathematical gap and release your own claim under the original request's rules.`;
 }
 
+function participationId(target: string | number) {
+  return `participate-${target}`;
+}
+
+export function ProofParticipationLink({ target }: { target: string | number }) {
+  return <a href={`#${participationId(target)}`}>{t('How to contribute this proof')}</a>;
+}
+
 /** The same fixed-target contribution route for a person or their coding agent. */
 export function ProofParticipation({
   row,
@@ -78,7 +86,7 @@ export function ProofParticipation({
   const prompt = paperTarget
     ? paperContributionPrompt(paperTarget, window.location.origin, locale)
     : proofContributionPrompt(row!, window.location.origin, locale);
-  const id = `participate-${paperTarget?.identity ?? row!.number}`;
+  const id = participationId(paperTarget?.identity ?? row!.number);
   const repository = paperTarget
     ? paperTarget.repository_url.replace('https://github.com/', '')
     : 'mathesis-papers/contribute';
