@@ -70,7 +70,11 @@
       "GITHUB_EVENT_NAME",
       "GITHUB_EVENT_PATH",
       "CHRONO_WORKFLOW_REVISION",
-      "GITHUB_REPOSITORY"
+      "GITHUB_REPOSITORY",
+      "CARGO_BUILD_JOBS",
+      "CARGO_INCREMENTAL",
+      "CARGO_PROFILE_DEV_DEBUG",
+      "CARGO_PROFILE_TEST_DEBUG"
     ],
     "values": {},
     "inputs": [],

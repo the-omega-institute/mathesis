@@ -86,10 +86,17 @@ registration and exact candidate inventory.
 mise exec -- sh .chrono-harness/verify-registration.sh
 ```
 
-The native Git reader and registration judge verify the candidate tree, registry,
-project bindings and execution declarations. The new configuration provides
-reviewable execution profiles. The existing CI workflow remains the required
-validation path, including full tests on pushes, Cargo lint and deny checks,
+The Mathesis operations command uses the native Git reader and registration
+judge to verify the candidate tree, registry, project bindings and execution
+declarations. All registered Rust commands use Rust 1.95.0 and a shared target
+directory under `.chrono-harness/state/`. The profile inherits the caller's
+Cargo job, incremental and debug settings. The SDK CI job additionally runs
+this verification after its existing tests, using `--install-tools` to obtain
+the three exact native releases and verify their tracked checksums. This runs
+on pull requests selected by the existing SDK gate and on full branch pushes.
+
+The existing CI workflow remains the required validation path, including full
+tests on pushes, Cargo lint and deny checks,
 MongoDB and TeX services, web lint/type/build/audit gates, image builds, and
 prepared Lean verification. The registry's input closure is explicitly incomplete
 until those environment and deployment gates have equivalent registered inputs

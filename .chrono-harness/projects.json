@@ -40,7 +40,7 @@
             "--manifest-path",
             "api/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/api/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       },
@@ -65,7 +65,7 @@
             "--manifest-path",
             "api/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/api/target",
+            ".chrono-harness/state/cargo-target",
             "--workspace"
           ]
         }
@@ -90,7 +90,7 @@
             "--manifest-path",
             "sdk/catalog/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-catalog/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       },
@@ -115,7 +115,7 @@
             "--manifest-path",
             "sdk/catalog/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-catalog/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       }
@@ -139,7 +139,7 @@
             "--manifest-path",
             "sdk/catalog/projection/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-projection/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       },
@@ -164,7 +164,7 @@
             "--manifest-path",
             "sdk/catalog/projection/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-projection/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       }
@@ -188,7 +188,7 @@
             "--manifest-path",
             "sdk/contribute/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-contribute/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       },
@@ -213,7 +213,7 @@
             "--manifest-path",
             "sdk/contribute/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-contribute/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       }
@@ -237,7 +237,7 @@
             "--manifest-path",
             "sdk/operations/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-operations/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       },
@@ -262,7 +262,7 @@
             "--manifest-path",
             "sdk/operations/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-operations/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       }
@@ -286,7 +286,7 @@
             "--manifest-path",
             "sdk/proof-harness/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-proof-harness/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       },
@@ -311,7 +311,7 @@
             "--manifest-path",
             "sdk/proof-harness/Cargo.toml",
             "--target-dir",
-            ".chrono-harness/state/sdk-proof-harness/target"
+            ".chrono-harness/state/cargo-target"
           ]
         }
       }
@@ -337,7 +337,9 @@
             "--manifest-path",
             "api/Cargo.toml",
             "--package",
-            "mathesis-verifier"
+            "mathesis-verifier",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
           ]
         }
       }
@@ -360,7 +362,9 @@
             "--manifest-path",
             "api/Cargo.toml",
             "--package",
-            "mathesis-verifier"
+            "mathesis-verifier",
+            "--target-dir",
+            ".chrono-harness/state/cargo-target"
           ]
         }
       }
