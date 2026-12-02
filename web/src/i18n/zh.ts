@@ -1,10 +1,5 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
-  'A venue for theoretical research': '理论研究的学术园地',
-  'From manuscript to research record': '从稿件到研究记录',
-  'Private report or public record': '私人报告或公开记录',
-  'Submit a paper, short note or conjecture for mathematical review. Receive a private report or publish accepted work with its authors and sources.':
-    '提交论文、短札或猜想，接受数学审阅。获取私人审阅报告，或公开发表已接收的成果、作者与来源。',
   'Explore checked results and contribute a missing proof.':
     '浏览已核验的结果，参与尚待完成的证明。',
   'About the queue and priorities': '任务状态与优先次序',

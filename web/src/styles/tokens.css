@@ -9,32 +9,31 @@
     'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', 'Source Serif Pro', Georgia,
     'Times New Roman', serif;
   --font-sans:
-    'Geist Variable', system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial,
-    'Noto Sans', sans-serif;
+    system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, 'Noto Sans', sans-serif;
   --font-serif-cjk:
     'Iowan Old Style', 'Palatino Linotype', Palatino, 'Songti SC', 'STSong', 'Noto Serif CJK SC',
     'Source Han Serif SC', 'Noto Serif SC', 'SimSun', Georgia, serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Consolas, 'Liberation Mono', monospace;
 
-  --bg: #f8f7f3;
-  --surface: #fffefa;
-  --surface-sunk: #eeeee8;
-  --ink: #202d32;
-  --ink-soft: #46565c;
-  --muted: #5e6c70;
-  --rule: #dedfd8;
-  --rule-strong: #bbc9c6;
-  --accent: #235d61;
+  --bg: #faf9f6;
+  --surface: #ffffff;
+  --surface-sunk: #f0efe9;
+  --ink: #242e29;
+  --ink-soft: #4c5750;
+  --muted: #6c736b;
+  --rule: #e0e3da;
+  --rule-strong: #c4cdc1;
+  --accent: #285744;
   --accent-ink: #ffffff;
-  --accent-soft: #e3efed;
-  --link: #205b61;
+  --accent-soft: #eaf0e8;
+  --link: #285744;
   --good: #2b6a3d;
   --good-soft: #e5f1e8;
   --warn: #84560a;
   --warn-soft: #f8eedb;
   --bad: #9a2a2a;
   --bad-soft: #f8e5e3;
-  --focus: #267f83;
+  --focus: #36795e;
 
   --art-line: #54856a;
   --callout-bg: #244b3b;
@@ -43,7 +42,7 @@
   --shadow: none;
   --border: var(--rule);
 
-  --radius: 4px;
+  --radius: 2px;
   --space-1: 0.25rem;
   --space-2: 0.5rem;
   --space-3: 0.75rem;
@@ -52,7 +51,7 @@
   --space-6: 2rem;
   --space-7: 3rem;
   --measure: 42rem;
-  --page: 82rem;
+  --page: 89rem;
   --gutter: 1.25rem;
 }
 

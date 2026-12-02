@@ -39,7 +39,9 @@ it('uses one persisted language for navigation, pages and dates without losing t
   await user.click(screen.getByRole('button', { name: '中文' }));
   expect(document.documentElement).toHaveAttribute('lang', 'zh-Hans');
   expect(window.localStorage.getItem('mathesis.language')).toBe('zh');
-  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('理论研究的学术园地');
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
+    '让数学与理论科学成果得到审阅',
+  );
   expect(screen.getByRole('searchbox', { name: '搜索所有研究' })).toHaveValue('finite groups');
   expect(formatDate('2026-11-03T00:00:00Z')).toBe('2026年11月3日');
   await user.click(
@@ -110,7 +112,7 @@ it('syncs another tab’s preference, and still works when browser storage is un
   act(() => setLocale('en'));
   expect(getLocale()).toBe('en');
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-    'A venue for theoretical research',
+    'Mathematics and theoretical science',
   );
   failingStorage.mockRestore();
 });
