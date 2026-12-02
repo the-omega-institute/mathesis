@@ -304,6 +304,16 @@ Core validates these bindings at the feed's `registry_revision` before source
 extraction. Its transport authority remains the configured catalog importer;
 the packet is preserved provider evidence, not a self-authenticating credential.
 
+The bounded transport also accepts `mathesis.paper-targets-index.v2`. Its
+`repository_locations` object stores each complete packet under the SHA-256 of
+its recursively key-sorted, compact UTF-8 JSON bytes with no trailing newline.
+Rows use `repository_location_ref`; their origin, current repository and checked
+revision must match the referenced packet. Mixed inline/reference rows, missing,
+corrupt or unused packets and migrated rows without their reference are refused.
+Hydration preserves all original provider evidence and registry strings and runs
+the same source, owner, elaboration and proof checks as v1. The 8 MiB body limit,
+original receipt identities and credit remain unchanged.
+
 A migrated feed keeps `identity` as `<origin_repository>/<target-id>` and uses
 `repository_url` for the current navigation location. Original source/target,
 proposal/audit/owner PR, elaboration, proof, receipt, release, run and credit

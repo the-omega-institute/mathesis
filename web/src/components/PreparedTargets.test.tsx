@@ -1,0 +1,117 @@
+import { screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { afterEach, expect, it, vi } from 'vitest';
+import { PreparedTargetDetail, PreparedTargets } from './PreparedTargets';
+import { fakeApi, renderWithApp } from '../test/render';
+import type { PreparedPaperTarget } from '../api/types';
+
+const row: PreparedPaperTarget = {
+  identity: 'mathesis-papers/example/window',
+  status: 'prepared',
+  work: 'example-paper',
+  version: 2,
+  archive_sha256: 'a'.repeat(64),
+  repository: {
+    id: 1,
+    origin: 'mathesis-papers/example',
+    current: 'mathesis-papers/example',
+    revision: 'b'.repeat(40),
+    tree: 'c'.repeat(40),
+  },
+  source: {
+    kind: 'collected',
+    url: 'https://github.com/mathesis-papers/example/blob/' + 'b'.repeat(40) + '/note.tex',
+    path: 'note.tex',
+    revision: 'b'.repeat(40),
+    sha256: 'd'.repeat(64),
+    bytes: 10,
+    locator: 'Theorem 2',
+    authors: ['Original Author'],
+    prior_credit: 'Original source contribution.',
+  },
+  target: {
+    id: 'window',
+    kind: 'written-result',
+    lean: 'import Mathlib\ndef wishpool_target_prop : Prop := True\n',
+    sha256: 'e'.repeat(64),
+    environment: { lean_toolchain: 'leanprover/lean4:v4.35.0', mathlib_revision: 'f'.repeat(40) },
+    reading: {
+      zh: {
+        title: '条件窗口界',
+        statement: '在完整窗口假设下，端点分离。',
+        motivation: '给出指定区间的界限。',
+        credit: '原始证明给出了不等式。',
+        contribution: '整理可重用命题。',
+      },
+      en: {
+        title: 'A conditional window bound',
+        statement: 'Under the complete window hypotheses, the endpoints are separated.',
+        motivation: 'This bound gives a useful estimate for a specified interval.',
+        credit: 'The original proof supplies the inequalities.',
+        contribution: 'Give the interval criterion its own reusable formal statement.',
+      },
+    },
+  },
+  selection: {
+    priority: 'start_here',
+    reason: { en: 'A useful first independent target.', zh: '适合首先处理的独立目标。' },
+    dependencies: [],
+  },
+  provenance: {},
+  package: { path: `prepared-paper-targets/${'0'.repeat(64)}.json`, sha256: '0'.repeat(64) },
+};
+
+afterEach(() => vi.unstubAllGlobals());
+
+it('links a prepared mathematical target to its exact paper version and stable detail', async () => {
+  const list = vi.fn(async () => ({ items: [row], next_before: null }));
+  renderWithApp(
+    <PreparedTargets work={row.work} version={2} />,
+    fakeApi({ preparedTargets: list }),
+  );
+  expect(await screen.findByRole('link', { name: 'A conditional window bound' })).toHaveAttribute(
+    'href',
+    '/formalizations?view=list&prepared=mathesis-papers%2Fexample%2Fwindow',
+  );
+  expect(screen.getByRole('link', { name: 'Source paper' })).toHaveAttribute(
+    'href',
+    '/papers/example-paper?version=2',
+  );
+  expect(screen.getByText(/Statement prepared/)).toBeVisible();
+  expect(list).toHaveBeenCalledWith(
+    expect.objectContaining({ work: row.work, version: 2 }),
+    expect.anything(),
+  );
+  expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+});
+
+it('shows the complete fixed Lean target and attribution without a shared-request dependency', async () => {
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({ preparedTarget: async () => row }),
+  );
+  expect(await screen.findByRole('heading', { name: 'A conditional window bound' })).toBeVisible();
+  expect(document.querySelector('pre.lean-source code')?.textContent).toBe(row.target.lean);
+  expect(screen.getByRole('button', { name: 'Download Lean target' })).toBeVisible();
+  expect(screen.getByText(row.target.reading.en.credit)).toBeInTheDocument();
+  expect(screen.queryByRole('link', { name: /claim|issue/i })).not.toBeInTheDocument();
+});
+
+it('refuses a downloaded package that differs from the target version digest', async () => {
+  const fetchPackage = vi.fn(async () => new Response('{}', { status: 200 }));
+  vi.stubGlobal('fetch', fetchPackage);
+  vi.stubGlobal('crypto', { subtle: { digest: async () => new Uint8Array(32).fill(255).buffer } });
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({ preparedTarget: async () => row }),
+  );
+  const button = await screen.findByRole('button', { name: 'Download target package' });
+  await userEvent.click(button);
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'The target package could not be verified.',
+  );
+  expect(fetchPackage).toHaveBeenCalledWith(`https://papers.trureturing.org/${row.package.path}`, {
+    credentials: 'omit',
+    redirect: 'error',
+  });
+});

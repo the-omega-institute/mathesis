@@ -29,6 +29,7 @@ import { AuthorLine } from '../components/AuthorLine';
 import { Citation } from '../components/Citation';
 import { PaperMetadata } from '../components/PaperMetadata';
 import { PaperResearch } from '../components/PaperResearch';
+import { PreparedTargets } from '../components/PreparedTargets';
 import { routePath } from '../routing/routes';
 import { PaperResults } from '../components/PaperResults';
 import { LatexText, MacrosProvider } from '../components/Markdown';
@@ -442,6 +443,10 @@ export function PaperView({ paper }: { paper: PublicPaper }) {
               <p className="muted">{t('The author keeps the mathematical details private.')}</p>
             )}
             <PaperMaterials materials={paper.materials} text={paper.plain_language} />
+            <PreparedTargets
+              work={s.record}
+              version={paper.publication?.version ?? latest?.number ?? 1}
+            />
             {claims.length ? (
               <details className="history">
                 <summary>{t('Corrections')}</summary>
