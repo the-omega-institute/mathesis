@@ -1395,7 +1395,7 @@ contribution repository contains its solution, the target is no longer offered;
 pending. This does not change the request to `merged`.
 
 A ready request may additionally expose `priority`, projected only from the protected
-`mathesis-papers/contribute` tree at the **same immutable revision** as its target.
+`the-omega-institute/mathesis-contribute` tree at the **same immutable revision** as its target.
 `target-priorities.json` uses the native proof-harness contract
 `mathesis.target-priorities.v1` and its shared validator. The sidecar binds the
 request number, target ID, exact target digest and resolved canonical source digest;

@@ -56,7 +56,7 @@ materials.
 | `trureturing-requests` | Canonical shared-request identities, claims, discussions and library-completion history; optional for new paper targets |
 | `mathesis-papers/trureturing` | Optional workspace for a named collaboration; no mandatory staging merge or permanent sync/CI service |
 | Mathlib / trureturing | Pinned formal mathematics, declarations and published validation evidence |
-| `mathesis-papers/contribute` | Retained protected intake for request-backed fixed targets under §35 |
+| `the-omega-institute/mathesis-contribute` | Retained protected intake for request-backed fixed targets under §35 |
 | `mathesis-papers/formalization` | Read-only public projection of the combined pool, original evidence and credit |
 
 ## Content production
@@ -196,10 +196,10 @@ Readers can inspect shared-request discussion in Mathesis and signed-in readers
 can add mathematical comments there. Claims remain on the canonical GitHub issue
 (`/claim`, `/unclaim`); command-only comments are not mathematical discussion.
 For a ready request, `contribution_target` identifies the protected target in
-`mathesis-papers/contribute:main`. Fork that repository, add
+`the-omega-institute/mathesis-contribute:main`. Fork that repository, add
 `proofs/<target-id>/Solution.lean` and optional helpers, and open one proof PR.
 Follow its current
-[contributor instructions](https://github.com/mathesis-papers/contribute/blob/main/README.md).
+[contributor instructions](https://github.com/the-omega-institute/mathesis-contribute/blob/main/README.md).
 §35 retains its original verification, receipt, completion and credit semantics:
 successful intake preserves a proof but shared-request ranking credit waits for
 validated shared-library admission. Historical author-confirmed Mathesis targets
@@ -307,7 +307,7 @@ if a later collaboration needs an upstream refresh.
 | Mandatory Mathesis-fork integration before upstream | Two integration/review paths, extra CI and synchronization ownership; every public contributor waits on another gate without changing upstream authority | Reject for the present need |
 | Direct upstream PRs, with an optional Mathesis collaboration fork | Contributors doing shared-library integration use upstream's existing route; a named collaboration pays for only its actual shared branch/checks | Retain as an on-demand option |
 | Paper-owned fixed targets | One proof PR in the paper repository; admitted target/policy and actual protected CI evidence supply verification and eligible credit, with optional export | Current paper contribution route (§36) |
-| Request-backed fixed targets | One proof PR to `mathesis-papers/contribute:main`; original evidence precedes separate library admission and shared-request credit | Retained shared-request route (§35) |
+| Request-backed fixed targets | One proof PR to `the-omega-institute/mathesis-contribute:main`; original evidence precedes separate library admission and shared-request credit | Retained shared-request route (§35) |
 
 Use the optional workspace when an owner can name its concrete benefit and retire
 its temporary integration work when that collaboration ends.
