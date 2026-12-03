@@ -1,20 +1,105 @@
 use async_trait::async_trait;
+use std::collections::BTreeSet;
+
 use futures::TryStreamExt;
 use mathesis_core::{
     CoreError, CoreResult,
     model::{
-        MaterialsSidecar, PaperTargetsSnapshot, PreparedTargetsSnapshot, RequestDiscussionComment,
-        SharedRequestsSnapshot, SourceReadingCache,
+        BlobRef, MaterialsSidecar, PaperTargetsSnapshot, PreparedTargetsSnapshot,
+        RequestDiscussionComment, SharedFormalizationRequest, SharedRequestsSnapshot,
+        SourceReadingCache,
     },
-    ports::{Listing, MaterialsStore},
+    ports::{BlobStore, Listing, MaterialsStore},
 };
-use mongodb::bson::doc;
+use mongodb::bson::{Bson, Document, doc};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use super::{MongoStore, from_document, is_duplicate_key, to_document, unavailable};
 
 const COLLECTION: &str = "paper_materials";
 const ID: &str = "index";
 const PAPER_TARGETS: &str = "paper-targets";
+const SHARED_REQUESTS: &str = "shared-requests";
+const SHARED_FORMAT: &str = "shared-requests-gridfs-json-v1";
+const SHARED_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+struct SharedRequestsHeader {
+    storage_format: String,
+    revision: u64,
+    observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    snapshot: BlobRef,
+    request_numbers: Vec<i64>,
+}
+
+fn request_numbers(requests: &[SharedFormalizationRequest]) -> CoreResult<Vec<i64>> {
+    if requests.len() > 50_000 {
+        return Err(CoreError::invalid(
+            "shared request inventory exceeds its bound",
+        ));
+    }
+    let numbers: BTreeSet<i64> = requests
+        .iter()
+        .map(|request| {
+            i64::try_from(request.number)
+                .ok()
+                .filter(|number| *number > 0)
+                .ok_or_else(|| CoreError::invalid("invalid shared request number"))
+        })
+        .collect::<CoreResult<_>>()?;
+    if numbers.len() != requests.len() {
+        return Err(CoreError::invalid("duplicate shared request number"));
+    }
+    Ok(numbers.into_iter().collect())
+}
+
+impl MongoStore {
+    pub(super) async fn read_shared_requests_document(
+        &self,
+        document: Document,
+    ) -> CoreResult<SharedRequestsSnapshot> {
+        if !document.contains_key("storage_format") && !document.contains_key("snapshot") {
+            return from_document(document);
+        }
+        if document.get_str("storage_format") != Ok(SHARED_FORMAT)
+            || document.contains_key("requests")
+        {
+            return Err(CoreError::Unavailable(
+                "unknown shared request storage format".into(),
+            ));
+        }
+        let header: SharedRequestsHeader = from_document(document)?;
+        if header.snapshot.bytes > SHARED_MAX_BYTES as u64 {
+            return Err(CoreError::Unavailable(
+                "shared request snapshot exceeds its bound".into(),
+            ));
+        }
+        let bytes = self
+            .get_blob_with_length(&header.snapshot.id, Some(header.snapshot.bytes))
+            .await?
+            .ok_or_else(|| CoreError::Unavailable("shared request snapshot missing".into()))?;
+        if bytes.len() as u64 != header.snapshot.bytes
+            || format!("{:x}", Sha256::digest(&bytes)) != header.snapshot.sha256
+        {
+            return Err(CoreError::Unavailable(
+                "shared request snapshot checksum mismatch".into(),
+            ));
+        }
+        let requests: Vec<SharedFormalizationRequest> = serde_json::from_slice(&bytes)
+            .map_err(|_| CoreError::Unavailable("invalid shared request snapshot".into()))?;
+        if request_numbers(&requests)? != header.request_numbers {
+            return Err(CoreError::Unavailable(
+                "shared request snapshot index mismatch".into(),
+            ));
+        }
+        Ok(SharedRequestsSnapshot {
+            revision: header.revision,
+            observed_at: header.observed_at,
+            requests,
+        })
+    }
+}
 
 #[async_trait]
 impl MaterialsStore for MongoStore {
@@ -151,16 +236,17 @@ impl MaterialsStore for MongoStore {
     }
 
     async fn has_shared_request(&self, request: u64) -> CoreResult<bool> {
-        if request > i64::MAX as u64 {
+        if request == 0 || request > i64::MAX as u64 {
             return Ok(false);
         }
+        // Discussion authorization must use the authenticated inventory too:
+        // a forged index or a missing blob must not grant request membership.
         Ok(self
-            .raw(COLLECTION)
-            .find_one(doc! {"_id":"shared-requests", "requests.number":request as i64})
-            .projection(doc! {"_id":1})
-            .await
-            .map_err(unavailable)?
-            .is_some())
+            .load_shared_requests()
+            .await?
+            .requests
+            .iter()
+            .any(|entry| entry.number == request))
     }
     async fn request_discussion(
         &self,
@@ -220,28 +306,100 @@ impl MaterialsStore for MongoStore {
     }
 
     async fn load_shared_requests(&self) -> CoreResult<SharedRequestsSnapshot> {
-        self.raw(COLLECTION)
-            .find_one(doc! {"_id":"shared-requests"})
+        let Some(document) = self
+            .raw(COLLECTION)
+            .find_one(doc! {"_id":SHARED_REQUESTS})
             .await
             .map_err(unavailable)?
-            .map(from_document)
-            .transpose()
-            .map(Option::unwrap_or_default)
+        else {
+            return Ok(SharedRequestsSnapshot::default());
+        };
+        self.read_shared_requests_document(document).await
     }
     async fn replace_shared_requests(
         &self,
         snapshot: &SharedRequestsSnapshot,
         expected: u64,
     ) -> CoreResult<()> {
-        if snapshot.revision != expected + 1 {
+        if expected >= i64::MAX as u64 || snapshot.revision != expected + 1 {
             return Err(CoreError::invalid("invalid shared requests revision"));
         }
         let stale = || CoreError::StaleRevision {
             kind: "shared formalization requests",
             id: "index".into(),
         };
-        let mut document = to_document(snapshot)?;
-        document.insert("_id", "shared-requests");
+        let current = self
+            .raw(COLLECTION)
+            .find_one(doc! {"_id":SHARED_REQUESTS})
+            .await
+            .map_err(unavailable)?;
+        if current.as_ref().map(|doc| match doc.get("revision") {
+            Some(Bson::Int32(revision)) => Some(i64::from(*revision)),
+            Some(Bson::Int64(revision)) => Some(*revision),
+            _ => None,
+        }) != if expected == 0 {
+            None
+        } else {
+            Some(Some(expected as i64))
+        } {
+            return Err(stale());
+        }
+        let numbers = request_numbers(&snapshot.requests)?;
+        // Store only the request inventory in GridFS. Clock/revision-only
+        // refreshes reuse its immutable bytes instead of copying 20+ MB each time.
+        let bytes = serde_json::to_vec(&snapshot.requests)
+            .map_err(|_| CoreError::Unavailable("encode shared request snapshot".into()))?;
+        if bytes.len() > SHARED_MAX_BYTES {
+            return Err(CoreError::invalid(
+                "shared request snapshot exceeds its bound",
+            ));
+        }
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let previous = match current.as_ref() {
+            Some(doc) if doc.contains_key("storage_format") || doc.contains_key("snapshot") => {
+                if doc.get_str("storage_format") != Ok(SHARED_FORMAT)
+                    || doc.contains_key("requests")
+                {
+                    return Err(CoreError::Unavailable(
+                        "unknown shared request storage format".into(),
+                    ));
+                }
+                Some(from_document::<SharedRequestsHeader>(doc.clone())?)
+            }
+            _ => None,
+        };
+        let reference = if let Some(header) = previous.filter(|header| {
+            header.snapshot.bytes == bytes.len() as u64 && header.snapshot.sha256 == digest
+        }) {
+            let saved = self
+                .get_blob_with_length(&header.snapshot.id, Some(header.snapshot.bytes))
+                .await?
+                .ok_or_else(|| CoreError::Unavailable("shared request snapshot missing".into()))?;
+            if saved != bytes {
+                return Err(CoreError::Unavailable(
+                    "shared request snapshot checksum mismatch".into(),
+                ));
+            }
+            header.snapshot
+        } else {
+            BlobStore::put(
+                self,
+                &bytes,
+                "application/vnd.mathesis.shared-requests+json",
+            )
+            .await?
+        };
+        let mut document = to_document(&SharedRequestsHeader {
+            storage_format: SHARED_FORMAT.into(),
+            revision: snapshot.revision,
+            observed_at: snapshot.observed_at,
+            snapshot: reference,
+            request_numbers: numbers,
+        })?;
+        document.insert("_id", SHARED_REQUESTS);
+        // Retain prior snapshots and candidates after ambiguous Mongo outcomes.
+        // Ordinary offline GridFS collection handles unreferenced old files;
+        // deleting here could remove a snapshot already held by a reader.
         if expected == 0 {
             return self
                 .raw(COLLECTION)
@@ -259,7 +417,7 @@ impl MaterialsStore for MongoStore {
         let result = self
             .raw(COLLECTION)
             .replace_one(
-                doc! {"_id":"shared-requests","revision":expected as i64},
+                doc! {"_id":SHARED_REQUESTS,"revision":expected as i64},
                 document,
             )
             .await

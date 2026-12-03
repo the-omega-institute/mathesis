@@ -30,7 +30,11 @@ impl MongoStore {
     /// Read the existing GridFS format through an ordinary document cursor.
     /// This avoids the driver's separate raw-batch download path. Validate the
     /// complete chunk sequence before returning any bytes to a reader.
-    async fn read_blob(&self, id: &str) -> CoreResult<Option<Vec<u8>>> {
+    async fn read_blob(
+        &self,
+        id: &str,
+        expected_bytes: Option<u64>,
+    ) -> CoreResult<Option<Vec<u8>>> {
         tracing::debug!(blob_id = id, "reading file header");
         let Some(file) = self
             .db
@@ -42,6 +46,9 @@ impl MongoStore {
             return Ok(None);
         };
         tracing::debug!(blob_id = id, length = file.length, "file header read");
+        if expected_bytes.is_some_and(|expected| file.length != expected) {
+            return Err(gridfs("file length does not match its reference"));
+        }
         if file.chunk_size == 0 {
             return Err(gridfs("invalid chunk size"));
         }
@@ -70,6 +77,23 @@ impl MongoStore {
             return Err(gridfs("incomplete file"));
         }
         Ok(Some(bytes))
+    }
+
+    pub(super) async fn get_blob_with_length(
+        &self,
+        id: &str,
+        expected_bytes: Option<u64>,
+    ) -> CoreResult<Option<Vec<u8>>> {
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(30),
+            self.read_blob(id, expected_bytes),
+        )
+        .await
+        .unwrap_or_else(|_| Err(gridfs("read timed out")));
+        if let Err(error) = &result {
+            tracing::warn!(blob_id = id, %error, "file read failed");
+        }
+        result
     }
 }
 
@@ -107,12 +131,6 @@ impl BlobStore for MongoStore {
     }
 
     async fn get(&self, id: &str) -> CoreResult<Option<Vec<u8>>> {
-        let result = tokio::time::timeout(std::time::Duration::from_secs(30), self.read_blob(id))
-            .await
-            .unwrap_or_else(|_| Err(gridfs("read timed out")));
-        if let Err(error) = &result {
-            tracing::warn!(blob_id = id, %error, "file read failed");
-        }
-        result
+        self.get_blob_with_length(id, None).await
     }
 }
