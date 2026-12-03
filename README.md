@@ -350,6 +350,7 @@ credentials for author resources.
 The next service model separates ongoing exploration from a one-line seed,
 independent preprint publication and review/verification. Mathesis-managed public
 paper repositories receive explicitly authorized publication versions. See the
+[requirements baseline](docs/RESEARCH_SERVICE_REQUIREMENTS.md) and the
 [exploration and preprint design](docs/EXPLORATION_AND_PREPRINT.md) for the proposed
 flow, authorship/rights boundaries and integration with automatic repository creation.
 
