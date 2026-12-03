@@ -101,17 +101,17 @@ pub fn fetch_files(snapshot_root: &Path) -> Result<()> {
                 }
             }
         }
-        if let Ok(version) = version.parse::<u64>() {
-            if let Some(receipt) = source_reading::acquire(
+        if let Ok(version) = version.parse::<u64>()
+            && let Some(receipt) = source_reading::acquire(
                 &client,
                 &snapshot.meta.api_base,
                 &work,
                 version,
                 &dir,
                 &Value::Object(report.clone()),
-            )? {
-                report.insert("source_reading".into(), receipt);
-            }
+            )?
+        {
+            report.insert("source_reading".into(), receipt);
         }
         if let Some(error) = materialization_error
             && !report.contains_key("source_reading")
