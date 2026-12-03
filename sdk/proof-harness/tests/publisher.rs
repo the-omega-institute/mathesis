@@ -25,6 +25,8 @@ struct Mock {
     fail_lookup: bool,
     hide_draft_tag: bool,
     interrupt_upload: bool,
+    bad_gateway_result: Option<&'static str>,
+    starter_id: Option<u64>,
     elaboration: Option<Vec<u8>>,
     registry: Option<Value>,
 }
@@ -52,6 +54,8 @@ fn fixture() -> Mock {
         fail_lookup: false,
         hide_draft_tag: false,
         interrupt_upload: false,
+        bad_gateway_result: None,
+        starter_id: None,
         elaboration: None,
         registry: None,
     };
@@ -168,6 +172,25 @@ impl Github for Mock {
             assert_eq!(std::path::Path::new(&args[7]).file_name().unwrap(), name);
             assert!(!self.assets.values().any(|(n, _)| n == name));
             let id = self.assets.keys().last().copied().unwrap_or(0) + 1;
+            if let Some(state) = self.bad_gateway_result.take() {
+                match state {
+                    "starter" => {
+                        self.assets.insert(id, (name.to_owned(), vec![]));
+                        self.starter_id = Some(id);
+                    }
+                    "uploaded" => {
+                        self.assets
+                            .insert(id, (name.to_owned(), fs::read(&args[7]).unwrap()));
+                    }
+                    "conflicting bytes" => {
+                        self.assets
+                            .insert(id, (name.to_owned(), b"other receipt".to_vec()));
+                    }
+                    "absent" => {}
+                    _ => unreachable!(),
+                }
+                return Err("release asset upload returned HTTP 502".into());
+            }
             self.assets
                 .insert(id, (name.to_string(), fs::read(&args[7]).unwrap()));
             if self.interrupt_upload && self.assets.len() == 2 {
@@ -175,6 +198,15 @@ impl Github for Mock {
                 return Err("upload outcome uncertain".into());
             }
             return Ok(Some(b"uploaded".to_vec()));
+        }
+        if args.get(2).is_some_and(|s| s == "DELETE") {
+            let id = self
+                .starter_id
+                .take()
+                .expect("only an empty starter can be deleted");
+            assert_eq!(args[3], format!("repos/fixture/paper/releases/assets/{id}"));
+            assert!(self.assets.remove(&id).unwrap().1.is_empty());
+            return Ok(Some(vec![]));
         }
         if args.get(2).is_some_and(|s| s == "PATCH") && self.paper() {
             self.saved.as_mut().unwrap()["draft"] = false.into();
@@ -278,7 +310,7 @@ impl Github for Mock {
                 v["assets"] = json!(
                     self.assets
                         .iter()
-                        .map(|(id, (name, bytes))| json!({"id":id,"name":name,"size":bytes.len()}))
+                        .map(|(id, (name, bytes))| json!({"id":id,"name":name,"size":bytes.len(),"state":if self.starter_id == Some(*id) {"starter"} else {"uploaded"}}))
                         .collect::<Vec<_>>()
                 );
                 serde_json::to_vec(&v).unwrap()
@@ -416,6 +448,31 @@ fn paper_publishes_when_new_draft_is_not_listed_by_tag_or_inventory() {
     assert_eq!(mock.creates(), 1);
     assert_eq!(mock.saved.as_ref().unwrap()["draft"], false);
     assert_eq!(mock.assets.len(), 4);
+}
+
+#[test]
+fn paper_upload_reads_back_bad_gateway_outcomes_before_retry_or_publish() {
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    for state in ["starter", "uploaded", "conflicting bytes", "absent"] {
+        let mut mock = paper_fixture(false);
+        mock.bad_gateway_result = Some(state);
+        mock.hide_draft_tag = true;
+        let result = publisher::run_paper(&mut mock, &event, "fixture/paper", &"c".repeat(40));
+        let published = matches!(state, "starter" | "uploaded");
+        assert_eq!(result.is_ok(), published, "{state}: {result:?}");
+        assert_eq!(mock.creates(), 1);
+        assert_eq!(mock.saved.as_ref().unwrap()["draft"], !published);
+        let deletions = mock
+            .calls
+            .iter()
+            .filter(|cmd| cmd.get(2).is_some_and(|s| s == "DELETE"))
+            .count();
+        assert_eq!(deletions, usize::from(state == "starter"));
+        if state == "absent" {
+            assert!(result.unwrap_err().contains("ID 11"));
+            assert!(mock.assets.is_empty());
+        }
+    }
 }
 
 #[test]

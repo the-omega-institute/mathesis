@@ -13,6 +13,7 @@ use std::{
 };
 pub const REPO: &str = PROOF_REPOSITORY;
 const CAP: usize = 64 * 1024 * 1024;
+const UPLOAD_BAD_GATEWAY: &str = "release asset upload returned HTTP 502";
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -58,6 +59,13 @@ impl Github for Gh {
             .map_err(|e| e.to_string())?;
         if args.first().is_some_and(|s| s == "api") && diagnostic.contains("(HTTP 404)") {
             return Ok(None);
+        }
+        if args
+            .get(3)
+            .is_some_and(|url| url.starts_with("https://uploads.github.com/"))
+            && diagnostic.contains("(HTTP 502)")
+        {
+            return Err(UPLOAD_BAD_GATEWAY.into());
         }
         Err("GitHub operation failed or has an uncertain outcome; retain original identity and retry recovery".into())
     }
@@ -625,19 +633,65 @@ fn upload_paper_assets(
         } else {
             "application/json"
         };
-        call(
-            g,
-            &[
-                "api",
-                "--method",
-                "POST",
-                &url,
-                "-H",
-                &format!("Content-Type: {content_type}"),
-                "--input",
-                folder.join(name).to_str().ok_or("invalid evidence path")?,
-            ],
-        )?;
+        let header = format!("Content-Type: {content_type}");
+        let path = folder.join(name);
+        let upload = [
+            "api",
+            "--method",
+            "POST",
+            &url,
+            "-H",
+            &header,
+            "--input",
+            path.to_str().ok_or("invalid evidence path")?,
+        ];
+        match call(g, &upload) {
+            Ok(_) => {}
+            Err(error) if error == UPLOAD_BAD_GATEWAY => {
+                // GitHub documents that a 502 can leave an empty starter. A
+                // completed upload must still pass the ordinary byte comparison.
+                let current = api(g, &format!("repos/{repo}/releases/{id}"))?;
+                require(
+                    current["id"] == id
+                        && current["draft"] == true
+                        && current["tag_name"] == release["tag_name"]
+                        && current["body"] == release["body"],
+                    "draft changed during asset upload",
+                )?;
+                let mut matching = list(&current, "assets")?
+                    .iter()
+                    .filter(|asset| asset["name"] == *name);
+                let asset = matching
+                    .next()
+                    .ok_or_else(|| format!("upload of {name} to draft {id} is unconfirmed"))?;
+                require(
+                    matching.next().is_none(),
+                    "duplicate release evidence asset",
+                )?;
+                if asset["state"] == "uploaded" {
+                    continue;
+                }
+                require(
+                    asset["state"] == "starter" && asset["size"].as_u64() == Some(0),
+                    "unexpected state of interrupted release asset",
+                )?;
+                let asset_id = asset["id"]
+                    .as_u64()
+                    .filter(|id| *id > 0)
+                    .ok_or("invalid release asset identity")?;
+                call(
+                    g,
+                    &[
+                        "api",
+                        "--method",
+                        "DELETE",
+                        &format!("repos/{repo}/releases/assets/{asset_id}"),
+                    ],
+                )?;
+                call(g, &upload)?;
+            }
+            Err(error) => return Err(error),
+        }
     }
     api(g, &format!("repos/{repo}/releases/{id}"))
 }
@@ -695,7 +749,13 @@ fn publish_assets(
                 (saved, missing)
             }
         };
-        let saved = upload_paper_assets(g, repo, &release, &missing, folder.path())?;
+        let saved =
+            upload_paper_assets(g, repo, &release, &missing, folder.path()).map_err(|error| {
+                format!(
+                    "paper release {repo} tag {tag} ID {}: {error}",
+                    release["id"]
+                )
+            })?;
         return finish_release(g, route, saved, record, files, record_name, tag);
     }
     if existing.is_some() {
