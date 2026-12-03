@@ -158,3 +158,13 @@ The existing proof harness's Rust preparation validator is shared by producer
 preflight and protected source-audit admission. Mathesis-owned transport, source
 acquisition and provider lifecycle callers use Rust; external tools retain their
 existing interfaces.
+
+The Mongo shared-request projection uses a revision-fenced header and a
+checksummed GridFS JSON inventory, so the complete queue may exceed MongoDB's
+16 MiB document limit. Legacy inline snapshots remain readable. The header's
+request-number index is replaced atomically with its exact inventory reference;
+discussion membership remains compatible with both formats. Reads verify bytes,
+SHA-256 and inventory/index agreement. Clock-only refreshes reuse the original
+inventory blob. Replaced snapshots and uncertain-write candidates remain for
+offline collection; no file is removed while it may be referenced by a reader.
+This storage change does not alter claims, proof admission or credit.
