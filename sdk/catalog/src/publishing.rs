@@ -399,10 +399,19 @@ pub(crate) fn render_site(
         body,
         "</ul><p>{} · {} · {}</p>",
         link(
-            &format!("https://github.com/{org}/formalization"),
+            &format!(
+                "https://github.com/{}",
+                render::core_repository(org, "formalization")
+            ),
             "Formalization repository"
         ),
-        link(&format!("https://github.com/{org}/catalog"), "Full catalog"),
+        link(
+            &format!(
+                "https://github.com/{}",
+                render::core_repository(org, "catalog")
+            ),
+            "Full catalog"
+        ),
         link(mathesis, "Mathesis")
     )?;
     fs::write(root.join("index.html"), page(name, &body))?;
