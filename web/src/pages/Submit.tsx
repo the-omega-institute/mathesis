@@ -1,6 +1,8 @@
 import { EvidencePicker } from '../components/EvidenceFiles';
-import { withEvidence, type EvidenceInput } from '../lib/sourceBundle';
-import { useState, type FormEvent } from 'react';
+import '../styles/research.css';
+import { withEvidence, conjectureSupplements, type EvidenceInput } from '../lib/sourceBundle';
+import { AttachmentPreview } from '../components/AttachmentPreview';
+import { Fragment, useState, type FormEvent } from 'react';
 import { LeanDepositForm } from '../components/LeanDeposit';
 import { useApi } from '../api/context';
 import { PROCESSING_CONSENT_VERSION, PROCESSING_CONSENT_TEXT } from '../api/types';
@@ -83,7 +85,7 @@ export function SubmitForm({ reviewOnly = false }: { reviewOnly?: boolean } = {}
   const { person } = useSession();
   const [reviewScope, setReviewScope] = useState('');
   const [kind, setKind] = useState<SubmissionKind>('paper');
-  const [mode, setMode] = useState<'upload' | 'type'>('upload');
+  const [mode, setMode] = useState<'upload' | 'type'>('type');
   const [consent, setConsent] = useState(false);
   const [makePublic, setMakePublic] = useState(true);
   const [title, setTitle] = useState('');
@@ -150,7 +152,7 @@ export function SubmitForm({ reviewOnly = false }: { reviewOnly?: boolean } = {}
         .map((name) => ({ name }));
     }
     setBusy(true);
-    (typed ? Promise.resolve(undefined) : withEvidence(file as File, evidence))
+    (typed ? conjectureSupplements(evidence) : withEvidence(file as File, evidence))
       .then((source) => api.createSubmission(metadata.value, source))
       .then(
         (s) => {
@@ -228,7 +230,7 @@ export function SubmitForm({ reviewOnly = false }: { reviewOnly?: boolean } = {}
         </fieldset>
       ) : null}
       {typed ? (
-        <>
+        <Fragment key="typed">
           <Field label="Title" htmlFor="conjecture-title">
             <input
               id="conjecture-title"
@@ -283,9 +285,15 @@ export function SubmitForm({ reviewOnly = false }: { reviewOnly?: boolean } = {}
               onChange={(e) => setOrigin(e.target.value)}
             />
           </Field>
-        </>
+          <EvidencePicker value={evidence} onChange={setEvidence} />
+          <AttachmentPreview files={evidence} />
+          <p className="hint">
+            After upload, confirm the statement to start literature research and the source audit.
+            An accepted conjecture then receives a Lean target for your confirmation.
+          </p>
+        </Fragment>
       ) : (
-        <>
+        <Fragment key="upload">
           <Field
             label="LaTeX source"
             htmlFor="source-file"
@@ -318,7 +326,7 @@ export function SubmitForm({ reviewOnly = false }: { reviewOnly?: boolean } = {}
               onChange={(e) => setSourceAuthors(e.target.value)}
             />
           </Field>
-        </>
+        </Fragment>
       )}
       {!reviewOnly ? (
         <label className="checkbox">

@@ -1,4 +1,5 @@
 import { EvidencePicker } from '../EvidenceFiles';
+import { ConjectureRevision } from './ConjectureRevision';
 import { withEvidence, type EvidenceInput } from '../../lib/sourceBundle';
 import { PROCESSING_CONSENT_TEXT, PROCESSING_CONSENT_VERSION } from '../../api/types';
 import { useState, type FormEvent } from 'react';
@@ -134,6 +135,9 @@ export function NewVersionForm({
   const [evidence, setEvidence] = useState<EvidenceInput[]>([]);
   const [note, setNote] = useState('');
   const [key, setKey] = useState(0);
+  const [typedMode, setTypedMode] = useState(
+    submission.kind === 'conjecture' && !!submission.versions.at(-1)?.typed_conjecture,
+  );
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (file === null) {
@@ -169,9 +173,27 @@ export function NewVersionForm({
       },
     );
   };
+  if (submission.kind === 'conjecture' && typedMode)
+    return (
+      <>
+        <ConjectureRevision
+          key={submission.versions.length}
+          submission={submission}
+          onChange={onChange}
+        />
+        <button type="button" className="button button-quiet" onClick={() => setTypedMode(false)}>
+          Upload a LaTeX revision instead
+        </button>
+      </>
+    );
   return (
     <form className="tool-form" onSubmit={submit} aria-label="Upload a new version" noValidate>
       <h3>Upload a new version</h3>
+      {submission.kind === 'conjecture' ? (
+        <button type="button" className="button button-quiet" onClick={() => setTypedMode(true)}>
+          Edit conjecture online
+        </button>
+      ) : null}
       <p className="small">
         The paper returns to draft: the statements are read again from the new source and you
         confirm them again. Reports on the earlier statements no longer count.

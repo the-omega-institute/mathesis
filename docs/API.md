@@ -1,5 +1,9 @@
 # Mathesis HTTP API
 
+Private research workspaces, member roles, archive exports and typed multimedia
+revisions are documented in [Research workspaces](RESEARCH_WORKSPACES.md). The
+same services are available in OpenAPI and the contribution CLI/MCP.
+
 The browser and every other client use the same public routes. The web app is
 served from the same origin as the API; there is no private route.
 

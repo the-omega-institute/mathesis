@@ -36,8 +36,9 @@ describe('ContributePage', () => {
   });
 
   it('meters the current grant and pauses it', async () => {
-    const updateDonation = vi.fn(async () => ({ ...grant, status: 'paused' as const }));
-    const api = fakeApi({ getDonation: vi.fn(async () => grant), updateDonation }, donor);
+    const currentGrant = { ...grant, period: new Date().toISOString().slice(0, 7) };
+    const updateDonation = vi.fn(async () => ({ ...currentGrant, status: 'paused' as const }));
+    const api = fakeApi({ getDonation: vi.fn(async () => currentGrant), updateDonation }, donor);
     renderWithApp(<ContributePage />, api);
 
     const meter = await screen.findByLabelText('Used this month');

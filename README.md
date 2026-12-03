@@ -347,6 +347,14 @@ credentials for author resources.
 
 ## Research services
 
+Every submission has a private [research workspace](docs/RESEARCH_WORKSPACES.md)
+for versioned literature, notes, media links and formalization resources. Invite
+viewers, contributors or editors without exposing private referee data. Export
+shared research or a private dossier for a repository. Typed conjectures support
+media attachments and online revisions; confirm each new statement to resume the
+existing automatic literature/audit/Lean workflow. GitHub links do not grant
+provider permissions or synchronize files.
+
 The archive now exposes indexed paper discovery, private Orchestra review
 exports and attributed Lean source intake through the website, REST, OpenAPI,
 CLI and MCP. MongoDB/GridFS preserve publication inputs, source files and

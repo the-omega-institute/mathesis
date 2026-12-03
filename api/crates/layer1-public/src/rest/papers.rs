@@ -14,7 +14,10 @@ use mathesis_core::{
     CoreError,
     app::{App, MAX_UPLOAD_BYTES, PaperFile, SubmissionScope, Upload},
     ids::{RecordId, SubmissionId},
-    model::{ClaimConfirmation, NewPaper, Visibility},
+    model::{
+        ClaimConfirmation, NewPaper, ResearchResourceInput, ResearchSettings, TypedConjecture,
+        Visibility,
+    },
 };
 use serde::Deserialize;
 
@@ -31,7 +34,27 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/submissions/{id}", get(get_submission))
         .route("/submissions/{id}/review", get(review_report))
         .route("/submissions/{id}/review.md", get(review_markdown))
+        .route(
+            "/submissions/{id}/research",
+            get(research_workspace).put(research_settings),
+        )
+        .route(
+            "/submissions/{id}/research/resources",
+            post(research_resource),
+        )
+        .route(
+            "/submissions/{id}/versions/typed",
+            post(typed_version).layer(upload_limit),
+        )
         .route("/submissions/{id}/claims", post(confirm_claims))
+        .route(
+            "/submissions/{id}/research/shared.zip",
+            get(shared_research_archive),
+        )
+        .route(
+            "/submissions/{id}/research/private.zip",
+            get(private_research_archive),
+        )
         .route(
             "/submissions/{id}/lean-statement/response",
             post(respond_lean_statement),
@@ -136,6 +159,102 @@ async fn upload_version(
         )
         .await?,
     ))
+}
+
+async fn typed_version(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<SubmissionId>,
+    multipart: Multipart,
+) -> ApiResult<impl IntoResponse> {
+    let form = read_form(multipart).await?;
+    let typed: TypedConjecture = serde_json::from_str(
+        &form
+            .metadata
+            .ok_or_else(|| Problem(CoreError::invalid("attach typed conjecture metadata")))?,
+    )
+    .map_err(|e| Problem(CoreError::invalid(format!("metadata: {e}"))))?;
+    Ok(Json(
+        app.upload_conjecture_version(
+            &caller,
+            &id,
+            form.source.unwrap_or(Upload {
+                filename: String::new(),
+                bytes: vec![],
+            }),
+            form.note,
+            form.processing_consent,
+            typed,
+        )
+        .await?,
+    ))
+}
+
+async fn shared_research_archive(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<SubmissionId>,
+) -> ApiResult<Response> {
+    research_archive_response(&app, &caller, &id, false).await
+}
+async fn private_research_archive(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<SubmissionId>,
+) -> ApiResult<Response> {
+    research_archive_response(&app, &caller, &id, true).await
+}
+async fn research_archive_response(
+    app: &App,
+    caller: &mathesis_core::model::Caller,
+    id: &SubmissionId,
+    private: bool,
+) -> ApiResult<Response> {
+    let mut response = file_response(app.research_archive(caller, id, private).await?, false);
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-store"),
+    );
+    Ok(response)
+}
+
+async fn research_workspace(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<SubmissionId>,
+) -> ApiResult<impl IntoResponse> {
+    Ok((
+        [(header::CACHE_CONTROL, "private, no-store")],
+        Json(app.research_workspace(&caller, &id).await?),
+    ))
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ResearchSettingsBody {
+    expected_revision: u64,
+    settings: ResearchSettings,
+}
+
+async fn research_settings(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<SubmissionId>,
+    Body(body): Body<ResearchSettingsBody>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.set_research_settings(&caller, &id, body.expected_revision, body.settings)
+            .await?,
+    ))
+}
+
+async fn research_resource(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path(id): Path<SubmissionId>,
+    Body(body): Body<ResearchResourceInput>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.save_research_resource(&caller, &id, body).await?))
 }
 
 #[derive(Debug, Deserialize)]
@@ -420,6 +539,8 @@ async fn review_markdown(
 struct EvidenceQuery {
     version: Option<u32>,
     path: String,
+    #[serde(default)]
+    preview: bool,
 }
 async fn evidence_file(
     State(app): AppState,
@@ -427,10 +548,14 @@ async fn evidence_file(
     Path(id): Path<SubmissionId>,
     Query(query): Query<EvidenceQuery>,
 ) -> ApiResult<impl IntoResponse> {
-    let file = app
-        .paper_evidence_file(&caller, &id, query.version, &query.path)
-        .await?;
-    let mut response = file_response(file, false);
+    let file = if query.preview {
+        app.paper_evidence_preview(&caller, &id, query.version, &query.path)
+            .await?
+    } else {
+        app.paper_evidence_file(&caller, &id, query.version, &query.path)
+            .await?
+    };
+    let mut response = file_response(file, query.preview);
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("private, no-store"),

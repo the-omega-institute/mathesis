@@ -123,6 +123,89 @@ async fn call(
 
 const BOUNDARY: &str = "wishpool-test-boundary";
 
+#[tokio::test]
+async fn research_routes_keep_private_reviews_out_of_invited_member_views() {
+    let app = router();
+    let (status, submission, _) = upload(&app, "owner", b"source").await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = submission["id"].as_str().unwrap();
+    let path = format!("/submissions/{id}/research");
+    assert_eq!(
+        call(&app, "GET", &path, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&app, "GET", &path, Some("member"), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (_, member, _) = call(&app, "GET", "/me", Some("member"), None).await;
+    let settings = serde_json::json!({"expected_revision":submission["revision"],"settings":{"repository":"https://github.com/example/project","members":[{"person":member["id"],"role":"contributor"}]}});
+    assert_eq!(
+        call(&app, "PUT", &path, Some("owner"), Some(settings))
+            .await
+            .0,
+        StatusCode::OK
+    );
+    let request = Request::builder()
+        .uri(&path)
+        .header("x-test-subject", "member")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        response.headers()[header::CACHE_CONTROL],
+        "private, no-store"
+    );
+    let bytes = axum::body::to_bytes(response.into_body(), 1 << 20)
+        .await
+        .unwrap();
+    let view: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert!(view.get("review").is_none());
+    assert_eq!(
+        view["workspace"]["settings"]["members"],
+        serde_json::json!([])
+    );
+    assert_eq!(view["can_contribute"], true);
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("/submissions/{id}/review"),
+            Some("member"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("{path}/private.zip"),
+            Some("member"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let input = serde_json::json!({"id":"reading", "kind":"literature", "title":"Prior work", "body":"Compare the hypotheses", "expected_revision":0});
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &format!("{path}/resources"),
+            Some("member"),
+            Some(input)
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+}
+
 fn multipart(parts: &[(&str, Option<&str>, &[u8])]) -> Vec<u8> {
     let mut body = Vec::new();
     for (name, filename, content) in parts {

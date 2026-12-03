@@ -177,6 +177,11 @@ export function Workspace({
             {s.doi ? <DoiLink doi={s.doi} /> : null}
           </p>
           <div className="button-row">
+            {isAuthor || isStaff ? (
+              <Link className="button button-quiet" to={{ kind: 'research', id: s.id }}>
+                Research workspace
+              </Link>
+            ) : null}
             {current?.pdf ? (
               <a
                 className="button"

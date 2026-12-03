@@ -77,6 +77,12 @@ export function SubmissionsPage({ scope }: { scope: SubmissionScope }) {
       <header className="page-head">
         <div>
           <h1>{copy.title}</h1>
+          {scope === 'mine' && person ? (
+            <p className="small">
+              Your workspace member ID: <code>{person.id}</code>. Share this with a project owner to
+              receive an invitation.
+            </p>
+          ) : null}
           <p className="lede">{copy.lede}</p>
         </div>
         {scope === 'mine' && person ? (

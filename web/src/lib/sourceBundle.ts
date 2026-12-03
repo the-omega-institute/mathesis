@@ -140,3 +140,12 @@ export async function withEvidence(source: File, evidence: EvidenceInput[]): Pro
     type: 'application/zip',
   });
 }
+
+/** Only supplements travel from the browser; the server creates the canonical TeX. */
+export async function conjectureSupplements(evidence: EvidenceInput[]): Promise<File | undefined> {
+  if (!evidence.length) return undefined;
+  const placeholder = new File([], 'conjecture.tex');
+  // Also works in runtimes whose File implementation lacks arrayBuffer.
+  Object.defineProperty(placeholder, 'arrayBuffer', { value: async () => new ArrayBuffer(0) });
+  return withEvidence(placeholder, evidence);
+}

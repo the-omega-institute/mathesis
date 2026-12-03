@@ -3,7 +3,7 @@
 
 use std::{
     collections::BTreeMap,
-    io::{Cursor, Read},
+    io::{Cursor, Read, Write},
 };
 
 use crate::{LatexError, LatexResult};
@@ -25,6 +25,34 @@ impl Default for Limits {
 }
 
 pub type Files = BTreeMap<String, Vec<u8>>;
+
+/// Package already bounded, validated upload paths without touching the filesystem.
+pub fn pack(files: &Files) -> LatexResult<Vec<u8>> {
+    let limits = Limits::default();
+    if files.len() > limits.max_files
+        || files.values().map(|b| b.len() as u64).sum::<u64>() > limits.max_total_bytes
+    {
+        return Err(LatexError::Archive(
+            "bundle exceeds file or expanded size limits".into(),
+        ));
+    }
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (path, bytes) in files {
+        if clean_path(path).as_deref() != Some(path.as_str()) {
+            return Err(LatexError::Archive("invalid bundle path".into()));
+        }
+        archive
+            .start_file(path, zip::write::SimpleFileOptions::default())
+            .map_err(|e| LatexError::Archive(e.to_string()))?;
+        archive
+            .write_all(bytes)
+            .map_err(|e| LatexError::Archive(e.to_string()))?;
+    }
+    archive
+        .finish()
+        .map(|c| c.into_inner())
+        .map_err(|e| LatexError::Archive(e.to_string()))
+}
 
 fn clean_path(raw: &str) -> Option<String> {
     let raw = raw.replace('\\', "/");

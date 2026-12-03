@@ -60,6 +60,7 @@ fn uuid_like() -> String {
 
 fn submission(id: &str, submitter: &str, status: SubmissionStatus) -> Submission {
     Submission {
+        research: Default::default(),
         purpose: Default::default(),
         review_scope: Default::default(),
         processing_consent: None,

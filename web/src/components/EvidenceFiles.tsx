@@ -1,4 +1,5 @@
 import { safeHttpUrl } from '../lib/links';
+import { useState } from 'react';
 import type { EvidenceAttachment } from '../api/types';
 import type { EvidenceInput } from '../lib/sourceBundle';
 import { Field } from './ui';
@@ -14,11 +15,12 @@ export function EvidencePicker({
     onChange(value.map((entry, i) => (i === index ? { ...entry, ...update } : entry)));
   return (
     <fieldset className="evidence-picker">
-      <legend>Computational evidence & supplements</legend>
+      <legend>Media, evidence & supplements</legend>
       <p className="hint">
-        Attach certificates, computation logs, data or source files. They are saved with this
-        manuscript version and included in the review inventory. A supplied certificate is not yet
-        independently verified.
+        Attach diagrams, images, audio, video, certificates, computation logs, data or source files.
+        Add a text description of what each file shows. Files are saved with this manuscript
+        version. Binary media is inventoried; automated review uses the supplied description and
+        does not claim to have watched or transcribed it.
       </p>
       <label>
         Attach evidence files
@@ -133,6 +135,7 @@ export function EvidenceInventory({
             </a>{' '}
             · {file.kind} · {file.bytes.toLocaleString()} bytes
             <p>{file.description}</p>
+            <StoredMedia submission={submission} version={version} file={file} />
             {file.claims.length ? (
               <p className="small">Supports: {file.claims.join(', ')}</p>
             ) : null}
@@ -156,5 +159,48 @@ export function EvidenceInventory({
         ))}
       </ul>
     </section>
+  );
+}
+
+function StoredMedia({
+  submission,
+  version,
+  file,
+}: {
+  submission: string;
+  version: number;
+  file: EvidenceAttachment;
+}) {
+  const [open, setOpen] = useState(false);
+  const kind = /\.(png|jpe?g|gif|webp)$/i.test(file.path)
+    ? 'image'
+    : /\.(mp4|webm)$/i.test(file.path)
+      ? 'video'
+      : /\.(mp3|wav|ogg|m4a)$/i.test(file.path)
+        ? 'audio'
+        : null;
+  if (!kind) return null;
+  if (!open)
+    return (
+      <button
+        type="button"
+        className="button button-quiet button-small"
+        onClick={() => setOpen(true)}
+      >
+        Preview {file.path}
+      </button>
+    );
+  const url = `/api/v1/submissions/${encodeURIComponent(submission)}/evidence?version=${version}&path=${encodeURIComponent(file.path)}&preview=true`;
+  return (
+    <figure className="attachment-preview">
+      {kind === 'image' ? (
+        <img src={url} alt={file.description} />
+      ) : kind === 'video' ? (
+        <video src={url} controls preload="metadata" />
+      ) : (
+        <audio src={url} controls preload="metadata" />
+      )}
+      <figcaption>{file.description}</figcaption>
+    </figure>
   );
 }

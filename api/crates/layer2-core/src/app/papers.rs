@@ -78,6 +78,55 @@ pub(crate) fn claims_from(read: &ReadPaper) -> Vec<Claim> {
 }
 
 impl App {
+    /// Typed mathematics is canonical server-generated TeX; optional uploaded files
+    /// supply only supplements and can never replace the statement being reviewed.
+    fn typed_upload(
+        &self,
+        typed: &TypedConjecture,
+        authors: &[Author],
+        supplements: Upload,
+    ) -> CoreResult<Upload> {
+        let source = typed.source(authors)?;
+        if supplements.bytes.is_empty() {
+            return Ok(Upload {
+                filename: "conjecture.tex".into(),
+                bytes: source,
+            });
+        }
+        if supplements.bytes.len() > MAX_UPLOAD_BYTES {
+            return Err(CoreError::invalid("supplements exceed 30 MB"));
+        }
+        let mut files = self
+            .ports
+            .reader
+            .files(&supplements.bytes, &supplements.filename)
+            .map_err(CoreError::Invalid)?;
+        if files.iter().any(|(p, bytes)| {
+            !(p.starts_with("evidence/")
+                || p == "mathesis-evidence.json"
+                || (p == "conjecture.tex" && bytes.is_empty()))
+        }) {
+            return Err(CoreError::invalid(
+                "typed conjecture supplements must be in evidence/ with mathesis-evidence.json",
+            ));
+        }
+        files.insert("conjecture.tex".into(), source);
+        evidence_inventory(&files)?;
+        let bytes = self
+            .ports
+            .reader
+            .bundle(&files)
+            .map_err(CoreError::Invalid)?;
+        if bytes.len() > MAX_UPLOAD_BYTES {
+            return Err(CoreError::invalid(
+                "combined conjecture and supplements exceed 30 MB",
+            ));
+        }
+        Ok(Upload {
+            filename: "conjecture.zip".into(),
+            bytes,
+        })
+    }
     fn read(&self, upload: &Upload) -> CoreResult<ReadPaper> {
         if upload.bytes.is_empty() {
             return Err(CoreError::invalid("the upload is empty"));
@@ -107,6 +156,7 @@ impl App {
         upload: &Upload,
         read: &ReadPaper,
         note: String,
+        typed_conjecture: Option<TypedConjecture>,
     ) -> CoreResult<PaperVersion> {
         let archive = self
             .ports
@@ -114,6 +164,7 @@ impl App {
             .put(&upload.bytes, "application/octet-stream")
             .await?;
         Ok(PaperVersion {
+            typed_conjecture,
             evidence: read.evidence.clone(),
             number,
             archive,
@@ -146,17 +197,14 @@ impl App {
             )));
         }
         if let Some(typed) = &new.typed_conjecture {
-            if !upload.bytes.is_empty() {
-                return Err(CoreError::invalid(
-                    "choose typed input or a LaTeX upload, not both",
-                ));
-            }
-            upload = Upload {
-                filename: "conjecture.tex".into(),
-                bytes: typed.source(&new.authors)?,
-            };
+            upload = self.typed_upload(typed, &new.authors, upload)?;
         }
         let read = self.read(&upload)?;
+        if new.typed_conjecture.is_some() && read.main_file != "conjecture.tex" {
+            return Err(CoreError::invalid(
+                "typed conjecture must use the generated main source",
+            ));
+        }
         let mut extracted = claims_from(&read);
         if new.kind == SubmissionKind::Conjecture {
             for claim in &mut extracted {
@@ -204,8 +252,17 @@ impl App {
             ));
         }
         let now = self.ports.clock.now();
-        let version = self.new_version(1, &upload, &read, String::new()).await?;
+        let version = self
+            .new_version(
+                1,
+                &upload,
+                &read,
+                String::new(),
+                new.typed_conjecture.clone(),
+            )
+            .await?;
         let submission = Submission {
+            research: Default::default(),
             purpose: new.purpose,
             review_scope: new.review_scope,
             processing_consent: Some(ProcessingConsent {
@@ -406,8 +463,71 @@ impl App {
         note: String,
         processing_consent: Option<String>,
     ) -> CoreResult<Submission> {
+        self.upload_version_input(caller, id, upload, note, processing_consent, None)
+            .await
+    }
+
+    pub async fn upload_conjecture_version(
+        &self,
+        caller: &Caller,
+        id: &SubmissionId,
+        upload: Upload,
+        note: String,
+        processing_consent: Option<String>,
+        typed: TypedConjecture,
+    ) -> CoreResult<Submission> {
+        self.upload_version_input(caller, id, upload, note, processing_consent, Some(typed))
+            .await
+    }
+
+    async fn upload_version_input(
+        &self,
+        caller: &Caller,
+        id: &SubmissionId,
+        mut upload: Upload,
+        note: String,
+        processing_consent: Option<String>,
+        typed: Option<TypedConjecture>,
+    ) -> CoreResult<Submission> {
         let mut submission = self.load(id).await?;
         Self::require_submitter(caller, &submission)?;
+        if let Some(typed) = &typed {
+            if submission.kind != SubmissionKind::Conjecture {
+                return Err(CoreError::invalid(
+                    "typed revisions are only for conjectures",
+                ));
+            }
+            // Text-only revisions retain the existing supplements.
+            if upload.bytes.is_empty()
+                && let Some(version) = submission
+                    .current_version()
+                    .filter(|v| !v.evidence.is_empty())
+            {
+                let bytes = self
+                    .ports
+                    .blobs
+                    .get(&version.archive.id)
+                    .await?
+                    .ok_or_else(|| CoreError::conflict("current source archive is unavailable"))?;
+                let mut files = self
+                    .ports
+                    .reader
+                    .files(&bytes, &version.filename)
+                    .map_err(CoreError::Invalid)?;
+                files.retain(|path, _| {
+                    path.starts_with("evidence/") || path == "mathesis-evidence.json"
+                });
+                upload = Upload {
+                    filename: "supplements.zip".into(),
+                    bytes: self
+                        .ports
+                        .reader
+                        .bundle(&files)
+                        .map_err(CoreError::Invalid)?,
+                };
+            }
+            upload = self.typed_upload(typed, &submission.authors, upload)?;
+        }
         if processing_consent.as_deref() != Some(AI_PROCESSING_CONSENT_VERSION) {
             return Err(CoreError::invalid(
                 "agreement to third-party AI review is required",
@@ -479,21 +599,52 @@ impl App {
             }
         }
         let read = self.read(&upload)?;
-        let number = submission.versions.len() as u32 + 1;
-        let version = self
-            .new_version(number, &upload, &read, note.chars().take(2_000).collect())
-            .await?;
-        submission.versions.push(version);
+        if typed.is_some() && read.main_file != "conjecture.tex" {
+            return Err(CoreError::invalid(
+                "typed conjecture must use the generated main source",
+            ));
+        }
         submission.extracted = claims_from(&read);
         if submission.kind == SubmissionKind::Conjecture {
+            if !submission.extracted.iter().any(|c| c.kind.is_open()) {
+                return Err(CoreError::invalid(
+                    "a conjecture revision must contain an open claim",
+                ));
+            }
+            if let Some(typed) = &typed {
+                if submission.extracted.len() != 1
+                    || submission.extracted[0].kind != ClaimKind::Conjecture
+                {
+                    return Err(CoreError::invalid(
+                        "typed input must contain exactly one conjecture",
+                    ));
+                }
+                submission.extracted[0].statement = typed.statement.clone();
+                submission.title = typed.title.clone();
+            }
             for claim in &mut submission.extracted {
                 if claim.kind.is_open() {
                     claim.role = ClaimRole::Main;
                 }
             }
         }
+        let number = submission.versions.len() as u32 + 1;
+        let version = self
+            .new_version(
+                number,
+                &upload,
+                &read,
+                note.chars().take(2_000).collect(),
+                typed.clone(),
+            )
+            .await?;
+        submission.versions.push(version);
         submission.lean_statements.clear();
-        if let Some(title) = read.title.clone() {
+        if let Some(title) = typed
+            .as_ref()
+            .map(|t| t.title.clone())
+            .or_else(|| read.title.clone())
+        {
             submission.title = title;
         }
         if let Some(abstract_text) = read.abstract_text.clone() {
@@ -817,6 +968,47 @@ impl App {
 }
 
 impl App {
+    /// Only passive media formats with matching magic bytes can be displayed
+    /// inline. The ordinary private-source authorization still applies.
+    pub async fn paper_evidence_preview(
+        &self,
+        caller: &Caller,
+        id: &SubmissionId,
+        version: Option<u32>,
+        path: &str,
+    ) -> CoreResult<PaperFile> {
+        let mut file = self.paper_evidence_file(caller, id, version, path).await?;
+        let data = &file.bytes;
+        file.content_type = if data.starts_with(b"\x89PNG\r\n\x1a\n") {
+            "image/png"
+        } else if data.starts_with(b"\xff\xd8\xff") {
+            "image/jpeg"
+        } else if data.starts_with(b"GIF87a") || data.starts_with(b"GIF89a") {
+            "image/gif"
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WEBP") {
+            "image/webp"
+        } else if data.starts_with(b"RIFF") && data.get(8..12) == Some(b"WAVE") {
+            "audio/wav"
+        } else if data.starts_with(b"OggS") {
+            "audio/ogg"
+        } else if data.starts_with(b"ID3")
+            || data
+                .get(..2)
+                .is_some_and(|b| b[0] == 0xff && b[1] & 0xe0 == 0xe0)
+        {
+            "audio/mpeg"
+        } else if data.get(4..8) == Some(b"ftyp") {
+            "video/mp4"
+        } else if data.starts_with(b"\x1a\x45\xdf\xa3") {
+            "video/webm"
+        } else {
+            return Err(CoreError::invalid(
+                "this attachment is available as a download",
+            ));
+        };
+        Ok(file)
+    }
+
     pub async fn paper_evidence_file(
         &self,
         caller: &Caller,

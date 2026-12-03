@@ -154,6 +154,29 @@ impl Client {
         self.send(self.http.delete(format!("{}{path}", self.base)))
     }
 
+    pub fn research(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/submissions/{}/research", segment(id)))
+    }
+
+    pub fn research_settings(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .put(format!(
+                    "{}/submissions/{}/research",
+                    self.base,
+                    segment(id)
+                ))
+                .json(body),
+        )
+    }
+
+    pub fn research_resource(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.post(
+            &format!("/submissions/{}/research/resources", segment(id)),
+            body,
+        )
+    }
+
     pub fn formalization_opportunities(&self, args: &Value) -> ApiResult<Value> {
         let mut query = vec![];
         for key in ["q", "kind", "status", "before"] {

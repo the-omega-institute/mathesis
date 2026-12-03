@@ -129,6 +129,12 @@ pub struct ReadPaper {
 
 /// Reads LaTeX sources (a `.tex`, `.zip` or `.tar.gz`).
 pub trait PaperReader: Send + Sync {
+    fn bundle(
+        &self,
+        _files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        Err("archive creation is unavailable".into())
+    }
     fn files(
         &self,
         _bytes: &[u8],

@@ -16,6 +16,7 @@ export type Route =
   | { kind: 'submissions' }
   | { kind: 'queue' }
   | { kind: 'submission'; id: string }
+  | { kind: 'research'; id: string }
   | { kind: 'people' }
   | { kind: 'contribute' }
   | { kind: 'tasks'; submission?: string; taskKind?: TaskKind }
@@ -105,6 +106,8 @@ export function parseRoute(pathname: string, search = ''): Route {
     return { kind: 'statement', record: second as string, claim: segments[3] as string };
   if (segments.length === 3 && first === 'conjectures')
     return { kind: 'conjecture', record: second as string, claim: segments[2] as string };
+  if (segments.length === 3 && first === 'submissions' && segments[2] === 'research')
+    return { kind: 'research', id: second as string };
   if (segments.length === 2 && second !== undefined) {
     switch (first) {
       case 'entrants':
@@ -161,6 +164,8 @@ export function routePath(route: Route): string {
       return '/queue';
     case 'submission':
       return `/submissions/${seg(route.id)}`;
+    case 'research':
+      return `/submissions/${seg(route.id)}/research`;
     case 'people':
       return '/people';
     case 'contribute':

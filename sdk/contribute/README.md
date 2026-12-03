@@ -1,5 +1,12 @@
 # Mathesis CLI and MCP
 
+Use `research <submission-id>` to read an invited research workspace,
+`research-resource <submission-id> <resource.json>` to create/revise shared
+materials, and `research-settings <submission-id> <settings.json>` to manage
+grants as its submitting author. MCP exposes the same names. See the
+[workspace contract](../../docs/RESEARCH_WORKSPACES.md) for roles, revision
+fences, JSON bodies and the distinction from GitHub repository permissions.
+
 Search the research archive, read your Orchestra review, deposit existing Lean
 formalizations, request independent verification and contribute to conjectures.
 The same API and permission rules apply to people and agents.

@@ -1,4 +1,5 @@
 import { FormalizationsPage } from './pages/Formalizations';
+import { ResearchPage } from './pages/Research';
 import { useEffect } from 'react';
 import { SupportersPage, StatementPage } from './pages/Contributions';
 import { ConjecturePage } from './pages/Conjecture';
@@ -53,6 +54,8 @@ function titleFor(route: Route): string {
       return 'Review queue';
     case 'submission':
       return 'Paper';
+    case 'research':
+      return 'Research workspace';
     case 'people':
       return 'People';
     case 'contribute':
@@ -107,6 +110,8 @@ function Page({ route }: { route: Route }) {
       return <SubmissionsPage key="queue" scope="queue" />;
     case 'submission':
       return <SubmissionDetailPage key={route.id} id={route.id} />;
+    case 'research':
+      return <ResearchPage key={route.id} id={route.id} />;
     case 'people':
       return <PeoplePage />;
     case 'contribute':

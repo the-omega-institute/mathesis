@@ -36,7 +36,17 @@ fn reason(error: LatexError) -> String {
 
 pub struct LatexReader;
 
+#[cfg(test)]
+#[path = "latex/research_tests.rs"]
+mod research_tests;
+
 impl PaperReader for LatexReader {
+    fn bundle(
+        &self,
+        files: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        mathesis_latex::archive::pack(files).map_err(reason)
+    }
     fn files(
         &self,
         bytes: &[u8],

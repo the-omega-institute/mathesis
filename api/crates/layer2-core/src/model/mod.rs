@@ -52,6 +52,8 @@ pub use error_report::*;
 
 mod project;
 pub use project::*;
+mod research;
+pub use research::*;
 
 mod attachment;
 pub use attachment::*;

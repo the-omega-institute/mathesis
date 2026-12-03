@@ -301,6 +301,7 @@ export type ClaimConfirmation = {
 
 export type Blob = { id: string; bytes: number; sha256: string };
 export type PaperVersion = {
+  typed_conjecture?: TypedConjecture;
   evidence?: EvidenceAttachment[];
   number: number;
   archive: Blob;
@@ -325,6 +326,7 @@ export type SubmissionStatus =
 export type AnalysisVisibility = 'undecided' | 'public' | 'private';
 
 export type Submission = {
+  research?: ResearchWorkspace;
   purpose?: 'publication' | 'review_only';
   review_scope?: string;
   conjecture_dependencies?: {
@@ -361,6 +363,48 @@ export type Submission = {
   created_at: string;
   updated_at: string;
   revision: number;
+};
+
+export type ResearchMember = { person: string; role: 'viewer' | 'contributor' | 'editor' };
+export type ResearchSettings = { repository: string | null; members: ResearchMember[] };
+export type ResearchResourceInput = {
+  id: string;
+  kind: 'literature' | 'note' | 'formalization' | 'media' | 'data';
+  title: string;
+  body: string;
+  url: string | null;
+  expected_revision: number;
+};
+export type ResearchResource = Omit<ResearchResourceInput, 'expected_revision'> & {
+  revision: number;
+  creator: string;
+  updated_by: string;
+  version: number;
+  claims_revision: number;
+  at: string;
+};
+export type ResearchWorkspace = { settings: ResearchSettings; resources: ResearchResource[] };
+export type ResearchView = {
+  macros?: Record<string, string>;
+  statements: Claim[];
+  statements_confirmed: boolean;
+  submission: string;
+  title: string;
+  revision: number;
+  version: number;
+  claims_revision: number;
+  source_sha256: string;
+  can_manage: boolean;
+  can_contribute: boolean;
+  can_edit_all: boolean;
+  workspace: ResearchWorkspace;
+  review?: {
+    version: number;
+    claims_revision: number;
+    source_sha256: string;
+    review: RefereeFile;
+    status: SubmissionStatus;
+  };
 };
 
 // ── Review ───────────────────────────────────────────────────────────────

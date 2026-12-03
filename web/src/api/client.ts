@@ -1,4 +1,10 @@
-import type { LeanPreflight } from './types';
+import type {
+  LeanPreflight,
+  TypedConjecture,
+  ResearchView,
+  ResearchSettings,
+  ResearchResourceInput,
+} from './types';
 import type {
   LeanDeposit,
   FormalizationOpportunity,
@@ -247,6 +253,20 @@ export interface ApiClient {
     options?: RequestOptions,
   ): Promise<Listing<Submission>>;
   getSubmission(id: string, options?: RequestOptions): Promise<Submission>;
+  researchWorkspace(id: string, options?: RequestOptions): Promise<ResearchView>;
+  setResearchSettings(
+    id: string,
+    expected_revision: number,
+    settings: ResearchSettings,
+  ): Promise<ResearchView>;
+  saveResearchResource(id: string, input: ResearchResourceInput): Promise<ResearchView>;
+  uploadConjectureVersion(
+    id: string,
+    typed: TypedConjecture,
+    source: File | undefined,
+    note: string,
+    processingConsent: string,
+  ): Promise<Submission>;
   confirmClaims(id: string, claims: ClaimConfirmation[]): Promise<Submission>;
   uploadVersion(
     id: string,
@@ -430,6 +450,18 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
     listSubmissions: (scope, p = {}, o) =>
       request('GET', api(`/submissions${buildQuery({ scope, ...page(p) })}`), undefined, o),
     getSubmission: (id, o) => request('GET', sub(id), undefined, o),
+    researchWorkspace: (id, o) => request('GET', sub(id, '/research'), undefined, o),
+    setResearchSettings: (id, expected_revision, settings) =>
+      request('PUT', sub(id, '/research'), { expected_revision, settings }),
+    saveResearchResource: (id, input) => request('POST', sub(id, '/research/resources'), input),
+    uploadConjectureVersion: (id, typed, source, note, processingConsent) => {
+      const form = new FormData();
+      form.append('metadata', JSON.stringify(typed));
+      if (source) form.append('source', source);
+      form.append('note', note);
+      form.append('processing_consent', processingConsent);
+      return request('POST', sub(id, '/versions/typed'), form);
+    },
     confirmClaims: (id, claims) => request('POST', sub(id, '/claims'), { claims }),
     uploadVersion: (id, source, note, processingConsent) =>
       request('POST', sub(id, '/versions'), versionBody(source, note, processingConsent)),

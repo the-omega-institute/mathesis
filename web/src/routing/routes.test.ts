@@ -14,6 +14,7 @@ const ROUTES: Route[] = [
   { kind: 'submissions' },
   { kind: 'queue' },
   { kind: 'submission', id: 'sub-1' },
+  { kind: 'research', id: 'nyx|project 1' },
   { kind: 'people' },
   { kind: 'contribute' },
   { kind: 'tasks' },

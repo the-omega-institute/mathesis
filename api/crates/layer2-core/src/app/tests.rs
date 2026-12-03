@@ -3285,4 +3285,5 @@ async fn cma_admission_and_fallback_recheck_lease_after_async_reads() {
     }
 }
 
+mod research;
 mod services;

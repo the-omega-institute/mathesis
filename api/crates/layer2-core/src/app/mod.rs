@@ -11,6 +11,8 @@ mod finding_responses;
 mod formalization;
 mod lean_statements;
 mod papers;
+mod research;
+pub use research::ResearchView;
 mod people;
 mod records;
 mod referee;

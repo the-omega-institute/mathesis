@@ -52,6 +52,8 @@ pub struct BlobRef {
 /// One uploaded version of the source.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PaperVersion {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub typed_conjecture: Option<TypedConjecture>,
     #[serde(default)]
     pub evidence: Vec<super::EvidenceAttachment>,
     pub number: u32,
@@ -272,6 +274,8 @@ pub struct ProcessingConsent {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Submission {
+    #[serde(default)]
+    pub research: super::ResearchWorkspace,
     #[serde(default)]
     pub purpose: SubmissionPurpose,
     /// Author-requested focus, bounded and treated as untrusted context.

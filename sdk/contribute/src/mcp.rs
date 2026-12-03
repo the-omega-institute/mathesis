@@ -12,7 +12,12 @@ const PROTOCOL_VERSION: &str = "2025-06-18";
 
 fn tools() -> Value {
     let string = |description: &str| json!({ "type": "string", "description": description });
-    json!([
+    let research_tools = [
+        json!({"name":"research", "description":"Read a private, explicitly shared research workspace. Invited members see team resources; author-only reports remain private.", "inputSchema":{"type":"object","properties":{"id":string("Submission id")},"required":["id"]}}),
+        json!({"name":"research-resource", "description":"Create or revise a team research resource. Contributors revise their own resources, editors any resource. Use a stable resource id and expected_revision (0 to create); exact retries are idempotent. This does not submit a proof or start a new review.", "inputSchema":{"type":"object","properties":{"id":string("Submission id"),"resource":{"type":"object","properties":{"id":{"type":"string","pattern":"^[A-Za-z0-9_-]{1,80}$"},"kind":{"enum":["literature","note","formalization","media","data"]},"title":{"type":"string","maxLength":1000},"body":{"type":"string","maxLength":20000},"url":{"type":["string","null"]},"expected_revision":{"type":"integer","minimum":0}},"required":["id","kind","title","body","expected_revision"],"additionalProperties":false}},"required":["id","resource"]}}),
+        json!({"name":"research-settings", "description":"The submitting author may change a workspace repository URL and explicit member grants. Does not grant GitHub repository permissions. Read research first and submit the complete settings under its revision fence.", "inputSchema":{"type":"object","properties":{"id":string("Submission id"),"expected_revision":{"type":"integer","minimum":0},"settings":{"type":"object","properties":{"repository":{"type":["string","null"]},"members":{"type":"array","maxItems":50,"items":{"type":"object","properties":{"person":string("Existing Mathesis account id"),"role":{"enum":["viewer","contributor","editor"]}},"required":["person","role"],"additionalProperties":false}}},"required":["members"],"additionalProperties":false}},"required":["id","expected_revision","settings"]}}),
+    ];
+    let existing = json!([
         {"name":"formalization-opportunities", "description":"Discover current public author-confirmed Lean targets and independently verified contributions. Filter paper results or conjectures, open targets, verified proofs or disproofs.", "inputSchema":{"type":"object","properties":{"q":string("Statement, paper or author words"),"kind":{"enum":["paper","conjecture"]},"status":{"enum":["open","verified","disproved"]},"limit":{"type":"integer","minimum":1,"maximum":100},"before":string("next_before cursor")}}},
         {"name":"formalizations", "description":"List your private formalization deposits.", "inputSchema":{"type":"object","properties":{}}},
         {"name":"formalization-project", "description":"Download your complete deposited source project and attribution as reusable submission JSON.", "inputSchema":{"type":"object","properties":{"id":string("Deposit id")},"required":["id"]}},
@@ -67,7 +72,12 @@ fn tools() -> Value {
             "description": "Give a leased task back without submitting.",
             "inputSchema": { "type": "object", "properties": { "task_id": string("Task id") }, "required": ["task_id"] }
         }
-    ])
+    ]);
+    let mut all = Vec::from(research_tools);
+    if let Value::Array(existing) = existing {
+        all.extend(existing);
+    }
+    Value::Array(all)
 }
 
 fn call(client: &Client, name: &str, args: &Value) -> Result<Value, String> {
@@ -83,6 +93,9 @@ fn call(client: &Client, name: &str, args: &Value) -> Result<Value, String> {
             .ok_or_else(|| format!("{key} is required"))
     };
     let result = match name {
+        "research" => client.research(required("id")?),
+        "research-resource" => client.research_resource(required("id")?, &args["resource"]),
+        "research-settings" => client.research_settings(required("id")?, &json!({"expected_revision":args["expected_revision"],"settings":args["settings"]})),
         "formalization-opportunities" => client.formalization_opportunities(args),
         "formalizations" => client.get("/formalizations"),
         "formalization-project" => client.formalization_project(required("id")?),

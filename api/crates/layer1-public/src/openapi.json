@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "Mathesis research services",
-    "version": "1.2.0",
+    "version": "1.3.0",
     "description": "Research archive, private Orchestra review dossiers, Lean source intake and independent verification. Authentication is NyxID; private resources return 404 to other users. This document covers the research-service surface; see docs/API.md for staff and contribution administration."
   },
   "servers": [
@@ -236,7 +236,7 @@
             "description": "Stored draft with version-bound source and evidence inventory"
           }
         },
-        "description": " Source ZIP/tar archives may include root mathesis-evidence.json (schema_version 1, files descriptors) and matching evidence files. Digests and byte counts are computed server-side and saved on PaperVersion.evidence. Revisions must carry their own evidence; no implicit carry-forward."
+        "description": " Source ZIP/tar archives may include root mathesis-evidence.json (schema_version 1, files descriptors) and matching evidence files. Digests and byte counts are computed server-side and saved on PaperVersion.evidence. Revisions must carry their own evidence; no implicit carry-forward. Typed conjecture metadata may accompany a supplements-only ZIP. Server-generated conjecture.tex remains authoritative. No audio/video transcription or image OCR is implied."
       }
     },
     "/api/v1/submissions/{id}": {
@@ -1221,6 +1221,15 @@
             "schema": {
               "type": "integer"
             }
+          },
+          {
+            "name": "preview",
+            "in": "query",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            },
+            "description": "Inline passive-media preview after server magic-byte checks; authorization is unchanged."
           }
         ],
         "responses": {
@@ -1229,6 +1238,355 @@
           },
           "404": {
             "description": "No authorized source or declared attachment"
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{id}/research": {
+      "get": {
+        "operationId": "research_workspace",
+        "summary": "Read a private research workspace",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Visible workspace but insufficient permission"
+          },
+          "404": {
+            "description": "Resource unavailable or not visible"
+          },
+          "409": {
+            "description": "Stale revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid input"
+          }
+        }
+      },
+      "put": {
+        "operationId": "set_research_settings",
+        "summary": "Submitter updates repository link and workspace grants",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Visible workspace but insufficient permission"
+          },
+          "404": {
+            "description": "Resource unavailable or not visible"
+          },
+          "409": {
+            "description": "Stale revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid input"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["expected_revision", "settings"],
+                "properties": {
+                  "expected_revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "settings": {
+                    "$ref": "#/components/schemas/ResearchSettings"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{id}/research/resources": {
+      "post": {
+        "operationId": "save_research_resource",
+        "summary": "Create or revise attributed, version-bound shared research",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Visible workspace but insufficient permission"
+          },
+          "404": {
+            "description": "Resource unavailable or not visible"
+          },
+          "409": {
+            "description": "Stale revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid input"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResearchResourceInput"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{id}/research/shared.zip": {
+      "get": {
+        "operationId": "export_shared_research",
+        "summary": "Export shared research archive; private requires manuscript author/staff access",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Visible workspace but insufficient permission"
+          },
+          "404": {
+            "description": "Resource unavailable or not visible"
+          },
+          "409": {
+            "description": "Stale revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid input"
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{id}/research/private.zip": {
+      "get": {
+        "operationId": "export_private_research",
+        "summary": "Export private research archive; private requires manuscript author/staff access",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Visible workspace but insufficient permission"
+          },
+          "404": {
+            "description": "Resource unavailable or not visible"
+          },
+          "409": {
+            "description": "Stale revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid input"
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{id}/versions/typed": {
+      "post": {
+        "operationId": "upload_conjecture_version",
+        "summary": "Revise typed conjecture; preserve supplements when source is omitted",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Visible workspace but insufficient permission"
+          },
+          "404": {
+            "description": "Resource unavailable or not visible"
+          },
+          "409": {
+            "description": "Stale revision or lifecycle conflict"
+          },
+          "422": {
+            "description": "Invalid input"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": ["metadata", "note", "processing_consent"],
+                "properties": {
+                  "metadata": {
+                    "type": "string",
+                    "description": "JSON TypedConjecture; server generates the canonical source"
+                  },
+                  "note": {
+                    "type": "string",
+                    "maxLength": 2000
+                  },
+                  "processing_consent": {
+                    "type": "string",
+                    "const": "ai-review-2026-10-11"
+                  },
+                  "source": {
+                    "type": "string",
+                    "format": "binary",
+                    "description": "Optional supplements ZIP: evidence/, mathesis-evidence.json and optional empty conjecture.tex. Replaces the supplement set; omission preserves current supplements."
+                  }
+                }
+              }
+            }
           }
         }
       }
@@ -1265,8 +1623,14 @@
               "type": "object",
               "required": ["statement", "location"],
               "properties": {
-                "statement": { "type": "string", "maxLength": 10000 },
-                "location": { "type": "string", "maxLength": 2000 },
+                "statement": {
+                  "type": "string",
+                  "maxLength": 10000
+                },
+                "location": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
                 "source": {
                   "type": ["string", "null"],
                   "description": "Reported opened source, or null for manuscript-local prerequisites."
@@ -1277,14 +1641,25 @@
           "searched": {
             "type": "array",
             "maxItems": 40,
-            "items": { "type": "string", "maxLength": 2000 }
+            "items": {
+              "type": "string",
+              "maxLength": 2000
+            }
           },
           "literature": {
             "$ref": "#/components/schemas/MethodologyEvidenceStatus"
           },
-          "binding_analysis": { "type": "string", "maxLength": 10000 },
-          "delta": { "type": "string", "maxLength": 10000 },
-          "escape": { "enum": ["content", "bind_only", "undetermined"] },
+          "binding_analysis": {
+            "type": "string",
+            "maxLength": 10000
+          },
+          "delta": {
+            "type": "string",
+            "maxLength": 10000
+          },
+          "escape": {
+            "enum": ["content", "bind_only", "undetermined"]
+          },
           "witnesses": {
             "type": "array",
             "maxItems": 20,
@@ -1298,11 +1673,25 @@
                 "live_use"
               ],
               "properties": {
-                "kind": { "enum": ["intermediate", "conclusion"] },
-                "statement": { "type": "string", "maxLength": 10000 },
-                "location": { "type": "string", "maxLength": 2000 },
-                "non_binding_step": { "type": "string", "maxLength": 10000 },
-                "live_use": { "type": "string", "maxLength": 10000 }
+                "kind": {
+                  "enum": ["intermediate", "conclusion"]
+                },
+                "statement": {
+                  "type": "string",
+                  "maxLength": 10000
+                },
+                "location": {
+                  "type": "string",
+                  "maxLength": 2000
+                },
+                "non_binding_step": {
+                  "type": "string",
+                  "maxLength": 10000
+                },
+                "live_use": {
+                  "type": "string",
+                  "maxLength": 10000
+                }
               }
             }
           },
@@ -1331,11 +1720,22 @@
               "status": {
                 "$ref": "#/components/schemas/MethodologyEvidenceStatus"
               },
-              "rationale": { "type": "string", "maxLength": 10000 },
-              "problem": { "type": "string" },
-              "progress": { "type": "string" },
-              "prerequisites": { "type": "string" },
-              "discharge": { "type": "string" }
+              "rationale": {
+                "type": "string",
+                "maxLength": 10000
+              },
+              "problem": {
+                "type": "string"
+              },
+              "progress": {
+                "type": "string"
+              },
+              "prerequisites": {
+                "type": "string"
+              },
+              "discharge": {
+                "type": "string"
+              }
             }
           },
           "settlement": {
@@ -1358,16 +1758,33 @@
                 "type": "object",
                 "required": ["name", "source"],
                 "properties": {
-                  "name": { "type": "string", "maxLength": 300 },
-                  "source": { "$ref": "#/components/schemas/Source" }
+                  "name": {
+                    "type": "string",
+                    "maxLength": 300
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/Source"
+                  }
                 }
               },
-              "statement": { "type": "string" },
-              "assumptions": { "type": "string" },
-              "prior_status": { "type": "string" },
-              "resolution": { "type": "string" },
-              "matching_argument": { "type": "string" },
-              "opened_source": { "type": "string" }
+              "statement": {
+                "type": "string"
+              },
+              "assumptions": {
+                "type": "string"
+              },
+              "prior_status": {
+                "type": "string"
+              },
+              "resolution": {
+                "type": "string"
+              },
+              "matching_argument": {
+                "type": "string"
+              },
+              "opened_source": {
+                "type": "string"
+              }
             }
           },
           "information_gain": {
@@ -1382,11 +1799,21 @@
               "status"
             ],
             "properties": {
-              "model": { "type": "string" },
-              "readout": { "type": "string" },
-              "task": { "type": "string" },
-              "correspondence": { "type": "string" },
-              "evidence": { "type": "string" },
+              "model": {
+                "type": "string"
+              },
+              "readout": {
+                "type": "string"
+              },
+              "task": {
+                "type": "string"
+              },
+              "correspondence": {
+                "type": "string"
+              },
+              "evidence": {
+                "type": "string"
+              },
               "status": {
                 "$ref": "#/components/schemas/MethodologyEvidenceStatus"
               }
@@ -1395,7 +1822,9 @@
           "limits": {
             "type": "array",
             "maxItems": 40,
-            "items": { "type": "string" }
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -2247,6 +2676,229 @@
             }
           }
         ]
+      },
+      "ResearchMember": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["person", "role"],
+        "properties": {
+          "person": {
+            "type": "string"
+          },
+          "role": {
+            "enum": ["viewer", "contributor", "editor"]
+          }
+        }
+      },
+      "ResearchSettings": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "repository": {
+            "type": ["string", "null"]
+          },
+          "members": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "$ref": "#/components/schemas/ResearchMember"
+            }
+          }
+        }
+      },
+      "ResearchResourceInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind", "title", "body", "expected_revision"],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,80}$"
+          },
+          "kind": {
+            "enum": ["literature", "note", "formalization", "media", "data"]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "url": {
+            "type": ["string", "null"]
+          },
+          "expected_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "ResearchResource": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "title",
+          "body",
+          "revision",
+          "creator",
+          "updated_by",
+          "version",
+          "claims_revision",
+          "at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{1,80}$"
+          },
+          "kind": {
+            "enum": ["literature", "note", "formalization", "media", "data"]
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "body": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "url": {
+            "type": ["string", "null"]
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "creator": {
+            "type": "string"
+          },
+          "updated_by": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "claims_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ResearchWorkspace": {
+        "type": "object",
+        "properties": {
+          "settings": {
+            "$ref": "#/components/schemas/ResearchSettings"
+          },
+          "resources": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "$ref": "#/components/schemas/ResearchResource"
+            }
+          }
+        }
+      },
+      "ResearchView": {
+        "type": "object",
+        "required": [
+          "submission",
+          "title",
+          "revision",
+          "version",
+          "claims_revision",
+          "source_sha256",
+          "can_manage",
+          "can_contribute",
+          "can_edit_all",
+          "workspace",
+          "statements",
+          "statements_confirmed"
+        ],
+        "properties": {
+          "submission": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "claims_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_sha256": {
+            "type": "string"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "can_contribute": {
+            "type": "boolean"
+          },
+          "can_edit_all": {
+            "type": "boolean"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/ResearchWorkspace"
+          },
+          "review": {
+            "$ref": "#/components/schemas/ReviewReport"
+          },
+          "statements": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            },
+            "description": "Current mathematical statements shared by invitation; draft statements are explicitly unconfirmed. This does not include manuscript files."
+          },
+          "statements_confirmed": {
+            "type": "boolean"
+          }
+        },
+        "description": "Private invited-team view. Review is omitted for members who are not manuscript authors or review staff. Member grants are visible only to the submitting author."
+      },
+      "TypedConjecture": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["title", "statement"],
+        "properties": {
+          "title": {
+            "type": "string",
+            "maxLength": 1000
+          },
+          "statement": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "background": {
+            "type": "string",
+            "maxLength": 50000
+          },
+          "origin": {
+            "type": "string",
+            "maxLength": 2000
+          }
+        }
       }
     }
   }
