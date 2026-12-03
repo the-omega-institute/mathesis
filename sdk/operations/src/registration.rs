@@ -79,7 +79,8 @@ fn pinned_tools(root: &Path, install: bool) -> Result<BTreeMap<&'static str, Pat
             path.to_str()
                 .ok_or_else(|| msg("native tool path is not UTF-8"))?,
             &["--version".into()],
-        )?)?;
+        )?)
+        .map_err(|_| msg("native tool version is not UTF-8"))?;
         let version = pins["tools"][format!("http:{name}")]["version"]
             .as_str()
             .ok_or_else(|| msg("missing pinned native tool version"))?;
