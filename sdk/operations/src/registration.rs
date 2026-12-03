@@ -74,7 +74,28 @@ fn pinned_tools(root: &Path, install: bool) -> Result<BTreeMap<&'static str, Pat
             sha256(&fs::read(&path)?) == expected,
             &format!("native tool checksum mismatch: {name}"),
         )?;
-        tools.insert(name, path.canonicalize()?);
+        let path = path.canonicalize()?;
+        let actual = String::from_utf8(command(
+            path.to_str()
+                .ok_or_else(|| msg("native tool path is not UTF-8"))?,
+            &["--version".into()],
+        )?)?;
+        let version = pins["tools"][format!("http:{name}")]["version"]
+            .as_str()
+            .ok_or_else(|| msg("missing pinned native tool version"))?;
+        let release_version = version.split('-').next().unwrap_or(version);
+        require(
+            actual == format!("{name} {version}\n")
+                || actual == format!("{name} {release_version}\n"),
+            &format!("native tool version mismatch: {name}"),
+        )?;
+        println!(
+            "Chrono tool: {} | executable: {} | sha256: {}",
+            actual.trim_end(),
+            path.display(),
+            expected
+        );
+        tools.insert(name, path);
     }
     Ok(tools)
 }
