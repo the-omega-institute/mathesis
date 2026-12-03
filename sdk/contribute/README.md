@@ -157,7 +157,7 @@ fresh round identity; pause/resume cannot authorize the replacement target.
 
 For current shared fixed targets, read `mathesis-contribute formalization-requests`
 or the same public page, then submit one proof PR to
-`mathesis-papers/contribute:main` from your fork. Keep its exact target and original
+`the-omega-institute/mathesis-contribute:main` from your fork. Keep its exact target and original
 source unchanged. The trusted native checker offers an optional editable workspace:
 
 ```sh
