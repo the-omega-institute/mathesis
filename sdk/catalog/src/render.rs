@@ -23,6 +23,21 @@ fn stats_json(stats: &Stats) -> Result<Value> {
 fn site_link(site: &str, path: &str) -> String {
     format!("{}/{}", normalize_base(site), path.trim_start_matches('/'))
 }
+/// Route official core navigation after the transfer. Paper repositories and
+/// source/receipt identities retain their supplied organization and bytes.
+pub(crate) fn core_repository(org: &str, name: &str) -> String {
+    let current = match (org, name) {
+        ("mathesis-papers", "catalog") => Some("mathesis-catalog"),
+        ("mathesis-papers", "contribute") => Some("mathesis-contribute"),
+        ("mathesis-papers", "formalization") => Some("mathesis-formalization"),
+        ("mathesis-papers", "paper-template") => Some("mathesis-paper-template"),
+        _ => None,
+    };
+    current.map_or_else(
+        || format!("{org}/{name}"),
+        |name| format!("the-omega-institute/{name}"),
+    )
+}
 pub(crate) fn paper_page(site: &str, work: &Work) -> String {
     paper_page_parts(site, &work.record, work.current_version)
 }
@@ -547,13 +562,17 @@ fn profile_readme(
     writeln!(s, "# {display_name}\n")?;
     s.push_str("Public papers and formalization results of Mathesis, operated by Chrono AI.\n\n");
     let site_base = normalize_base(site);
+    let contribute = core_repository(org, "contribute");
+    let paper_template = core_repository(org, "paper-template");
+    let formalization = core_repository(org, "formalization");
+    let catalog = core_repository(org, "catalog");
     writeln!(
         s,
         "[Mathesis website]({site_base}) · [Find a proof target]({site_base}/formalizations) · [How to contribute]({site_base}/contribute)\n"
     )?;
     writeln!(
         s,
-        "| Repository | Use it for |\n|---|---|\n| [the-omega-institute/mathesis](https://github.com/the-omega-institute/mathesis) | Platform source and development. |\n| [{org}/contribute](https://github.com/{org}/contribute) | Start a proof contribution with your own tools or AI. |\n| [{org}/paper-template](https://github.com/{org}/paper-template) | Set up a paper repository with exact Lean targets and proof CI. |\n| [{org}/formalization](https://github.com/{org}/formalization) | Read the public results and evidence index; use the task's contribution action to submit a proof. |\n| [{org}/catalog](https://github.com/{org}/catalog) | Maintain catalog synchronization and publication. |\n"
+        "| Repository | Use it for |\n|---|---|\n| [the-omega-institute/mathesis](https://github.com/the-omega-institute/mathesis) | Platform source and development. |\n| [{contribute}](https://github.com/{contribute}) | Start a proof contribution with your own tools or AI. |\n| [{paper_template}](https://github.com/{paper_template}) | Set up a paper repository with exact Lean targets and proof CI. |\n| [{formalization}](https://github.com/{formalization}) | Read the public results and evidence index; use the task's contribution action to submit a proof. |\n| [{catalog}](https://github.com/{catalog}) | Maintain catalog synchronization and publication. |\n"
     )?;
     writeln!(
         s,
@@ -650,7 +669,7 @@ fn profile_readme(
     }
     writeln!(
         s,
-        "\n[Full catalog](https://github.com/{org}/catalog) · [Formalization repository](https://github.com/{org}/formalization) · [Mathesis site]({}) · [Formalization directory]({}/formalizations)",
+        "\n[Full catalog](https://github.com/{catalog}) · [Formalization repository](https://github.com/{formalization}) · [Mathesis site]({}) · [Formalization directory]({}/formalizations)",
         normalize_base(site),
         normalize_base(site)
     )?;
