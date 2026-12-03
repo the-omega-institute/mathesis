@@ -15,7 +15,7 @@ provider integration, recovery, validation and publication controls are Rust;
 entry points delegate to those controls. Lean, TeX, the published books renderer
 and media tools remain external tools. The serial local Codex runner and native
 CMA bootstrap share the catalog's
-[execution contract](https://github.com/mathesis-papers/catalog/blob/main/docs/SERIAL_CONTENT.md).
+[execution contract](https://github.com/the-omega-institute/mathesis-catalog/blob/main/docs/SERIAL_CONTENT.md).
 Implemented interfaces do not establish completion of every paper's content or
 automatic reconciliation of upstream results with paper claims.
 
@@ -52,12 +52,12 @@ materials.
 | A paper repository and its owner | Frozen manuscript/citation, story/media sources, statement-to-theory mapping, exact target/source/environment admission, proof workspace and original CI evidence |
 | Mathesis Rust proof harness | Trusted planning, independent checking, contributor preparation and durable original receipts for both contribution routes |
 | Published books template | Renderer, visual/media contracts, build commands and caches |
-| `mathesis-papers/catalog` | Public inventory, stable repository mapping, deterministic publication, work plans and paper-target evidence discovery |
+| `the-omega-institute/mathesis-catalog` | Public inventory, stable repository mapping, deterministic publication, work plans and paper-target evidence discovery |
 | `trureturing-requests` | Canonical shared-request identities, claims, discussions and library-completion history; optional for new paper targets |
 | `mathesis-papers/trureturing` | Optional workspace for a named collaboration; no mandatory staging merge or permanent sync/CI service |
 | Mathlib / trureturing | Pinned formal mathematics, declarations and published validation evidence |
-| `mathesis-papers/contribute` | Retained protected intake for request-backed fixed targets under §35 |
-| `mathesis-papers/formalization` | Read-only public projection of the combined pool, original evidence and credit |
+| `the-omega-institute/mathesis-contribute` | Retained protected intake for request-backed fixed targets under §35 |
+| `the-omega-institute/mathesis-formalization` | Read-only public projection of the combined pool, original evidence and credit |
 
 ## Content production
 
@@ -93,7 +93,7 @@ scripts/catalog-control plan-content --repository /path/to/paper-repo \
   --site /path/to/built-site --output /outside/paper-repo/content-plan.json
 ```
 
-Run this from `mathesis-papers/catalog` with its admitted native
+Run this from `the-omega-institute/mathesis-catalog` with its admitted native
 `mathesis-catalog-control` binary already built at `target/release/` or selected
 by `MATHESIS_CATALOG_CONTROL_BINARY`. `--repository` and `--output` are required;
 the output must be outside the paper repository. `--site` is optional and checks
@@ -196,10 +196,10 @@ Readers can inspect shared-request discussion in Mathesis and signed-in readers
 can add mathematical comments there. Claims remain on the canonical GitHub issue
 (`/claim`, `/unclaim`); command-only comments are not mathematical discussion.
 For a ready request, `contribution_target` identifies the protected target in
-`mathesis-papers/contribute:main`. Fork that repository, add
+`the-omega-institute/mathesis-contribute:main`. Fork that repository, add
 `proofs/<target-id>/Solution.lean` and optional helpers, and open one proof PR.
 Follow its current
-[contributor instructions](https://github.com/mathesis-papers/contribute/blob/main/README.md).
+[contributor instructions](https://github.com/the-omega-institute/mathesis-contribute/blob/main/README.md).
 §35 retains its original verification, receipt, completion and credit semantics:
 successful intake preserves a proof but shared-request ranking credit waits for
 validated shared-library admission. Historical author-confirmed Mathesis targets
@@ -290,7 +290,7 @@ admission, required CI and independent review.
 
 The existing [Mathesis fork](https://github.com/mathesis-papers/trureturing) is
 optional reversible preparation, separate from the generated
-`mathesis-papers/formalization` projection. Use it only for a concrete
+`the-omega-institute/mathesis-formalization` projection. Use it only for a concrete
 collaboration with a named owner, scope and end condition. It adds no second
 queue, proof authority or compulsory integration gate. Inspect the actual
 repository/network settings, workflow events, permissions, secrets, protections
@@ -307,7 +307,7 @@ if a later collaboration needs an upstream refresh.
 | Mandatory Mathesis-fork integration before upstream | Two integration/review paths, extra CI and synchronization ownership; every public contributor waits on another gate without changing upstream authority | Reject for the present need |
 | Direct upstream PRs, with an optional Mathesis collaboration fork | Contributors doing shared-library integration use upstream's existing route; a named collaboration pays for only its actual shared branch/checks | Retain as an on-demand option |
 | Paper-owned fixed targets | One proof PR in the paper repository; admitted target/policy and actual protected CI evidence supply verification and eligible credit, with optional export | Current paper contribution route (§36) |
-| Request-backed fixed targets | One proof PR to `mathesis-papers/contribute:main`; original evidence precedes separate library admission and shared-request credit | Retained shared-request route (§35) |
+| Request-backed fixed targets | One proof PR to `the-omega-institute/mathesis-contribute:main`; original evidence precedes separate library admission and shared-request credit | Retained shared-request route (§35) |
 
 Use the optional workspace when an owner can name its concrete benefit and retire
 its temporary integration work when that collaboration ends.
