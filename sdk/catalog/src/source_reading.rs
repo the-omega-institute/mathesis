@@ -39,8 +39,7 @@ pub(super) fn acquire(
     root: &Path,
     report: &Value,
 ) -> Result<Option<Value>> {
-    if !root.join("manuscript").is_dir()
-        || !root.join("source.archive").is_file()
+    if !root.join("source.archive").is_file()
         || !root.join("paper.pdf").is_file()
         || report["source_sha256"].as_str().is_none()
         || report["pdf_sha256"].as_str().is_none()

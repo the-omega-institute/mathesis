@@ -25,6 +25,7 @@ pub fn fetch_files(snapshot_root: &Path) -> Result<()> {
         let mut report = Map::new();
         report.insert("work".into(), Value::String(work.clone()));
         report.insert("version".into(), Value::String(version.clone()));
+        let mut materialization_error = None;
         for (kind, key) in [("pdf", "pdf"), ("source", "source")] {
             let descriptor = paper
                 .get(key)
@@ -92,8 +93,11 @@ pub fn fetch_files(snapshot_root: &Path) -> Result<()> {
                     && std::str::from_utf8(&bytes).is_ok_and(|s| s.contains("\\documentclass"))
                 {
                     fs::write(manuscript.join("main.tex"), &bytes)?;
-                } else {
-                    unpack_archive(&bytes, &manuscript)?;
+                } else if let Err(error) = unpack_archive(&bytes, &manuscript) {
+                    // Never publish a partly unpacked original. An official
+                    // reading may still bind this exact opaque archive.
+                    fs::remove_dir_all(&manuscript)?;
+                    materialization_error = Some(error);
                 }
             }
         }
@@ -108,6 +112,11 @@ pub fn fetch_files(snapshot_root: &Path) -> Result<()> {
             )? {
                 report.insert("source_reading".into(), receipt);
             }
+        }
+        if let Some(error) = materialization_error
+            && !report.contains_key("source_reading")
+        {
+            return Err(error);
         }
         write_json(&dir.join("fetch.json"), &Value::Object(report))?;
     }
