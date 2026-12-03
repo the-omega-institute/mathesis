@@ -64,6 +64,15 @@ impl MongoStore {
                     let file = self.read_referee_document(&id, document.clone()).await?;
                     references(&Bson::Document(to_document(&file)?), &mut referenced);
                 }
+                if collection == "paper_materials"
+                    && document.get_str("_id") == Ok("shared-requests")
+                    && (document.contains_key("storage_format")
+                        || document.contains_key("snapshot"))
+                {
+                    // Refuse collection when the current public snapshot cannot
+                    // be read; previous copies may be needed for recovery.
+                    self.read_shared_requests_document(document.clone()).await?;
+                }
                 references(&Bson::Document(document), &mut referenced);
             }
         }
