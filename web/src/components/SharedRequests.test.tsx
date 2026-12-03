@@ -17,15 +17,103 @@ import {
 // Retain the exact curation, target and source identities; omit issue bodies/comments.
 const requests = production.requests as SharedFormalizationRequest[];
 
-function openRequest(number: number) {
+function openRequest(number: number, rows = requests) {
   window.history.replaceState(null, '', `/formalizations?view=list&request=${number}`);
   renderWithApp(
     <SharedRequests />,
     fakeApi({
-      sharedFormalizationRequests: async () => ({ revision: 140, ...production, requests }),
+      sharedFormalizationRequests: async () => ({ revision: 140, ...production, requests: rows }),
     }),
   );
 }
+
+const historicalPreparation =
+  'The reviewer component identifies the original author preparation operation, not an independent approval. The preserved audit covers the original proposal; independent audit of this compatibility revision is pending.';
+const transferScope =
+  'A short useful next target after #274 is available: spectral decomposition and multilinearity transfer the whole bound.';
+const oldPreparation =
+  'It remains preparing until the projection supplier or an independent complete proof is actually admitted, not just cited.';
+const draftLine =
+  '/- Author-side closed statement draft; NOT elaborated, audited, admitted, or ready.';
+const leanPreview = [
+  'import Mathlib',
+  '/-',
+  '   Complete note.tex at 27ffa42e81db48a2904e1560f6b1c6dd4a105566.',
+  '   Index r represents the positive measurement length n=r+1. -/',
+  '/-- doubled counts keep the odd r*x case exact. -/',
+  '/-- Glaisher (1900). -/',
+  '/-- Independent sharpness remains open. -/',
+  'def wishpool_target_prop : Prop := ∀ r : ℕ, r < r + 1',
+].join('\n');
+const savedLean = leanPreview
+  .replace('\n/-\n', '\n' + draftLine + '\n')
+  .replace('/-- doubled counts', '/-- Author-side draft only; doubled counts')
+  .replace('Glaisher (1900).', 'Glaisher (1900): author-side unelaborated fixed-statement draft.');
+
+function readyReaderRow(number: number, scope: string): SharedFormalizationRequest {
+  const ready = requests.find((row) => row.number === 563)!;
+  const curated = ready.curated_target!;
+  const target = ready.contribution_target!;
+  return {
+    ...ready,
+    number,
+    curated_target: {
+      ...curated,
+      contribution: undefined,
+      translations: {},
+    },
+    contribution_target: { ...target, lean: savedLean, review: { ...target.review, scope } },
+  };
+}
+
+it.each([
+  ['escaped line breaks', '\\n\\n'],
+  ['literal line breaks', '\n\n'],
+])('omits the exact legacy readiness notes with %s in both ready readers', async (_, separator) => {
+  const row = readyReaderRow(
+    275,
+    transferScope + ' ' + oldPreparation + separator + historicalPreparation,
+  );
+  const original = structuredClone(row);
+  openRequest(275, [row]);
+  expect(await screen.findByText('Ready for a Lean proof')).toBeVisible();
+
+  const user = userEvent.setup();
+  await user.click(screen.getByText('Prerequisites and proof plan'));
+  const plan = within(screen.getByText('Prerequisites and proof plan').closest('details')!);
+  expect(plan.getByText(transferScope)).toBeVisible();
+
+  await user.click(screen.getByText('Complete Lean statement and assumptions'));
+  const complete = screen.getByText('Complete Lean statement and assumptions').closest('details')!;
+  expect(within(complete).getByText(transferScope)).toBeVisible();
+  expect(complete.querySelector('code')?.textContent).toBe(leanPreview);
+  expect(
+    screen.queryByText(/It remains preparing|independent audit of this compatibility/),
+  ).toBeNull();
+
+  await user.click(screen.getByText('References and credit'));
+  const references = within(screen.getByText('References and credit').closest('details')!);
+  expect(references.getByText(row.curated_target!.credit)).toBeVisible();
+  expect(references.getByRole('link', { name: 'Mathematical source' })).toHaveAttribute(
+    'href',
+    original.contribution_target!.source_url,
+  );
+  expect(row).toEqual(original);
+});
+
+it('keeps unfamiliar audit qualifications and their Lean source preview verbatim', async () => {
+  const scope =
+    transferScope +
+    ' ' +
+    oldPreparation +
+    '\\n\\nIndependent verification of the endpoint remains pending.';
+  openRequest(275, [readyReaderRow(275, scope)]);
+  await screen.findByText('Ready for a Lean proof');
+  await userEvent.click(screen.getByText('Complete Lean statement and assumptions'));
+  const complete = screen.getByText('Complete Lean statement and assumptions').closest('details')!;
+  expect(within(complete).getByText(scope)).toBeVisible();
+  expect(complete.querySelector('code')?.textContent).toBe(savedLean);
+});
 
 it('separates current ready status and its exact source from historical preparation and the known 404', async () => {
   const ready = requests.find((row) => row.number === 563)!;
