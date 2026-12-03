@@ -151,6 +151,10 @@ async fn main() -> anyhow::Result<()> {
     let mongo = composition.mongo;
     let mut background = Vec::new();
     if config.role.runs_workers() {
+        background.push(tokio::spawn(review::source_readings::run(
+            composition.app.clone(),
+            shutdown_rx.clone(),
+        )));
         background.push(tokio::spawn(composition.worker.run(shutdown_rx.clone())));
         background.push(tokio::spawn(review::run_reconciler(
             composition.app.clone(),

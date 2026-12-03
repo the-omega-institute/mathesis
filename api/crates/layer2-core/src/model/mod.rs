@@ -108,3 +108,5 @@ pub mod shared_proof_origin;
 pub use shared_proof_origin::*;
 mod shared_requests;
 pub use shared_requests::*;
+mod source_reading;
+pub use source_reading::*;

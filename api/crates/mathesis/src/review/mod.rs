@@ -27,6 +27,7 @@ pub(crate) mod prepared_targets;
 mod referee;
 mod research;
 pub(crate) mod shared_requests;
+pub(crate) mod source_readings;
 mod sources;
 mod worker;
 

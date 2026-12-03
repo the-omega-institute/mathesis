@@ -34,6 +34,12 @@ export type PreparedPaperTarget = {
   archive_sha256: string;
   repository: { id: number; origin: string; current: string; revision: string; tree: string };
   source: {
+    reading?: {
+      protocol: string;
+      receipt_sha256: string;
+      pdf_sha256: string;
+      pdf_url: string;
+    };
     kind: 'collected' | 'record';
     url: string;
     path: string;

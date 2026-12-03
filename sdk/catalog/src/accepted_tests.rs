@@ -158,6 +158,108 @@ fn accepted_pdf_only_and_tar_uploads_keep_original_bytes_and_paths() {
 }
 
 #[test]
+fn an_unmaterializable_source_requires_the_exact_official_pdf_reading() {
+    use mathesis_core::model::{BlobRef, PdfExtractor, PdfTextExtraction, PublicSourceReading};
+    use std::io::Write;
+
+    let mut gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    gzip.write_all(
+        b"\\documentclass{article}\\begin{document}A mathematical source.\\end{document}",
+    )
+    .unwrap();
+    let source = gzip.finish().unwrap();
+    let pdf = b"%PDF-1.4 exact original";
+    let text = "Theorem 1. Every even integer is divisible by two.\n\u{c}";
+    let receipt = PublicSourceReading::from_extraction(
+        "WP-2026-0007",
+        2,
+        &sha256(&source),
+        &BlobRef {
+            id: "frozen-pdf".into(),
+            bytes: pdf.len() as u64,
+            sha256: sha256(pdf),
+        },
+        "/api/v1/prepared-targets/sources/WP-2026-0007/pdf?version=2",
+        &PdfTextExtraction {
+            text: text.into(),
+            extractor: PdfExtractor {
+                implementation: "pdftotext".into(),
+                version: "pdftotext version test".into(),
+                arguments: ["-q", "-layout", "-enc", "UTF-8", "-l", "501"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            },
+        },
+    )
+    .unwrap();
+    for available in [true, false] {
+        let served_source = source.clone();
+        let served_receipt = receipt.clone();
+        let (base, stop, join) = mock_server(move |path| {
+            if path == "/f/source" {
+                return (200, served_source.clone());
+            }
+            if path == "/f/pdf" {
+                return (200, pdf.to_vec());
+            }
+            let value = if path.starts_with("/api/v1/papers?") {
+                json!({"items":[summary()],"next_before":null})
+            } else if path == "/api/v1/papers/WP-2026-0007" {
+                let mut row = detail();
+                row["archive"]["source"]["sha256"] = json!(sha256(&served_source));
+                row["archive"]["source"]["bytes"] = json!(served_source.len());
+                row
+            } else if path == "/api/v1/prepared-targets/sources/WP-2026-0007?version=2" {
+                if !available {
+                    return (404, b"{}".to_vec());
+                }
+                json!({"work":"WP-2026-0007","version":2,"archive_sha256":sha256(&served_source),"pdf":{"sha256":sha256(pdf),"bytes":pdf.len()},"reading":served_receipt})
+            } else if path == "/api/v1/prepared-targets/sources/WP-2026-0007/reading?version=2" {
+                json!({"receipt":served_receipt,"text":text})
+            } else if path.starts_with("/api/v1/leaderboard") {
+                json!([])
+            } else {
+                json!({"items":[],"next_before":null})
+            };
+            (200, serde_json::to_vec(&value).unwrap())
+        });
+        let root = tempfile::tempdir().unwrap();
+        let frozen = root.path().join("files/WP-2026-0007");
+        snapshot(&base, root.path()).unwrap();
+        let result = fetch_files(root.path());
+        let _ = stop.send(());
+        join.join().unwrap();
+        assert_eq!(fs::read(frozen.join("source.archive")).unwrap(), source);
+        assert!(!frozen.join("manuscript").exists());
+        if available {
+            result.unwrap();
+            let out = root.path().join("out");
+            render(
+                root.path(),
+                &out,
+                "mathesis-papers",
+                "Mathesis",
+                &base,
+                None,
+            )
+            .unwrap();
+            check(&out).unwrap();
+            assert_eq!(
+                fs::read(out.join("papers/WP-2026-0007/source.archive")).unwrap(),
+                source
+            );
+            let derived = out.join(format!(
+                "source-readings/WP-2026-0007/derived/v2/{}/source-reading.txt",
+                receipt.sha256().unwrap()
+            ));
+            assert_eq!(fs::read(derived).unwrap(), text.as_bytes());
+        } else {
+            assert!(result.is_err());
+        }
+    }
+}
+
+#[test]
 fn accepted_downloads_reject_size_and_hash_mismatches() {
     for size_error in [true, false] {
         let (base, stop, join) = mock_server(move |path| {

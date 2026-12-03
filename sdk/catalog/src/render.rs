@@ -479,6 +479,7 @@ pub fn render_with_materials(
             if frozen.join("source.archive").exists() {
                 fs::copy(frozen.join("source.archive"), dir.join("source.archive"))?;
             }
+            source_reading::render_current(&frozen, &temp, work)?;
             let manifest = manifest_for(&dir, &snapshot)?;
             write_json(&dir.join(".mathesis/generated.json"), &manifest)?;
         }

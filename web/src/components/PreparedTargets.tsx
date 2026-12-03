@@ -136,7 +136,9 @@ function Entry({ row, detail = false }: { row: PreparedPaperTarget; detail?: boo
           <details>
             <summary>{t('Mathematical source and prior work')}</summary>
             <p>
-              <ExternalLink href={row.source.url}>{t('Read the original manuscript')}</ExternalLink>
+              <ExternalLink href={row.source.reading?.pdf_url ?? row.source.url}>
+                {t('Read the original manuscript')}
+              </ExternalLink>
             </p>
             <Markdown text={reading.credit} skipHtml literalRelativeLinks />
           </details>

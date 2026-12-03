@@ -143,7 +143,23 @@ pub struct ReadPaper {
 }
 
 /// Reads LaTeX sources (a `.tex`, `.zip` or `.tar.gz`).
+#[async_trait]
 pub trait PaperReader: Send + Sync {
+    /// Complete bounded UTF-8 source members, preserving their raw archive paths.
+    /// This does not apply intake's legacy filename/path normalization.
+    fn complete_text_members(
+        &self,
+        _bytes: &[u8],
+    ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
+        Err("complete source member reading is unavailable".into())
+    }
+    /// Mechanical reading of a frozen PDF. Public GET routes never call this.
+    async fn public_pdf_text(
+        &self,
+        _bytes: Vec<u8>,
+    ) -> Result<crate::model::PdfTextExtraction, String> {
+        Err("public PDF text reading is unavailable".into())
+    }
     fn files(
         &self,
         _bytes: &[u8],
@@ -402,6 +418,15 @@ pub trait GrantStore: Send + Sync {
 /// Everything Layer 2 needs, bundled for composition.
 #[async_trait]
 pub trait MaterialsStore: Send + Sync {
+    async fn source_reading(
+        &self,
+        key: &str,
+    ) -> CoreResult<Option<crate::model::SourceReadingCache>>;
+    /// Immutable insert-or-return. The caller discards a losing unreferenced blob.
+    async fn insert_source_reading(
+        &self,
+        reading: &crate::model::SourceReadingCache,
+    ) -> CoreResult<crate::model::SourceReadingCache>;
     async fn has_shared_request(&self, request: u64) -> CoreResult<bool>;
     async fn request_discussion(
         &self,
