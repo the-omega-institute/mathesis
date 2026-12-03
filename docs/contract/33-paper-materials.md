@@ -75,3 +75,18 @@ remain unchanged. Authoring/provisioning, `restore_checked_inputs`, host QA and
 publication failures cannot use this source-restore gate. No provider operation,
 publication, DOI or proof credit is issued by this pure decision. The wire shape
 and caller responsibilities are documented in `sdk/catalog/README.md`.
+
+An explicit native `resume_host_preflight` migration is separate from that
+consumed source capability. It applies only to the saved exact legacy citation
+history preflight failure after a subsequent consumed host-build grant. It binds
+the original operation, complete v1 marker and handoff, unchanged source/archive,
+prior adaptation, native environment, exact error and observation order. One
+operator intent appends one `host_preflight_recovery_history` entry, moves to
+`sources_saved` and removes `blocked_stage`; every other original field stays
+unchanged. Any presence of that history consumes this migration for the entire
+original operation, including under another ID. The caller checks the complete
+original archive/inventory and runs the existing fresh-stage/full-tree preflight
+before CAS-persisting the decision and scheduling host QA. No original source
+restore, provider operation or review is repeated. Missing/changed evidence, a
+different failure or a failed preflight/CAS grants no retry. It is inactive until
+an operator supplies its exact finite control; SDK support alone admits no work.
