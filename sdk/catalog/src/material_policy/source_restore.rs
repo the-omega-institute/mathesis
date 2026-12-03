@@ -32,7 +32,7 @@ pub struct SourceRestoreRecovery {
     pub restored_source_inventory_sha256: String,
 }
 
-fn hash_field(value: &Value, field: &str, length: usize) -> bool {
+pub(super) fn hash_field(value: &Value, field: &str, length: usize) -> bool {
     value[field].as_str().is_some_and(|s| hex(s, length))
 }
 
@@ -56,7 +56,7 @@ fn relative_file(path: &str) -> bool {
             .all(|part| matches!(part, Component::Normal(_)))
 }
 
-fn inventory(value: &Value) -> bool {
+pub(super) fn inventory(value: &Value) -> bool {
     value.as_object().is_some_and(|files| {
         !files.is_empty()
             && files.len() <= MAX_ARCHIVE_ENTRIES
@@ -68,36 +68,7 @@ fn inventory(value: &Value) -> bool {
     })
 }
 
-pub(super) fn resume(
-    mut state: Value,
-    recovery: Option<SourceRestoreRecovery>,
-    observed_at: String,
-) -> Result<Value> {
-    let current = phase(&state)?;
-    let Some(recovery) = recovery else {
-        return Ok(transition(state, false));
-    };
-    // Presence consumes the capability for this entire original operation.
-    // A new stage, source digest, remote revision or caller-selected ID cannot
-    // grant another attempt, including after host QA or an interrupted build.
-    if current != Phase::NeedsAttention || state.get("source_restore_recovery").is_some() {
-        return Ok(transition(state, false));
-    }
-    require(
-        state["schema"] == "mathesis.cma-content.v1"
-            && state["kind"].is_null()
-            && state["blocked_stage"] == "source_restore"
-            && hash_field(&state, "key", 64)
-            && hash_field(&state, "source_archive_sha256", 64)
-            && state["identity"].is_object()
-            && nonempty(&state["identity"]["paper"], "id")
-            && nonempty(&state["identity"]["paper"], "repository")
-            && state["identity"]["paper"]["version"]
-                .as_u64()
-                .is_some_and(|version| version > 0),
-        "source restore recovery requires the original saved material operation and source-restore failure",
-    )?;
-    let stage = &recovery.publisher_stage;
+pub(super) fn validate_stage(state: &Value, stage: &Value) -> Result<()> {
     let source_revision = state["publication_base"]
         .as_str()
         .or_else(|| state["paper_commit"].as_str());
@@ -132,14 +103,53 @@ pub(super) fn resume(
                     })
             }),
         "source restore recovery differs from the original source or checked publisher stage",
-    )?;
-    let handoff: Value = serde_json::from_str(&recovery.handoff_json)?;
+    )
+}
+
+pub(super) fn validate_handoff(state: &Value, handoff_json: &str) -> Result<()> {
+    let handoff: Value = serde_json::from_str(handoff_json)?;
     require(
         handoff["schema"] == "mathesis.cma-content-handoff.v1"
             && handoff["identity"] == state["identity"]
             && handoff["archive_sha256"] == state["source_archive_sha256"]
-            && inventory(&handoff["inventory"])
-            && hex(&recovery.checked_remote_revision, 40)
+            && inventory(&handoff["inventory"]),
+        "source restore recovery requires the complete original handoff",
+    )
+}
+
+pub(super) fn resume(
+    mut state: Value,
+    recovery: Option<SourceRestoreRecovery>,
+    observed_at: String,
+) -> Result<Value> {
+    let current = phase(&state)?;
+    let Some(recovery) = recovery else {
+        return Ok(transition(state, false));
+    };
+    // Presence consumes the capability for this entire original operation.
+    // A new stage, source digest, remote revision or caller-selected ID cannot
+    // grant another attempt, including after host QA or an interrupted build.
+    if current != Phase::NeedsAttention || state.get("source_restore_recovery").is_some() {
+        return Ok(transition(state, false));
+    }
+    require(
+        state["schema"] == "mathesis.cma-content.v1"
+            && state["kind"].is_null()
+            && state["blocked_stage"] == "source_restore"
+            && hash_field(&state, "key", 64)
+            && hash_field(&state, "source_archive_sha256", 64)
+            && state["identity"].is_object()
+            && nonempty(&state["identity"]["paper"], "id")
+            && nonempty(&state["identity"]["paper"], "repository")
+            && state["identity"]["paper"]["version"]
+                .as_u64()
+                .is_some_and(|version| version > 0),
+        "source restore recovery requires the original saved material operation and source-restore failure",
+    )?;
+    validate_stage(&state, &recovery.publisher_stage)?;
+    validate_handoff(&state, &recovery.handoff_json)?;
+    require(
+        hex(&recovery.checked_remote_revision, 40)
             && hex(&recovery.checked_remote_tree, 40)
             && hex(&recovery.retained_originals_sha256, 64)
             && hex(&recovery.restored_source_inventory_sha256, 64),

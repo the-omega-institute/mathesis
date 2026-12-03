@@ -109,7 +109,7 @@ source/verification files remain immutable.
 `mathesis-catalog material-plan` additionally reads one JSON request from stdin
 (at most 8 MiB) and returns one JSON decision. It performs no network or ledger
 writes. Schema `mathesis.material-policy.v1` supports `admission`, `resume_build`,
-`resume_source_restore` and `adapt_template`. The hosted Rust publisher uses this
+`resume_source_restore`, `resume_host_preflight` and `adapt_template`. The hosted Rust publisher uses this
 exact pinned binary for these decisions and owns transports, source import,
 template adaptation, host QA and optimistic persistence.
 
@@ -182,6 +182,35 @@ echo '{"schema":"mathesis.material-policy.v1","action":"admission","capacity":6,
   | mathesis-catalog material-plan
 ```
 
+
+`resume_host_preflight` migrates one specific legacy failure after source restore
+was consumed: a later consumed build grant was followed by the saved exact
+`citation immutable history differs` host-preparation error, parked again at
+`needs_attention / source_restore`. It does not renew `resume_source_restore` or
+change `resume_build`. Its optional `recovery` contains an explicit operator `id`,
+original `key`, `source_archive_sha256`, `toolchain_image`,
+`source_restore_recovery_sha256`, `source_template_adaptation_sha256`,
+`failure_sha256`, exact `failure_observed_at`, and the last consumed
+`previous_build_recovery_id`. Those three JSON pins use recursively key-sorted
+compact UTF-8 JSON with no trailing newline; the existing spaced restore-binding
+digests retain their earlier encoding. The request also supplies exact original
+`handoff_json` bytes, configured `toolchain_image` and RFC3339 `observed_at`.
+
+The pure gate inspects the complete original v1 marker, handoff, prior adaptation,
+native scope, error and ordered build/restore observations. It appends exactly one
+`host_preflight_recovery_history` entry containing the original failure and intent,
+changes only `phase` to `sources_saved`, and removes `blocked_stage`. Every other
+field, including the original error, consumed source marker, adaptation and build
+history, stays unchanged. Any existing new history field, including null or an
+empty/old-format value, permanently consumes this migration for the original
+operation; a different ID cannot renew it. Absent recovery leaves state unchanged.
+The owning caller must check the original complete archive and handoff inventory,
+then use this SDK-authorized candidate for its existing fresh sealed-stage and
+full remote-tree preflight before the sole optimistic ledger save. A failed
+preflight or CAS preserves the parked state and consumes no migration. Host QA,
+publication and readback still have to complete through their ordinary gates.
+There are no provider, manuscript, mathematical, DOI or proof effects in this
+decision. Default production controls do not activate it.
 
 The public `materials-index.json` sets `generated_at` to the snapshot's `captured_at` and
 sorted entries of `kind`, `id`, `version`, `repository_url`, `site_url`, `reading`,
