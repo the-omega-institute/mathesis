@@ -20,6 +20,8 @@ fn original() -> Value {
         "source_archive_sha256":"b".repeat(64),"publication_base":"c".repeat(40),
         "agent_id":"original-agent","idempotency_key":"original-provider-operation",
         "request_serialized":"original opaque provider bytes",
+        "cleanup_complete":true,"cma_origin":"https://api.nyxid.ai/api/v1/proxy/s/cma",
+        "provider_receipts":{"original":"preserved"},
         "last_error":{"reason":"citation immutable history differs","observed_at":"2026-12-03T02:24:49.171327Z"},
         "opaque":{"receipt":"keep"},"credit":{"original":true}});
     let stage = json!({"schema":"mathesis.saved-source-publisher-stage.v1","key":state["key"],"identity":state["identity"],
@@ -33,7 +35,7 @@ fn original() -> Value {
     let marker = json!({"schema":"mathesis.saved-source-restore-recovery.v1","publisher_stage":stage,
         "handoff_sha256":format!("{:x}",Sha256::digest(handoff.as_bytes())),
         "checked_remote_revision":"8".repeat(40),"checked_remote_tree":"9".repeat(40),
-        "retained_originals_sha256":digest(&retained,true),"restored_source_inventory_sha256":"d".repeat(64),
+        "retained_originals_sha256":retained_digest(&retained),"restored_source_inventory_sha256":"d".repeat(64),
         "previous_stage":"source_restore","resumed_at":"2026-12-02T01:53:17.901831Z"});
     let mut binding = stage.clone();
     binding["source_restore_recovery_sha256"] = json!(digest(&marker, true));
@@ -43,6 +45,7 @@ fn original() -> Value {
         "consumed_source_archive_sha256":state["source_archive_sha256"],"handoff_prefix":format!("sources/{}/",state["key"].as_str().unwrap()),
         "template_commit":stage["template_commit"],"template_manifest_sha256":stage["template_manifest_sha256"],
         "publisher_stage":binding,"retained_source_revision":stage["source_revision"],"retained_originals":retained,
+        "checked_remote_revision":marker["checked_remote_revision"],"checked_remote_tree":marker["checked_remote_tree"],
         "retained_originals_scope":"original_git_source_at_import","retained_originals_sha256":marker["retained_originals_sha256"],
         "source_inventory_sha256":marker["restored_source_inventory_sha256"]});
     state["source_restore_recovery"] = marker;
@@ -159,6 +162,8 @@ fn complete_marker_and_native_scope_are_required_even_if_the_intent_is_rehashed(
         "/source_template_adaptation/publisher_stage/renderer_inputs/package.json",
         "/source_template_adaptation/retained_originals_scope",
         "/source_template_adaptation/retained_source_revision",
+        "/source_template_adaptation/checked_remote_revision",
+        "/source_template_adaptation/checked_remote_tree",
         "/source_template_adaptation/retained_originals_sha256",
         "/source_template_adaptation/consumed_source_archive_sha256",
         "/build_recovery_history/0/previous_stage",
@@ -239,4 +244,36 @@ fn compact_intent_and_existing_spaced_binding_are_distinct_stable_encodings() {
         "{\"a\": [], \"z\": [\"Möbius\", {}]}".as_bytes()
     );
     assert_ne!(digest(&value, false), digest(&value, true));
+}
+
+#[test]
+fn retained_inventory_matches_original_caller_pretty_lf_vectors() {
+    let small = json!({"paper.tex":{"mode":"100644","sha256":"7".repeat(64)}});
+    assert_eq!(
+        retained_digest(&small),
+        "2a42096100c1777450338bff88213d98af3f13336c8356e827bf0a76b191d73e"
+    );
+    assert_eq!(
+        digest(&small, true),
+        "efcf62fbfb269ec2155b3b1a33a8aa98ad807c9d5d2484731ff2ee962f051c15"
+    );
+    let bytes = include_bytes!("../../../tests/fixtures/bala-retained-originals.json");
+    let original: Value = serde_json::from_slice(bytes).unwrap();
+    assert_eq!(
+        format!("{:x}", Sha256::digest(bytes)),
+        "a60599bccf1eec40cf516a17bd998c1c790541ebbbf6e5fa2940996ccd84e3fc"
+    );
+    assert_eq!(
+        retained_digest(&original),
+        "a60599bccf1eec40cf516a17bd998c1c790541ebbbf6e5fa2940996ccd84e3fc"
+    );
+    assert_ne!(retained_digest(&original), digest(&original, true));
+}
+
+#[test]
+fn the_consumed_build_must_strictly_follow_the_original_restore() {
+    let mut state = original();
+    state["build_recovery_history"][0]["resumed_at"] =
+        state["source_restore_recovery"]["resumed_at"].clone();
+    assert!(run(request(state)).is_err());
 }

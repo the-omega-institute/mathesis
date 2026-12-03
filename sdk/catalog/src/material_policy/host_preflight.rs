@@ -62,6 +62,15 @@ fn digest(value: &Value, spaced: bool) -> String {
     format!("{:x}", Sha256::digest(json_bytes(value, spaced)))
 }
 
+// Retained Git inventories use the original caller packed() contract:
+// recursively sorted pretty JSON followed by exactly one LF.
+fn retained_digest(value: &Value) -> String {
+    let sorted: Value = serde_json::from_slice(&json_bytes(value, false)).expect("JSON Value");
+    let mut bytes = serde_json::to_vec_pretty(&sorted).expect("JSON Value");
+    bytes.push(b'\n');
+    format!("{:x}", Sha256::digest(bytes))
+}
+
 fn date(value: &str) -> Result<time::OffsetDateTime> {
     time::OffsetDateTime::parse(value, &time::format_description::well_known::Rfc3339)
         .map_err(|_| msg("invalid host preflight observation time"))
@@ -145,9 +154,11 @@ pub(super) fn resume(
             && adaptation["retained_originals_scope"] == "original_git_source_at_import"
             && inventory(&adaptation["retained_originals"])
             && adaptation["retained_originals_sha256"] == marker["retained_originals_sha256"]
-            && digest(&adaptation["retained_originals"], true)
+            && retained_digest(&adaptation["retained_originals"])
                 == marker["retained_originals_sha256"]
             && adaptation["source_inventory_sha256"] == marker["restored_source_inventory_sha256"]
+            && adaptation["checked_remote_revision"] == marker["checked_remote_revision"]
+            && adaptation["checked_remote_tree"] == marker["checked_remote_tree"]
             && binding["source_restore_recovery_sha256"] == digest(marker, true)
             && recovery.source_template_adaptation_sha256 == digest(adaptation, false)
             && [
@@ -188,7 +199,7 @@ pub(super) fn resume(
     )?;
     let time = |value: &Value| date(value.as_str().unwrap_or(""));
     require(
-        time(&marker["resumed_at"])? <= time(&build["resumed_at"])?
+        time(&marker["resumed_at"])? < time(&build["resumed_at"])?
             && time(&build["resumed_at"])? < time(&failure["observed_at"])?
             && time(&failure["observed_at"])? <= date(&observed_at)?,
         "host preflight recovery observations are out of order",
