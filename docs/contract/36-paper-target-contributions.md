@@ -91,6 +91,14 @@ only `lean/proofs/<id>/Solution.lean` and optional
 imports `Target` and declares `wishpool_solution` for the exact proposition
 or `wishpool_disproof` for its negation.
 
+By default, a target with a preserved `Solution.lean` is closed to new proof
+contributions. A host that controls who may revise its proofs can enable
+`allow_solution_updates` in `lean/targets.json` through protected maintenance.
+Revisions must start from the current protected base. Mathesis sends the entire
+solution and all its Lean helpers through the same verifier for the fixed
+target and preserves the original run evidence. The host's required merge
+check decides which contributor may revise the proof.
+
 The Rust CLI exports this layout with `paper-init`, prepares a local editor
 workspace with `paper-prepare`, and implements the trusted workflow with
 `paper-plan`, `paper-targets`, `paper-foundation`, `paper-verify`,

@@ -404,6 +404,78 @@ fn plan_preserves_exact_proof_and_rejects_tampering() {
 }
 
 #[test]
+fn preserved_solution_updates_require_opt_in_and_the_current_base() {
+    let (root, base) = fixture();
+    let repo = root.path();
+    let solution = "lean/proofs/add-zero/Solution.lean";
+    let helper = "lean/proofs/add-zero/Modules/Helper.lean";
+    save(repo, solution, PROOF);
+    let preserved = commit(repo);
+
+    let revised = format!("{PROOF}\n-- revised proof\n");
+    save(repo, solution, &revised);
+    let revision = commit(repo);
+    assert_eq!(
+        plan(repo, &event(&preserved, &revision), HARNESS).unwrap_err(),
+        "this paper target already has a preserved solution"
+    );
+
+    git(repo, &["checkout", "--detach", &preserved]);
+    let mut registry: Value = json(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+    registry["allow_solution_updates"] = json!(true);
+    save(
+        repo,
+        REGISTRY,
+        &serde_json::to_string_pretty(&registry).unwrap(),
+    );
+    let enabled = commit(repo);
+    assert_eq!(
+        plan(repo, &event(&enabled, &revision), HARNESS).unwrap_err(),
+        "update the proof branch to the current protected base before checking it"
+    );
+    assert_eq!(
+        plan(repo, &event(&enabled, &preserved), HARNESS).unwrap_err(),
+        "empty contribution"
+    );
+    assert!(
+        plan(repo, &event(&preserved, &enabled), HARNESS)
+            .unwrap()
+            .maintenance
+    );
+
+    save(repo, solution, &revised);
+    let head = commit(repo);
+    let planned = plan(repo, &event(&enabled, &head), HARNESS).unwrap();
+    let proof = &planned.shards[0].verification;
+    assert_eq!(proof.target, ADD_ZERO);
+    assert_eq!(proof.solution, revised);
+    let receipt = result(&planned, Verdict::Proved);
+    assert_eq!(aggregate(&planned, &receipt).unwrap(), Outcome::Proved);
+
+    git(repo, &["checkout", "--detach", &enabled]);
+    let helper_content = "import Target\n";
+    save(repo, helper, helper_content);
+    let helper_only = commit(repo);
+    let planned = plan(repo, &event(&enabled, &helper_only), HARNESS).unwrap();
+    let proof = &planned.shards[0].verification;
+    assert_eq!(proof.solution, PROOF);
+    assert_eq!(proof.modules["Helper"], helper_content);
+
+    save(repo, "README.md", "out-of-scope change");
+    let widened = commit(repo);
+    assert!(plan(repo, &event(&enabled, &widened), HARNESS).is_err());
+
+    git(repo, &["checkout", "--detach", &helper_only]);
+    fs::remove_file(repo.join(solution)).unwrap();
+    let deleted = commit(repo);
+    assert!(plan(repo, &event(&enabled, &deleted), HARNESS).is_err());
+
+    git(repo, &["checkout", "--detach", &base]);
+    save(repo, solution, PROOF);
+    assert!(plan(repo, &event(&base, &commit(repo)), HARNESS).is_ok());
+}
+
+#[test]
 fn disproof_and_written_source_conflict_are_distinct() {
     let (root, base) = fixture();
     let repo = root.path();

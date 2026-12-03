@@ -174,6 +174,7 @@ pub fn init(
         environment: foundation.environment,
         primary: None,
         auto_merge: false,
+        allow_solution_updates: false,
         targets: BTreeMap::new(),
     };
     registry.validate()?;

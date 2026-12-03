@@ -34,6 +34,8 @@ pub struct Registry {
     pub branch: String,
     pub harness_revision: String,
     pub auto_merge: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub allow_solution_updates: bool,
     pub environment: Environment,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub primary: Option<String>,
@@ -554,7 +556,14 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         .ok_or("this paper target is not ready for contributions")?;
     let prefix = format!("{PROOF_PREFIX}{id}/");
     if base.entries.contains_key(&format!("{prefix}Solution.lean")) {
-        return Err("this paper target already has a preserved solution".into());
+        if !registry.allow_solution_updates {
+            return Err("this paper target already has a preserved solution".into());
+        }
+        if ancestor != plan.identity.base {
+            return Err(
+                "update the proof branch to the current protected base before checking it".into(),
+            );
+        }
     }
     let origin_registry = read_registry(&original)?;
     let files = foundation_files(&base, &registry.environment)?;
@@ -564,6 +573,7 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         || origin_registry.environment != registry.environment
         || origin_registry.harness_revision != registry.harness_revision
         || origin_registry.auto_merge != registry.auto_merge
+        || origin_registry.allow_solution_updates != registry.allow_solution_updates
         || foundation_files(&original, &origin_registry.environment)? != files
         || [PROOF_WORKFLOW, PUBLISH_WORKFLOW]
             .iter()
