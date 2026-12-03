@@ -311,10 +311,10 @@ impl App {
         }) {
             return Err(CoreError::not_found("prepared target", identity));
         }
-        if let Some(source) = &source {
-            if !self.prepared_reading_current(source, &target).await? {
-                return Err(CoreError::not_found("prepared target", identity));
-            }
+        if let Some(source) = &source
+            && !self.prepared_reading_current(source, &target).await?
+        {
+            return Err(CoreError::not_found("prepared target", identity));
         }
         Ok(target)
     }

@@ -300,18 +300,16 @@ impl App {
         loop {
             let page = self.ports.records.list(100, before).await?;
             for record in page.items {
-                if let Some(source) = self.prepared_source(record.id.as_str(), None).await? {
-                    if let Some(cache_key) = key(&source) {
-                        if self
-                            .ports
-                            .materials
-                            .source_reading(&cache_key)
-                            .await?
-                            .is_none()
-                        {
-                            candidates.push((source.public.work, source.public.version));
-                        }
-                    }
+                if let Some(source) = self.prepared_source(record.id.as_str(), None).await?
+                    && let Some(cache_key) = key(&source)
+                    && self
+                        .ports
+                        .materials
+                        .source_reading(&cache_key)
+                        .await?
+                        .is_none()
+                {
+                    candidates.push((source.public.work, source.public.version));
                 }
             }
             before = page.next_before;
@@ -330,18 +328,15 @@ impl App {
                 if let Some(source) = self
                     .prepared_source(&paper.delivery.work_id, Some(paper.delivery.version))
                     .await?
+                    && let Some(cache_key) = key(&source)
+                    && self
+                        .ports
+                        .materials
+                        .source_reading(&cache_key)
+                        .await?
+                        .is_none()
                 {
-                    if let Some(cache_key) = key(&source) {
-                        if self
-                            .ports
-                            .materials
-                            .source_reading(&cache_key)
-                            .await?
-                            .is_none()
-                        {
-                            candidates.push((source.public.work, source.public.version));
-                        }
-                    }
+                    candidates.push((source.public.work, source.public.version));
                 }
             }
             before = page.next_before;
