@@ -242,4 +242,101 @@ mod tests {
             .is_none()
         );
     }
+
+    #[test]
+    fn a_late_pdf_reading_does_not_change_any_immutable_paper_projection() {
+        let root = tempfile::tempdir().unwrap();
+        let snapshot = root.path().join("snapshot");
+        let before = root.path().join("before");
+        let after = root.path().join("after");
+        let work = "pdf-work";
+        let pdf = b"%PDF-frozen public manuscript";
+        let archive = b"%PDF-original uploaded manuscript";
+        write_json(
+            &snapshot.join("snapshot.json"),
+            &json!({"schema_version":"1","generator_version":GENERATOR_VERSION,"api_base":"https://site","captured_at":"2026-12-02T00:00:00Z","listings":{},"collected_works":1,"accepted_records":0,"directory_nodes":0}),
+        )
+        .unwrap();
+        write_json(
+            &snapshot.join("raw/formalization.json"),
+            &json!({"schema":"mathesis.formalization-snapshot.v1","pins":formalization::pins().unwrap(),"targets":[],"bundles":[],"curated":[],"leaderboards":{"formalizations":[],"conjectures":[]}}),
+        )
+        .unwrap();
+        write_json(
+            &snapshot.join("raw/collected.json"),
+            &json!([{"id":work,"revision":"1","title":"A frozen PDF manuscript","authors":[{"name":"Author"}],"license":"CC-BY-4.0","archive":{"doi":"10.5281/zenodo.7"},"published_on":"2026-12-01T00:00:00Z","pdf":{"url":"/pdf","sha256":sha256(pdf),"bytes":pdf.len()},"source":{"url":"/source","sha256":sha256(archive),"bytes":archive.len()}}]),
+        )
+        .unwrap();
+        for name in ["papers", "opportunities"] {
+            write_json(&snapshot.join(format!("raw/{name}.json")), &json!([])).unwrap();
+        }
+        let frozen = snapshot.join("files").join(work);
+        fs::create_dir_all(frozen.join("manuscript")).unwrap();
+        fs::write(frozen.join("paper.pdf"), pdf).unwrap();
+        fs::write(frozen.join("source.archive"), archive).unwrap();
+        fs::write(frozen.join("manuscript/main.pdf"), archive).unwrap();
+        let mut report =
+            json!({"pdf_public_sha256":sha256(pdf),"source_public_sha256":sha256(archive)});
+        write_json(&frozen.join("fetch.json"), &report).unwrap();
+        render(&snapshot, &before, "org", "Mathesis", "https://site", None).unwrap();
+
+        let text = "Theorem 1. Every even integer is divisible by two.\n\u{c}";
+        let receipt = PublicSourceReading::from_extraction(
+            work,
+            1,
+            &sha256(archive),
+            &BlobRef {
+                id: "frozen-pdf".into(),
+                bytes: pdf.len() as u64,
+                sha256: sha256(pdf),
+            },
+            &source_reading_pdf_url(work, 1),
+            &PdfTextExtraction {
+                text: text.into(),
+                extractor: PdfExtractor {
+                    implementation: "pdftotext".into(),
+                    version: "pdftotext version test".into(),
+                    arguments: ["-q", "-layout", "-enc", "UTF-8", "-l", "501"]
+                        .map(str::to_owned)
+                        .to_vec(),
+                },
+            },
+        )
+        .unwrap();
+        let receipt_hash = receipt.sha256().unwrap();
+        let derived = frozen.join("derived/v1").join(&receipt_hash);
+        fs::create_dir_all(&derived).unwrap();
+        fs::write(
+            derived.join("source-reading.json"),
+            receipt.canonical_bytes().unwrap(),
+        )
+        .unwrap();
+        fs::write(derived.join("source-reading.txt"), text).unwrap();
+        report["source_reading"] = serde_json::to_value(&receipt).unwrap();
+        write_json(&frozen.join("fetch.json"), &report).unwrap();
+        render(&snapshot, &after, "org", "Mathesis", "https://site", None).unwrap();
+
+        let mut previous_files = BTreeMap::new();
+        let mut current_files = BTreeMap::new();
+        collect_files(
+            &before.join("papers"),
+            &before.join("papers"),
+            &mut previous_files,
+            false,
+        )
+        .unwrap();
+        collect_files(
+            &after.join("papers"),
+            &after.join("papers"),
+            &mut current_files,
+            false,
+        )
+        .unwrap();
+        assert_eq!(previous_files, current_files);
+        let relative =
+            format!("source-readings/{work}/derived/v1/{receipt_hash}/source-reading.txt");
+        assert_eq!(fs::read(after.join(&relative)).unwrap(), text.as_bytes());
+        let seal = read_json(&after.join(".mathesis/rendered.json")).unwrap();
+        assert_eq!(seal["sha256"][&relative], sha256(text.as_bytes()));
+    }
 }
