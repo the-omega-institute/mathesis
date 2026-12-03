@@ -273,13 +273,14 @@ impl App {
         let result = self.ports.materials.insert_source_reading(&proposed).await;
         // An ambiguous database write may have succeeded: delete only after a
         // read confirms that this fresh blob is not the cache's referenced blob.
+        // An absent follow-up read cannot exclude a still-completing insert.
         if let Some(ours) = &proposed.reading {
             let observed = match &result {
                 Ok(saved) => Ok(Some(saved.clone())),
                 Err(_) => self.ports.materials.source_reading(&cache_key).await,
             };
             if observed.as_ref().is_ok_and(|saved| {
-                saved.as_ref().is_none_or(|saved| {
+                saved.as_ref().is_some_and(|saved| {
                     saved
                         .reading
                         .as_ref()
