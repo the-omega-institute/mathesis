@@ -25,6 +25,72 @@ fn route_word_repositories_remain_supported() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires the pinned Lean/Mathlib workspace"]
+async fn real_lean_formulas_bind_exact_inputs_and_omit_unsupported_expressions() {
+    let workspace = std::env::var_os("WISHPOOL_TEST_LEAN_WORKSPACE")
+        .map(PathBuf::from)
+        .expect("set WISHPOOL_TEST_LEAN_WORKSPACE to the matching paper workspace");
+    let environment = Environment::read(&workspace).unwrap();
+    let files = file_digests(&install::profile_for(&environment).unwrap().files);
+    let inputs = tempfile::tempdir().unwrap();
+    let directory = inputs.path();
+    save(
+        directory,
+        "environment.json",
+        &serde_json::to_string(&environment).unwrap(),
+    );
+    save(
+        directory,
+        "environment-files.json",
+        &serde_json::to_string(&files).unwrap(),
+    );
+    let unsupported =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∃ n : Nat, n = n\n";
+    let nonstandard_order = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, @LE.le Nat ⟨fun _ _ => False⟩ n n\n",
+    );
+    let modulo_in_addition =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := 1 + (1 % 2) = 2\n";
+    save(directory, "modulo-in-addition.lean", modulo_in_addition);
+    let zero_modulus =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := 1 % 0 = 1\n";
+    save(directory, "zero-modulus.lean", zero_modulus);
+    save(directory, "add-zero.lean", ADD_ZERO);
+    save(directory, "existential.lean", unsupported);
+    save(directory, "nonstandard-order.lean", nonstandard_order);
+
+    let actual = formulas(directory, &workspace).await.unwrap();
+    assert_eq!(
+        actual,
+        json!({
+            "schema": "mathesis.target-formulas.v1",
+            "environment": environment,
+            "environment_files": files,
+            "targets": {
+                "add-zero": {"target_sha256": digest(ADD_ZERO), "latex": r"\forall n\in\mathbb{N},\ n + 0 = n"},
+                "existential": {"target_sha256": digest(unsupported), "latex": null},
+                "modulo-in-addition": {"target_sha256": digest(modulo_in_addition), "latex": r"1 + \left(1 \bmod 2\right) = 2"},
+                "nonstandard-order": {"target_sha256": digest(nonstandard_order), "latex": null},
+                "zero-modulus": {"target_sha256": digest(zero_modulus), "latex": null},
+            },
+        })
+    );
+
+    save(
+        directory,
+        "open-proposition.lean",
+        "import Mathlib.Data.Nat.Basic\nvariable (n : Nat)\ndef wishpool_target_prop : Prop := n = n\n",
+    );
+    assert!(
+        formulas(directory, &workspace)
+            .await
+            .unwrap_err()
+            .contains("closed proposition")
+    );
+}
+
 fn save(dir: &Path, name: &str, bytes: &str) {
     let target = dir.join(name);
     fs::create_dir_all(target.parent().unwrap()).unwrap();

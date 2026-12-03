@@ -220,6 +220,15 @@ Maintenance elaboration carries zero proof credit. The original run and attempt
 can recover an interrupted release via the `elaboration_run` and
 `elaboration_attempt` workflow dispatch inputs.
 
+A reader such as Lean4Human can use the optional `paper-formulas` command
+for an already fixed target. It reads a `paper-targets` directory and the same
+pinned environment used for target elaboration. The separate
+`mathesis.target-formulas.v1` JSON contains the environment and per-target entries
+with the exact Lean SHA-256 and a LaTeX string, or `null` for an unsupported
+expression. The command checks the closed proposition before rendering and
+fails if the input or environment fails elaboration. The formula is display
+data. The original Lean proposition and admission assets govern verification.
+
 Configure the **Mathesis paper proof** check on the protected default
 branch. Set `auto_merge` to enable squash merge for eligible proofs when
 GitHub confirms the strict required check and all configured gates pass.
