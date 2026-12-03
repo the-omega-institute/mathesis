@@ -32,13 +32,13 @@ and the Lean verifier and paper repositories own their proof checks.
 
 ## Updating the engineering scaffold
 
-The existing-project adapter is `chrono-harness-copier` v0.1.62 at commit
-`91dc2df48326cc32d4d121a7d1af914ef590a535`. The corresponding template
+The existing-project adapter is the published `chrono-harness-copier` v0.1.71
+at commit `9ddce56f99b8fad7182ea9de779f69a10433c957`. The original template
 project was inspected at v0.1.8, commit
 `5557c0020143e777c2895c86594de3f28052664b`. The answers file records the
 actual Copier source and turns off generated business checks, roadmap,
 GitHub templates, Dependabot and release automation.
-[Copier release](https://github.com/chrono-harness/chrono-harness-copier/tree/91dc2df48326cc32d4d121a7d1af914ef590a535) ·
+[Copier release](https://github.com/chrono-harness/chrono-harness-copier/tree/9ddce56f99b8fad7182ea9de779f69a10433c957) ·
 [Template release](https://github.com/chrono-harness/chrono-harness-template/tree/5557c0020143e777c2895c86594de3f28052664b) ·
 [Mathesis answers](../.chrono-harness/template-answers.yml)
 
@@ -47,6 +47,15 @@ upgrade Copier, replace `:current:` with the selected release tag. Review
 the diff, preserve the Mathesis guide outside the generated rule block,
 and update the tracked tool versions, release URLs and checksums together.
 Then run setup and the SDK format unit.
+
+The v0.1.71 update preserves all 21 selected features, `generate_check: false`,
+the existing GitHub/release choices, and the Mathesis guide and business checks.
+The native registration entry below installs only its three required published
+tools. Before using each absolute executable it checks the platform SHA-256 and
+the actual `--version` output against the adopted pin, then logs the observed
+version, executable path and digest. A release prerelease tag may package its
+base semantic version; its exact bytes still have to match the pinned SHA-256.
+CI runs the same Rust entry and retains these observations in its original log.
 
 ```sh
 uvx --from copier==9.19.1 copier update --defaults --vcs-ref :current: \
