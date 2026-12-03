@@ -161,6 +161,9 @@ async fn run() -> Result<()> {
         ["paper-elaborate", directory, workspace, output] => {
             write(output, &paper::elaborate(Path::new(directory), Path::new(workspace)).await?)?;
         },
+        ["paper-formulas", directory, workspace, output] => {
+            write(output, &paper::formulas(Path::new(directory), Path::new(workspace)).await?)?;
+        },
         ["paper-verify", plan, workspace, output] => {
             let plan: paper::Plan = read(plan)?;
             let checker = mathesis_verifier::Checker { workspace: workspace.into(),
@@ -191,7 +194,7 @@ async fn run() -> Result<()> {
             write(output, &location)?;
         },
         ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing], paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
+        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing], paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
     }
     Ok(())
 }

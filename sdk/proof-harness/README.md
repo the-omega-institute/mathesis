@@ -92,6 +92,24 @@ accepted proof; a missing sandbox/checker fails closed.
 environment identity. `elaborate <directory> <workspace>` compiles them without
 issuing proof receipts or reviewing mathematical meaning.
 
+To derive formulas for a reader from a fixed paper revision, run these
+commands with the prepared Lean/Mathlib workspace for that revision.
+
+```sh
+mathesis-proof-harness paper-targets PAPER_REPOSITORY FULL_REVISION TARGETS_DIRECTORY
+mathesis-proof-harness paper-formulas TARGETS_DIRECTORY PREPARED_WORKSPACE FORMULAS_JSON
+```
+
+`TARGETS_DIRECTORY` must be absent when you run the first command.
+`FORMULAS_JSON` records `environment`, `environment_files`, and `targets` under
+schema `mathesis.target-formulas.v1`. Each target ID maps to
+`{ "target_sha256": "...", "latex": "..." }`. Compare the digest before displaying
+the formula. For expressions outside the supported notation, `latex` is null.
+The renderer currently handles natural-number quantifiers, basic propositional
+connectives, equality, order, primality, divisibility, addition,
+remainders with a positive numeral as divisor, and powers. It unfolds definitions from the target file and keeps Mathlib
+definitions such as primality as named operators.
+
 The registry requires the original statement and explicit definitions,
 hypotheses, conclusion, correspondence and scope review. State absent
 hypotheses/definitions explicitly. The manifest's `lean` and the corresponding

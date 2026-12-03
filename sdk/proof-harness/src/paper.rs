@@ -921,12 +921,29 @@ pub(crate) fn validate_elaboration(registry: &Registry, record: &Value) -> Resul
 }
 
 pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<Value> {
+    elaborate_target_directory(directory, workspace, crate::TargetElaboration::Paper).await
+}
+
+pub async fn formulas(directory: &Path, workspace: &Path) -> Result<Value> {
+    elaborate_target_directory(
+        directory,
+        workspace,
+        crate::TargetElaboration::PaperFormulas,
+    )
+    .await
+}
+
+async fn elaborate_target_directory(
+    directory: &Path,
+    workspace: &Path,
+    mode: crate::TargetElaboration,
+) -> Result<Value> {
     let environment =
         json(&fs::read_to_string(directory.join("environment.json")).map_err(|e| e.to_string())?)?;
     let files = json(
         &fs::read_to_string(directory.join("environment-files.json")).map_err(|e| e.to_string())?,
     )?;
-    crate::elaborate_project(directory, workspace, environment, files, true).await
+    crate::elaborate_project(directory, workspace, environment, files, mode).await
 }
 
 pub fn prepare(repo: &Path, id: &str) -> Result<PathBuf> {
