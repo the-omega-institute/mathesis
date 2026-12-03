@@ -347,6 +347,12 @@ credentials for author resources.
 
 ## Research services
 
+The next service model separates ongoing exploration from a one-line seed,
+independent preprint publication and review/verification. Mathesis-managed public
+paper repositories receive explicitly authorized publication versions. See the
+[exploration and preprint design](docs/EXPLORATION_AND_PREPRINT.md) for the proposed
+flow, authorship/rights boundaries and integration with automatic repository creation.
+
 Every submission has a private [research workspace](docs/RESEARCH_WORKSPACES.md)
 for versioned literature, notes, media links and formalization resources. Invite
 viewers, contributors or editors without exposing private referee data. Export

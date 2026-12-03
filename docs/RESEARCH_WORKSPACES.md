@@ -1,5 +1,15 @@
 # Research workspaces
 
+Product direction update (2026-12-03): Mathesis manages a public GitHub repository
+for each published paper. The intended services are seed-based ongoing exploration
+and independent preprint publication; see [the revised design](EXPLORATION_AND_PREPRINT.md).
+This document describes the `e199fb1` implementation: a submission-bound private
+workspace, repository URL and archive exports. It is an incremental foundation,
+not the completed exploration/preprint or automatic repository integration.
+Private research remains on the platform; only explicitly authorized publication
+snapshots belong in the platform's public repositories. No directory, Git branch
+or `.gitignore` can make content private within a public repository.
+
 Open **Research workspace** on a manuscript page, or visit
 `/submissions/{id}/research`. Literature, mathematical notes, experiments, media
 links and formalization resources live with the submission in MongoDB and survive
