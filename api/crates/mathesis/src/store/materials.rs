@@ -4,7 +4,7 @@ use mathesis_core::{
     CoreError, CoreResult,
     model::{
         MaterialsSidecar, PaperTargetsSnapshot, PreparedTargetsSnapshot, RequestDiscussionComment,
-        SharedRequestsSnapshot,
+        SharedRequestsSnapshot, SourceReadingCache,
     },
     ports::{Listing, MaterialsStore},
 };
@@ -18,6 +18,36 @@ const PAPER_TARGETS: &str = "paper-targets";
 
 #[async_trait]
 impl MaterialsStore for MongoStore {
+    async fn source_reading(&self, key: &str) -> CoreResult<Option<SourceReadingCache>> {
+        self.raw(COLLECTION)
+            .find_one(doc! {"_id":format!("source-reading:{key}")})
+            .await
+            .map_err(unavailable)?
+            .map(from_document)
+            .transpose()
+    }
+    async fn insert_source_reading(
+        &self,
+        reading: &SourceReadingCache,
+    ) -> CoreResult<SourceReadingCache> {
+        let mut document = to_document(reading)?;
+        document.insert("_id", format!("source-reading:{}", reading.key));
+        match self.raw(COLLECTION).insert_one(document).await {
+            Ok(_) => Ok(reading.clone()),
+            Err(error) if is_duplicate_key(&error) => {
+                let existing = self.source_reading(&reading.key).await?.ok_or_else(|| {
+                    CoreError::Unavailable(
+                        "source reading insert conflict could not be read".into(),
+                    )
+                })?;
+                if !existing.equivalent(reading) {
+                    return Err(CoreError::conflict("immutable source reading differs"));
+                }
+                Ok(existing)
+            }
+            Err(error) => Err(unavailable(error)),
+        }
+    }
     async fn load_prepared_targets(&self) -> CoreResult<PreparedTargetsSnapshot> {
         self.raw(COLLECTION)
             .find_one(doc! {"_id":"prepared-targets"})

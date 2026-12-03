@@ -3542,6 +3542,69 @@ async fn prepared_target_sidecar_is_durable_atomic_and_separate_from_proof_admis
 }
 
 #[tokio::test]
+async fn public_source_reading_cache_is_immutable_and_durable() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let text = "Theorem 1. Every even integer is divisible by two.\n\u{c}";
+    let pdf = db
+        .store
+        .put(b"%PDF-frozen", "application/pdf")
+        .await
+        .unwrap();
+    let receipt = PublicSourceReading::from_extraction(
+        "WP-2026-0007",
+        1,
+        &"a".repeat(64),
+        &pdf,
+        "/api/v1/prepared-targets/sources/WP-2026-0007/pdf?version=1",
+        &PdfTextExtraction {
+            text: text.into(),
+            extractor: PdfExtractor {
+                implementation: "pdftotext".into(),
+                version: "pdftotext version test".into(),
+                arguments: ["-q", "-layout", "-enc", "UTF-8", "-l", "501"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            },
+        },
+    )
+    .unwrap();
+    let blob = db.store.put(text.as_bytes(), "text/plain").await.unwrap();
+    let cache = SourceReadingCache {
+        key: source_reading_key(&receipt.work, 1, &receipt.archive_sha256, &pdf.sha256),
+        reading: Some(CachedSourceReading {
+            receipt,
+            text: blob,
+        }),
+    };
+    assert_eq!(db.store.insert_source_reading(&cache).await.unwrap(), cache);
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reopened.source_reading(&cache.key).await.unwrap(),
+        Some(cache.clone())
+    );
+    let mut retry = cache.clone();
+    retry.reading.as_mut().unwrap().text.id = "different-losing-write".into();
+    assert_eq!(reopened.insert_source_reading(&retry).await.unwrap(), cache);
+    retry.reading.as_mut().unwrap().receipt.pages[0].end += 1;
+    assert!(matches!(
+        reopened.insert_source_reading(&retry).await,
+        Err(CoreError::Conflict(_))
+    ));
+    assert_eq!(
+        reopened.source_reading(&cache.key).await.unwrap(),
+        Some(cache)
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn materials_sidecar_replacement_is_durable_atomic_and_revision_fenced() {
     let Some(db) = TestDb::open().await else {
         return;

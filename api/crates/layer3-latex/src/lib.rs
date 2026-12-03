@@ -13,6 +13,7 @@ pub mod archive;
 pub mod compile;
 pub mod parse;
 pub mod pdf;
+pub mod source_members;
 
 use serde::{Deserialize, Serialize};
 use thiserror::Error;

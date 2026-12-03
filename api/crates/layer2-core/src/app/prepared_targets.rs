@@ -25,11 +25,18 @@ pub struct PreparedPaperSource {
     pub title: String,
     pub authors: Vec<String>,
     pub msc: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf: Option<ReadingFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pdf_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reading: Option<PublicSourceReading>,
 }
-struct Source {
-    public: PreparedPaperSource,
-    archive: BlobRef,
-    filename: String,
+pub(super) struct Source {
+    pub(super) public: PreparedPaperSource,
+    pub(super) archive: BlobRef,
+    pub(super) pdf: Option<BlobRef>,
+    pub(super) filename: String,
 }
 
 impl App {
@@ -47,6 +54,7 @@ impl App {
         }
         let mut sources = BTreeMap::new();
         let mut members = BTreeMap::new();
+        let mut readings = BTreeMap::new();
         let mut targets = Vec::new();
         for target in feed.targets {
             let key = (target.work.clone(), target.version);
@@ -63,6 +71,39 @@ impl App {
             }) else {
                 continue;
             };
+            if let Some(binding) = &target.source.reading {
+                if let std::collections::btree_map::Entry::Vacant(entry) =
+                    readings.entry(key.clone())
+                {
+                    let reading = match self
+                        .public_source_reading(&target.work, Some(target.version))
+                        .await
+                    {
+                        Ok(reading) => Some(reading.receipt),
+                        Err(CoreError::NotFound { .. }) => None,
+                        Err(error) => return Err(error),
+                    };
+                    entry.insert(reading);
+                }
+                if let Some(reading) = &readings[&key] {
+                    let expected = source_reading_path(
+                        target.version,
+                        &binding.receipt_sha256,
+                        PDF_READING_TEXT_PATH,
+                    );
+                    if binding.protocol == PDF_READING_PROTOCOL
+                        && binding.pdf_sha256 == reading.pdf.sha256
+                        && binding.pdf_url == reading.pdf_url
+                        && binding.receipt_sha256 == reading.sha256()?
+                        && target.source.sha256 == reading.text.sha256
+                        && target.source.bytes == reading.text.bytes
+                        && target.source.path == expected
+                    {
+                        targets.push(target);
+                    }
+                }
+                continue;
+            }
             if let std::collections::btree_map::Entry::Vacant(entry) = members.entry(key.clone()) {
                 let bytes = self
                     .ports
@@ -208,16 +249,19 @@ impl App {
                         .await?,
                 );
             }
-            if sources[&key].as_ref().is_some_and(|s| {
-                s.public.kind == target.source.kind
-                    && s.archive.sha256 == target.archive_sha256
-                    && s.public.authors == target.source.authors
-            }) && (search.is_empty()
-                || target.target.reading.values().any(|reading| {
-                    [&reading.title, &reading.statement, &reading.motivation]
-                        .iter()
-                        .any(|s| s.to_lowercase().contains(&search))
-                }))
+            let Some(source) = sources[&key].as_ref() else {
+                continue;
+            };
+            if source.public.kind == target.source.kind
+                && source.archive.sha256 == target.archive_sha256
+                && source.public.authors == target.source.authors
+                && self.prepared_reading_current(source, &target).await?
+                && (search.is_empty()
+                    || target.target.reading.values().any(|reading| {
+                        [&reading.title, &reading.statement, &reading.motivation]
+                            .iter()
+                            .any(|s| s.to_lowercase().contains(&search))
+                    }))
             {
                 rows.push(target);
             }
@@ -267,6 +311,11 @@ impl App {
         }) {
             return Err(CoreError::not_found("prepared target", identity));
         }
+        if let Some(source) = &source {
+            if !self.prepared_reading_current(source, &target).await? {
+                return Err(CoreError::not_found("prepared target", identity));
+            }
+        }
         Ok(target)
     }
 
@@ -275,13 +324,19 @@ impl App {
         work: &str,
         version: Option<u32>,
     ) -> CoreResult<PreparedPaperSource> {
-        self.prepared_source(work, version)
+        let source = self
+            .prepared_source(work, version)
             .await?
-            .map(|s| s.public)
-            .ok_or_else(|| CoreError::not_found("public paper source", work))
+            .ok_or_else(|| CoreError::not_found("public paper source", work))?;
+        let mut public = source.public.clone();
+        public.reading = self
+            .cached_public_source_reading(&source)
+            .await?
+            .map(|reading| reading.receipt);
+        Ok(public)
     }
 
-    async fn prepared_source(
+    pub(super) async fn prepared_source(
         &self,
         work: &str,
         version: Option<u32>,
@@ -328,8 +383,18 @@ impl App {
                     title: accepted.title.clone(),
                     authors: accepted.authors.iter().map(|a| a.name.clone()).collect(),
                     msc: accepted.msc.clone(),
+                    pdf: v.pdf.as_ref().map(|pdf| ReadingFile {
+                        bytes: pdf.bytes,
+                        sha256: pdf.sha256.clone(),
+                    }),
+                    pdf_url: v
+                        .pdf
+                        .as_ref()
+                        .map(|_| source_reading_pdf_url(work, v.number)),
+                    reading: None,
                 },
                 archive: v.archive.clone(),
+                pdf: v.pdf.clone(),
                 filename: v.filename.clone(),
             }));
         }
@@ -357,8 +422,15 @@ impl App {
                     .map(|a| a.name)
                     .collect(),
                 msc: paper.delivery.paper.msc,
+                pdf: Some(ReadingFile {
+                    bytes: paper.pdf.bytes,
+                    sha256: paper.pdf.sha256.clone(),
+                }),
+                pdf_url: Some(source_reading_pdf_url(work, paper.delivery.version)),
+                reading: None,
             },
             archive: paper.source,
+            pdf: Some(paper.pdf),
             filename: format!("{work}.zip"),
         }))
     }

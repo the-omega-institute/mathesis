@@ -116,6 +116,32 @@ it('refuses a downloaded package that differs from the target version digest', a
   });
 });
 
+it('opens the version-bound original PDF when the target source is derived text', async () => {
+  const pdf = '/api/v1/prepared-targets/sources/example-paper/pdf?version=2';
+  const derived: PreparedPaperTarget = {
+    ...row,
+    source: {
+      ...row.source,
+      reading: {
+        protocol: 'mathesis.published-pdf-text.v1',
+        receipt_sha256: '1'.repeat(64),
+        pdf_sha256: '2'.repeat(64),
+        pdf_url: pdf,
+      },
+    },
+  };
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({ preparedTarget: async () => derived }),
+  );
+  await screen.findByRole('heading', { name: 'A conditional window bound' });
+  await userEvent.click(screen.getByText('Mathematical source and prior work'));
+  expect(screen.getByRole('link', { name: 'Read the original manuscript' })).toHaveAttribute(
+    'href',
+    pdf,
+  );
+});
+
 it('can return to the first page after a source refresh invalidates its cursor', async () => {
   const list = vi.fn(async ({ before }: { before?: string }) => {
     if (before) throw new Error('prepared target cursor vanished; refresh the first page');

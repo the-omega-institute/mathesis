@@ -47,6 +47,8 @@ pub struct PreparedTargetRepository {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreparedTargetSource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading: Option<PreparedTargetSourceReading>,
     pub kind: PreparedSourceKind,
     pub url: String,
     pub path: String,
@@ -56,6 +58,15 @@ pub struct PreparedTargetSource {
     pub locator: String,
     pub authors: Vec<String>,
     pub prior_credit: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedTargetSourceReading {
+    pub protocol: String,
+    pub receipt_sha256: String,
+    pub pdf_sha256: String,
+    pub pdf_url: String,
 }
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -217,6 +228,18 @@ impl PreparedPaperTarget {
             && path(&s.path)
             && s.bytes > 0
             && s.bytes <= 4 * 1024 * 1024
+            && s.reading.as_ref().is_none_or(|reading| {
+                reading.protocol == super::PDF_READING_PROTOCOL
+                    && hex(&reading.receipt_sha256, 64)
+                    && hex(&reading.pdf_sha256, 64)
+                    && text(&reading.pdf_url, 2000)
+                    && s.path
+                        == super::source_reading_path(
+                            self.version,
+                            &reading.receipt_sha256,
+                            super::PDF_READING_TEXT_PATH,
+                        )
+            })
             && text(&s.locator, 4000)
             && text(&s.prior_credit, 20_000)
             && !s.authors.is_empty()

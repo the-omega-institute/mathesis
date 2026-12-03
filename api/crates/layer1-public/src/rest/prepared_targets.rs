@@ -9,6 +9,8 @@ pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/prepared-targets", get(list))
         .route("/prepared-targets/sources/{work}", get(source))
+        .route("/prepared-targets/sources/{work}/reading", get(reading))
+        .route("/prepared-targets/sources/{work}/pdf", get(pdf))
         .route("/prepared-targets/{identity}", get(target))
 }
 async fn list(
@@ -34,4 +36,21 @@ async fn source(
     Query(query): Query<SourceQuery>,
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(app.prepared_paper_source(&work, query.version).await?))
+}
+async fn reading(
+    State(app): AppState,
+    Path(work): Path<String>,
+    Query(query): Query<SourceQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.public_source_reading(&work, query.version).await?))
+}
+async fn pdf(
+    State(app): AppState,
+    Path(work): Path<String>,
+    Query(query): Query<SourceQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(super::papers::file_response(
+        app.public_source_pdf(&work, query.version).await?,
+        true,
+    ))
 }

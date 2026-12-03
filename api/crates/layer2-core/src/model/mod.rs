@@ -106,3 +106,5 @@ mod materials;
 pub use materials::*;
 mod shared_requests;
 pub use shared_requests::*;
+mod source_reading;
+pub use source_reading::*;

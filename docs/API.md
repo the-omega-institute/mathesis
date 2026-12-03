@@ -1531,6 +1531,33 @@ contribution once under the original proof author, retaining the library PR as
 an export link. An unmatched reference earns no imported point. Export remains
 optional for an independently eligible paper proof.
 
+### Source-bound preparations and cached PDF readings
+
+`GET /prepared-targets`, `GET /prepared-targets/{identity}` and
+`GET /prepared-targets/sources/{work}?version=N` expose eligible current public
+source preparations. The source metadata optionally includes a frozen PDF
+descriptor and a cached `mathesis.paper-source-reading.v1` receipt. Original text
+sources remain available even if a frozen PDF has not yet been compiled.
+
+`GET /prepared-targets/sources/{work}/reading?version=N` returns
+`{receipt, text}` only after the separate cheap cache worker prepared the reading.
+GET never launches extraction, compilation or a model. The receipt binds work,
+version, raw archive digest, frozen PDF bytes/hash and exact-version URL, text
+bytes/hash, actual Poppler version/options and page byte ranges/hashes. Text is
+bounded to 4 MiB and 500 pages. Missing, private, unconsented, stale or uncached
+sources return `not_found`; corrupt cached evidence returns `unavailable`.
+
+Derived preparations add optional `source.reading` containing `protocol`,
+`receipt_sha256`, `pdf_sha256` and `pdf_url`. Their source path is
+`derived/vN/<receipt-sha256>/source-reading.txt` at the recorded Git revision.
+Core joins the text against its own cached reading during import and rechecks
+source identity on public reads. Absent reading fields retain original-member
+semantics. See contract §37 for immutable cache and canonical receipt details.
+
+`GET /prepared-targets/sources/{work}/pdf?version=N` serves the same gated frozen
+PDF named by that receipt for every viewer. It never switches to an author's
+working/recompiled copy and performs no extraction.
+
 ### Shared request operations
 
 `PUT /api/v1/staff/formalization-requests/snapshot` is administrator-only and

@@ -53,3 +53,39 @@ whole identity. `GET /prepared-targets/sources/{work}?version=N` reads eligible
 source metadata directly by work ID. Missing/private/stale identities return
 `not_found`. These are read-only projections: they create no review, CMA, proof,
 claim or credit task and grant no downstream contribution authority.
+
+An eligible paper whose original source package is PDF-only or cannot be consumed
+as complete bounded UTF-8 members may use a mechanical reading of its frozen public
+PDF. One sequential worker prepares this local cache without a model, TeX, review
+or remote publication request. The existing MaterialsStore holds an immutable
+identity keyed by work, edition, raw archive digest, frozen PDF digest and
+`mathesis.published-pdf-text.v1`; its exact UTF-8 text is in GridFS. Normal readable
+source packages retain the original member path and do not invoke PDF extraction.
+Missing compiled PDFs do not hide otherwise eligible original text sources.
+
+`GET /prepared-targets/sources/{work}/reading?version=N` serves cached bytes only.
+`GET /prepared-targets/sources/{work}/pdf?version=N` always serves the gated frozen
+published PDF, including to signed-in authors whose working PDF was recompiled.
+The public source metadata may include the cached receipt. Both repeat the current
+edition, visibility, consent and raw/PDF digest gates. The receipt records the
+actual Poppler identity/options, text size/hash and page byte anchors from form-feed
+boundaries, with limits of 20 seconds, 4 MiB and 500 pages for text extraction.
+Missing, scanned, oversized or ambiguous inputs remain preparation gaps; private
+review data is never an extraction input. Immutable retries retain their original
+extractor fingerprint; only confirmed losing blob writes are discarded.
+
+Catalog keeps raw archive and PDF bytes intact and publishes the official reading
+separately at `derived/vN/<receipt-sha256>/source-reading.{txt,json}`. The receipt is
+canonical sorted-key JSON without a trailing newline; its file hash is the receipt
+identity. An optional `source.reading` binds protocol, receipt hash, frozen PDF hash
+and exact-version public PDF URL. Core imports a derived target only after joining
+its own cached receipt and exact text; arbitrary model text cannot replace it.
+Transient cache/blob failures preserve the previous complete target snapshot.
+Public target reads repeat that binding. The original-manuscript link opens the
+frozen PDF while the source URL still identifies the pinned Git derivative.
+Extraction is text-layer evidence, not OCR, an original source member or a proof;
+the preparation retains its packet-only rule and reports a source gap when symbols,
+figures or tables cannot be resolved from the supplied text. A PDF pin does not
+establish visual consultation. SDK staging puts the two files in a separate
+`source-readings/<work>/` output subtree, covered by the output seal, so paper
+metadata, per-paper manifests and immutable collection editions stay unchanged.

@@ -17,9 +17,14 @@ pub fn fetch_files(snapshot_root: &Path) -> Result<()> {
         let version = text(paper, "revision").unwrap_or_else(|| paper["version"].to_string());
         let dir = files_root.join(work_dir_name(&work)?);
         fs::create_dir_all(&dir)?;
+        // This is disposable fetched data, not published version history.
+        // Reusing a work directory must not carry an earlier reading forward.
+        if dir.join("derived").exists() {
+            fs::remove_dir_all(dir.join("derived"))?;
+        }
         let mut report = Map::new();
         report.insert("work".into(), Value::String(work.clone()));
-        report.insert("version".into(), Value::String(version));
+        report.insert("version".into(), Value::String(version.clone()));
         for (kind, key) in [("pdf", "pdf"), ("source", "source")] {
             let descriptor = paper
                 .get(key)
@@ -90,6 +95,18 @@ pub fn fetch_files(snapshot_root: &Path) -> Result<()> {
                 } else {
                     unpack_archive(&bytes, &manuscript)?;
                 }
+            }
+        }
+        if let Ok(version) = version.parse::<u64>() {
+            if let Some(receipt) = source_reading::acquire(
+                &client,
+                &snapshot.meta.api_base,
+                &work,
+                version,
+                &dir,
+                &Value::Object(report.clone()),
+            )? {
+                report.insert("source_reading".into(), receipt);
             }
         }
         write_json(&dir.join("fetch.json"), &Value::Object(report))?;
