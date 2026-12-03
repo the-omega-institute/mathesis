@@ -104,6 +104,8 @@ pub use collected_problem::*;
 
 mod materials;
 pub use materials::*;
+pub mod shared_proof_origin;
+pub use shared_proof_origin::*;
 mod shared_requests;
 pub use shared_requests::*;
 mod source_reading;
