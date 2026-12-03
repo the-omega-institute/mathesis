@@ -35,15 +35,67 @@ private def naturalNumeral (expr : Expr) : RenderM Nat := do
   guard (← liftM (isDefEq expr (mkNatLit value)))
   return value
 
+-- Match the same elaborated subject throughout a pure disjunction of natural-number equalities.
+private def naturalMembership (fuel : Nat) (expr : Expr) : RenderM (Expr × Array Nat) :=
+  collect fuel none #[] expr
+where
+  collect (fuel : Nat) (subject : Option Expr) (values : Array Nat)
+      (expr : Expr) : RenderM (Expr × Array Nat) := do
+    let fuel + 1 := fuel | failure
+    let expr := expr.consumeMData
+    match expr.getAppFn, expr.getAppArgs with
+    | .const `Or _, #[left, right] =>
+      let (subject, values) ← collect fuel subject values left
+      collect fuel (some subject) values right
+    | .const `Eq _, #[type, left, right] =>
+      guard (type == natType)
+      let left := left.consumeMData
+      let right := right.consumeMData
+      match subject with
+      | none =>
+        (do pure (left, values.push (← naturalNumeral right))) <|>
+          (do pure (right, values.push (← naturalNumeral left)))
+      | some subject =>
+        if left == subject then
+          pure (subject, values.push (← naturalNumeral right))
+        else
+          guard (right == subject)
+          pure (subject, values.push (← naturalNumeral left))
+    | _, _ => failure
+
+private def arrow? (expr : Expr) : MetaM (Option (Expr × Expr)) := do
+  let .forallE _ premise result _ := expr.consumeMData | return none
+  if result.hasLooseBVars || !(← isProp premise) then return none
+  return some (premise, result)
+
+private def splitImplications (fuel : Nat) (result : Expr) (premises : Array Expr) :
+    MetaM (Array Expr × Expr) := do
+  let fuel + 1 := fuel | return (premises, result)
+  let some (premise, rest) ← arrow? result | return (premises, result)
+  splitImplications fuel rest (premises.push premise)
+
+private def positiveBound? (body bound : Expr) : MetaM (Option Expr) := do
+  let some (premise, result) ← arrow? body | return none
+  let .const `LT.lt _ := premise.getAppFn | return none
+  let #[type, _, lower, upper] := premise.getAppArgs | return none
+  if type != natType || upper != bound then return none
+  if !(← isDefEq lower (mkNatLit 0)) then return none
+  if ← isDefEq premise (natOperation `Nat.lt lower bound) then return some result
+  return none
+
 -- Every renderer descent consumes fuel, including unfolding target-owned helpers.
 -- Reject overloaded operations whose instances change the natural-number interpretation.
-private def render (fuel outer : Nat) (boundNames : Variables) (expr : Expr) : RenderM String := do
+private def render (fuel outer : Nat) (boundNames : Variables) (expr : Expr)
+    (layout := false) : RenderM String := do
   let fuel + 1 := fuel | failure
   let recur := fun binding => render fuel binding boundNames
   let binary := fun binding token left right => do
     let left ← recur (binding + 1) left
     let right ← recur (binding + 1) right
-    pure (grouped outer binding (left ++ token ++ right))
+    let joiner := if layout && binding < 50 && left.length + right.length > 86 then
+      "\n" ++ token.trimAscii.toString ++ " "
+    else token
+    pure (grouped outer binding (left ++ joiner ++ right))
   let expr := expr.consumeMData
   match expr with
   | .fvar id =>
@@ -51,25 +103,40 @@ private def render (fuel outer : Nat) (boundNames : Variables) (expr : Expr) : R
     pure label
   | .lit (.natVal value) => pure (toString value)
   | .forallE name domain body binderInfo =>
-    if !body.hasLooseBVars && (← liftM (isProp domain)) then
-      binary 20 " \\Rightarrow " domain body
+    if let some (premise, result) ← liftM (arrow? expr) then
+      let (premises, result) ← liftM (splitImplications fuel result #[premise])
+      let binding := if premises.size == 1 then 21 else 41
+      let premises ← premises.mapM (recur binding)
+      let result ← render fuel 21 boundNames result layout
+      let joiner := if result.contains '\n' then " \\Rightarrow\n" else " \\Rightarrow "
+      pure (grouped outer 20 (String.intercalate " \\land " premises.toList ++ joiner ++ result))
     else
       guard (binderInfo.isExplicit && domain == natType)
       let label := binderLabel name boundNames
-      let body ← withLocalDecl name binderInfo domain fun bound =>
-        render fuel 0 (boundNames.push (bound.fvarId!, label)) (body.instantiate1 bound)
-      pure (grouped outer 10 ("\\forall " ++ label ++ "\\in\\mathbb{N},\\ " ++ body))
+      withLocalDecl name binderInfo domain fun bound => do
+        let body := body.instantiate1 bound
+        let positive ← liftM (positiveBound? body bound)
+        let set := if positive.isSome then "\\mathbb{N}_{>0}" else "\\mathbb{N}"
+        let body ← render fuel 0 (boundNames.push (bound.fvarId!, label)) (positive.getD body) layout
+        let joiner := if body.contains '\n' then ",\n" else ",\\ "
+        pure (grouped outer 10 ("\\forall " ++ label ++ "\\in" ++ set ++ joiner ++ body))
   | _ =>
     let .const name _ := expr.getAppFn | failure
     match name, expr.getAppArgs with
     | `True, #[] => pure "\\top"
     | `False, #[] => pure "\\bot"
     | `Not, #[arg] =>
-      let arg ← recur 70 arg
+      let arg ← render fuel 70 boundNames arg layout
       pure (grouped outer 70 ("\\neg " ++ arg))
     | `Iff, #[left, right] => binary 15 " \\Leftrightarrow " left right
     | `And, #[left, right] => binary 40 " \\land " left right
-    | `Or, #[left, right] => binary 30 " \\lor " left right
+    | `Or, #[left, right] =>
+      if let some (subject, values) ← liftM (naturalMembership fuel expr).run then
+        let subject ← recur 51 subject
+        let elements := String.intercalate ", " (values.toList.map toString)
+        pure (grouped outer 50 (subject ++ " \\in \\{" ++ elements ++ "\\}"))
+      else
+        binary 30 " \\lor " left right
     | `Eq, #[type, left, right] =>
       guard (type == natType)
       binary 50 " = " left right
@@ -110,12 +177,12 @@ private def render (fuel outer : Nat) (boundNames : Variables) (expr : Expr) : R
       let some targetModule := env.getModuleIdx? `Target | failure
       guard (env.getModuleIdxFor? name == some targetModule)
       let some unfolded ← liftM (unfoldDefinition? expr (ignoreTransparency := true)) | failure
-      recur outer unfolded
+      render fuel outer boundNames unfolded layout
 
 run_cmd liftTermElabM do
   let info ← getConstInfo `wishpool_target_prop
   let some proposition := info.value? | throwError "missing target proposition"
-  let latex ← (render 128 0 #[] proposition).run
+  let latex ← (render 128 0 #[] proposition (layout := true)).run
   IO.FS.writeFile "formula.txt" (latex.getD "")
 
 end Mathesis.Formula
