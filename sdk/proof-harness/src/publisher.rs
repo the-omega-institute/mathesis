@@ -13,6 +13,7 @@ use std::{
 };
 pub const REPO: &str = PROOF_REPOSITORY;
 const CAP: usize = 64 * 1024 * 1024;
+const UPLOAD_BAD_GATEWAY: &str = "release asset upload returned HTTP 502";
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
@@ -58,6 +59,13 @@ impl Github for Gh {
             .map_err(|e| e.to_string())?;
         if args.first().is_some_and(|s| s == "api") && diagnostic.contains("(HTTP 404)") {
             return Ok(None);
+        }
+        if args
+            .get(3)
+            .is_some_and(|url| url.starts_with("https://uploads.github.com/"))
+            && diagnostic.contains("(HTTP 502)")
+        {
+            return Err(UPLOAD_BAD_GATEWAY.into());
         }
         Err("GitHub operation failed or has an uncertain outcome; retain original identity and retry recovery".into())
     }
@@ -568,6 +576,126 @@ fn publish_route(
     )
 }
 
+fn create_paper_draft(
+    g: &mut impl Github,
+    repo: &str,
+    tag: &str,
+    anchor: &str,
+    title: &str,
+    notes: &std::path::Path,
+) -> Result<Value> {
+    let raw = call(
+        g,
+        &[
+            "api",
+            "--method",
+            "POST",
+            &format!("repos/{repo}/releases"),
+            "-f",
+            &format!("tag_name={tag}"),
+            "-f",
+            &format!("target_commitish={anchor}"),
+            "-f",
+            &format!("name={title}"),
+            "-F",
+            &format!("body=@{}", notes.display()),
+            "-F",
+            "draft=true",
+            "-f",
+            "make_latest=false",
+        ],
+    )?;
+    let saved: Value = serde_json::from_slice(&raw).map_err(|e| e.to_string())?;
+    require(
+        saved["draft"] == true && saved["tag_name"] == tag && saved["target_commitish"] == anchor,
+        "created draft differs from requested release",
+    )?;
+    Ok(saved)
+}
+
+fn upload_paper_assets(
+    g: &mut impl Github,
+    repo: &str,
+    release: &Value,
+    missing: &[String],
+    folder: &std::path::Path,
+) -> Result<Value> {
+    let id = release["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("missing paper release ID")?;
+    for name in missing {
+        // The names come from the publisher's fixed evidence file list.
+        let url =
+            format!("https://uploads.github.com/repos/{repo}/releases/{id}/assets?name={name}");
+        let content_type = if name == "kernel.log" {
+            "text/x-log; charset=utf-8"
+        } else {
+            "application/json"
+        };
+        let header = format!("Content-Type: {content_type}");
+        let path = folder.join(name);
+        let upload = [
+            "api",
+            "--method",
+            "POST",
+            &url,
+            "-H",
+            &header,
+            "--input",
+            path.to_str().ok_or("invalid evidence path")?,
+        ];
+        match call(g, &upload) {
+            Ok(_) => {}
+            Err(error) if error == UPLOAD_BAD_GATEWAY => {
+                // GitHub documents that a 502 can leave an empty starter. A
+                // completed upload must still pass the ordinary byte comparison.
+                let current = api(g, &format!("repos/{repo}/releases/{id}"))?;
+                require(
+                    current["id"] == id
+                        && current["draft"] == true
+                        && current["tag_name"] == release["tag_name"]
+                        && current["body"] == release["body"],
+                    "draft changed during asset upload",
+                )?;
+                let mut matching = list(&current, "assets")?
+                    .iter()
+                    .filter(|asset| asset["name"] == *name);
+                let asset = matching
+                    .next()
+                    .ok_or_else(|| format!("upload of {name} to draft {id} is unconfirmed"))?;
+                require(
+                    matching.next().is_none(),
+                    "duplicate release evidence asset",
+                )?;
+                if asset["state"] == "uploaded" {
+                    continue;
+                }
+                require(
+                    asset["state"] == "starter" && asset["size"].as_u64() == Some(0),
+                    "unexpected state of interrupted release asset",
+                )?;
+                let asset_id = asset["id"]
+                    .as_u64()
+                    .filter(|id| *id > 0)
+                    .ok_or("invalid release asset identity")?;
+                call(
+                    g,
+                    &[
+                        "api",
+                        "--method",
+                        "DELETE",
+                        &format!("repos/{repo}/releases/assets/{asset_id}"),
+                    ],
+                )?;
+                call(g, &upload)?;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    api(g, &format!("repos/{repo}/releases/{id}"))
+}
+
 // The same immutable release and partial-upload recovery path preserves both
 // proof receipts and target-only elaboration evidence.
 #[allow(clippy::too_many_arguments)]
@@ -603,6 +731,33 @@ fn publish_assets(
         ),
     )
     .map_err(|e| e.to_string())?;
+    if route.paper() {
+        // A new draft can be absent from both tag and inventory lookups. Continue
+        // with the ID returned by GitHub, including for partial-upload recovery.
+        let (release, missing) = match existing {
+            Some(saved) => (saved, missing),
+            None => {
+                let saved = create_paper_draft(
+                    g,
+                    repo,
+                    tag,
+                    anchor,
+                    title,
+                    &folder.path().join(record_name),
+                )?;
+                let missing = verify_release(g, repo, &saved, record, files, record_name)?;
+                (saved, missing)
+            }
+        };
+        let saved =
+            upload_paper_assets(g, repo, &release, &missing, folder.path()).map_err(|error| {
+                format!(
+                    "paper release {repo} tag {tag} ID {}: {error}",
+                    release["id"]
+                )
+            })?;
+        return finish_release(g, route, saved, record, files, record_name, tag);
+    }
     if existing.is_some() {
         let mut args = vec!["release".into(), "upload".into(), tag.into()];
         for name in missing {
@@ -651,9 +806,6 @@ fn publish_assets(
             .to_string_lossy()
             .into_owned(),
     ]);
-    if route.paper() {
-        args.extend(["--draft".into(), "--latest=false".into()]);
-    }
     g.call(&args)?.ok_or("release publication not confirmed")?;
     let saved = find_release(g, route, tag)?.ok_or("missing release after creation")?;
     finish_release(g, route, saved, record, files, record_name, tag)

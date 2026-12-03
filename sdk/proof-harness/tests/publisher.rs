@@ -23,6 +23,10 @@ struct Mock {
     closed_request: bool,
     uncertain_create: bool,
     fail_lookup: bool,
+    hide_draft_tag: bool,
+    interrupt_upload: bool,
+    bad_gateway_result: Option<&'static str>,
+    starter_id: Option<u64>,
     elaboration: Option<Vec<u8>>,
     registry: Option<Value>,
 }
@@ -48,6 +52,10 @@ fn fixture() -> Mock {
         closed_request: false,
         uncertain_create: false,
         fail_lookup: false,
+        hide_draft_tag: false,
+        interrupt_upload: false,
+        bad_gateway_result: None,
+        starter_id: None,
         elaboration: None,
         registry: None,
     };
@@ -113,7 +121,9 @@ impl Mock {
         self.calls
             .iter()
             .filter(|a| {
-                a.first().is_some_and(|s| s == "release") && a.get(1).is_some_and(|s| s == "create")
+                a.starts_with(&["release".into(), "create".into()])
+                    || (a.get(2).is_some_and(|s| s == "POST")
+                        && a.get(3).is_some_and(|s| s.ends_with("/releases")))
             })
             .count()
     }
@@ -127,6 +137,77 @@ impl Mock {
 impl Github for Mock {
     fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
         self.calls.push(args.to_vec());
+        if self.paper() && args.starts_with(&["api".into(), "--method".into(), "POST".into()]) {
+            let endpoint = args[3].as_str();
+            if endpoint == "repos/fixture/paper/releases" {
+                let field = |key: &str| args.iter().find_map(|arg| arg.strip_prefix(key)).unwrap();
+                let tag = field("tag_name=");
+                let anchor = field("target_commitish=");
+                assert!(args.iter().any(|arg| arg == "draft=true"));
+                assert!(args.iter().any(|arg| arg == "make_latest=false"));
+                let body = fs::read_to_string(field("body=@")).unwrap();
+                let record: Value = serde_json::from_str(&body).unwrap();
+                assert_eq!(record["execution"]["run_id"], 8);
+                self.saved = Some(json!({"id":11, "draft":true, "tag_name":tag,
+                    "target_commitish":anchor, "body":body, "assets":[], "author":{"login":"github-actions[bot]"},
+                    "html_url":"https://github.com/receipt"}));
+                if self.uncertain_create {
+                    return Err("publication uncertain".into());
+                }
+                return Ok(Some(
+                    serde_json::to_vec(self.saved.as_ref().unwrap()).unwrap(),
+                ));
+            }
+            let name = endpoint
+                .strip_prefix(
+                    "https://uploads.github.com/repos/fixture/paper/releases/11/assets?name=",
+                )
+                .expect("upload to the created release");
+            let content_type = if name == "kernel.log" {
+                "Content-Type: text/x-log; charset=utf-8"
+            } else {
+                "Content-Type: application/json"
+            };
+            assert_eq!(&args[4..7], ["-H", content_type, "--input"]);
+            assert_eq!(std::path::Path::new(&args[7]).file_name().unwrap(), name);
+            assert!(!self.assets.values().any(|(n, _)| n == name));
+            let id = self.assets.keys().last().copied().unwrap_or(0) + 1;
+            if let Some(state) = self.bad_gateway_result.take() {
+                match state {
+                    "starter" => {
+                        self.assets.insert(id, (name.to_owned(), vec![]));
+                        self.starter_id = Some(id);
+                    }
+                    "uploaded" => {
+                        self.assets
+                            .insert(id, (name.to_owned(), fs::read(&args[7]).unwrap()));
+                    }
+                    "conflicting bytes" => {
+                        self.assets
+                            .insert(id, (name.to_owned(), b"other receipt".to_vec()));
+                    }
+                    "absent" => {}
+                    _ => unreachable!(),
+                }
+                return Err("release asset upload returned HTTP 502".into());
+            }
+            self.assets
+                .insert(id, (name.to_string(), fs::read(&args[7]).unwrap()));
+            if self.interrupt_upload && self.assets.len() == 2 {
+                self.interrupt_upload = false;
+                return Err("upload outcome uncertain".into());
+            }
+            return Ok(Some(b"uploaded".to_vec()));
+        }
+        if args.get(2).is_some_and(|s| s == "DELETE") {
+            let id = self
+                .starter_id
+                .take()
+                .expect("only an empty starter can be deleted");
+            assert_eq!(args[3], format!("repos/fixture/paper/releases/assets/{id}"));
+            assert!(self.assets.remove(&id).unwrap().1.is_empty());
+            return Ok(Some(vec![]));
+        }
         if args.get(2).is_some_and(|s| s == "PATCH") && self.paper() {
             self.saved.as_mut().unwrap()["draft"] = false.into();
             return Ok(Some(b"published".to_vec()));
@@ -214,6 +295,12 @@ impl Github for Mock {
         if path.ends_with("/zip") {
             return Ok(Some(self.raw.clone()));
         }
+        if path.contains("/releases/tags/")
+            && self.hide_draft_tag
+            && self.saved.as_ref().is_some_and(|r| r["draft"] == true)
+        {
+            return Ok(None);
+        }
         if path.contains("/releases/tags/") || path.ends_with("/releases/11") {
             if self.fail_lookup {
                 return Err("lookup uncertain".into());
@@ -223,7 +310,7 @@ impl Github for Mock {
                 v["assets"] = json!(
                     self.assets
                         .iter()
-                        .map(|(id, (name, bytes))| json!({"id":id,"name":name,"size":bytes.len()}))
+                        .map(|(id, (name, bytes))| json!({"id":id,"name":name,"size":bytes.len(),"state":if self.starter_id == Some(*id) {"starter"} else {"uploaded"}}))
                         .collect::<Vec<_>>()
                 );
                 serde_json::to_vec(&v).unwrap()
@@ -353,16 +440,52 @@ fn paper_fixture(auto_merge: bool) -> Mock {
 }
 
 #[test]
+fn paper_publishes_when_new_draft_is_not_listed_by_tag_or_inventory() {
+    let mut mock = paper_fixture(false);
+    mock.hide_draft_tag = true;
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    publisher::run_paper(&mut mock, &event, "fixture/paper", &"c".repeat(40)).unwrap();
+    assert_eq!(mock.creates(), 1);
+    assert_eq!(mock.saved.as_ref().unwrap()["draft"], false);
+    assert_eq!(mock.assets.len(), 4);
+}
+
+#[test]
+fn paper_upload_reads_back_bad_gateway_outcomes_before_retry_or_publish() {
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    for state in ["starter", "uploaded", "conflicting bytes", "absent"] {
+        let mut mock = paper_fixture(false);
+        mock.bad_gateway_result = Some(state);
+        mock.hide_draft_tag = true;
+        let result = publisher::run_paper(&mut mock, &event, "fixture/paper", &"c".repeat(40));
+        let published = matches!(state, "starter" | "uploaded");
+        assert_eq!(result.is_ok(), published, "{state}: {result:?}");
+        assert_eq!(mock.creates(), 1);
+        assert_eq!(mock.saved.as_ref().unwrap()["draft"], !published);
+        let deletions = mock
+            .calls
+            .iter()
+            .filter(|cmd| cmd.get(2).is_some_and(|s| s == "DELETE"))
+            .count();
+        assert_eq!(deletions, usize::from(state == "starter"));
+        if state == "absent" {
+            assert!(result.unwrap_err().contains("ID 11"));
+            assert!(mock.assets.is_empty());
+        }
+    }
+}
+
+#[test]
 fn paper_proof_publishes_before_merge_and_recovers_original_assets() {
     for auto_merge in [false, true] {
         let mut mock = paper_fixture(auto_merge);
         let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
         let run =
             |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
-        mock.uncertain_create = true;
+        mock.interrupt_upload = true;
         assert!(run(&mut mock).is_err());
         let original = mock.saved.as_ref().unwrap()["body"].clone();
-        mock.assets.remove(&4);
+        assert_eq!(mock.assets.len(), 2);
         run(&mut mock).unwrap();
         assert_eq!(mock.creates(), 1);
         assert_eq!(mock.merges(), usize::from(auto_merge));
@@ -388,7 +511,7 @@ fn paper_publication_and_recovery_use_durable_author_id_after_rename() {
     assert!(run(&mut mock).is_err());
     let record = mock.saved.as_ref().unwrap()["body"].clone();
     mock.pr["user"]["login"] = "renamed-again-before-recovery".into();
-    mock.assets.remove(&4);
+    assert!(mock.assets.is_empty());
     run(&mut mock).unwrap();
     assert_eq!(mock.creates(), 1);
     assert_eq!(mock.saved.as_ref().unwrap()["body"], record);
@@ -439,7 +562,7 @@ fn paper_elaboration_preserves_the_original_record_and_recovers_without_credit()
     mock.uncertain_create = true;
     assert!(run(&mut mock).is_err());
     let saved = mock.saved.as_ref().unwrap()["body"].clone();
-    mock.assets.remove(&2);
+    assert!(mock.assets.is_empty());
     run(&mut mock).unwrap();
     assert_eq!(mock.creates(), 1);
     assert_eq!(mock.merges(), 0);
