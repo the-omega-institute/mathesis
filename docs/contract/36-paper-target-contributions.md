@@ -227,7 +227,8 @@ pinned environment used for target elaboration. The separate
 with the exact Lean SHA-256 and a LaTeX string, or `null` for an unsupported
 expression. The command checks the closed proposition before rendering and
 fails if the input or environment fails elaboration. The formula is display
-data. The original Lean proposition and admission assets govern verification.
+data. Literal newlines mark recommended display breaks between logical
+parts. The original Lean proposition and admission assets govern verification.
 
 Configure the **Mathesis paper proof** check on the protected default
 branch. Set `auto_merge` to enable squash merge for eligible proofs when

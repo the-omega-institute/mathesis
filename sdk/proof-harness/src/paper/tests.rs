@@ -60,6 +60,30 @@ async fn real_lean_formulas_bind_exact_inputs_and_omit_unsupported_expressions()
     save(directory, "add-zero.lean", ADD_ZERO);
     save(directory, "existential.lean", unsupported);
     save(directory, "nonstandard-order.lean", nonstandard_order);
+    let nested_equalities = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, (n = 1 ∨ 2 = n) ∨ (n = 3 ∨ n = 4)\n",
+    );
+    let different_subjects = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, n = 1 ∨ n + 1 = 2\n",
+    );
+    let nonnumeral_value = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, n = 1 ∨ n = 1 + 1\n",
+    );
+    save(directory, "nested-equalities.lean", nested_equalities);
+    save(directory, "different-subjects.lean", different_subjects);
+    save(directory, "nonnumeral-value.lean", nonnumeral_value);
+
+    let structured = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ¬ (∀ n : Nat, 0 < n → ",
+        "((∀ p : Nat, p < n → p ∣ n → 2 ≤ p) ↔ n ^ 2 % 5 = 1 ∨ n ^ 2 % 5 = 4))\n",
+    );
+    save(directory, "structured.lean", structured);
+    let open_lower_bound = "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∀ n : Nat, 1 < n → n = n\n";
+    save(directory, "open-lower-bound.lean", open_lower_bound);
 
     let actual = formulas(directory, &workspace).await.unwrap();
     assert_eq!(
@@ -69,8 +93,23 @@ async fn real_lean_formulas_bind_exact_inputs_and_omit_unsupported_expressions()
             "environment": environment,
             "environment_files": files,
             "targets": {
+                "structured": {
+                    "target_sha256": digest(structured),
+                    "latex": concat!(
+                        r"\neg \left(\forall n\in\mathbb{N}_{>0},", "\n",
+                        r"\left(\forall p\in\mathbb{N},\ p < n \land p \mid n \Rightarrow 2 \le p\right)", "\n",
+                        r"\Leftrightarrow n^{2} \bmod 5 \in \{1, 4\}\right)"
+                    ),
+                },
+                "open-lower-bound": {
+                    "target_sha256": digest(open_lower_bound),
+                    "latex": r"\forall n\in\mathbb{N},\ 1 < n \Rightarrow n = n",
+                },
                 "add-zero": {"target_sha256": digest(ADD_ZERO), "latex": r"\forall n\in\mathbb{N},\ n + 0 = n"},
+                "different-subjects": {"target_sha256": digest(different_subjects), "latex": r"\forall n\in\mathbb{N},\ n = 1 \lor n + 1 = 2"},
                 "existential": {"target_sha256": digest(unsupported), "latex": null},
+                "nested-equalities": {"target_sha256": digest(nested_equalities), "latex": r"\forall n\in\mathbb{N},\ n \in \{1, 2, 3, 4\}"},
+                "nonnumeral-value": {"target_sha256": digest(nonnumeral_value), "latex": r"\forall n\in\mathbb{N},\ n = 1 \lor n = 1 + 1"},
                 "modulo-in-addition": {"target_sha256": digest(modulo_in_addition), "latex": r"1 + \left(1 \bmod 2\right) = 2"},
                 "nonstandard-order": {"target_sha256": digest(nonstandard_order), "latex": null},
                 "zero-modulus": {"target_sha256": digest(zero_modulus), "latex": null},

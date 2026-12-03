@@ -109,6 +109,11 @@ The renderer currently handles natural-number quantifiers, basic propositional
 connectives, equality, order, primality, divisibility, addition,
 remainders with a positive numeral as divisor, and powers. It unfolds definitions from the target file and keeps Mathlib
 definitions such as primality as named operators.
+Long propositions can include literal newlines at logical boundaries. A
+viewer can treat these as line breaks when rendering the formula. The
+renderer uses a positive natural-number domain for quantified positivity
+guards, combines chained premises, and uses a finite set for disjunctions of
+equalities between the same natural-number expression and numerals.
 
 The registry requires the original statement and explicit definitions,
 hypotheses, conclusion, correspondence and scope review. State absent
