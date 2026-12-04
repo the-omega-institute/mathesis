@@ -2,7 +2,9 @@
 
 Product direction update (2026-12-03): Mathesis manages a public GitHub repository
 for each published paper. The intended services are seed-based ongoing exploration
-and independent preprint publication; see [the revised design](EXPLORATION_AND_PREPRINT.md).
+and independent preprint publication; see the [implementation design](RESEARCH_SERVICE_PLAN.md)
+and the [historical candidate](EXPLORATION_AND_PREPRINT.md). The design incorporates the
+prior sshx thinking conclusions; its proposed product defaults are not user approvals.
 This document describes the `e199fb1` implementation: a submission-bound private
 workspace, repository URL and archive exports. It is an incremental foundation,
 not the completed exploration/preprint or automatic repository integration.
@@ -45,11 +47,17 @@ visibility, workspace grants and GitHub access are separate controls. Only the
 submitting author revises and confirms manuscript source, as before. Every invited
 member can read all shared resource history; keep author-only material outside it.
 
-Use a **private GitHub repository** for unpublished work and full dossiers. For a
-public repository, give direct write access to maintainers, protect the default
-branch and require reviewed pull requests. GitHub interaction limits can constrain
-outside issues/PRs. Public files can still be read and forked when contributions
-are closed. Access controls cannot make already-published information confidential.
+For these legacy manual exports, a full dossier needs a private destination;
+an optional private repository is not the platform's paper-repository workflow.
+The planned service keeps private research on Mathesis and sends authorized versions
+to its managed public repository. Give public write access to maintainers and
+configure branch protection; ordinary author edits need no second approver.
+[GitHub PR controls](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/disabling-pull-requests)
+can disable pull requests entirely or restrict them to collaborators. In an
+organization, that setting means Write/Maintain/Admin, not Mathesis workspace
+membership. Issues/discussions have separate settings. Integration must read back
+actual organization/API support and configuration. Public files can still be read
+and forked when contributions are closed; access controls cannot restore secrecy.
 
 Automatic sync is a separate GitHub App integration requiring explicit repository
 selection, installation-scoped contents/PR permissions, protected-branch handling,

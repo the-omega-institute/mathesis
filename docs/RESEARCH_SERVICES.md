@@ -4,6 +4,10 @@ The [research workspace](RESEARCH_WORKSPACES.md) adds an explicitly shared,
 versioned resource library beside each manuscript. Inviting a collaborator never
 grants private review access. Repository archives retain source binding and
 attribution; a GitHub URL is a link rather than a repository authorization.
+The [research service implementation design](RESEARCH_SERVICE_PLAN.md) specifies
+the proposed independent seed exploration, preprint lifecycle and connection to
+the platform-managed public paper repositories. Its future contracts and defaults
+are distinct from the current implementation described here.
 
 Mathesis is a mathematical research archive with review as a core service.
 Readers discover papers and conjectures. Authors receive an Orchestra review;

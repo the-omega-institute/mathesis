@@ -351,8 +351,12 @@ The next service model separates ongoing exploration from a one-line seed,
 independent preprint publication and review/verification. Mathesis-managed public
 paper repositories receive explicitly authorized publication versions. See the
 [requirements baseline](docs/RESEARCH_SERVICE_REQUIREMENTS.md) and the
-[exploration and preprint design](docs/EXPLORATION_AND_PREPRINT.md) for the proposed
-flow, authorship/rights boundaries and integration with automatic repository creation.
+[research service implementation design](docs/RESEARCH_SERVICE_PLAN.md) for source
+seams, durable execution, release and rights boundaries, GitHub integration,
+migration and phased acceptance. The design incorporates six prior sshx thinking
+conclusions; proposed product defaults remain recommendations. The
+[earlier candidate](docs/EXPLORATION_AND_PREPRINT.md) is retained for context.
+These documents do not claim the new services or integration are implemented.
 
 Every submission has a private [research workspace](docs/RESEARCH_WORKSPACES.md)
 for versioned literature, notes, media links and formalization resources. Invite

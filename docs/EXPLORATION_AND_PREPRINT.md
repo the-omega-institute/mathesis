@@ -1,15 +1,18 @@
 # 从一句话探索到公开 preprint
 
 需求基线见 [研究服务需求清单](RESEARCH_SERVICE_REQUIREMENTS.md)。本文是候选
-方案；其中默认公开策略、具体对象模型和许可/收存建议仍需设计论证，不能视为
-用户已逐项确认的要求。后续按用户指定的 `sshx` 流程形成可追踪的正式方案。
+方案；其中默认公开策略、具体对象模型和许可/收存建议不能视为用户已逐项确认
+的要求。2026-12-04 的 [研究服务实施设计](RESEARCH_SERVICE_PLAN.md) 已依据实际
+sshx 六席结论与批准方向补齐任务/预算/发布/协作接缝；后续实现以该设计为入口，
+本文保留历史候选。此更新不表示新服务或整轮独立审阅已经完成。
 
 状态：产品与架构提案，2026-12-03。依据用户补充的产品约束编写：
 Mathesis 提供持续研究探索与 preprint 服务；平台管理每篇论文对应的公开
 GitHub 仓库。本文不声称下述流程已经实现，不修改当前录用 policy、私有稿件
 访问规则或现有稿件的公开授权。
 
-当前检查的源码基于 `e3c4d0a`，研究工作区实现为 `e199fb1`。这个版本的
+原候选检查的源码基于 `e3c4d0a`，研究工作区实现为 `e199fb1`；正式设计已重核
+`f582626` 基线。原候选观察的
 `Submission` 要求稿件结构与数学陈述，公共 Lean target 仍依赖已录用公开 record；
 NyxID 身份模型只投影 subject/name/email/picture，未投影经过验证的 GitHub
 provider user id。未在该检出版本发现自动建库适配器。其他并行升级中的自动建库
@@ -140,11 +143,16 @@ provenance/                 发布摘要、贡献归属与修订关系
 | 谁能合并主线 | 作者维护者及明确指定的协作者；平台保留必要运营/申诉权限 |
 | 外部贡献 | 作者可选择接受或不接受提案；即使接受 PR，也没有直接写或自动合并权 |
 | 谁能改作者/许可/正式发布版本 | 有相应权利的负责人明确批准，服务端校验；普通代码写权限不等于发布授权 |
-| 不开放协作 | 关闭平台提案入口、GitHub issues/discussions，按需用 interaction limits 或归档；不能据此保证 GitHub PR 全面不可提交 |
+| 不开放协作 | 关闭平台提案入口；GitHub 可禁用 Pull requests 或设 Collaborators only，issues/discussions 分设；公开读取/fork 不受该设置撤销 |
 
-主线与 release/tag 使用 rulesets/branch protection，要求变更检查与作者审阅；
-CODEOWNERS 只有配合强制审核规则才产生合并约束。具体可用规则受 GitHub 方案
-与组织设置影响，应在自动配置后读取并验证实际生效状态。禁止自动接受未知
+2026-12-04 更正：[GitHub 官方 PR 控制](https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/enabling-features-for-your-repository/disabling-pull-requests)
+支持完全禁 PR 或仅协作者；组织中后者指 Write/Maintain/Admin，不等于平台成员。
+实际 API/方案/组织配置待接入验证，不能把产品设置支持写成现网已经生效。
+
+主线与 release/tag 使用 rulesets/branch protection，配置必要检查；作者可自行
+合并日常修改，不强制第二人审批。CODEOWNERS 只有配合强制审核规则才产生合并
+约束。具体可用规则及 bypass 受 GitHub 方案与组织设置影响，应在自动配置后读取
+并验证实际生效状态。禁止自动接受未知
 贡献者的修改；运行外部代码的检查器不持有发布/部署密钥。
 
 通过 NyxID 登录 GitHub 的用户可以简化绑定，但需要 NyxID 提供可信的 provider
