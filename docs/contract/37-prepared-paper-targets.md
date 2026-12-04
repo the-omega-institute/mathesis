@@ -24,7 +24,15 @@ authors and prior credit; exact proposed Lean source and hash, pinned environmen
 bilingual title, statement, motivation, credit and contribution; reviewed priority,
 rationale and dependencies; original preparation keys and evidence hashes; and a
 safe public package path and hash. It has no raw audit, private review, provider
-log, owner-admission, elaboration, proof or score field. The parser checks hashes
+log, owner-admission, proof or score field; the only elaboration information is the
+optional template statement check below. An entry may carry an optional `template`
+(`mathesis.formalization-target-template.v1`) holding the audited unified field set
+(definitions, domains, quantifiers, assumptions, conclusions, boundaries,
+nonvacuity, why_useful, prerequisites), role, formalization status, coverage scope
+and a Lean statement-elaboration check (closed-Prop guard, exact target hash, or
+`pending`). Role and status must agree with the target kind. A passed statement
+check is not a proof, admission, receipt or credit, and the API does not itself
+elaborate; entries without `template` are unchanged. The parser checks hashes
 and shape; the Catalog source-first validator owns mathematical correspondence.
 The API does not independently certify the candidate's mathematics or elaborate
 Lean during index import.

@@ -134,6 +134,135 @@ pub struct PreparedTargetPackage {
     pub sha256: String,
 }
 
+pub const PREPARED_TEMPLATE_SCHEMA: &str = "mathesis.formalization-target-template.v1";
+pub const PREPARED_TEMPLATE_CHECKER: &str = "mathesis.target-elaboration.v1";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparedTemplateRole {
+    MainResult,
+    KeyLemma,
+    OtherResult,
+    OpenQuestion,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparedTemplateStatus {
+    AwaitingFormalization,
+    Open,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedTemplateFields {
+    pub definitions: String,
+    pub domains: String,
+    pub quantifiers: String,
+    pub assumptions: String,
+    pub conclusions: String,
+    pub boundaries: String,
+    pub nonvacuity: String,
+    pub why_useful: String,
+    pub prerequisites: String,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparedTemplateCoverageState {
+    New,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparedTemplateCoverageScope {
+    PaperRepositoryTargets,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparedTemplateExternal {
+    NotChecked,
+    Checked,
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedTemplateCoverage {
+    pub state: PreparedTemplateCoverageState,
+    pub checked: Vec<PreparedTemplateCoverageScope>,
+    pub external: PreparedTemplateExternal,
+}
+/// A statement-elaboration reading only; never a proof, admission or receipt.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum PreparedTemplateLeanCheck {
+    Passed {
+        checker: String,
+        target_sha256: String,
+        closed_prop_guard: bool,
+        checked_at: DateTime<Utc>,
+    },
+    Pending {},
+}
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedTargetTemplate {
+    pub schema: String,
+    pub role: PreparedTemplateRole,
+    pub status: PreparedTemplateStatus,
+    pub fields: PreparedTemplateFields,
+    pub coverage: PreparedTemplateCoverage,
+    pub lean_check: PreparedTemplateLeanCheck,
+}
+
+impl PreparedTargetTemplate {
+    fn validate(&self, kind: PreparedTargetKind, target_sha256: &str) -> CoreResult<()> {
+        let open = kind == PreparedTargetKind::OpenQuestion;
+        if self.schema != PREPARED_TEMPLATE_SCHEMA {
+            return Err(CoreError::invalid("unsupported prepared target template"));
+        }
+        if (self.status == PreparedTemplateStatus::Open) != open
+            || (self.role == PreparedTemplateRole::OpenQuestion) != open
+        {
+            return Err(CoreError::invalid(
+                "prepared target template role or status contradicts target kind",
+            ));
+        }
+        let f = &self.fields;
+        if ![
+            &f.definitions,
+            &f.domains,
+            &f.quantifiers,
+            &f.assumptions,
+            &f.conclusions,
+            &f.boundaries,
+            &f.nonvacuity,
+            &f.why_useful,
+            &f.prerequisites,
+        ]
+        .iter()
+        .all(|v| text(v, 20_000))
+        {
+            return Err(CoreError::invalid("invalid prepared target template field"));
+        }
+        let checked = &self.coverage.checked;
+        let unique: BTreeSet<_> = checked.iter().map(|c| *c as u8).collect();
+        if checked.is_empty() || checked.len() > 8 || unique.len() != checked.len() {
+            return Err(CoreError::invalid(
+                "invalid prepared target template coverage",
+            ));
+        }
+        if let PreparedTemplateLeanCheck::Passed {
+            checker,
+            target_sha256: sha,
+            closed_prop_guard,
+            ..
+        } = &self.lean_check
+            && (checker != PREPARED_TEMPLATE_CHECKER || sha != target_sha256 || !closed_prop_guard)
+        {
+            return Err(CoreError::invalid(
+                "prepared target template Lean check does not match its target",
+            ));
+        }
+        Ok(())
+    }
+}
+
 /// A public-safe whitelist. Raw audits, review letters and provider logs have no field.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -149,6 +278,8 @@ pub struct PreparedPaperTarget {
     pub selection: PreparedTargetSelection,
     pub provenance: PreparedTargetProvenance,
     pub package: PreparedTargetPackage,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub template: Option<PreparedTargetTemplate>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,6 +479,9 @@ impl PreparedPaperTarget {
                     .is_some_and(|id| !target_identity(id) || id == &self.identity)
         }) {
             return Err(CoreError::invalid("invalid prepared target dependency"));
+        }
+        if let Some(template) = &self.template {
+            template.validate(t.kind, &t.sha256)?;
         }
         Ok(())
     }

@@ -7,6 +7,26 @@ export const zh: Record<string, string> = {
   'First page': '第一页',
   'Open mathematical question': '待解决的数学问题',
   'Statement prepared': '命题已准备',
+  'Key lemma': '关键引理',
+  'Other result': '其他结果',
+  'Lean statement check passed': 'Lean 命题表述核对已通过',
+  'Lean statement check pending': 'Lean 命题表述核对待完成',
+  'checked on {date}': '核对于 {date}',
+  'This checks that the statement elaborates as a closed proposition. It is not a proof.':
+    '这只核对该命题能否作为封闭命题通过 Lean 解析，并不是证明。',
+  "New relative to this paper repository's targets; external libraries not yet checked.":
+    '相对于本论文仓库的目标是新的；尚未核对外部库。',
+  "New relative to this paper repository's targets; external libraries checked.":
+    '相对于本论文仓库的目标是新的；已核对外部库。',
+  'Statement template': '命题模板',
+  Definitions: '定义',
+  Domains: '论域',
+  Quantifiers: '量词',
+  Hypotheses: '假设',
+  Conclusion: '结论',
+  'Boundary cases': '边界情形',
+  'Non-vacuity': '非平凡性',
+  'Why formalize': '形式化的理由',
   'Why formalize this result': '形式化这个结果的价值',
   'You can read or download this proposed statement. Proof submissions open once its Lean statement has been checked.':
     '可先阅读或下载这个命题；Lean 表述核对完成后，才开放证明提交。',
