@@ -4,6 +4,8 @@ use super::*;
 
 mod source_restore;
 pub use source_restore::SourceRestoreRecovery;
+mod host_preflight;
+pub use host_preflight::HostPreflightRecovery;
 
 pub const SCHEMA: &str = "mathesis.material-policy.v1";
 
@@ -49,6 +51,13 @@ pub enum Action {
     ResumeSourceRestore {
         state: Value,
         recovery: Option<SourceRestoreRecovery>,
+        observed_at: String,
+    },
+    ResumeHostPreflight {
+        state: Value,
+        recovery: Option<HostPreflightRecovery>,
+        handoff_json: Option<String>,
+        toolchain_image: String,
         observed_at: String,
     },
     AdaptTemplate {
@@ -248,6 +257,13 @@ pub fn decide(request: Request) -> Result<Value> {
             recovery,
             observed_at,
         } => source_restore::resume(state, recovery, observed_at),
+        Action::ResumeHostPreflight {
+            state,
+            recovery,
+            handoff_json,
+            toolchain_image,
+            observed_at,
+        } => host_preflight::resume(state, recovery, handoff_json, toolchain_image, observed_at),
     }
 }
 

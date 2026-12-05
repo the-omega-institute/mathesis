@@ -6,6 +6,7 @@ import { useEffect } from 'react';
 import { SharedLibraryGraph } from '../components/SharedLibraryGraph';
 import { SharedRequests } from '../components/SharedRequests';
 import { FormalizationNav } from '../components/FormalizationNav';
+import { PreparedTargets, PreparedTargetDetail } from '../components/PreparedTargets';
 
 export function FormalizationsPage({
   msc,
@@ -21,7 +22,8 @@ export function FormalizationsPage({
   view?: 'list';
 }) {
   const { route, navigate } = useRouter();
-  const selected = route.kind === 'formalizations' && (route.request || route.target);
+  const selected =
+    route.kind === 'formalizations' && (route.request || route.target || route.prepared);
   useEffect(() => {
     if (route.kind === 'research_graph')
       navigate({ kind: 'formalizations', focus, q, before }, { replace: true });
@@ -49,7 +51,14 @@ export function FormalizationsPage({
       ) : null}
       <FormalizationNav active={view === 'list' ? 'requests' : 'graph'} />
       {view === 'list' ? (
-        <SharedRequests initialQuery={q} />
+        route.kind === 'formalizations' && route.prepared ? (
+          <PreparedTargetDetail identity={route.prepared} />
+        ) : (
+          <>
+            {!selected ? <PreparedTargets initialQuery={q} /> : null}
+            <SharedRequests initialQuery={q} />
+          </>
+        )
       ) : (
         <>
           {!focus || focus.startsWith('module:') || focus.startsWith('library:') ? (

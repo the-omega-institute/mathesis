@@ -305,6 +305,17 @@ fn render_is_byte_deterministic() {
     collect_files(&a, &a, &mut ma, false).unwrap();
     collect_files(&b, &b, &mut mb, false).unwrap();
     assert_eq!(ma, mb);
+    let profile = fs::read_to_string(a.join("profile/README.md")).unwrap();
+    for name in ["catalog", "contribute", "formalization", "paper-template"] {
+        assert!(profile.contains(&format!("https://github.com/org/{name}")));
+        assert!(!profile.contains(&format!(
+            "https://github.com/the-omega-institute/mathesis-{name}"
+        )));
+    }
+    let site = fs::read_to_string(a.join("site/index.html")).unwrap();
+    for name in ["catalog", "formalization"] {
+        assert!(site.contains(&format!("https://github.com/org/{name}")));
+    }
 }
 
 #[test]
@@ -671,6 +682,7 @@ fn atomic_replace_keeps_unrelated_previous_directory() {
 #[test]
 fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
     let root = temp("concept-doi");
+    let historical_source = "https://github.com/mathesis-papers/formalization/blob/abc/A.lean";
     fs::create_dir_all(root.join("raw/proofs")).unwrap();
     let meta = SnapshotMeta {
         schema_version: "1".into(),
@@ -693,7 +705,7 @@ fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
             "id":"concept-work", "revision":"2", "title":"Concept", "abstract":"A",
             "authors":[{"name":"Author"}], "license":"CC-BY-4.0",
             "concept_doi":"10.1234/concept", "archive":{"doi":"10.1234/version"},
-            "lean":{"url":"https://github.com/x/y/blob/abc/A.lean","revision":"abc"},
+            "lean":{"url":historical_source,"revision":"abc"},
             "published_on":"2026-11-11T00:00:00Z", "pdf":{"url":"/pdf"}, "source":{"url":"/source"}
         }]),
     )
@@ -701,9 +713,25 @@ fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
     write_json(&root.join("raw/papers.json"), &json!([])).unwrap();
     write_json(&root.join("raw/opportunities.json"), &json!([])).unwrap();
     let out = temp("concept-doi-output");
-    render(&root, &out, "org", "Mathesis", "https://site", None).unwrap();
+    render(
+        &root,
+        &out,
+        "mathesis-papers",
+        "Mathesis",
+        "https://site",
+        None,
+    )
+    .unwrap();
     let works = read_json(&out.join("catalog/works.json")).unwrap();
     assert_eq!(works["works"][0]["concept_doi"], "10.1234/concept");
+    assert_eq!(works["works"][0]["lean_source"]["url"], historical_source);
+    let profile = fs::read_to_string(out.join("profile/README.md")).unwrap();
+    for name in ["catalog", "contribute", "formalization", "paper-template"] {
+        assert!(profile.contains(&format!(
+            "https://github.com/the-omega-institute/mathesis-{name}"
+        )));
+        assert!(!profile.contains(&format!("https://github.com/mathesis-papers/{name}")));
+    }
     let paper = read_json(&out.join("papers/concept-work/paper.json")).unwrap();
     assert!(paper.get("nodes").is_none());
     assert!(paper["files"]["pdf"].get("path").is_some());
@@ -726,6 +754,12 @@ fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
     archive_snapshot.accepted[0]["version"] = json!(0);
     assert!(publishing::archive_index(&archive_snapshot).is_err());
     let html = fs::read_to_string(out.join("site/index.html")).unwrap();
+    for name in ["catalog", "formalization"] {
+        assert!(html.contains(&format!(
+            "https://github.com/the-omega-institute/mathesis-{name}"
+        )));
+        assert!(!html.contains(&format!("https://github.com/mathesis-papers/{name}")));
+    }
     assert!(html.contains("https://site/papers/concept-work?version=2"));
     assert!(!html.contains("https://papers.trureturing.org/concept-work/"));
     assert!(html.contains("2026-11-12T00:00:00Z"));
@@ -743,7 +777,7 @@ fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
     render(
         &root,
         &out,
-        "org",
+        "mathesis-papers",
         "Mathesis",
         "https://site",
         Some(&mapping),
@@ -754,6 +788,11 @@ fn render_records_concept_doi_and_file_schema_without_embedded_nodes() {
         fs::read_to_string(out.join("site/index.html"))
             .unwrap()
             .contains("https://papers.trureturing.org/concept-work/")
+    );
+    assert!(
+        fs::read_to_string(out.join("site/index.html"))
+            .unwrap()
+            .contains("https://github.com/mathesis-papers/concept-work")
     );
     assert!(
         fs::read_to_string(out.join("site/doi/10.1234/version/index.html"))

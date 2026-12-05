@@ -3489,6 +3489,122 @@ async fn curated_problem_collection_is_idempotent_and_public_against_mongo() {
 }
 
 #[tokio::test]
+async fn prepared_target_sidecar_is_durable_atomic_and_separate_from_proof_admission() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let feed = parse_prepared_targets_index(include_bytes!(
+        "../../../../fixtures/prepared-paper-targets-index.json"
+    ))
+    .unwrap();
+    let snapshot = PreparedTargetsSnapshot {
+        revision: 1,
+        observed_at: Some(feed.generated_at),
+        targets: feed.targets,
+    };
+    let proof_feed: serde_json::Value = serde_json::from_slice(include_bytes!(
+        "../../../../fixtures/paper-targets-catalog-feed.json"
+    ))
+    .unwrap();
+    let proof_snapshot = PaperTargetsSnapshot {
+        revision: 1,
+        observed_at: snapshot.observed_at,
+        targets: vec![serde_json::from_value(proof_feed["targets"][0].clone()).unwrap()],
+    };
+    db.store
+        .replace_paper_targets(&proof_snapshot, 0)
+        .await
+        .unwrap();
+    db.store
+        .replace_prepared_targets(&snapshot, 0)
+        .await
+        .unwrap();
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    assert_eq!(reopened.load_prepared_targets().await.unwrap(), snapshot);
+    assert!(matches!(
+        reopened.replace_prepared_targets(&snapshot, 0).await,
+        Err(CoreError::StaleRevision { .. })
+    ));
+    assert_eq!(reopened.load_paper_targets().await.unwrap(), proof_snapshot);
+    let empty = PreparedTargetsSnapshot {
+        revision: 2,
+        observed_at: snapshot.observed_at,
+        targets: vec![],
+    };
+    reopened.replace_prepared_targets(&empty, 1).await.unwrap();
+    assert_eq!(db.store.load_prepared_targets().await.unwrap(), empty);
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn public_source_reading_cache_is_immutable_and_durable() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let text = "Theorem 1. Every even integer is divisible by two.\n\u{c}";
+    let pdf = db
+        .store
+        .put(b"%PDF-frozen", "application/pdf")
+        .await
+        .unwrap();
+    let receipt = PublicSourceReading::from_extraction(
+        "WP-2026-0007",
+        1,
+        &"a".repeat(64),
+        &pdf,
+        "/api/v1/prepared-targets/sources/WP-2026-0007/pdf?version=1",
+        &PdfTextExtraction {
+            text: text.into(),
+            extractor: PdfExtractor {
+                implementation: "pdftotext".into(),
+                version: "pdftotext version test".into(),
+                arguments: ["-q", "-layout", "-enc", "UTF-8", "-l", "501"]
+                    .map(str::to_owned)
+                    .to_vec(),
+            },
+        },
+    )
+    .unwrap();
+    let blob = db.store.put(text.as_bytes(), "text/plain").await.unwrap();
+    let cache = SourceReadingCache {
+        key: source_reading_key(&receipt.work, 1, &receipt.archive_sha256, &pdf.sha256),
+        reading: Some(CachedSourceReading {
+            receipt,
+            text: blob,
+        }),
+    };
+    assert_eq!(db.store.insert_source_reading(&cache).await.unwrap(), cache);
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        reopened.source_reading(&cache.key).await.unwrap(),
+        Some(cache.clone())
+    );
+    let mut retry = cache.clone();
+    retry.reading.as_mut().unwrap().text.id = "different-losing-write".into();
+    assert_eq!(reopened.insert_source_reading(&retry).await.unwrap(), cache);
+    retry.reading.as_mut().unwrap().receipt.pages[0].end += 1;
+    assert!(matches!(
+        reopened.insert_source_reading(&retry).await,
+        Err(CoreError::Conflict(_))
+    ));
+    assert_eq!(
+        reopened.source_reading(&cache.key).await.unwrap(),
+        Some(cache)
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn materials_sidecar_replacement_is_durable_atomic_and_revision_fenced() {
     let Some(db) = TestDb::open().await else {
         return;
@@ -3663,6 +3779,199 @@ async fn collection_and_external_admission_are_independent_and_observed_after_re
     );
     assert_eq!(review.last_success.as_ref().unwrap().stage, "referee");
     restarted.shutdown().await;
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn large_shared_request_inventory_migrates_reuses_bytes_and_preserves_readers() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let now = Utc::now();
+    let make = |number| SharedFormalizationRequest {
+        source_digest: String::new(),
+        number,
+        title: format!("Result {number}"),
+        body: "Mathematical source. ".repeat(1_000),
+        comments: vec![],
+        url: format!("https://github.com/the-omega-institute/trureturing-requests/issues/{number}"),
+        state: "open".into(),
+        updated_at: now,
+        requested_by: "curator".into(),
+        claimants: vec![],
+        completions: vec![],
+        paper_repository: None,
+        lean_source: None,
+        curated_target: None,
+        contribution_target: None,
+        admitted_target: None,
+        priority: None,
+    };
+    let legacy = SharedRequestsSnapshot {
+        revision: 1,
+        observed_at: Some(now),
+        requests: vec![make(97)],
+    };
+    let mut inline = to_document(&legacy).unwrap();
+    inline.insert("_id", "shared-requests");
+    inline.insert("revision", 1_i32);
+    db.store
+        .raw("paper_materials")
+        .insert_one(inline)
+        .await
+        .unwrap();
+    assert_eq!(db.store.load_shared_requests().await.unwrap(), legacy);
+    assert!(db.store.has_shared_request(97).await.unwrap());
+    let large = SharedRequestsSnapshot {
+        revision: 2,
+        observed_at: Some(now),
+        requests: (1..=1_000).map(make).collect(),
+    };
+    assert!(
+        mongodb::bson::to_vec(&to_document(&large).unwrap())
+            .unwrap()
+            .len()
+            > 16 * 1024 * 1024
+    );
+    db.store.replace_shared_requests(&large, 1).await.unwrap();
+    let header = db
+        .store
+        .raw("paper_materials")
+        .find_one(doc! {"_id":"shared-requests"})
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(!header.contains_key("requests"));
+    assert!(mongodb::bson::to_vec(&header).unwrap().len() < 64 * 1024);
+    let reference: BlobRef =
+        from_document(header.get_document("snapshot").unwrap().clone()).unwrap();
+    assert_eq!(db.store.load_shared_requests().await.unwrap(), large);
+    assert!(db.store.has_shared_request(1_000).await.unwrap());
+    assert!(!db.store.has_shared_request(1_001).await.unwrap());
+    let mut refreshed = large.clone();
+    refreshed.revision = 3;
+    refreshed.observed_at = Some(now + chrono::Duration::minutes(5));
+    let files = db
+        .store
+        .raw("papers.files")
+        .count_documents(doc! {})
+        .await
+        .unwrap();
+    db.store
+        .replace_shared_requests(&refreshed, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.store
+            .raw("papers.files")
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        files
+    );
+    let restarted = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    assert_eq!(restarted.load_shared_requests().await.unwrap(), refreshed);
+    let mut next = refreshed.clone();
+    next.revision = 4;
+    next.requests[0].body.push_str("A genuine source update.");
+    let (a, b) = tokio::join!(
+        db.store.replace_shared_requests(&next, 3),
+        restarted.replace_shared_requests(&next, 3)
+    );
+    assert!(a.is_ok() ^ b.is_ok());
+    assert!(matches!(a, Ok(()) | Err(CoreError::StaleRevision { .. })));
+    assert!(matches!(b, Ok(()) | Err(CoreError::StaleRevision { .. })));
+    assert_eq!(restarted.load_shared_requests().await.unwrap(), next);
+    assert!(
+        BlobStore::get(&db.store, &reference.id)
+            .await
+            .unwrap()
+            .is_some(),
+        "an older reader retains its immutable bytes"
+    );
+    restarted.shutdown().await;
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn shared_request_snapshot_corruption_and_unknown_formats_fail_closed() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let snapshot = SharedRequestsSnapshot {
+        revision: 1,
+        observed_at: Some(Utc::now()),
+        requests: vec![],
+    };
+    db.store
+        .replace_shared_requests(&snapshot, 0)
+        .await
+        .unwrap();
+    let header = db
+        .store
+        .raw("paper_materials")
+        .find_one(doc! {"_id":"shared-requests"})
+        .await
+        .unwrap()
+        .unwrap();
+    let reference: BlobRef =
+        from_document(header.get_document("snapshot").unwrap().clone()).unwrap();
+    for update in [
+        doc! {"$set":{"storage_format":"unknown"}},
+        doc! {"$unset":{"storage_format":""}},
+        doc! {"$set":{"snapshot.bytes":1_i64}},
+        doc! {"$set":{"snapshot.bytes":67_108_865_i64}},
+        doc! {"$set":{"snapshot.sha256":"0".repeat(64)}},
+        doc! {"$set":{"request_numbers":[97_i64]}},
+        doc! {"$set":{"snapshot.id":"missing-gridfs-snapshot"}},
+    ] {
+        db.store
+            .raw("paper_materials")
+            .update_one(doc! {"_id":"shared-requests"}, update)
+            .await
+            .unwrap();
+        assert!(db.store.load_shared_requests().await.is_err());
+        assert!(db.store.has_shared_request(97).await.is_err());
+        assert!(
+            db.store.storage_audit().await.is_err(),
+            "collection must stop while the current snapshot is corrupt"
+        );
+        db.store
+            .raw("paper_materials")
+            .replace_one(doc! {"_id":"shared-requests"}, header.clone())
+            .await
+            .unwrap();
+    }
+    for update in [
+        doc! {"$set":{"requests":[{"number":97_i64}]}},
+        doc! {"$set":{"storage_format":"unknown","requests":[{"number":97_i64}]}},
+        doc! {"$unset":{"storage_format":""},"$set":{"requests":[{"number":97_i64}]}},
+    ] {
+        db.store
+            .raw("paper_materials")
+            .update_one(doc! {"_id":"shared-requests"}, update)
+            .await
+            .unwrap();
+        assert!(db.store.has_shared_request(97).await.is_err());
+        assert!(db.store.load_shared_requests().await.is_err());
+        db.store
+            .raw("paper_materials")
+            .replace_one(doc! {"_id":"shared-requests"}, header.clone())
+            .await
+            .unwrap();
+    }
+    assert!(
+        BlobStore::get(&db.store, &reference.id)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(db.store.load_shared_requests().await.unwrap(), snapshot);
     db.drop().await;
 }
 

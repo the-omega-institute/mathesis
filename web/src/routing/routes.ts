@@ -29,6 +29,7 @@ export type Route =
       view?: 'list';
       request?: number;
       target?: string;
+      prepared?: string;
     }
   | { kind: 'learn_lean' }
   | { kind: 'conjecture'; record: string; claim: string }
@@ -155,6 +156,7 @@ export function parseRoute(pathname: string, search = ''): Route {
         const params = new URLSearchParams(search);
         const request = Number(params.get('request'));
         const target = params.get('target');
+        const prepared = params.get('prepared');
         const selectedRequest = Number.isSafeInteger(request) && request > 0;
         const selectedTarget = !selectedRequest && target && target.length <= 320;
         const msc = params.get('msc');
@@ -168,6 +170,7 @@ export function parseRoute(pathname: string, search = ''): Route {
           ...(params.get('view') === 'list' || selectedTarget ? { view: 'list' as const } : {}),
           ...(selectedRequest ? { request } : {}),
           ...(selectedTarget ? { target } : {}),
+          ...(prepared && prepared.length <= 320 ? { prepared, view: 'list' as const } : {}),
         };
       }
       case 'submit': {
@@ -340,6 +343,7 @@ export function routePath(route: Route): string {
       if (route.view) params.set('view', route.view);
       if (route.request) params.set('request', String(route.request));
       else if (route.target) params.set('target', route.target);
+      if (route.prepared) params.set('prepared', route.prepared);
       return `/formalizations${params.size ? `?${params}` : ''}`;
     }
     case 'submit': {

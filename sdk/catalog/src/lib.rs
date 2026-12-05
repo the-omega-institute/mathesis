@@ -12,6 +12,7 @@ use std::io::{self, Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use tar::Archive;
+pub mod source_reading;
 
 pub const GENERATOR_VERSION: &str = "0.1.0";
 pub const SNAPSHOT_SCHEMA: &str = "1";

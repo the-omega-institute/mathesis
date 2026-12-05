@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { t } from '../i18n/locale';
 import { PaperResearch } from '../components/PaperResearch';
+import { PreparedTargets } from '../components/PreparedTargets';
 import { publishedLeanSource } from '../lib/publishedLean';
 import { sharedLibraryFocus } from '../lib/sharedLibrary';
 import { AuthorLine } from '../components/AuthorLine';
@@ -215,6 +216,7 @@ export function PublishedNotePage({
             leanSource={publishedLeanSource(note)}
           />
           <PaperMaterials materials={note.materials} text={note.plain_language} />
+          <PreparedTargets work={note.id} version={Number(note.revision)} />
         </div>
         <aside className="paper-sidebar" aria-label={t('Publication details')}>
           <section>

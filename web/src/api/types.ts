@@ -26,6 +26,88 @@ export interface Problem {
 
 export type Listing<T> = { items: T[]; next_before: string | null };
 
+export type PreparedPaperTarget = {
+  identity: string;
+  status: 'prepared';
+  work: string;
+  version: number;
+  archive_sha256: string;
+  repository: { id: number; origin: string; current: string; revision: string; tree: string };
+  source: {
+    reading?: {
+      protocol: string;
+      receipt_sha256: string;
+      pdf_sha256: string;
+      pdf_url: string;
+    };
+    kind: 'collected' | 'record';
+    url: string;
+    path: string;
+    revision: string;
+    sha256: string;
+    bytes: number;
+    locator: string;
+    authors: string[];
+    prior_credit: string;
+  };
+  target: {
+    id: string;
+    kind: 'written-result' | 'open-question';
+    lean: string;
+    sha256: string;
+    environment: { lean_toolchain: string; mathlib_revision: string };
+    reading: Record<
+      'en' | 'zh',
+      {
+        title: string;
+        statement: string;
+        motivation: string;
+        credit: string;
+        contribution: string;
+      }
+    >;
+  };
+  selection: {
+    priority: 'start_here' | 'next' | 'deep';
+    reason: { en: string; zh: string };
+    dependencies: { entry_id: string; target_identity: string | null }[];
+  };
+  provenance: Record<string, string>;
+  package: { path: string; sha256: string };
+  template?: PreparedTargetTemplate;
+};
+
+export type PreparedTargetTemplate = {
+  schema: 'mathesis.formalization-target-template.v1';
+  role: 'main_result' | 'key_lemma' | 'other_result' | 'open_question';
+  status: 'awaiting_formalization' | 'open';
+  fields: {
+    definitions: string;
+    domains: string;
+    quantifiers: string;
+    assumptions: string;
+    conclusions: string;
+    boundaries: string;
+    nonvacuity: string;
+    why_useful: string;
+    prerequisites: string;
+  };
+  coverage: {
+    state: 'new';
+    checked: 'paper_repository_targets'[];
+    external: 'not_checked' | 'checked';
+  };
+  lean_check:
+    | {
+        state: 'passed';
+        checker: 'mathesis.target-elaboration.v1';
+        target_sha256: string;
+        closed_prop_guard: true;
+        checked_at: string;
+      }
+    | { state: 'pending' };
+};
+
 // ── Referee rounds and editorial feedback ────────────────────────────────
 
 export type Recommendation = 'accept' | 'minor_revision' | 'major_revision' | 'reject';

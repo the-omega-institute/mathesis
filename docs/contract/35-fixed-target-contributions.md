@@ -3,9 +3,20 @@
 Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
 
 - `the-omega-institute/trureturing-requests` remains the one shared task and
-  claim queue. `mathesis-papers/contribute` is a small, separate proof intake
-  repository. Participants fork it; one proof PR addresses one registered
-  target. The generated `formalization` repository remains a read-only projection.
+  claim queue. `the-omega-institute/mathesis-contribute` is the separate proof
+  intake repository, transferred from `mathesis-papers/contribute` with GitHub
+  repository ID `1475848738`. Participants fork it; one proof PR addresses one
+  registered target. The generated `the-omega-institute/mathesis-formalization`
+  repository remains a read-only projection (repository ID `1456642364`).
+- The two exact intake names identify this single provider repository. Read live
+  transport from the current name and authenticate the repository ID, event and
+  PR base, and the actual successful run. New plan identity uses the name from
+  the authenticated event. Historical plan, kernel, receipt, release, run, source
+  and credit references preserve their original identity and bytes. The current
+  provider may report the transferred spelling of the same original object;
+  compare its exact PR, revision, author, workflow, run and receipt evidence.
+  The historical URL remains bound to its original identity. This finite intake
+  binding is separate from the paper continuity contract in §36.
 - Only a `ready` target has a contribution entry. Its complete original
   statement, definitions, hypotheses, conclusion, source citation, exact Lean
   bytes/digest, pinned environment and explicit correspondence/scope review
@@ -57,6 +68,11 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   They elaborate target statements but issue no proof receipt or credit.
   Protect registry/environment/workflow rules in the intake repository. The
   intake workflow does not replace Mathesis or the shared library's CI.
+  A maintainer may dispatch the intake proof workflow on a same-repository PR
+  to check a checker-pin migration. The native planner authenticates the
+  dispatch and live main/PR revisions, accepts only the two intake workflow
+  files and their listed documentation, and verifies the same plan and live
+  revisions again before the workflow reports its required check.
 - Shared-library integration records the original contribution PR and full
   source head revision in its reviewed body. Resolve both against the real
   merged contribution PR and exact shared request before crediting its author.
@@ -142,3 +158,13 @@ The existing proof harness's Rust preparation validator is shared by producer
 preflight and protected source-audit admission. Mathesis-owned transport, source
 acquisition and provider lifecycle callers use Rust; external tools retain their
 existing interfaces.
+
+The Mongo shared-request projection uses a revision-fenced header and a
+checksummed GridFS JSON inventory, so the complete queue may exceed MongoDB's
+16 MiB document limit. Legacy inline snapshots remain readable. The header's
+request-number index is replaced atomically with its exact inventory reference;
+discussion membership remains compatible with both formats. Reads verify bytes,
+SHA-256 and inventory/index agreement. Clock-only refreshes reuse the original
+inventory blob. Replaced snapshots and uncertain-write candidates remain for
+offline collection; no file is removed while it may be referenced by a reader.
+This storage change does not alter claims, proof admission or credit.

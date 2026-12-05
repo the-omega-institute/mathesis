@@ -4835,6 +4835,161 @@
           }
         }
       }
+    },
+    "/prepared-targets": {
+      "get": {
+        "operationId": "listPreparedPaperTargets",
+        "summary": "List current public Mathesis preparations",
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "work",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source-bound preparation; awaiting Lean elaboration and admission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedTargetsListing"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or preparation cursor."
+          },
+          "404": {
+            "description": "No current public exact-version source or prepared target."
+          },
+          "422": {
+            "description": "Invalid preparation query or cursor."
+          }
+        },
+        "security": []
+      }
+    },
+    "/prepared-targets/{identity}": {
+      "get": {
+        "operationId": "getPreparedPaperTarget",
+        "summary": "Read one source-bound preparation by URL-encoded stable identity",
+        "parameters": [
+          {
+            "name": "identity",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source-bound preparation; awaiting Lean elaboration and admission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedPaperTarget"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or preparation cursor."
+          },
+          "404": {
+            "description": "No current public exact-version source or prepared target."
+          },
+          "422": {
+            "description": "Invalid preparation query or cursor."
+          }
+        },
+        "security": []
+      }
+    },
+    "/prepared-targets/sources/{work}": {
+      "get": {
+        "operationId": "getPreparedPaperSource",
+        "summary": "Read the current eligible public source by work identity",
+        "parameters": [
+          {
+            "name": "work",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Source-bound preparation; awaiting Lean elaboration and admission.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedPaperSource"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or preparation cursor."
+          },
+          "404": {
+            "description": "No current public exact-version source or prepared target."
+          },
+          "422": {
+            "description": "Invalid preparation query or cursor."
+          }
+        },
+        "security": []
+      }
     }
   },
   "components": {
@@ -11027,12 +11182,28 @@
           },
           "paper_export": {
             "type": "object",
-            "required": ["repository", "pull_request", "revision", "receipt_sha256"],
+            "required": [
+              "repository",
+              "pull_request",
+              "revision",
+              "receipt_sha256"
+            ],
             "properties": {
-              "repository": {"type": "string"},
-              "pull_request": {"type": "integer", "minimum": 1},
-              "revision": {"type": "string", "pattern": "^[a-fA-F0-9]{40}$"},
-              "receipt_sha256": {"type": "string", "pattern": "^[a-fA-F0-9]{64}$"}
+              "repository": {
+                "type": "string"
+              },
+              "pull_request": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "revision": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{40}$"
+              },
+              "receipt_sha256": {
+                "type": "string",
+                "pattern": "^[a-fA-F0-9]{64}$"
+              }
             }
           }
         }
@@ -11128,11 +11299,21 @@
           },
           "admitted_target": {
             "type": "object",
-            "required": ["request_source_digest", "target_digest", "source_url"],
+            "required": [
+              "request_source_digest",
+              "target_digest",
+              "source_url"
+            ],
             "properties": {
-              "request_source_digest": {"type": "string"},
-              "target_digest": {"type": "string"},
-              "source_url": {"type": "string"},
+              "request_source_digest": {
+                "type": "string"
+              },
+              "target_digest": {
+                "type": "string"
+              },
+              "source_url": {
+                "type": "string"
+              },
               "toolchain": {
                 "type": "string",
                 "description": "Validated verifier Environment label (Lean and Mathlib pins), retained after proof submission. Absent on historical bindings; aliases fail closed until ordinary refresh."
@@ -11964,11 +12145,22 @@
           },
           "request_alias": {
             "type": "object",
-            "required": ["request", "request_source_digest", "target_digest"],
+            "required": [
+              "request",
+              "request_source_digest",
+              "target_digest"
+            ],
             "properties": {
-              "request": {"type": "integer", "minimum": 1},
-              "request_source_digest": {"type": "string"},
-              "target_digest": {"type": "string"}
+              "request": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "request_source_digest": {
+                "type": "string"
+              },
+              "target_digest": {
+                "type": "string"
+              }
             }
           },
           "proofs": {
@@ -12044,7 +12236,11 @@
           },
           "ranking_eligibility": {
             "type": "string",
-            "enum": ["eligible", "excluded", "unknown"]
+            "enum": [
+              "eligible",
+              "excluded",
+              "unknown"
+            ]
           },
           "original_receipt": {
             "type": "object"
@@ -12063,6 +12259,641 @@
           },
           "execution": {
             "type": "object"
+          }
+        }
+      },
+      "PreparedPaperTarget": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "identity",
+          "status",
+          "work",
+          "version",
+          "archive_sha256",
+          "repository",
+          "source",
+          "target",
+          "selection",
+          "provenance",
+          "package"
+        ],
+        "properties": {
+          "identity": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "prepared"
+            ]
+          },
+          "work": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "archive_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "repository": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "origin",
+              "current",
+              "revision",
+              "tree"
+            ],
+            "properties": {
+              "id": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "origin": {
+                "type": "string"
+              },
+              "current": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              "tree": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              }
+            }
+          },
+          "source": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "kind",
+              "url",
+              "path",
+              "revision",
+              "sha256",
+              "bytes",
+              "locator",
+              "authors",
+              "prior_credit"
+            ],
+            "properties": {
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "collected",
+                  "record"
+                ]
+              },
+              "url": {
+                "type": "string",
+                "format": "uri"
+              },
+              "path": {
+                "type": "string"
+              },
+              "revision": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{40}$"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "locator": {
+                "type": "string"
+              },
+              "authors": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "prior_credit": {
+                "type": "string"
+              }
+            }
+          },
+          "target": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "id",
+              "kind",
+              "sha256",
+              "lean",
+              "environment",
+              "reading"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string",
+                "enum": [
+                  "written-result",
+                  "open-question"
+                ]
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "lean": {
+                "type": "string"
+              },
+              "environment": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "lean_toolchain",
+                  "mathlib_revision"
+                ],
+                "properties": {
+                  "lean_toolchain": {
+                    "type": "string"
+                  },
+                  "mathlib_revision": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{40}$"
+                  },
+                  "libraries": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "additionalProperties": false,
+                      "required": [
+                        "name",
+                        "revision",
+                        "roots"
+                      ],
+                      "properties": {
+                        "name": {
+                          "type": "string"
+                        },
+                        "revision": {
+                          "type": "string",
+                          "pattern": "^[a-f0-9]{40}$"
+                        },
+                        "roots": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "url": {
+                          "type": "string",
+                          "format": "uri"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "reading": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "en",
+                  "zh"
+                ],
+                "properties": {
+                  "en": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "title",
+                      "statement",
+                      "motivation",
+                      "credit",
+                      "contribution"
+                    ],
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "statement": {
+                        "type": "string"
+                      },
+                      "motivation": {
+                        "type": "string"
+                      },
+                      "credit": {
+                        "type": "string"
+                      },
+                      "contribution": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "zh": {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "title",
+                      "statement",
+                      "motivation",
+                      "credit",
+                      "contribution"
+                    ],
+                    "properties": {
+                      "title": {
+                        "type": "string"
+                      },
+                      "statement": {
+                        "type": "string"
+                      },
+                      "motivation": {
+                        "type": "string"
+                      },
+                      "credit": {
+                        "type": "string"
+                      },
+                      "contribution": {
+                        "type": "string"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "selection": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "priority",
+              "reason",
+              "dependencies"
+            ],
+            "properties": {
+              "priority": {
+                "type": "string",
+                "enum": [
+                  "start_here",
+                  "next",
+                  "deep"
+                ]
+              },
+              "reason": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "en",
+                  "zh"
+                ],
+                "properties": {
+                  "en": {
+                    "type": "string"
+                  },
+                  "zh": {
+                    "type": "string"
+                  }
+                }
+              },
+              "dependencies": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "required": [
+                    "entry_id",
+                    "target_identity"
+                  ],
+                  "properties": {
+                    "entry_id": {
+                      "type": "string"
+                    },
+                    "target_identity": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "provenance": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "whole_key",
+              "child_key",
+              "whole_proposal_sha256",
+              "whole_audit_sha256",
+              "proposal_sha256",
+              "audit_sha256"
+            ],
+            "properties": {
+              "whole_key": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "child_key": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "whole_proposal_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "whole_audit_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "proposal_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              },
+              "audit_sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          },
+          "package": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "sha256"
+            ],
+            "properties": {
+              "path": {
+                "type": "string"
+              },
+              "sha256": {
+                "type": "string",
+                "pattern": "^[a-f0-9]{64}$"
+              }
+            }
+          },
+          "template": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "schema",
+              "role",
+              "status",
+              "fields",
+              "coverage",
+              "lean_check"
+            ],
+            "properties": {
+              "schema": {
+                "type": "string",
+                "enum": [
+                  "mathesis.formalization-target-template.v1"
+                ]
+              },
+              "role": {
+                "type": "string",
+                "enum": [
+                  "main_result",
+                  "key_lemma",
+                  "other_result",
+                  "open_question"
+                ]
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "awaiting_formalization",
+                  "open"
+                ]
+              },
+              "fields": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "definitions",
+                  "domains",
+                  "quantifiers",
+                  "assumptions",
+                  "conclusions",
+                  "boundaries",
+                  "nonvacuity",
+                  "why_useful",
+                  "prerequisites"
+                ],
+                "properties": {
+                  "definitions": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "domains": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "quantifiers": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "assumptions": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "conclusions": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "boundaries": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "nonvacuity": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "why_useful": {
+                    "type": "string",
+                    "maxLength": 20000
+                  },
+                  "prerequisites": {
+                    "type": "string",
+                    "maxLength": 20000
+                  }
+                }
+              },
+              "coverage": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "state",
+                  "checked",
+                  "external"
+                ],
+                "properties": {
+                  "state": {
+                    "type": "string",
+                    "enum": [
+                      "new"
+                    ]
+                  },
+                  "checked": {
+                    "type": "array",
+                    "minItems": 1,
+                    "maxItems": 8,
+                    "uniqueItems": true,
+                    "items": {
+                      "type": "string",
+                      "enum": [
+                        "paper_repository_targets"
+                      ]
+                    }
+                  },
+                  "external": {
+                    "type": "string",
+                    "enum": [
+                      "not_checked",
+                      "checked"
+                    ]
+                  }
+                }
+              },
+              "lean_check": {
+                "description": "Statement elaboration reading only; not a proof, admission or receipt.",
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "state",
+                      "checker",
+                      "target_sha256",
+                      "closed_prop_guard",
+                      "checked_at"
+                    ],
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "passed"
+                        ]
+                      },
+                      "checker": {
+                        "type": "string",
+                        "enum": [
+                          "mathesis.target-elaboration.v1"
+                        ]
+                      },
+                      "target_sha256": {
+                        "type": "string",
+                        "pattern": "^[a-f0-9]{64}$"
+                      },
+                      "closed_prop_guard": {
+                        "type": "boolean",
+                        "enum": [
+                          true
+                        ]
+                      },
+                      "checked_at": {
+                        "type": "string",
+                        "format": "date-time"
+                      }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": [
+                      "state"
+                    ],
+                    "properties": {
+                      "state": {
+                        "type": "string",
+                        "enum": [
+                          "pending"
+                        ]
+                      }
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        }
+      },
+      "PreparedTargetsListing": {
+        "type": "object",
+        "required": [
+          "items",
+          "next_before"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreparedPaperTarget"
+            }
+          },
+          "next_before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "PreparedPaperSource": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "kind",
+          "work",
+          "version",
+          "archive_sha256",
+          "title",
+          "authors",
+          "msc"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "collected",
+              "record"
+            ]
+          },
+          "work": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "archive_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "title": {
+            "type": "string"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "msc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       }

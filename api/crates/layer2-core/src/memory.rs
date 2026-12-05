@@ -68,6 +68,8 @@ pub struct MemoryStores {
     materials: Mutex<MaterialsSidecar>,
     shared_requests: Mutex<SharedRequestsSnapshot>,
     paper_targets: Mutex<PaperTargetsSnapshot>,
+    prepared_targets: Mutex<PreparedTargetsSnapshot>,
+    source_readings: Mutex<BTreeMap<String, SourceReadingCache>>,
     request_discussion: Mutex<BTreeMap<String, RequestDiscussionComment>>,
     binding_admissions: Mutex<BTreeMap<PersonId, Vec<crate::model::BindingAdmission>>>,
     collected: Mutex<BTreeMap<String, CollectedVersion>>,
@@ -1103,6 +1105,44 @@ impl CollectedProblemStore for MemoryStores {
 
 #[async_trait]
 impl MaterialsStore for MemoryStores {
+    async fn source_reading(&self, key: &str) -> CoreResult<Option<SourceReadingCache>> {
+        Ok(self.source_readings.lock().await.get(key).cloned())
+    }
+    async fn insert_source_reading(
+        &self,
+        reading: &SourceReadingCache,
+    ) -> CoreResult<SourceReadingCache> {
+        let mut saved = self.source_readings.lock().await;
+        if let Some(existing) = saved.get(&reading.key) {
+            if !existing.equivalent(reading) {
+                return Err(CoreError::conflict("immutable source reading differs"));
+            }
+            return Ok(existing.clone());
+        }
+        saved.insert(reading.key.clone(), reading.clone());
+        Ok(reading.clone())
+    }
+    async fn load_prepared_targets(&self) -> CoreResult<PreparedTargetsSnapshot> {
+        Ok(self.prepared_targets.lock().await.clone())
+    }
+    async fn replace_prepared_targets(
+        &self,
+        snapshot: &PreparedTargetsSnapshot,
+        expected: u64,
+    ) -> CoreResult<()> {
+        let mut saved = self.prepared_targets.lock().await;
+        if snapshot.revision != expected + 1 {
+            return Err(CoreError::invalid("invalid prepared target revision"));
+        }
+        if saved.revision != expected {
+            return Err(CoreError::StaleRevision {
+                kind: "prepared paper targets",
+                id: "index".into(),
+            });
+        }
+        *saved = snapshot.clone();
+        Ok(())
+    }
     async fn has_shared_request(&self, request: u64) -> CoreResult<bool> {
         Ok(self
             .shared_requests

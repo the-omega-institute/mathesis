@@ -87,6 +87,23 @@ async fn run() -> Result<()> {
             write(output, &plan)?;
             println!("{}", serde_json::json!({"maintenance":plan.maintenance,"targets":plan.shards.iter().map(|s| &s.id).collect::<Vec<_>>()}));
         }
+        [verb @ ("maintenance-plan" | "maintenance-confirm"), repo, pull_request, base, head, workflow, harness, path] => {
+            use mathesis_proof_harness::{maintenance, publisher::Gh};
+            let repo = Path::new(repo);
+            let reference = std::env::var("GITHUB_REF").map_err(|_| "missing maintenance dispatch ref")?;
+            let branch = reference.strip_prefix("refs/heads/").filter(|name| !name.is_empty()).ok_or("maintenance dispatch requires a branch ref")?;
+            let event = std::env::var("GITHUB_EVENT_PATH").map_err(|_| "missing maintenance dispatch event")?;
+            let selection = maintenance::Selection { pull_request, base, head, branch, workflow, harness };
+            maintenance::validate_dispatch(&selection, &read(&event)?, |name| std::env::var(name).ok())?;
+            let plan = if *verb == "maintenance-plan" {
+                let plan = maintenance::plan(repo, &selection, &mut Gh)?;
+                write(path, &plan)?;
+                plan
+            } else {
+                maintenance::confirm(repo, &selection, &read(path)?, &mut Gh)?
+            };
+            println!("{}", serde_json::json!({"maintenance":plan.maintenance,"head_sha":plan.identity.head,"base_sha":plan.identity.base,"pull_request":plan.identity.pull_request}));
+        }
         ["verify", plan, workspace, output] => {
             let plan: Plan = read(plan)?;
             let checker = mathesis_verifier::Checker { workspace: workspace.into(),
@@ -144,6 +161,9 @@ async fn run() -> Result<()> {
         ["paper-elaborate", directory, workspace, output] => {
             write(output, &paper::elaborate(Path::new(directory), Path::new(workspace)).await?)?;
         },
+        ["paper-formulas", directory, workspace, output] => {
+            write(output, &paper::formulas(Path::new(directory), Path::new(workspace)).await?)?;
+        },
         ["paper-verify", plan, workspace, output] => {
             let plan: paper::Plan = read(plan)?;
             let checker = mathesis_verifier::Checker { workspace: workspace.into(),
@@ -174,7 +194,7 @@ async fn run() -> Result<()> {
             write(output, &location)?;
         },
         ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing], paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
+        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing], paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
     }
     Ok(())
 }

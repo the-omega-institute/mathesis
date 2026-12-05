@@ -87,6 +87,67 @@ fn router() -> Router {
     crate::router(app.clone()).layer(middleware::from_fn_with_state(app, test_auth))
 }
 
+#[tokio::test]
+async fn prepared_targets_are_public_read_only_and_decode_stable_identity_without_proof_routes() {
+    let app = router();
+    let (status, listing, _) = call(&app, "GET", "/prepared-targets", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(listing, serde_json::json!({"items":[],"next_before":null}));
+    let (status, detail, _) = call(
+        &app,
+        "GET",
+        "/prepared-targets/mathesis-papers%2Fexample%2Fmain-result",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(
+        detail
+            .to_string()
+            .contains("mathesis-papers/example/main-result")
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            "/prepared-targets/sources/missing?version=1",
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&app, "GET", "/prepared-targets?version=1", None, None)
+            .await
+            .0,
+        StatusCode::UNPROCESSABLE_ENTITY
+    );
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/prepared-targets",
+            None,
+            Some(serde_json::json!({}))
+        )
+        .await
+        .0,
+        StatusCode::METHOD_NOT_ALLOWED
+    );
+    let spec: serde_json::Value = serde_json::from_str(include_str!("../openapi.json")).unwrap();
+    for path in [
+        "/prepared-targets",
+        "/prepared-targets/{identity}",
+        "/prepared-targets/sources/{work}",
+    ] {
+        assert!(spec["paths"][path]["get"].is_object());
+        assert!(spec["paths"][path]["post"].is_null());
+    }
+}
+
 async fn send(router: &Router, request: Request) -> (StatusCode, serde_json::Value, String) {
     let response = router.clone().oneshot(request).await.unwrap();
     let status = response.status();

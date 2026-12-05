@@ -151,6 +151,10 @@ async fn main() -> anyhow::Result<()> {
     let mongo = composition.mongo;
     let mut background = Vec::new();
     if config.role.runs_workers() {
+        background.push(tokio::spawn(review::source_readings::run(
+            composition.app.clone(),
+            shutdown_rx.clone(),
+        )));
         background.push(tokio::spawn(composition.worker.run(shutdown_rx.clone())));
         background.push(tokio::spawn(review::run_reconciler(
             composition.app.clone(),
@@ -168,6 +172,13 @@ async fn main() -> anyhow::Result<()> {
         )));
         if let Some(url) = config.paper_targets_index_url.clone() {
             background.push(tokio::spawn(review::paper_targets::run(
+                composition.app.clone(),
+                shutdown_rx.clone(),
+                url,
+            )));
+        }
+        if let Some(url) = config.prepared_targets_index_url.clone() {
+            background.push(tokio::spawn(review::prepared_targets::run(
                 composition.app.clone(),
                 shutdown_rx.clone(),
                 url,

@@ -11,11 +11,13 @@ mod manuscripts;
 mod materials;
 mod paper_research;
 mod preparation;
+mod prepared_targets;
 mod problem_library;
 mod removal;
 mod research;
 mod research_graph;
 mod shared_requests;
+mod source_readings;
 
 use chrono::Datelike;
 

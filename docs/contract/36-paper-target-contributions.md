@@ -91,6 +91,14 @@ only `lean/proofs/<id>/Solution.lean` and optional
 imports `Target` and declares `wishpool_solution` for the exact proposition
 or `wishpool_disproof` for its negation.
 
+By default, a target with a preserved `Solution.lean` is closed to new proof
+contributions. A host that controls who may revise its proofs can enable
+`allow_solution_updates` in `lean/targets.json` through protected maintenance.
+Revisions must start from the current protected base. Mathesis sends the entire
+solution and all its Lean helpers through the same verifier for the fixed
+target and preserves the original run evidence. The host's required merge
+check decides which contributor may revise the proof.
+
 The Rust CLI exports this layout with `paper-init`, prepares a local editor
 workspace with `paper-prepare`, and implements the trusted workflow with
 `paper-plan`, `paper-targets`, `paper-foundation`, `paper-verify`,
@@ -212,6 +220,16 @@ Maintenance elaboration carries zero proof credit. The original run and attempt
 can recover an interrupted release via the `elaboration_run` and
 `elaboration_attempt` workflow dispatch inputs.
 
+A reader such as Lean4Human can use the optional `paper-formulas` command
+for an already fixed target. It reads a `paper-targets` directory and the same
+pinned environment used for target elaboration. The separate
+`mathesis.target-formulas.v1` JSON contains the environment and per-target entries
+with the exact Lean SHA-256 and a LaTeX string, or `null` for an unsupported
+expression. The command checks the closed proposition before rendering and
+fails if the input or environment fails elaboration. The formula is display
+data. Literal newlines mark recommended display breaks between logical
+parts. The original Lean proposition and admission assets govern verification.
+
 Configure the **Mathesis paper proof** check on the protected default
 branch. Set `auto_merge` to enable squash merge for eligible proofs when
 GitHub confirms the strict required check and all configured gates pass.
@@ -304,6 +322,16 @@ Core validates these bindings at the feed's `registry_revision` before source
 extraction. Its transport authority remains the configured catalog importer;
 the packet is preserved provider evidence, not a self-authenticating credential.
 
+The bounded transport also accepts `mathesis.paper-targets-index.v2`. Its
+`repository_locations` object stores each complete packet under the SHA-256 of
+its recursively key-sorted, compact UTF-8 JSON bytes with no trailing newline.
+Rows use `repository_location_ref`; their origin, current repository and checked
+revision must match the referenced packet. Mixed inline/reference rows, missing,
+corrupt or unused packets and migrated rows without their reference are refused.
+Hydration preserves all original provider evidence and registry strings and runs
+the same source, owner, elaboration and proof checks as v1. The 8 MiB body limit,
+original receipt identities and credit remain unchanged.
+
 A migrated feed keeps `identity` as `<origin_repository>/<target-id>` and uses
 `repository_url` for the current navigation location. Original source/target,
 proposal/audit/owner PR, elaboration, proof, receipt, release, run and credit
@@ -363,3 +391,27 @@ This core implementation performs no rename, mapping change, archive deposit,
 GitHub/settings/App update or external operation. Native compilation, the new
 behavior tests and real proof CI remain required caller gates; formatting and
 metadata checks alone establish no proof or migration acceptance.
+
+### Source-first preparation
+
+The existing native `preparation-check` interface also supports
+`paper-preparation-profile`. Its `profile` is `mathlib` or `trureturing`,
+and the response contains the environment and exact corresponding pinned
+profile file bytes and SHA-256 digests used by owner installation. This
+operation reads bundled inputs without installing a workspace or registry.
+
+`paper-validate-independent` takes `repository`, `target_id`, the exact
+returned `profile`, the original `source` text, the `proposal` and the separate
+source `audit`. It uses the existing target identity, restricted Lean source,
+source digest, exact clause, independent correspondence and bilingual reading
+checks. A complete supported packet returns `state: prepared`, its target
+digest, and `admitted: false` and `proof_credit: false`. An audit requesting
+revision retains its rejection. The response contains no registry. A later
+owner operation still requires the existing authenticated registry maintenance,
+protected review, pinned elaboration and publication evidence. Proof credit
+requires the existing independent verification and admission receipts.
+
+The Catalog caller owns the published edition and complete source package
+binding, priority selection, durable preparation operations and their recovery.
+Before adopting the new actions at its production pin, it must pass its
+existing native tests and admission gates with the corresponding SDK revision.

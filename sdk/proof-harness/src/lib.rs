@@ -12,11 +12,14 @@ const CAP: usize = 12 * 1024 * 1024;
 pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
 pub mod kernel;
+pub mod maintenance;
 pub mod paper;
 pub mod preparation;
 pub mod priority;
 pub mod publisher;
 pub mod scaffold;
+#[path = "../../../api/crates/layer2-core/src/model/shared_proof_origin.rs"]
+mod shared_proof_origin;
 pub mod workspace;
 
 // Inspect the actual elaborated declaration: a textual `: Prop` can still
@@ -300,7 +303,10 @@ fn event_identity(event: &serde_json::Value, harness_revision: &str) -> Identity
 
 pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Identity> {
     let value = event_identity(event, harness_revision);
-    if value.repository != "mathesis-papers/contribute"
+    if !shared_proof_origin::shared_proof_provider(&event["repository"])
+        || !shared_proof_origin::shared_proof_provider(&event["pull_request"]["base"]["repo"])
+        || event["repository"]["full_name"] != value.repository
+        || event["pull_request"]["base"]["ref"] != "main"
         || value.pull_request == 0
         || !github_login(&value.contributor)
         || value.contributor_id == 0
@@ -748,7 +754,21 @@ pub async fn elaborate(directory: &Path, workspace: &Path) -> Result<serde_json:
         &std::fs::read(directory.join("environment-files.json")).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    elaborate_project(directory, workspace, environment, files, false).await
+    elaborate_project(
+        directory,
+        workspace,
+        environment,
+        files,
+        TargetElaboration::Shared,
+    )
+    .await
+}
+
+#[derive(Clone, Copy)]
+enum TargetElaboration {
+    Shared,
+    Paper,
+    PaperFormulas,
 }
 
 async fn elaborate_project(
@@ -756,12 +776,15 @@ async fn elaborate_project(
     workspace: &Path,
     environment: Environment,
     files: BTreeMap<String, String>,
-    allow_empty: bool,
+    mode: TargetElaboration,
 ) -> Result<serde_json::Value> {
     if Environment::read(workspace)? != environment {
         return Err("target elaboration environment mismatch".into());
     }
-    if allow_empty {
+    if matches!(
+        mode,
+        TargetElaboration::Paper | TargetElaboration::PaperFormulas
+    ) {
         paper::check_environment_files(workspace, &environment, &files)?;
     } else {
         check_environment_files(workspace, &files)?;
@@ -794,6 +817,12 @@ async fn elaborate_project(
         format!("import Lean\nimport Target\n{TARGET_TYPE_GUARD}"),
     )
     .map_err(|e| e.to_string())?;
+    let formula_file = scratch.path().join("Formula.lean");
+    let formula_output = scratch.path().join("formula.txt");
+    if matches!(mode, TargetElaboration::PaperFormulas) {
+        std::fs::write(&formula_file, include_str!("Formula.lean")).map_err(|e| e.to_string())?;
+    }
+    let mut formulas = BTreeMap::new();
     let mut count = 0;
     let mut target_digests = BTreeMap::new();
     for entry in std::fs::read_dir(directory).map_err(|e| e.to_string())? {
@@ -807,16 +836,19 @@ async fn elaborate_project(
         }
         let source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
         mathesis_verifier::validate_target(&source)?;
-        target_digests.insert(
-            path.file_stem()
-                .ok_or("invalid target name")?
-                .to_string_lossy()
-                .to_string(),
-            digest(&source),
-        );
+        let target_id = path
+            .file_stem()
+            .ok_or("invalid target name")?
+            .to_string_lossy()
+            .into_owned();
+        let target_sha256 = digest(&source);
         let target_file = scratch.path().join("Target.lean");
         std::fs::write(&target_file, &source).map_err(|e| e.to_string())?;
-        for input in [&target_file, &guard_file] {
+        let mut inputs = vec![&target_file, &guard_file];
+        if matches!(mode, TargetElaboration::PaperFormulas) {
+            inputs.push(&formula_file);
+        }
+        for input in inputs {
             let mut command = tokio::process::Command::new(bin.join("lean"));
             command
                 .current_dir(scratch.path())
@@ -844,9 +876,32 @@ async fn elaborate_project(
                 ));
             }
         }
+        if matches!(mode, TargetElaboration::PaperFormulas) {
+            let mut latex = String::new();
+            // A fresh render always writes a file, including an empty result.
+            std::fs::File::open(&formula_output)
+                .and_then(|file| file.take(8193).read_to_string(&mut latex))
+                .map_err(|e| e.to_string())?;
+            std::fs::remove_file(&formula_output).map_err(|e| e.to_string())?;
+            let latex = (!latex.is_empty() && latex.len() <= 8192).then_some(latex);
+            formulas.insert(
+                target_id,
+                serde_json::json!({ "target_sha256": target_sha256, "latex": latex }),
+            );
+        } else {
+            target_digests.insert(target_id, target_sha256);
+        }
         count += 1;
     }
-    if count == 0 && !allow_empty {
+    if matches!(mode, TargetElaboration::PaperFormulas) {
+        return Ok(serde_json::json!({
+            "schema": "mathesis.target-formulas.v1",
+            "environment": environment,
+            "environment_files": files,
+            "targets": formulas,
+        }));
+    }
+    if count == 0 && matches!(mode, TargetElaboration::Shared) {
         return Err("no targets were elaborated".into());
     }
     let receipt = serde_json::json!({"schema":"mathesis.target-elaboration.v1", "environment":environment,

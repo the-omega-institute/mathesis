@@ -25,6 +25,111 @@ fn route_word_repositories_remain_supported() {
     }
 }
 
+#[tokio::test]
+#[ignore = "requires the pinned Lean/Mathlib workspace"]
+async fn real_lean_formulas_bind_exact_inputs_and_omit_unsupported_expressions() {
+    let workspace = std::env::var_os("WISHPOOL_TEST_LEAN_WORKSPACE")
+        .map(PathBuf::from)
+        .expect("set WISHPOOL_TEST_LEAN_WORKSPACE to the matching paper workspace");
+    let environment = Environment::read(&workspace).unwrap();
+    let files = file_digests(&install::profile_for(&environment).unwrap().files);
+    let inputs = tempfile::tempdir().unwrap();
+    let directory = inputs.path();
+    save(
+        directory,
+        "environment.json",
+        &serde_json::to_string(&environment).unwrap(),
+    );
+    save(
+        directory,
+        "environment-files.json",
+        &serde_json::to_string(&files).unwrap(),
+    );
+    let unsupported =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∃ n : Nat, n = n\n";
+    let nonstandard_order = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, @LE.le Nat ⟨fun _ _ => False⟩ n n\n",
+    );
+    let modulo_in_addition =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := 1 + (1 % 2) = 2\n";
+    save(directory, "modulo-in-addition.lean", modulo_in_addition);
+    let zero_modulus =
+        "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := 1 % 0 = 1\n";
+    save(directory, "zero-modulus.lean", zero_modulus);
+    save(directory, "add-zero.lean", ADD_ZERO);
+    save(directory, "existential.lean", unsupported);
+    save(directory, "nonstandard-order.lean", nonstandard_order);
+    let nested_equalities = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, (n = 1 ∨ 2 = n) ∨ (n = 3 ∨ n = 4)\n",
+    );
+    let different_subjects = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, n = 1 ∨ n + 1 = 2\n",
+    );
+    let nonnumeral_value = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ∀ n : Nat, n = 1 ∨ n = 1 + 1\n",
+    );
+    save(directory, "nested-equalities.lean", nested_equalities);
+    save(directory, "different-subjects.lean", different_subjects);
+    save(directory, "nonnumeral-value.lean", nonnumeral_value);
+
+    let structured = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "def wishpool_target_prop : Prop := ¬ (∀ n : Nat, 0 < n → ",
+        "((∀ p : Nat, p < n → p ∣ n → 2 ≤ p) ↔ n ^ 2 % 5 = 1 ∨ n ^ 2 % 5 = 4))\n",
+    );
+    save(directory, "structured.lean", structured);
+    let open_lower_bound = "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∀ n : Nat, 1 < n → n = n\n";
+    save(directory, "open-lower-bound.lean", open_lower_bound);
+
+    let actual = formulas(directory, &workspace).await.unwrap();
+    assert_eq!(
+        actual,
+        json!({
+            "schema": "mathesis.target-formulas.v1",
+            "environment": environment,
+            "environment_files": files,
+            "targets": {
+                "structured": {
+                    "target_sha256": digest(structured),
+                    "latex": concat!(
+                        r"\neg \left(\forall n\in\mathbb{N}_{>0},", "\n",
+                        r"\left(\forall p\in\mathbb{N},\ p < n \land p \mid n \Rightarrow 2 \le p\right)", "\n",
+                        r"\Leftrightarrow n^{2} \bmod 5 \in \{1, 4\}\right)"
+                    ),
+                },
+                "open-lower-bound": {
+                    "target_sha256": digest(open_lower_bound),
+                    "latex": r"\forall n\in\mathbb{N},\ 1 < n \Rightarrow n = n",
+                },
+                "add-zero": {"target_sha256": digest(ADD_ZERO), "latex": r"\forall n\in\mathbb{N},\ n + 0 = n"},
+                "different-subjects": {"target_sha256": digest(different_subjects), "latex": r"\forall n\in\mathbb{N},\ n = 1 \lor n + 1 = 2"},
+                "existential": {"target_sha256": digest(unsupported), "latex": null},
+                "nested-equalities": {"target_sha256": digest(nested_equalities), "latex": r"\forall n\in\mathbb{N},\ n \in \{1, 2, 3, 4\}"},
+                "nonnumeral-value": {"target_sha256": digest(nonnumeral_value), "latex": r"\forall n\in\mathbb{N},\ n = 1 \lor n = 1 + 1"},
+                "modulo-in-addition": {"target_sha256": digest(modulo_in_addition), "latex": r"1 + \left(1 \bmod 2\right) = 2"},
+                "nonstandard-order": {"target_sha256": digest(nonstandard_order), "latex": null},
+                "zero-modulus": {"target_sha256": digest(zero_modulus), "latex": null},
+            },
+        })
+    );
+
+    save(
+        directory,
+        "open-proposition.lean",
+        "import Mathlib.Data.Nat.Basic\nvariable (n : Nat)\ndef wishpool_target_prop : Prop := n = n\n",
+    );
+    assert!(
+        formulas(directory, &workspace)
+            .await
+            .unwrap_err()
+            .contains("closed proposition")
+    );
+}
+
 fn save(dir: &Path, name: &str, bytes: &str) {
     let target = dir.join(name);
     fs::create_dir_all(target.parent().unwrap()).unwrap();
@@ -401,6 +506,78 @@ fn plan_preserves_exact_proof_and_rejects_tampering() {
     let maintenance = plan(repo, &event(&base, &maintenance), HARNESS).unwrap();
     assert!(maintenance.maintenance && maintenance.shards.is_empty());
     assert!(aggregate(&maintenance, &receipt).is_err());
+}
+
+#[test]
+fn preserved_solution_updates_require_opt_in_and_the_current_base() {
+    let (root, base) = fixture();
+    let repo = root.path();
+    let solution = "lean/proofs/add-zero/Solution.lean";
+    let helper = "lean/proofs/add-zero/Modules/Helper.lean";
+    save(repo, solution, PROOF);
+    let preserved = commit(repo);
+
+    let revised = format!("{PROOF}\n-- revised proof\n");
+    save(repo, solution, &revised);
+    let revision = commit(repo);
+    assert_eq!(
+        plan(repo, &event(&preserved, &revision), HARNESS).unwrap_err(),
+        "this paper target already has a preserved solution"
+    );
+
+    git(repo, &["checkout", "--detach", &preserved]);
+    let mut registry: Value = json(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+    registry["allow_solution_updates"] = json!(true);
+    save(
+        repo,
+        REGISTRY,
+        &serde_json::to_string_pretty(&registry).unwrap(),
+    );
+    let enabled = commit(repo);
+    assert_eq!(
+        plan(repo, &event(&enabled, &revision), HARNESS).unwrap_err(),
+        "update the proof branch to the current protected base before checking it"
+    );
+    assert_eq!(
+        plan(repo, &event(&enabled, &preserved), HARNESS).unwrap_err(),
+        "empty contribution"
+    );
+    assert!(
+        plan(repo, &event(&preserved, &enabled), HARNESS)
+            .unwrap()
+            .maintenance
+    );
+
+    save(repo, solution, &revised);
+    let head = commit(repo);
+    let planned = plan(repo, &event(&enabled, &head), HARNESS).unwrap();
+    let proof = &planned.shards[0].verification;
+    assert_eq!(proof.target, ADD_ZERO);
+    assert_eq!(proof.solution, revised);
+    let receipt = result(&planned, Verdict::Proved);
+    assert_eq!(aggregate(&planned, &receipt).unwrap(), Outcome::Proved);
+
+    git(repo, &["checkout", "--detach", &enabled]);
+    let helper_content = "import Target\n";
+    save(repo, helper, helper_content);
+    let helper_only = commit(repo);
+    let planned = plan(repo, &event(&enabled, &helper_only), HARNESS).unwrap();
+    let proof = &planned.shards[0].verification;
+    assert_eq!(proof.solution, PROOF);
+    assert_eq!(proof.modules["Helper"], helper_content);
+
+    save(repo, "README.md", "out-of-scope change");
+    let widened = commit(repo);
+    assert!(plan(repo, &event(&enabled, &widened), HARNESS).is_err());
+
+    git(repo, &["checkout", "--detach", &helper_only]);
+    fs::remove_file(repo.join(solution)).unwrap();
+    let deleted = commit(repo);
+    assert!(plan(repo, &event(&enabled, &deleted), HARNESS).is_err());
+
+    git(repo, &["checkout", "--detach", &base]);
+    save(repo, solution, PROOF);
+    assert!(plan(repo, &event(&base, &commit(repo)), HARNESS).is_ok());
 }
 
 #[test]

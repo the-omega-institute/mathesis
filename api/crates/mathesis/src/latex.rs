@@ -37,7 +37,55 @@ fn reason(error: LatexError) -> String {
 
 pub struct LatexReader;
 
+#[async_trait::async_trait]
 impl PaperReader for LatexReader {
+    fn complete_text_members(
+        &self,
+        bytes: &[u8],
+    ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
+        mathesis_latex::source_members::read(bytes)
+            .map(|package| package.members)
+            .map_err(|error| error.to_string())
+    }
+    async fn public_pdf_text(
+        &self,
+        bytes: Vec<u8>,
+    ) -> Result<mathesis_core::model::PdfTextExtraction, String> {
+        let output = tokio::time::timeout(
+            Duration::from_secs(2),
+            tokio::process::Command::new("pdftotext")
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .arg("-v")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .map_err(|_| "PDF extractor identity timed out".to_owned())?
+        .map_err(|_| "PDF extractor identity is unavailable".to_owned())?;
+        let version = String::from_utf8_lossy(&output.stderr)
+            .lines()
+            .next()
+            .filter(|line| line.starts_with("pdftotext version ") && line.len() <= 200)
+            .ok_or("PDF extractor version is unavailable")?
+            .to_owned();
+        tokio::task::spawn_blocking(move || {
+            let text = pdf::text(&bytes)?;
+            Ok(mathesis_core::model::PdfTextExtraction {
+                text,
+                extractor: mathesis_core::model::PdfExtractor {
+                    implementation: "pdftotext".into(),
+                    version,
+                    arguments: ["-q", "-layout", "-enc", "UTF-8", "-l", "501"]
+                        .into_iter()
+                        .map(str::to_owned)
+                        .collect(),
+                },
+            })
+        })
+        .await
+        .map_err(|_| "public PDF reading task failed".to_owned())?
+    }
     fn files(
         &self,
         bytes: &[u8],
@@ -215,6 +263,34 @@ impl Compile {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn frozen_public_pdf_reading_records_the_actual_extractor_and_exact_text() {
+        if std::process::Command::new("pdftotext")
+            .arg("-v")
+            .output()
+            .is_err()
+        {
+            eprintln!("PDF reading test requires Poppler pdftotext");
+            return;
+        }
+        let bytes = include_bytes!("../../layer3-latex/tests/fixtures/manuscript.pdf");
+        let reading = LatexReader.public_pdf_text(bytes.to_vec()).await.unwrap();
+        assert_eq!(reading.text, pdf::text(bytes).unwrap());
+        assert!(reading.extractor.version.starts_with("pdftotext version "));
+        assert_eq!(
+            reading.extractor.arguments,
+            ["-q", "-layout", "-enc", "UTF-8", "-l", "501"]
+        );
+        assert!(
+            LatexReader
+                .public_pdf_text(
+                    include_bytes!("../../layer3-latex/tests/fixtures/no-text.pdf").to_vec()
+                )
+                .await
+                .is_err()
+        );
+    }
 
     #[test]
     fn reads_prose_theory_as_source_scope_without_inventing_a_theorem() {

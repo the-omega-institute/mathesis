@@ -31,6 +31,63 @@ function requestDisplayTitle(title: string): string {
   return title.replace(/^\[Formalization\]\s*/, '').replace(/ \| (?:DOI:|No DOI(?= \||$)).*$/, '');
 }
 
+const preparationTrailer =
+  'The reviewer component identifies the original author preparation operation, not an independent approval. The preserved audit covers the original proposal; independent audit of this compatibility revision is pending.';
+const request275Preparation =
+  ' It remains preparing until the projection supplier or an independent complete proof is actually admitted, not just cited.';
+
+function legacyReadyScope(scope: string): string | undefined {
+  for (const separator of ['\\n\\n', '\n\n']) {
+    const suffix = separator + preparationTrailer;
+    if (scope.endsWith(suffix)) return scope.slice(0, -suffix.length);
+  }
+}
+
+function readyTargetScope(number: number, scope: string): string {
+  const reading = legacyReadyScope(scope);
+  if (reading === undefined) return scope;
+  if (number === 275 && reading.endsWith(request275Preparation)) {
+    return reading.slice(0, -request275Preparation.length);
+  }
+  return reading;
+}
+
+const preparationCommentLines = new Map([
+  ['/- Author-side closed statement draft; NOT elaborated, audited, admitted, or ready.', '/-'],
+  ['/- Author-side statement draft; NOT elaborated, audited, admitted, or ready.', '/-'],
+  ['/- Author-side closed statement draft; NOT elaborated, audited, admitted, or ready. -/', ''],
+  ['/-- Author-side draft only; not elaborated or independently audited. -/', ''],
+  [
+    '/-- Author-side draft only; includes polynomial and order-zero cases. -/',
+    '/-- includes polynomial and order-zero cases. -/',
+  ],
+  [
+    '/-- Author-side draft only; all signed parameters and sharp quotient clauses. -/',
+    '/-- all signed parameters and sharp quotient clauses. -/',
+  ],
+  [
+    '/-- Author-side draft only; doubled counts keep the odd r*x case exact. -/',
+    '/-- doubled counts keep the odd r*x case exact. -/',
+  ],
+  [
+    '/-- Author-side draft only; the inverse maps encode an order isomorphism. -/',
+    '/-- the inverse maps encode an order isomorphism. -/',
+  ],
+  [
+    '/-- Glaisher (1900): author-side unelaborated fixed-statement draft. -/',
+    '/-- Glaisher (1900). -/',
+  ],
+]);
+
+function readyTargetLean(lean: string, scope: string): string {
+  if (legacyReadyScope(scope) === undefined) return lean;
+  // Apply only the observed preparation comments to the reader preview.
+  return lean
+    .split('\n')
+    .map((line) => preparationCommentLines.get(line) ?? line)
+    .join('\n');
+}
+
 function PriorityReading({ row }: { row: SharedFormalizationRequest }) {
   const locale = useLocale();
   const priority = currentPriority(row);
@@ -101,7 +158,10 @@ function CuratedReading({
   const translation = curated?.translations[locale];
   const statement = translation?.statement || curated?.statement;
   const credit = translation?.credit || curated?.credit;
-  const contribution = translation?.contribution || curated?.contribution || target?.review.scope;
+  const contribution =
+    translation?.contribution ||
+    curated?.contribution ||
+    (target && readyTargetScope(row.number, target.review.scope));
   const historicalPreparation = !!target || submittedProof(row) || checkedPaper;
   return (
     <section aria-label={t('Curated target')}>
@@ -633,9 +693,16 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                               <summary>{t('Complete Lean statement and assumptions')}</summary>
                               <p>{row.contribution_target.review.definitions}</p>
                               <p>{row.contribution_target.review.hypotheses}</p>
-                              <p>{row.contribution_target.review.scope}</p>
+                              <p>
+                                {readyTargetScope(row.number, row.contribution_target.review.scope)}
+                              </p>
                               <pre className="lean-source">
-                                <code>{row.contribution_target.lean}</code>
+                                <code>
+                                  {readyTargetLean(
+                                    row.contribution_target.lean,
+                                    row.contribution_target.review.scope,
+                                  )}
+                                </code>
                               </pre>
                               <p className="small muted">{row.contribution_target.toolchain}</p>
                             </details>

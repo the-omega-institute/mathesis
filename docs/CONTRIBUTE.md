@@ -95,7 +95,7 @@ Follow the request's linked contribution entry and its repository instructions.
 Claims and completion remain with the canonical
 [shared request queue](https://github.com/the-omega-institute/trureturing-requests/issues).
 Ready fixed targets may direct you to a proof PR in
-[mathesis-papers/contribute](https://github.com/mathesis-papers/contribute).
+[the-omega-institute/mathesis-contribute](https://github.com/the-omega-institute/mathesis-contribute).
 Those request-backed contributions retain their existing shared-library
 completion and credit rules; a paper PR does not create a second task or point.
 

@@ -4,7 +4,7 @@
   "enforcement": "enabled",
   "runner": {
     "path": "chrono-harness",
-    "version": "0.1.29",
+    "version": "0.1.34",
     "sha256": null
   },
   "registries": {
