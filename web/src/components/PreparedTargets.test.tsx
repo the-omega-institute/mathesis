@@ -160,3 +160,63 @@ it('can return to the first page after a source refresh invalidates its cursor',
     expect.anything(),
   );
 });
+
+const template: NonNullable<PreparedPaperTarget['template']> = {
+  schema: 'mathesis.formalization-target-template.v1',
+  role: 'main_result',
+  status: 'awaiting_formalization',
+  fields: {
+    definitions: 'Defs text',
+    domains: 'Domains text',
+    quantifiers: 'Quantifiers text',
+    assumptions: 'Assumptions text',
+    conclusions: 'Conclusions text',
+    boundaries: 'Boundaries text',
+    nonvacuity: 'Nonvacuity text',
+    why_useful: 'Useful text',
+    prerequisites: 'Prerequisites text',
+  },
+  coverage: { state: 'new', checked: ['paper_repository_targets'], external: 'not_checked' },
+  lean_check: {
+    state: 'passed',
+    checker: 'mathesis.target-elaboration.v1',
+    target_sha256: row.target.sha256,
+    closed_prop_guard: true,
+    checked_at: '2026-12-01T00:00:00Z',
+  },
+};
+
+it('shows the optional template with a statement check that is not a proof', async () => {
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({ preparedTarget: async () => ({ ...row, template }) }),
+  );
+  expect(await screen.findByText(/Lean statement check passed/)).toBeVisible();
+  expect(screen.getByText(/2026-12-01/)).toBeVisible();
+  expect(screen.getByText('Awaiting formalization')).toBeVisible();
+  expect(screen.getByText(/external libraries not yet checked/)).toBeVisible();
+  expect(screen.getByText('Boundary cases')).toBeInTheDocument();
+  expect(screen.getByText('Boundaries text')).toBeInTheDocument();
+  expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+});
+
+it('shows a pending statement check and renders no template section without one', async () => {
+  const { unmount } = renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({
+      preparedTarget: async () => ({
+        ...row,
+        template: { ...template, lean_check: { state: 'pending' } },
+      }),
+    }),
+  );
+  expect(await screen.findByText('Lean statement check pending')).toBeVisible();
+  unmount();
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({ preparedTarget: async () => row }),
+  );
+  await screen.findByRole('heading', { name: 'A conditional window bound' });
+  expect(screen.queryByText(/Lean statement check/)).not.toBeInTheDocument();
+  expect(screen.queryByText('Statement template')).not.toBeInTheDocument();
+});

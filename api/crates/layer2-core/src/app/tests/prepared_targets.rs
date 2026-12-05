@@ -278,6 +278,98 @@ fn strict_feed_refuses_proof_labels_bad_hashes_unknown_private_fields_duplicates
     }
 }
 
+fn template_json(feed: &Value, passed: bool) -> Value {
+    let field = |name: &str| json!(format!("{name} text"));
+    let open = feed["targets"][0]["target"]["kind"] == "open-question";
+    let lean_check = if passed {
+        json!({
+            "state": "passed",
+            "checker": "mathesis.target-elaboration.v1",
+            "target_sha256": feed["targets"][0]["target"]["sha256"],
+            "closed_prop_guard": true,
+            "checked_at": "2026-12-01T00:00:00Z"
+        })
+    } else {
+        json!({"state": "pending"})
+    };
+    json!({
+        "schema": "mathesis.formalization-target-template.v1",
+        "role": if open { "open_question" } else { "main_result" },
+        "status": if open { "open" } else { "awaiting_formalization" },
+        "fields": {
+            "definitions": field("definitions"), "domains": field("domains"),
+            "quantifiers": field("quantifiers"), "assumptions": field("assumptions"),
+            "conclusions": field("conclusions"), "boundaries": field("boundaries"),
+            "nonvacuity": field("nonvacuity"), "why_useful": field("why_useful"),
+            "prerequisites": field("prerequisites")
+        },
+        "coverage": {
+            "state": "new",
+            "checked": ["paper_repository_targets"],
+            "external": "not_checked"
+        },
+        "lean_check": lean_check
+    })
+}
+
+#[test]
+fn entries_without_template_parse_and_roundtrip_unchanged() {
+    let feed = fixture();
+    assert!(feed["targets"][0].get("template").is_none());
+    let parsed = parse_prepared_targets_index(&encoded(&feed)).unwrap();
+    assert!(parsed.targets[0].template.is_none());
+    assert_eq!(serde_json::to_value(&parsed).unwrap(), feed);
+}
+
+#[test]
+fn optional_template_with_passed_or_pending_statement_check_roundtrips() {
+    for passed in [true, false] {
+        let mut feed = fixture();
+        feed["targets"][0]["template"] = template_json(&feed, passed);
+        let parsed = parse_prepared_targets_index(&encoded(&feed)).unwrap();
+        assert!(parsed.targets[0].template.is_some());
+        assert_eq!(serde_json::to_value(&parsed).unwrap(), feed);
+    }
+}
+
+#[test]
+fn invalid_template_fails_the_whole_index() {
+    type Mutation = (&'static str, fn(&mut Value));
+    let mutations: [Mutation; 9] = [
+        ("status/kind mismatch", |t| t["status"] = json!("open")),
+        ("role/kind mismatch", |t| t["role"] = json!("open_question")),
+        ("sha mismatch", |t| {
+            t["lean_check"]["target_sha256"] = json!("0".repeat(64))
+        }),
+        ("guard false", |t| {
+            t["lean_check"]["closed_prop_guard"] = json!(false)
+        }),
+        ("checker", |t| t["lean_check"]["checker"] = json!("other")),
+        ("unknown key", |t| t["proof"] = json!("x")),
+        ("unknown nested key", |t| t["fields"]["score"] = json!("x")),
+        ("duplicate coverage", |t| {
+            t["coverage"]["checked"] =
+                json!(["paper_repository_targets", "paper_repository_targets"])
+        }),
+        ("blank field", |t| t["fields"]["domains"] = json!("  ")),
+    ];
+    for (name, mutate) in mutations {
+        let mut feed = fixture();
+        let mut template = template_json(&feed, true);
+        mutate(&mut template);
+        feed["targets"][0]["template"] = template;
+        assert!(
+            parse_prepared_targets_index(&encoded(&feed)).is_err(),
+            "{name}"
+        );
+    }
+    let mut feed = fixture();
+    let mut template = template_json(&feed, false);
+    template["lean_check"]["checker"] = json!("x");
+    feed["targets"][0]["template"] = template;
+    assert!(parse_prepared_targets_index(&encoded(&feed)).is_err());
+}
+
 #[tokio::test]
 async fn prepared_search_filters_before_priority_pagination_and_stale_cursor_is_explicit() {
     use sha2::{Digest, Sha256};

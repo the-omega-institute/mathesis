@@ -74,6 +74,38 @@ export type PreparedPaperTarget = {
   };
   provenance: Record<string, string>;
   package: { path: string; sha256: string };
+  template?: PreparedTargetTemplate;
+};
+
+export type PreparedTargetTemplate = {
+  schema: 'mathesis.formalization-target-template.v1';
+  role: 'main_result' | 'key_lemma' | 'other_result' | 'open_question';
+  status: 'awaiting_formalization' | 'open';
+  fields: {
+    definitions: string;
+    domains: string;
+    quantifiers: string;
+    assumptions: string;
+    conclusions: string;
+    boundaries: string;
+    nonvacuity: string;
+    why_useful: string;
+    prerequisites: string;
+  };
+  coverage: {
+    state: 'new';
+    checked: 'paper_repository_targets'[];
+    external: 'not_checked' | 'checked';
+  };
+  lean_check:
+    | {
+        state: 'passed';
+        checker: 'mathesis.target-elaboration.v1';
+        target_sha256: string;
+        closed_prop_guard: true;
+        checked_at: string;
+      }
+    | { state: 'pending' };
 };
 
 // ── Referee rounds and editorial feedback ────────────────────────────────

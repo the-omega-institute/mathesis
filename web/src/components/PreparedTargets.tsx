@@ -1,7 +1,7 @@
 import { useCallback, useState } from 'react';
 import { useApi } from '../api/context';
 import { useAsync } from '../api/useAsync';
-import type { PreparedPaperTarget } from '../api/types';
+import type { PreparedPaperTarget, PreparedTargetTemplate } from '../api/types';
 import { t, useLocale } from '../i18n/locale';
 import { Link } from '../routing/router';
 import { Async, ExternalLink } from './ui';
@@ -20,6 +20,77 @@ function downloadTarget(row: PreparedPaperTarget) {
   link.download = 'Target.lean';
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+const TEMPLATE_ROLES: Record<PreparedTargetTemplate['role'], string> = {
+  main_result: 'Main result',
+  key_lemma: 'Key lemma',
+  other_result: 'Other result',
+  open_question: 'Open problem',
+};
+
+function TemplateSummary({
+  template,
+  detail,
+}: {
+  template: PreparedTargetTemplate;
+  detail: boolean;
+}) {
+  const check = template.lean_check;
+  const fields: [keyof PreparedTargetTemplate['fields'], string][] = [
+    ['definitions', 'Definitions'],
+    ['domains', 'Domains'],
+    ['quantifiers', 'Quantifiers'],
+    ['assumptions', 'Hypotheses'],
+    ['conclusions', 'Conclusion'],
+    ['boundaries', 'Boundary cases'],
+    ['nonvacuity', 'Non-vacuity'],
+    ['why_useful', 'Why formalize'],
+    ['prerequisites', 'Prerequisites'],
+  ];
+  const checkedAt = check.state === 'passed' ? check.checked_at.slice(0, 10) : '';
+  return (
+    <div className="formalization-template">
+      <p className="badge-row">
+        <span className="badge badge-muted">{t(TEMPLATE_ROLES[template.role])}</span>{' '}
+        <span className="badge badge-muted">
+          {template.status === 'open' ? t('Open problem') : t('Awaiting formalization')}
+        </span>{' '}
+        <span
+          className={check.state === 'passed' ? 'badge badge-good' : 'badge badge-warn'}
+          title={t(
+            'This checks that the statement elaborates as a closed proposition. It is not a proof.',
+          )}
+        >
+          {check.state === 'passed'
+            ? `${t('Lean statement check passed')} (${t('checked on {date}', { date: checkedAt })})`
+            : t('Lean statement check pending')}
+        </span>
+      </p>
+      <p className="muted">
+        {template.coverage.external === 'not_checked'
+          ? t(
+              "New relative to this paper repository's targets; external libraries not yet checked.",
+            )
+          : t("New relative to this paper repository's targets; external libraries checked.")}
+      </p>
+      {detail ? (
+        <details>
+          <summary>{t('Statement template')}</summary>
+          <dl>
+            {fields.map(([key, label]) => (
+              <div key={key}>
+                <dt>{t(label)}</dt>
+                <dd>
+                  <Markdown text={template.fields[key]} skipHtml literalRelativeLinks />
+                </dd>
+              </div>
+            ))}
+          </dl>
+        </details>
+      ) : null}
+    </div>
+  );
 }
 
 function Entry({ row, detail = false }: { row: PreparedPaperTarget; detail?: boolean }) {
@@ -83,6 +154,7 @@ function Entry({ row, detail = false }: { row: PreparedPaperTarget; detail?: boo
           {t('Source paper')}
         </Link>
       </p>
+      {row.template ? <TemplateSummary template={row.template} detail={detail} /> : null}
       <Markdown text={reading.motivation} skipHtml literalRelativeLinks />
       {detail ? (
         <div className="formalization-request-detail">
