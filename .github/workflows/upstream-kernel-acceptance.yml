@@ -12,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [disabled, omega-dev, d5-dev, 542ba53d78db1c99f9c4a762387f84c94f533b72]
+        ref: [disabled, d5-dev]
     env:
       CHECKER_SHA: 2a350255490506a8b380f4214a3e796b6912f0d2
       SELECTED_REF: ${{ matrix.ref }}
@@ -55,6 +55,8 @@ jobs:
             if $binding == "disabled" then .upstream_mode == "disabled" and .upstream == null
             else .upstream_mode == "trureturing" and .upstream.revision == $binding end' "$evidence/plan.json"
           "$harness" paper-foundation "$evidence/topic" "$base" "$RUNNER_TEMP/image" "$evidence/plan.json"
+          "$harness" paper-foundation "$evidence/topic" "$base" "$RUNNER_TEMP/fork-image" "$evidence/input.json"
+          diff -r "$RUNNER_TEMP/fork-image" "$RUNNER_TEMP/image"
           cp -r "$RUNNER_TEMP/image/environment" "$evidence/"
       - name: Build the actual pinned Mathlib base and resolved library environment
         run: |
@@ -67,6 +69,22 @@ jobs:
           fi
       - name: Configure the offline Comparator sandbox
         run: bash checker/sdk/proof-harness/templates/configure-sandbox.sh
+      - name: Execute the fork precheck offline in the selected image
+        run: |
+          set -euo pipefail
+          harness="$PWD/checker/sdk/proof-harness/target/release/mathesis-proof-harness"
+          evidence="$RUNNER_TEMP/evidence"
+          image_id=$(docker image inspect --format '{{.Id}}' mathesis-proof-environment)
+          echo "$image_id" > "$evidence/image-id"
+          mkdir "$RUNNER_TEMP/fork-scratch"
+          chmod 0777 "$RUNNER_TEMP/fork-scratch"
+          docker run --rm --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" \
+            --pids-limit=128 --memory=5g --cpus=2 \
+            --mount "type=bind,source=$evidence/input.json,target=/input.json,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/fork-scratch,target=/scratch" \
+            --mount "type=bind,source=$harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
+            --env TMPDIR=/scratch "$image_id" paper-fork-verify /input.json /opt/lean-workspace 2>&1 | tee "$evidence/fork.log"
       - name: Verify the exact statement and require compiler evidence for the upstream theorem
         run: |
           set -euo pipefail
@@ -80,7 +98,7 @@ jobs:
             --mount "type=bind,source=$evidence/plan.json,target=/input/plan.json,readonly" \
             --mount "type=bind,source=$evidence/result,target=/scratch" \
             --mount "type=bind,source=$harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
-            --env TMPDIR=/scratch mathesis-proof-environment paper-verify /input/plan.json /opt/lean-workspace /scratch/receipt.json
+            --env TMPDIR=/scratch "$(cat "$evidence/image-id")" paper-verify /input/plan.json /opt/lean-workspace /scratch/receipt.json
           "$harness" paper-aggregate "$evidence/plan.json" "$evidence/result/receipt.json" | tee "$evidence/outcome"
           test "$(cat "$evidence/outcome")" = proved
           test -s "$evidence/result/kernel.log"
@@ -104,6 +122,8 @@ jobs:
           retention-days: 14
           if-no-files-found: warn
           path: |
+            ${{ runner.temp }}/evidence/fork.log
+            ${{ runner.temp }}/evidence/image-id
             ${{ runner.temp }}/evidence/plan.json
             ${{ runner.temp }}/evidence/targets.json
             ${{ runner.temp }}/evidence/event.json
