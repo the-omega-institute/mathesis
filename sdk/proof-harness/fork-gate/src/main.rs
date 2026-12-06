@@ -13,6 +13,7 @@ struct Decision {
     admitted: bool,
     existing: bool,
     noop: bool,
+    upstream_revision: Option<String>,
     detail: String,
 }
 
@@ -21,6 +22,7 @@ fn waiting(detail: String) -> Decision {
         admitted: false,
         existing: false,
         noop: false,
+        upstream_revision: None,
         detail,
     }
 }
@@ -30,6 +32,7 @@ fn ignored_edit() -> Decision {
         admitted: false,
         existing: false,
         noop: true,
+        upstream_revision: None,
         detail: "PR edits only recheck a newly added Actions link for the current fork precheck."
             .into(),
     }
@@ -62,14 +65,16 @@ fn positive(field: &Value) -> Result<u64> {
         .ok_or_else(|| "missing GitHub identifier".into())
 }
 
+fn valid_sha(s: &str) -> bool {
+    s.len() == 40
+        && s.bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
 fn sha(field: &Value) -> Result<&str> {
     field
         .as_str()
-        .filter(|s| {
-            s.len() == 40
-                && s.bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
+        .filter(|s| valid_sha(s))
         .ok_or_else(|| "invalid GitHub commit SHA".into())
 }
 
@@ -107,6 +112,7 @@ fn existing_formal(
     event: &Value,
     commit: &str,
     baseline: &str,
+    upstream_revision: Option<&str>,
     read: &mut impl FnMut(&[&str]) -> Result<Vec<u8>>,
 ) -> Result<Option<String>> {
     let pr = &event["pull_request"];
@@ -145,9 +151,12 @@ fn existing_formal(
             let Some((run_id, attempt)) = check["external_id"]
                 .as_str()
                 .and_then(|s| s.strip_prefix(&prefix))
-                .and_then(|s| s.split_once(':'))
-                .and_then(|(id, attempt)| {
-                    Some((id.parse::<u64>().ok()?, attempt.parse::<u64>().ok()?))
+                .and_then(|s| {
+                    let mut parts = s.split(':');
+                    let run_id = parts.next()?.parse::<u64>().ok()?;
+                    let attempt = parts.next()?.parse::<u64>().ok()?;
+                    (parts.next() == upstream_revision && parts.next().is_none())
+                        .then_some((run_id, attempt))
                 })
                 .filter(|(id, attempt)| *id > 0 && *attempt > 0)
             else {
@@ -335,8 +344,20 @@ fn decide(
     let jobs_path = format!("{api}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100");
     let reply: Value = serde_json::from_slice(&read(&[&jobs_path])?)?;
     let jobs = reply["jobs"].as_array().ok_or("invalid workflow jobs")?;
-    let marker = format!("Verified against {baseline}");
-    let found = jobs.iter().any(|job| {
+    let mut candidates = jobs.iter().filter(|job| job["name"] == JOB);
+    let verified = candidates.next().and_then(|job| {
+        let mut markers = job["steps"].as_array()?.iter().filter_map(|step| {
+            Some((
+                step,
+                step["name"].as_str()?.strip_prefix("Verified against ")?,
+            ))
+        });
+        let (step, marker) = markers.next()?;
+        let (base, revision) = match marker.split_once(" with trureturing ") {
+            Some((base, revision)) if valid_sha(revision) => (base, Some(revision)),
+            Some(_) => return None,
+            None => (marker, None),
+        };
         policy::Job {
             expected_run: run_id,
             actual_run: job["run_id"].as_u64().unwrap_or_default(),
@@ -346,25 +367,22 @@ fn decide(
             named_precheck: job["name"] == JOB,
             completed: job["status"] == "completed",
             success: job["conclusion"] == "success",
-            current_base_step_passed: job["steps"].as_array().is_some_and(|steps| {
-                steps.iter().any(|step| {
-                    policy::base_step_passed(
-                        step["name"] == marker,
-                        step["status"] == "completed",
-                        step["conclusion"] == "success",
-                    )
-                })
-            }),
+            current_base_step_passed: policy::base_step_passed(
+                base == baseline && markers.next().is_none() && candidates.next().is_none(),
+                step["status"] == "completed",
+                step["conclusion"] == "success",
+            ),
         }
         .matches()
+        .then_some(revision)
     });
-    if !found {
+    let Some(upstream_revision) = verified else {
         return Ok(waiting(format!(
             "Run Fork proof precheck against current topic commit {} and recheck this PR. {url}",
             &baseline[..12]
         )));
-    }
-    let previous = existing_formal(event, commit, baseline, &mut read)?;
+    };
+    let previous = existing_formal(event, commit, baseline, upstream_revision, &mut read)?;
     let dispatch = policy::Evidence {
         external_open_pr,
         recovery_allowed,
@@ -372,13 +390,14 @@ fn decide(
         run_completed,
         run_succeeded,
         trusted_workflow_bytes,
-        matching_job: found,
+        matching_job: verified.is_some(),
     }
     .dispatch(previous.is_some());
     Ok(Decision {
         admitted: dispatch.start,
         existing: dispatch.reuse,
         noop: false,
+        upstream_revision: upstream_revision.map(str::to_owned),
         detail: previous.unwrap_or_else(|| {
             format!(
                 "Fork proof precheck verified {} against {}. {url}",
@@ -404,8 +423,12 @@ fn main() -> Result<()> {
         .open(env::var("GITHUB_OUTPUT")?)?;
     writeln!(
         outputs,
-        "admitted={}\nexisting={}\nnoop={}\ndetail={}",
-        decision.admitted, decision.existing, decision.noop, decision.detail
+        "admitted={}\nexisting={}\nnoop={}\ndetail={}\nupstream_revision={}",
+        decision.admitted,
+        decision.existing,
+        decision.noop,
+        decision.detail,
+        decision.upstream_revision.as_deref().unwrap_or("")
     )?;
     let mut summary = fs::OpenOptions::new()
         .append(true)

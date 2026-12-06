@@ -121,7 +121,46 @@ fn green_push_and_manual_rerun_bind_to_fork_workflow_attempt_and_base() {
         let (decision, reads) = lookup(vec![r], SOURCE, vec![job()]);
         assert_eq!(reads, 4);
         assert!(decision.admitted);
+        assert_eq!(decision.upstream_revision, None);
         assert!(decision.detail.contains("/actions/runs/23/attempts/3"));
+    }
+}
+
+#[test]
+fn reads_the_resolved_library_revision_from_one_verified_step() {
+    let upstream = "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2";
+    let mut verified = job();
+    verified["steps"][0]["name"] = json!(format!(
+        "Verified against {BASE} with trureturing {upstream}"
+    ));
+    let (result, _) = lookup(vec![run()], SOURCE, vec![verified.clone()]);
+    assert!(result.admitted);
+    assert_eq!(result.upstream_revision.as_deref(), Some(upstream));
+
+    let mut duplicate = verified.clone();
+    duplicate["steps"]
+        .as_array_mut()
+        .unwrap()
+        .push(job()["steps"][0].clone());
+    assert!(!lookup(vec![run()], SOURCE, vec![duplicate]).0.admitted);
+    assert!(
+        !lookup(vec![run()], SOURCE, vec![verified.clone(), job()])
+            .0
+            .admitted
+    );
+    for bad in [
+        "dev",
+        "a1b2c3",
+        &upstream.to_uppercase(),
+        &format!("{upstream}\nfoo=bar"),
+    ] {
+        verified["steps"][0]["name"] =
+            json!(format!("Verified against {BASE} with trureturing {bad}"));
+        assert!(
+            !lookup(vec![run()], SOURCE, vec![verified.clone()])
+                .0
+                .admitted
+        );
     }
 }
 
@@ -151,8 +190,8 @@ fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
         "external_id":format!("paper-proof:7:{BASE}:{HEAD}:31:2")});
     let formal = json!({"id":31,"run_attempt":2,"event":"pull_request_target","path":".github/workflows/paper-proof.yml",
         "head_sha":HEAD,"repository":{"id":5},"head_repository":{"id":8},"status":"completed","conclusion":"success"});
-    let evidence = |check: Value, run: Value| -> Option<String> {
-        existing_formal(&event(), HEAD, BASE, &mut |args| {
+    let bound_evidence = |check: Value, run: Value, revision: Option<&str>| -> Option<String> {
+        existing_formal(&event(), HEAD, BASE, revision, &mut |args| {
             if args[0].ends_with("/check-runs") {
                 Ok(serde_json::to_vec(
                     &json!([{"check_runs":[]},{"check_runs":[check]}]),
@@ -164,6 +203,13 @@ fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
         })
         .unwrap()
     };
+    let evidence = |check, run| bound_evidence(check, run, None);
+    let mut library_check = check.clone();
+    library_check["external_id"] = json!(format!("paper-proof:7:{BASE}:{HEAD}:31:2:{HEAD}"));
+    assert!(bound_evidence(library_check.clone(), formal.clone(), Some(HEAD)).is_some());
+    assert!(bound_evidence(library_check.clone(), formal.clone(), Some(BASE)).is_none());
+    assert!(bound_evidence(check.clone(), formal.clone(), Some(HEAD)).is_none());
+    assert!(evidence(library_check, formal.clone()).is_none());
     let original = evidence(check.clone(), formal.clone()).unwrap();
     assert!(original.contains("already passed"));
     let mut active = formal.clone();
