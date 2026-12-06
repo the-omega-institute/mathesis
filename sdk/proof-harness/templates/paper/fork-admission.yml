@@ -31,6 +31,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       admitted: ${{ steps.gate.outputs.admitted }}
+      upstream_binding: ${{ steps.gate.outputs.upstream_binding }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -57,12 +58,13 @@ jobs:
           ADMITTED: ${{ steps.gate.outputs.admitted }}
           DETAIL: ${{ steps.gate.outputs.detail }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UPSTREAM_BINDING: ${{ steps.gate.outputs.upstream_binding }}
           CHECK_BINDING: paper-proof:${{ github.event.pull_request.number }}:${{ github.event.pull_request.base.sha }}:${{ github.event.pull_request.head.sha }}:${{ github.run_id }}:${{ github.run_attempt }}
         run: |
           set -euo pipefail
           conclusion=action_required
           if [ "$ADMITTED" = true ]; then conclusion=success; fi
-          jq -n --arg head "$HEAD_SHA" --arg binding "$CHECK_BINDING" --arg conclusion "$conclusion" \
+          jq -n --arg head "$HEAD_SHA" --arg binding "${CHECK_BINDING}${UPSTREAM_BINDING:+:$UPSTREAM_BINDING}" --arg conclusion "$conclusion" \
             --arg detail "${DETAIL:-The fork precheck could not be read. Open the admission run for the error.}" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             '{name:"Fork proof precheck",external_id:$binding,head_sha:$head,status:"completed",conclusion:$conclusion,details_url:$url,output:{title:"Fork proof admission",summary:$detail}}' | \
@@ -71,6 +73,9 @@ jobs:
   check:
     name: Paper contribution checks
     needs: admission
+    env:
+      FORK_PROOF_ADMITTED: ${{ needs.admission.outputs.admitted }}
+      FORK_UPSTREAM_BINDING: ${{ needs.admission.outputs.upstream_binding }}
     if: >-
       !cancelled() &&
       ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&

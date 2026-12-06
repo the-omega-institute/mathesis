@@ -67,6 +67,9 @@ async fn run() -> Result<()> {
         ["paper-source-review", repo, revision, id] => {
             paper::source_review(Path::new(repo), revision, id)?;
         },
+        ["paper-history-plan", repo, event, harness, output, original] => {
+            write(output, &paper::replay_plan(Path::new(repo), &read(event)?, harness, &read(original)?)?)?;
+        },
         ["paper-history-plan", repo, event, harness, output] => {
             write(output, &paper::historical_plan(Path::new(repo), &read(event)?, harness)?)?;
         },
@@ -163,6 +166,13 @@ async fn run() -> Result<()> {
         ["paper-plan", repo, event, revision, output] => {
             let plan = paper::plan(Path::new(repo), &read(event)?, revision)?;
             write(output, &plan)?;
+        },
+        ["paper-plan", repo, event, revision, output, upstream] => {
+            let plan = paper::plan_with_precheck(Path::new(repo), &read(event)?, revision, Some(upstream))?;
+            write(output, &plan)?;
+        },
+        ["paper-foundation", repo, revision, output, input] => {
+            paper::contribution_foundation(Path::new(repo), revision, Path::new(output), &read(input)?)?;
         },
         ["paper-foundation", repo, revision, output] => {
             paper::foundation(Path::new(repo), revision, Path::new(output))?;

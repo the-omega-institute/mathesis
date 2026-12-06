@@ -69,8 +69,10 @@ jobs:
           test "$(git -C contribution rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           checker_revision=$(git -C checker rev-parse HEAD)
           test "$checker_revision" = __HARNESS_REVISION__
+          upstream=()
+          if [ "${FORK_PROOF_ADMITTED:-}" = true ]; then upstream+=("$FORK_UPSTREAM_BINDING"); fi
           checker/sdk/proof-harness/target/release/mathesis-proof-harness paper-plan \
-            contribution "$GITHUB_EVENT_PATH" "$checker_revision" "$RUNNER_TEMP/plan.json"
+            contribution "$GITHUB_EVENT_PATH" "$checker_revision" "$RUNNER_TEMP/plan.json" "${upstream[@]}"
           echo "maintenance=$(jq -r .maintenance "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
       - name: Extract the pinned foundation from Git data
         id: environment
@@ -82,8 +84,10 @@ jobs:
           set -euo pipefail
           revision="$BASE_SHA"
           if [ "$MAINTENANCE" = true ]; then revision="$HEAD_SHA"; fi
+          proof_input=()
+          if [ "$MAINTENANCE" = false ]; then proof_input+=("$RUNNER_TEMP/plan.json"); fi
           checker/sdk/proof-harness/target/release/mathesis-proof-harness paper-foundation \
-            contribution "$revision" "$RUNNER_TEMP/proof-image"
+            contribution "$revision" "$RUNNER_TEMP/proof-image" "${proof_input[@]}"
           key=$(sha256sum "$RUNNER_TEMP/proof-image"/environment/* checker/sdk/proof-harness/templates/Dockerfile \
             checker/sdk/proof-harness/templates/paper/Dockerfile | sha256sum | cut -d' ' -f1)
           echo "key=paper-proof-foundation-linux-amd64-$key" >> "$GITHUB_OUTPUT"

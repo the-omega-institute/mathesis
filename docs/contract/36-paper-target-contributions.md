@@ -151,6 +151,12 @@ Proof and helper files may import a module available in that prepared
 library. Target statements use the fixed Mathlib proposition language in
 both profiles.
 
+### Upstream revision for a proof submission
+
+A paper admits its target over the registered Lean and Mathlib environment. A new proof uses Mathlib by default. To enable the official `the-omega-institute/trureturing` dependency for that submission, put `-- trureturing-ref: dev` on the first line of `Solution.lean`. The value can also name an official branch, tag or full commit. A solution and its helpers can import modules provided by that revision and the packages in its Lake lock. The checker builds the imported modules and their dependency closure.
+
+The fork precheck records the mode for the topic base and the resolved SHA when enabled. Formal verification reads that original run and attempt. It checks the same mode and verifies its selected revision against the official repository. The one-shard plan stores `upstream_mode`, the environment file digests and, when enabled, the selected `upstream.revision`, package revisions and build modules. The original contribution receipt records that SHA in `upstream_revision`. A disabled proof performs zero trureturing lookups, uses the Mathlib image and omits the SHA. The compiler's `receipt.library_use` reports imported packages with their own URL and revision and identifies referenced declarations. A later enabled submission resolves its ref again. To reconstruct a run with its original package selections, pass its archived `plan.json` as the last argument of `paper-history-plan`.
+
 ## Verification and publication
 
 `paper-plan <git-repo> <event.json> <harness-sha> <plan.json>` reads the
