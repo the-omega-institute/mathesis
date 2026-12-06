@@ -73,6 +73,15 @@ impl MongoStore {
                     // be read; previous copies may be needed for recovery.
                     self.read_shared_requests_document(document.clone()).await?;
                 }
+                if collection == "paper_materials"
+                    && document.get_str("_id") == Ok("prepared-targets")
+                    && (document.contains_key("storage_format")
+                        || document.contains_key("snapshot"))
+                {
+                    // Same rule for the prepared target snapshot.
+                    self.read_prepared_targets_document(document.clone())
+                        .await?;
+                }
                 references(&Bson::Document(document), &mut referenced);
             }
         }

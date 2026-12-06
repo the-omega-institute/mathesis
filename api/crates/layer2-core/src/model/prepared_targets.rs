@@ -7,7 +7,7 @@ use sha2::{Digest, Sha256};
 
 use crate::{CoreError, CoreResult};
 
-pub const PREPARED_TARGETS_MAX_BYTES: usize = 8 * 1024 * 1024;
+pub const PREPARED_TARGETS_MAX_BYTES: usize = 32 * 1024 * 1024;
 pub const PREPARED_TARGETS_MAX_ENTRIES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

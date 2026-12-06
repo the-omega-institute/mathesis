@@ -10,11 +10,13 @@ verified library node, contribution receipt or competitive credit.
 The configured optional `WISHPOOL_PREPARED_TARGETS_INDEX_URL` supplies
 `mathesis.prepared-paper-targets-index.v1`: RFC3339 `generated_at` and `targets`.
 The native worker fetches anonymous HTTPS with no redirects, credential, query or
-fragment, a 30-second timeout, an 8 MiB response cap and five-minute refreshes.
+fragment, a 30-second timeout, a 32 MiB response cap and five-minute refreshes.
 The index has at most 10,000 strictly typed entries. Invalid envelopes, duplicate
 identities, cycles, incorrect Lean hashes and unexpected fields fail the whole
 refresh and retain the last complete Mongo snapshot. Replacement is atomic and
-revision fenced; identical retries are inert. Saved protocol IDs and original
+revision fenced; the snapshot is a revision-fenced Mongo header with a checksummed
+GridFS JSON blob, and legacy inline snapshots remain readable and upgrade on the
+next replacement; identical retries are inert. Saved protocol IDs and original
 source/target/proposal/audit hashes are retained.
 
 The public entry whitelist contains `identity` (`origin-repository/target-id`),
