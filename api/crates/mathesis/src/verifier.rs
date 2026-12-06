@@ -7,7 +7,7 @@ use mathesis_core::{
 };
 use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
-/// The verifier bounds its declaration to eight libraries of sixteen roots.
+/// Bound the HTTP environment response for the public API adapter.
 const ENVIRONMENT_CAP: usize = 16 * 1024;
 fn prepared(libraries: Vec<mathesis_verifier::Library>) -> Vec<PreparedLibrary> {
     libraries

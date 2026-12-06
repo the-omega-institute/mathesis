@@ -36,13 +36,13 @@ The operator who prepares the verifier workspace may place
 the entry of the same name in the workspace `lake-manifest.json`:
 
 - `package` is the Lake package name: 1–64 characters of `[A-Za-z0-9_-]`,
-  unique, never `mathlib`. At most eight libraries; the file is at most 16 KiB
-  and unknown fields are refused.
-- `roots` lists 1–16 top-level module names owned by the library. Each is one
-  Lean identifier, unique across all libraries, and none of the reserved roots
-  (`Target`, `Solution`, `Check`, `Mathlib`, `Init`, `Lean`, `Std`, `Lake`,
-  `Batteries`, `Aesop`, `Qq`, `ProofWidgets`, `Plausible`, `ImportGraph`,
-  `LeanSearchClient`, `Cli`, compared case-insensitively).
+  unique, never `mathlib`. The verifier bounds the entire declaration to 16 KiB
+  and refuses unknown fields.
+- `roots` lists one or more top-level Lean identifiers owned by the library,
+  unique across all libraries. The checker reserves `Target`, `Solution`,
+  `Check`, `Mathlib`, `Init`, `Lean`, `Std` and `Lake`. Mathlib dependencies
+  such as `Batteries` and `Aesop` can expose their own roots when the manifest
+  names the corresponding package and its official source repository.
 - The manifest entry must pin a full 40-digit Git revision. Its `url` is kept
   when it is an `https://` address of at most 300 characters without whitespace
   (a trailing `.git` is removed). The address is reported, never fetched.

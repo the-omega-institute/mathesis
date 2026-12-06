@@ -50,8 +50,10 @@ struct DeclaredLibrary {
 fn identifier(text: &str) -> bool {
     !text.is_empty()
         && text.len() <= 64
-        && text.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
-        && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && text.starts_with(|c: char| c.is_alphabetic() || c == '_')
+        && text
+            .chars()
+            .all(|c| c.is_alphanumeric() || c == '_' || c == '\'')
 }
 fn full_revision(text: &str) -> bool {
     text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit())
@@ -78,9 +80,6 @@ pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec
     }
     let declared: LibraryDeclarations =
         serde_json::from_slice(bytes).map_err(|_| "library declaration is invalid")?;
-    if declared.libraries.len() > 8 {
-        return Err("at most eight prepared libraries are supported".into());
-    }
     let mut names = BTreeSet::new();
     let mut roots = BTreeSet::new();
     let mut libraries = vec![];
@@ -95,21 +94,6 @@ pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec
             || !names.insert(package.to_ascii_lowercase())
         {
             return Err("invalid or repeated library package".into());
-        }
-        if library.roots.is_empty() || library.roots.len() > 16 {
-            return Err(format!(
-                "library {package}: declare one to sixteen module roots"
-            ));
-        }
-        for root in &library.roots {
-            if !identifier(root)
-                || RESERVED_ROOTS.contains(&root.to_ascii_lowercase().as_str())
-                || !roots.insert(root.to_ascii_lowercase())
-            {
-                return Err(format!(
-                    "library {package}: invalid, reserved or repeated root"
-                ));
-            }
         }
         let entry = manifest["packages"]
             .as_array()
@@ -127,6 +111,21 @@ pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec
                     && !url.chars().any(|c| c.is_whitespace() || c.is_control())
             })
             .map(|url| url.trim_end_matches(".git").to_owned());
+        if library.roots.is_empty() {
+            return Err(format!(
+                "library {package}: declare at least one module root"
+            ));
+        }
+        for root in &library.roots {
+            if !identifier(root)
+                || !root_owner_allowed(root, &package, url.as_deref())
+                || !roots.insert(root.to_lowercase())
+            {
+                return Err(format!(
+                    "library {package}: invalid, reserved or repeated root"
+                ));
+            }
+        }
         libraries.push(Library {
             name: package,
             revision: revision.into(),
@@ -136,25 +135,25 @@ pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec
     }
     Ok(libraries)
 }
-/// Roots that belong to the checker, Lean or Mathlib's own dependency closure.
-const RESERVED_ROOTS: [&str; 16] = [
-    "target",
-    "solution",
-    "check",
-    "mathlib",
-    "init",
-    "lean",
-    "std",
-    "lake",
-    "batteries",
-    "aesop",
-    "qq",
-    "proofwidgets",
-    "plausible",
-    "importgraph",
-    "leansearchclient",
-    "cli",
-];
+/// A prepared library cannot claim a checker or toolchain root. Mathlib's
+/// dependencies can expose their own roots only from their canonical source.
+fn root_owner_allowed(root: &str, package: &str, url: Option<&str>) -> bool {
+    let source = match root.to_ascii_lowercase().as_str() {
+        "target" | "solution" | "check" | "mathlib" | "init" | "lean" | "std" | "lake" => {
+            return false;
+        }
+        "batteries" => "https://github.com/leanprover-community/batteries",
+        "aesop" => "https://github.com/leanprover-community/aesop",
+        "qq" => "https://github.com/leanprover-community/quote4",
+        "proofwidgets" => "https://github.com/leanprover-community/ProofWidgets4",
+        "plausible" => "https://github.com/leanprover-community/plausible",
+        "importgraph" => "https://github.com/leanprover-community/import-graph",
+        "leansearchclient" => "https://github.com/leanprover-community/LeanSearchClient",
+        "cli" => "https://github.com/leanprover/lean4-cli",
+        _ => return true,
+    };
+    package.eq_ignore_ascii_case(root) && url.is_some_and(|url| url.eq_ignore_ascii_case(source))
+}
 
 /// The prepared verifier is authoritative for new proof work. Published
 /// receipts continue to name their own immutable environment.
@@ -438,9 +437,7 @@ fn library_root<'a>(name: &str, roots: &[&'a str]) -> Option<&'a str> {
 fn allowed_import(name: &str, allowed: &[&str], roots: &[&str]) -> bool {
     allowed.contains(&name)
         || ((name.starts_with("Mathlib.") || library_root(name, roots).is_some())
-            && name.split('.').all(|p| {
-                !p.is_empty() && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            }))
+            && name.split('.').all(identifier))
 }
 /// `roots` are prepared library roots; pass none where libraries are not importable.
 fn imports(text: &str, allowed: &[&str], roots: &[&str]) -> Result<(), String> {

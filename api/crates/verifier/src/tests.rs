@@ -687,6 +687,38 @@ fn libraries_bind_declared_roots_to_manifest_revisions_and_refuse_reserved_roots
 }
 
 #[test]
+fn dependency_roots_bind_to_their_own_pinned_source_and_large_lock() {
+    let rev = "0123456789abcdef0123456789abcdef01234567";
+    let batteries = "https://github.com/leanprover-community/batteries.git";
+    let mut packages = vec![serde_json::json!({"name":"batteries", "rev":rev, "url":batteries})];
+    let mut declarations = vec![serde_json::json!({"package":"batteries", "roots":["Batteries"]})];
+    for i in 0..8 {
+        let name = format!("Dependency{i}");
+        packages.push(
+            serde_json::json!({"name":name, "rev":rev, "url":"https://example.org/dependency"}),
+        );
+        declarations.push(serde_json::json!({"package":name, "roots":[name]}));
+    }
+    let declarations = serde_json::to_vec(&serde_json::json!({"libraries":declarations})).unwrap();
+    let mut manifest = serde_json::json!({"packages":packages});
+    let checked = parse_libraries(&declarations, &manifest).unwrap();
+    assert_eq!(checked.len(), 9);
+    assert_eq!(checked[0].revision, rev);
+    assert_eq!(
+        checked[0].url.as_deref(),
+        Some("https://github.com/leanprover-community/batteries")
+    );
+    assert!(allowed_import(
+        "Batteries.Ελληνικά.Lemma'",
+        &[],
+        &["Batteries"]
+    ));
+    assert!(!allowed_import("Batteries...bad", &[], &["Batteries"]));
+    manifest["packages"][0]["url"] = "https://example.org/batteries.git".into();
+    assert!(parse_libraries(&declarations, &manifest).is_err());
+}
+
+#[test]
 fn library_imports_follow_declared_roots_and_never_reach_targets_or_module_names() {
     let solution = "import Target\nimport Demo.Basic\ntheorem wishpool_solution : wishpool_target_prop := Demo.fact";
     let none = BTreeMap::new();
