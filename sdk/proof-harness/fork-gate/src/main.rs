@@ -1,6 +1,6 @@
 //! One read-only lookup before an opted-in topic builds the official checker.
 use serde_json::Value;
-use std::{env, error::Error, fs, io::Write, process::Command};
+use std::{collections::BTreeSet, env, error::Error, fs, io::Write, process::Command};
 
 const WORKFLOW: &str = ".github/workflows/paper-proof.yml";
 const FILENAME: &str = "paper-proof.yml";
@@ -10,6 +10,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 struct Decision {
     admitted: bool,
     existing: bool,
+    noop: bool,
     detail: String,
 }
 
@@ -17,8 +18,39 @@ fn waiting(detail: String) -> Decision {
     Decision {
         admitted: false,
         existing: false,
+        noop: false,
         detail,
     }
+}
+
+fn ignored_edit() -> Decision {
+    Decision {
+        admitted: false,
+        existing: false,
+        noop: true,
+        detail: "PR edits only recheck a newly added Actions link for the current fork precheck."
+            .into(),
+    }
+}
+
+fn run_links(body: &str, prefix: &str) -> BTreeSet<String> {
+    body.split(|ch: char| ch.is_whitespace() || "<>()[]\"`".contains(ch))
+        .filter_map(|word| {
+            let tail = word
+                .trim_end_matches(['.', ',', ';', '!', '?'])
+                .strip_prefix(prefix)?;
+            let (id, attempt) = match tail.split_once("/attempts/") {
+                Some((id, attempt)) => (id, Some(attempt)),
+                None => (tail, None),
+            };
+            let numeric = |value: &str| {
+                value
+                    .parse::<u64>()
+                    .is_ok_and(|n| n > 0 && n.to_string() == value)
+            };
+            (numeric(id) && attempt.is_none_or(numeric)).then(|| tail.to_owned())
+        })
+        .collect()
 }
 
 fn positive(field: &Value) -> Result<u64> {
@@ -145,6 +177,7 @@ fn existing_formal(
                 return Ok(Some(Decision {
                     admitted: false,
                     existing: true,
+                    noop: false,
                     detail: format!(
                         "Formal verification {state} for this topic base and PR commit. https://github.com/{topic}/actions/runs/{run_id}/attempts/{attempt}"
                     ),
@@ -180,6 +213,23 @@ fn decide(
         .ok_or("missing PR source branch")?;
     let api = format!("repos/{fork}");
     let actions = format!("https://github.com/{fork}/actions");
+    let recovery_links = if event["action"] == "edited" {
+        let Some(before) = event["changes"]["body"].get("from") else {
+            return Ok(ignored_edit());
+        };
+        let prefix = format!("{actions}/runs/");
+        let old = run_links(before.as_str().unwrap_or(""), &prefix);
+        let added = run_links(pr["body"].as_str().unwrap_or(""), &prefix)
+            .difference(&old)
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        if added.is_empty() {
+            return Ok(ignored_edit());
+        }
+        Some(added)
+    } else {
+        None
+    };
     let runs_path = format!("{api}/actions/workflows/{FILENAME}/runs");
     let list = match read(&[
         &runs_path,
@@ -220,6 +270,9 @@ fn decide(
         }
     }
     let Some(run) = selected else {
+        if recovery_links.is_some() {
+            return Ok(ignored_edit());
+        }
         return Ok(waiting(format!(
             "Enable Actions and run the Paper target contribution workflow for {} in your fork. {actions}",
             &commit[..12]
@@ -227,6 +280,12 @@ fn decide(
     };
     let run_id = positive(&run["id"])?;
     let attempt = positive(&run["run_attempt"])?;
+    if let Some(links) = recovery_links
+        && !links.contains(&run_id.to_string())
+        && !links.contains(&format!("{run_id}/attempts/{attempt}"))
+    {
+        return Ok(ignored_edit());
+    }
     let url = format!("{actions}/runs/{run_id}/attempts/{attempt}");
     if run["status"] != "completed" {
         return Ok(waiting(format!(
@@ -282,6 +341,7 @@ fn decide(
     Ok(Decision {
         admitted: true,
         existing: false,
+        noop: false,
         detail: format!(
             "Fork proof precheck verified {} against {}. {url}",
             &commit[..12],
@@ -305,8 +365,8 @@ fn main() -> Result<()> {
         .open(env::var("GITHUB_OUTPUT")?)?;
     writeln!(
         outputs,
-        "admitted={}\nexisting={}\ndetail={}",
-        decision.admitted, decision.existing, decision.detail
+        "admitted={}\nexisting={}\nnoop={}\ndetail={}",
+        decision.admitted, decision.existing, decision.noop, decision.detail
     )?;
     let mut summary = fs::OpenOptions::new()
         .append(true)

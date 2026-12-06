@@ -24,8 +24,17 @@ fn job() -> Value {
 }
 
 fn lookup(runs: Vec<Value>, workflow: &[u8], jobs: Vec<Value>) -> (Decision, usize) {
+    lookup_event(&event(), runs, workflow, jobs)
+}
+
+fn lookup_event(
+    event: &Value,
+    runs: Vec<Value>,
+    workflow: &[u8],
+    jobs: Vec<Value>,
+) -> (Decision, usize) {
     let mut requests = 0;
-    let decision = decide(&event(), SOURCE, |args| {
+    let decision = decide(event, SOURCE, |args| {
         requests += 1;
         match requests {
             1 => {
@@ -256,4 +265,41 @@ fn inaccessible_fork_and_invalid_pr_do_not_start_formal_verification() {
         *e.pointer_mut(pointer).unwrap() = value;
         assert!(decide(&e, SOURCE, |_| panic!("invalid PR should not query GitHub")).is_err());
     }
+}
+
+#[test]
+fn edited_pr_recovers_only_for_a_new_link_to_the_current_source_run_or_attempt() {
+    let base = "https://github.com/contributor/paper/actions/runs";
+    let mut e = event();
+    e["action"] = json!("edited");
+    let check = |e: &Value| lookup_event(e, vec![run()], SOURCE, vec![job()]);
+    for body in [
+        format!("Logs: {base}/23"),
+        format!("[precheck]({base}/23/attempts/3)"),
+    ] {
+        e["changes"] = json!({"body":{"from":"Original proof"}});
+        e["pull_request"]["body"] = json!(body);
+        let (accepted, reads) = check(&e);
+        assert!(accepted.admitted && !accepted.noop);
+        assert_eq!(reads, 4);
+        e["changes"]["body"]["from"] = json!(format!("Unrelated edit {body}"));
+        let (same, reads) = check(&e);
+        assert!(same.noop && !same.admitted);
+        assert_eq!(reads, 0);
+    }
+    e["changes"] = json!({"body":{"from":null}});
+    for (body, reads) in [
+        (format!("{base}/23/attempts/2"), 1),
+        (format!("{base}/24"), 1),
+        (format!("{base}/23garbage"), 0),
+        ("https://github.com/other/fork/actions/runs/23".into(), 0),
+    ] {
+        e["pull_request"]["body"] = json!(body);
+        let (ignored, seen) = check(&e);
+        assert!(ignored.noop && !ignored.admitted);
+        assert_eq!(seen, reads);
+    }
+    e["changes"] = json!({"title":{"from":"previous title"}});
+    e["pull_request"]["body"] = json!(format!("{base}/23"));
+    assert!(check(&e).0.noop);
 }
