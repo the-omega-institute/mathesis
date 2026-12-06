@@ -322,7 +322,7 @@ pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Ide
 pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     let base = Tree::read(repo, &identity.base)?;
     let head = Tree::read(repo, &identity.head)?;
-    let original = Tree::read(repo, &merge_base(repo, &identity)?)?;
+    let original = Tree::read(repo, &merge_base(repo, &identity.base, &identity.head)?)?;
     let registry = base.registry()?;
     let environment_files = environment_files(&base)?;
     let changed = changed_paths(&original, &head);
@@ -460,13 +460,9 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     })
 }
 
-fn merge_base(repo: &Path, identity: &Identity) -> Result<String> {
-    let ancestor = String::from_utf8(git(
-        repo,
-        &["merge-base", &identity.base, &identity.head],
-        1024,
-    )?)
-    .map_err(|_| "invalid merge base")?;
+fn merge_base(repo: &Path, base: &str, head: &str) -> Result<String> {
+    let ancestor = String::from_utf8(git(repo, &["merge-base", base, head], 1024)?)
+        .map_err(|_| "invalid merge base")?;
     Ok(ancestor.trim().into())
 }
 

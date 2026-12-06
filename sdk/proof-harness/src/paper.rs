@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod fork;
 pub mod install;
 pub mod source_review;
 // One Core-owned wire validator, shared without coupling the independent SDK
@@ -471,7 +472,7 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         );
     }
     let head = Tree::read(repo, &identity.head)?;
-    let ancestor = crate::merge_base(repo, &identity)?;
+    let ancestor = crate::merge_base(repo, &identity.base, &identity.head)?;
     let original = Tree::read(repo, &ancestor)?;
     let changed = crate::changed_paths(&original, &head);
     if changed.is_empty() {
@@ -544,7 +545,34 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         }
         return Ok(plan);
     }
-    let id = changed[0]
+    let mut shard = submission_shard(
+        &base,
+        &plan.identity.base,
+        &original,
+        &head,
+        ancestor == plan.identity.base,
+        registry,
+        historical,
+    )?;
+    plan.maintenance = false;
+    shard.input_digest = input_digest(&plan, &shard);
+    plan.shards.push(shard);
+    Ok(plan)
+}
+
+fn submission_shard(
+    base: &Tree<'_>,
+    base_revision: &str,
+    original: &Tree<'_>,
+    head: &Tree<'_>,
+    based_on_current: bool,
+    registry: Registry,
+    historical: bool,
+) -> Result<Shard> {
+    let changed = crate::changed_paths(original, head);
+    let id = changed
+        .first()
+        .ok_or("no solution changes against the upstream branch")?
         .strip_prefix(PROOF_PREFIX)
         .and_then(|p| p.split_once('/'))
         .map(|(id, _)| id)
@@ -559,14 +587,14 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         if !registry.allow_solution_updates {
             return Err("this paper target already has a preserved solution".into());
         }
-        if ancestor != plan.identity.base {
+        if !based_on_current {
             return Err(
                 "update the proof branch to the current protected base before checking it".into(),
             );
         }
     }
-    let origin_registry = read_registry(&original)?;
-    let files = foundation_files(&base, &registry.environment)?;
+    let origin_registry = read_registry(original)?;
+    let files = foundation_files(base, &registry.environment)?;
     if origin_registry.targets.get(id) != Some(target)
         || original.entries.get(origin::PAPER_CONTINUITY_PATH)
             != base.entries.get(origin::PAPER_CONTINUITY_PATH)
@@ -574,7 +602,7 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         || origin_registry.harness_revision != registry.harness_revision
         || origin_registry.auto_merge != registry.auto_merge
         || origin_registry.allow_solution_updates != registry.allow_solution_updates
-        || foundation_files(&original, &origin_registry.environment)? != files
+        || foundation_files(original, &origin_registry.environment)? != files
         || [PROOF_WORKFLOW, PUBLISH_WORKFLOW]
             .iter()
             .any(|name| original.entries.get(*name) != base.entries.get(*name))
@@ -583,8 +611,8 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
             "paper target or trusted policy changed; update from the protected base".into(),
         );
     }
-    install::check_workflows(&base, &registry)?;
-    check_source(repo, &plan.identity.base, &target.source)?;
+    install::check_workflows(base, &registry)?;
+    check_source(base.repo, base_revision, &target.source)?;
     let lean = base.source(&target_path(id), 800_000)?;
     target.check_lean(&lean)?;
     if !historical
@@ -594,17 +622,17 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
             .and_then(|r| r.evidence.as_ref())
             .is_some()
     {
-        source_review::check(&base, &registry, id, target, &lean)?;
+        source_review::check(base, &registry, id, target, &lean)?;
     }
     let verification = crate::proof_project(
-        &head,
+        head,
         &changed,
         &prefix,
         lean,
         target.target_digest.clone(),
         &registry.environment,
     )?;
-    let mut shard = Shard {
+    Ok(Shard {
         id: id.into(),
         title: target.reading["en"].title.clone(),
         target: target.clone(),
@@ -612,11 +640,7 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         environment_files: file_digests(&files),
         input_digest: String::new(),
         verification,
-    };
-    plan.maintenance = false;
-    shard.input_digest = input_digest(&plan, &shard);
-    plan.shards.push(shard);
-    Ok(plan)
+    })
 }
 
 fn valid_identity(identity: &Identity) -> bool {

@@ -415,3 +415,19 @@ The Catalog caller owns the published edition and complete source package
 binding, priority selection, durable preparation operations and their recovery.
 Before adopting the new actions at its production pin, it must pass its
 existing native tests and admission gates with the corresponding SDK revision.
+
+### Fork proof precheck
+
+An owner may enable fork prechecks at installation. The fork's push and manual
+workflows bind the candidate commit to the source paper's current default
+branch commit and use the same solution parser, pinned environment and offline
+kernel verification as a proof PR. Fork feedback carries no PR identity, proof
+credit or publication receipt.
+
+Before compiling a formal external PR, an opted-in paper checks the original
+fork run for the current head, the installed workflow and the successful proof
+step for its current base. An unavailable, stale, skipped or failed result keeps
+the PR open with recovery instructions. A contributor can mark a draft ready or
+add the successful run link to the existing PR description to request a fresh
+lookup. The subsequent formal run provides the original paper receipt. A topic
+maintainer's same-repository maintenance still follows the ordinary workflow.

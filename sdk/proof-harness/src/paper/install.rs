@@ -110,6 +110,20 @@ pub(crate) fn workflows(revision: &str) -> [(&'static str, String); 2] {
     ]
 }
 
+/// Opted-in papers share the formal job steps with ordinary paper installations.
+pub(crate) fn gated_workflow(revision: &str) -> String {
+    const RUNNER: &str = "    runs-on: ubuntu-24.04\n";
+    let (_, steps) = include_str!("../../templates/paper/proof.yml")
+        .split_once(RUNNER)
+        .expect("the canonical paper workflow contains its formal job");
+    format!(
+        "{}{RUNNER}{steps}{}",
+        include_str!("../../templates/paper/fork-admission.yml"),
+        include_str!("../../templates/paper/fork-precheck.yml")
+    )
+    .replace("__HARNESS_REVISION__", revision)
+}
+
 pub(super) fn guides() -> [(&'static str, &'static str); 3] {
     [
         ("README.md", include_str!("../../templates/paper/README.md")),
@@ -147,7 +161,10 @@ pub(super) fn prepare_guides(workspace: &Path) -> Result<()> {
 
 pub(super) fn check_workflows(tree: &Tree<'_>, registry: &Registry) -> Result<()> {
     for (path, content) in workflows(&registry.harness_revision) {
-        if tree.source(path, 128 * 1024)? != content {
+        let actual = tree.source(path, 128 * 1024)?;
+        if actual != content
+            && !(path == PROOF_WORKFLOW && actual == gated_workflow(&registry.harness_revision))
+        {
             return Err(format!(
                 "protected workflow {path} differs from the pinned paper template"
             ));
@@ -164,6 +181,24 @@ pub fn init(
     branch: &str,
     revision: &str,
     profile_name: Profile,
+) -> Result<()> {
+    init_with_fork(
+        destination,
+        repository,
+        branch,
+        revision,
+        profile_name,
+        false,
+    )
+}
+
+pub fn init_with_fork(
+    destination: &Path,
+    repository: &str,
+    branch: &str,
+    revision: &str,
+    profile_name: Profile,
+    fork_precheck: bool,
 ) -> Result<()> {
     let foundation = profile(profile_name)?;
     let registry = Registry {
@@ -191,6 +226,9 @@ pub fn init(
         .into_iter()
         .map(|(name, data)| (name.into(), data))
         .collect::<BTreeMap<String, String>>();
+    if fork_precheck {
+        files.insert(PROOF_WORKFLOW.into(), gated_workflow(revision));
+    }
     files.insert(
         REGISTRY.into(),
         format!(
@@ -280,4 +318,52 @@ pub fn init_at_location(
         revision,
         profile_name,
     )
+}
+
+#[cfg(test)]
+mod fork_tests {
+    use super::*;
+
+    #[test]
+    fn installation_enables_fork_admission_only_with_the_owner_option() {
+        let root = tempfile::tempdir().unwrap();
+        let ordinary = root.path().join("ordinary");
+        let opted = root.path().join("opted");
+        let revision = "a".repeat(40);
+        let install = |path: &Path, enabled| {
+            init_with_fork(
+                path,
+                "example/paper",
+                "main",
+                &revision,
+                Profile::Mathlib,
+                enabled,
+            )
+        };
+        install(&ordinary, false).unwrap();
+        let old = fs::read(ordinary.join(PROOF_WORKFLOW)).unwrap();
+        assert!(install(&ordinary, true).is_err());
+        assert_eq!(fs::read(ordinary.join(PROOF_WORKFLOW)).unwrap(), old);
+
+        install(&opted, true).unwrap();
+        let workflow = opted.join(PROOF_WORKFLOW);
+        assert_eq!(
+            fs::read_to_string(&workflow).unwrap(),
+            gated_workflow(&revision)
+        );
+        assert_ne!(fs::read(&workflow).unwrap(), old);
+        assert_eq!(
+            fs::read_dir(opted.join(".github/workflows"))
+                .unwrap()
+                .count(),
+            2
+        );
+        install(&opted, true).unwrap();
+        fs::write(&workflow, "owned workflow edits").unwrap();
+        assert!(install(&opted, true).is_err());
+        assert_eq!(
+            fs::read_to_string(workflow).unwrap(),
+            "owned workflow edits"
+        );
+    }
 }

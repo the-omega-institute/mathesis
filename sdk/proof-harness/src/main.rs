@@ -144,6 +144,18 @@ async fn run() -> Result<()> {
         ["paper-init", destination, repository, branch, revision, profile] => paper::install::init(
             Path::new(destination), repository, branch, revision, profile.parse()?,
         )?,
+        ["paper-init", destination, repository, branch, revision, profile, "--fork-precheck"] => paper::install::init_with_fork(
+            Path::new(destination), repository, branch, revision, profile.parse()?, true,
+        )?,
+        ["paper-fork-input", repo, base, head, revision, output] => {
+            write(output, &paper::fork::input(Path::new(repo), base, head, revision)?)?;
+        },
+        ["paper-fork-verify", input, workspace] => {
+            let checker = mathesis_verifier::Checker { workspace: workspace.into(),
+                scratch: std::env::temp_dir(), timeout: Duration::from_secs(1200) };
+            paper::fork::verify(&read(input)?, &checker).await
+                .map_err(|reason| proof_check_failure("fork proof precheck failed", &reason))?;
+        },
         ["paper-prepare", repo, id] => { paper::prepare(Path::new(repo), id)?; },
         ["paper-init-at-location", destination, location, branch, revision, profile] => {
             paper::install::init_at_location(Path::new(destination), &read(location)?, branch, revision, profile.parse()?)?;
@@ -194,7 +206,7 @@ async fn run() -> Result<()> {
             write(output, &location)?;
         },
         ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing], paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
+        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing] [--fork-precheck], paper-fork-input, paper-fork-verify, paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
     }
     Ok(())
 }
