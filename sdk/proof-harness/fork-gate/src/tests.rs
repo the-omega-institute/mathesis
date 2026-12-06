@@ -101,6 +101,19 @@ fn lookup_event(
 }
 
 #[test]
+fn opened_and_reopened_read_the_current_push_even_without_a_body_link() {
+    for action in ["opened", "reopened"] {
+        let mut pr = event();
+        pr["action"] = json!(action);
+        pr["pull_request"]["body"] = json!("No run link");
+        let (result, _) = lookup_event(&pr, vec![run()], SOURCE, vec![job()]);
+        assert!(result.admitted && !result.existing && !result.noop);
+        let (missing, _) = lookup_event(&pr, vec![], SOURCE, vec![]);
+        assert!(!missing.admitted && !missing.existing && !missing.noop);
+    }
+}
+
+#[test]
 fn green_push_and_manual_rerun_bind_to_fork_workflow_attempt_and_base() {
     for trigger in ["push", "workflow_dispatch"] {
         let mut r = run();

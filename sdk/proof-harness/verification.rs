@@ -1,3 +1,7 @@
+#![cfg_attr(verus_keep_ghost, feature(proc_macro_hygiene))]
+
+#[path = "src/paper/policy.rs"]
+mod paper_policy;
 #[path = "fork-gate/src/policy.rs"]
 mod gate;
 

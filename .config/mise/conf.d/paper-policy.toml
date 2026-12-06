@@ -1,0 +1,6 @@
+[tasks.verify-paper-policy]
+description = "Verify Mathesis paper and fork admission policy with the pinned Verus toolchain"
+run = '''
+mkdir -p .chrono-harness/state/paper-policy
+verus --no-cheating --crate-type lib sdk/proof-harness/verification.rs -o .chrono-harness/state/paper-policy/libverification.rlib
+'''
