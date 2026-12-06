@@ -623,6 +623,49 @@ fn optional_profile_binds_proof_helpers_and_excludes_library_targets() {
 }
 
 #[test]
+fn ddmog_profile_binds_the_precompiled_module_and_its_exact_revision() {
+    let profile = install::profile(install::Profile::TrureturingDdmog).unwrap();
+    let library = &profile.environment.libraries[0];
+    assert_eq!(library.name, "trureturing");
+    assert_eq!(library.revision, "2669ea7fe350f815b9d84bfff3eb4e33f3a22f6a");
+    let modules = profile.files["library-module.txt"]
+        .lines()
+        .collect::<Vec<_>>();
+    assert_eq!(
+        modules,
+        [
+            "D5.S3.Combinatorics.EdgeLabeling.DDMOGWeightedThreeSites.Scaled",
+            "D5.S3.Combinatorics.EdgeLabeling.DDMOGFiveNodeTwoCycles",
+            "D5.S3.Arith.Lattices.Klartag.Contact.Lemma43",
+        ]
+    );
+    for (module, theorem) in modules
+        .into_iter()
+        .zip(["scaled_site_counts", "twoCycles_fiveNode_minimum"])
+    {
+        let proof = format!(
+            "import Target\nimport {module}\n\ntheorem wishpool_solution : wishpool_target_prop := {module}.{theorem}\n"
+        );
+        assert_eq!(
+            mathesis_verifier::preflight_prepared_project(
+                &proof,
+                &BTreeMap::new(),
+                &profile.environment.libraries
+            )
+            .unwrap(),
+            Verdict::Proved
+        );
+    }
+    assert_eq!(
+        install::profile_for(&profile.environment).unwrap().files,
+        profile.files
+    );
+    let mut wrong = profile.environment;
+    wrong.libraries[0].revision = "a".repeat(40);
+    assert!(install::profile_for(&wrong).is_err());
+}
+
+#[test]
 fn prepare_and_reinstall_preserve_authored_bytes() {
     let (root, _) = fixture();
     let repo = root.path();

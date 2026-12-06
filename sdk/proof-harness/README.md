@@ -195,6 +195,8 @@ not because a syntactic checker establishes semantic equivalence.
 
 ### Run proof feedback on fork pushes
 
+For the DDMOG two-cycle and scaled-site results, select `trureturing-ddmog` as the `paper-init` profile. Its fixed environment builds the five-node two-cycle and scaled-site theorem modules at trureturing revision `2669ea7fe350f815b9d84bfff3eb4e33f3a22f6a`, plus the checker’s library smoke proof. The isolated verifier can then import the corresponding module in `Solution.lean`.
+
 An owner generating a new paper can append `--fork-precheck` after the profile
 in `paper-init`. The installed `Paper target contribution` workflow includes the `Fork proof
 precheck` job on fork pushes and manual branch runs. Keep both workflow files

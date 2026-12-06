@@ -1,13 +1,14 @@
 use super::{PROOF_WORKFLOW, PUBLISH_WORKFLOW, REGISTRY, REGISTRY_SCHEMA, Registry};
 use crate::{Result, Tree};
 use mathesis_verifier::Environment;
-use serde_json::Value;
+use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, io::Write, path::Path, str::FromStr};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Profile {
     Mathlib,
     Trureturing,
+    TrureturingDdmog,
 }
 
 impl FromStr for Profile {
@@ -17,7 +18,8 @@ impl FromStr for Profile {
         match value {
             "mathlib" => Ok(Self::Mathlib),
             "trureturing" => Ok(Self::Trureturing),
-            _ => Err("choose the mathlib or trureturing paper profile".into()),
+            "trureturing-ddmog" => Ok(Self::TrureturingDdmog),
+            _ => Err("choose the mathlib, trureturing or trureturing-ddmog paper profile".into()),
         }
     }
 }
@@ -27,70 +29,107 @@ pub(super) struct Foundation {
     pub files: BTreeMap<String, String>,
 }
 
-/// Take pins and the existing library declaration from the same source used
-/// by the independent verifier. The proof image needs just the selected smoke
-/// module and its imports, so the initial profile does not build all of D5.
+const TRURETURING_DDMOG_REVISION: &str = "2669ea7fe350f815b9d84bfff3eb4e33f3a22f6a";
+const DDMOG_OMEGAMATH_REVISION: &str = "c64650600c048fead65474535c97ea3586d63c28";
+const DDMOG_MODULES: [&str; 2] = [
+    "D5.S3.Combinatorics.EdgeLabeling.DDMOGWeightedThreeSites.Scaled",
+    "D5.S3.Combinatorics.EdgeLabeling.DDMOGFiveNodeTwoCycles",
+];
+
+/// Take the Mathlib pin and the library declaration from the independent
+/// verifier. Each library profile builds its selected module and its imports.
 pub(super) fn profile(profile: Profile) -> Result<Foundation> {
     let pins: Value = super::json(include_str!("../../../catalog/verifier-pins.json"))?;
     let label = pins["toolchain"].as_str().ok_or("missing verifier pins")?;
     let mut environment = Environment::parse(label)?;
     let (lakefile, manifest) = match profile {
         Profile::Mathlib => (&pins["mathlib_lakefile"], &pins["mathlib_manifest"]),
-        Profile::Trureturing => (&pins["inputs"]["lakefile.toml"], &pins["lake_manifest"]),
+        Profile::Trureturing | Profile::TrureturingDdmog => {
+            (&pins["inputs"]["lakefile.toml"], &pins["lake_manifest"])
+        }
     };
+    let mut lakefile = lakefile
+        .as_str()
+        .ok_or("missing pinned Lake configuration")?
+        .to_owned();
+    let mut manifest = manifest.clone();
+    if profile == Profile::TrureturingDdmog {
+        let packages = manifest["packages"]
+            .as_array_mut()
+            .ok_or("missing pinned Lake packages")?;
+        let trureturing = packages
+            .iter_mut()
+            .find(|package| package["name"] == "trureturing")
+            .ok_or("missing pinned trureturing package")?;
+        let original = trureturing["rev"]
+            .as_str()
+            .ok_or("missing trureturing revision")?;
+        lakefile = lakefile.replace(original, TRURETURING_DDMOG_REVISION);
+        trureturing["rev"] = json!(TRURETURING_DDMOG_REVISION);
+        trureturing["inputRev"] = json!(TRURETURING_DDMOG_REVISION);
+        // Lake loads trureturing's declared dependency even when the selected
+        // DDMOG modules only import Mathlib and other D5 modules.
+        packages.push(json!({
+            "url": "https://github.com/the-omega-institute/omegamath",
+            "type": "git",
+            "subDir": null,
+            "scope": "",
+            "rev": DDMOG_OMEGAMATH_REVISION,
+            "name": "omegamath",
+            "manifestFile": "lake-manifest.json",
+            "inputRev": DDMOG_OMEGAMATH_REVISION,
+            "inherited": true,
+            "configFile": "lakefile.toml"
+        }));
+    }
     let mut files = BTreeMap::from([
         (
             "lean-toolchain".into(),
             format!("{}\n", environment.lean_toolchain),
         ),
-        (
-            "lakefile.toml".into(),
-            lakefile
-                .as_str()
-                .ok_or("missing pinned Lake configuration")?
-                .into(),
-        ),
+        ("lakefile.toml".into(), lakefile),
         (
             "lake-manifest.json".into(),
             format!(
                 "{}\n",
-                serde_json::to_string_pretty(manifest).map_err(|e| e.to_string())?
+                serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())?
             ),
         ),
     ]);
-    if profile == Profile::Trureturing {
+    if profile != Profile::Mathlib {
         let declaration = pins["inputs"][mathesis_verifier::LIBRARIES_FILE]
             .as_str()
             .ok_or("missing pinned library declaration")?;
         let fixture: Value = super::json(include_str!(
             "../../../../infra/verifier/library-proof.json"
         ))?;
+        // Every library-enabled proof image runs the checker-owned helper/Comparator smoke proof.
+        let smoke = fixture["module"]
+            .as_str()
+            .ok_or("missing library smoke module")?;
+        let modules = if profile == Profile::TrureturingDdmog {
+            format!("{}\n{smoke}", DDMOG_MODULES.join("\n"))
+        } else {
+            smoke.to_owned()
+        };
         files.insert(mathesis_verifier::LIBRARIES_FILE.into(), declaration.into());
-        files.insert(
-            "library-module.txt".into(),
-            format!(
-                "{}\n",
-                fixture["module"]
-                    .as_str()
-                    .ok_or("missing library smoke module")?
-            ),
-        );
+        files.insert("library-module.txt".into(), format!("{modules}\n"));
         // Reuse the verifier's manifest/declaration resolver on the pinned data.
         environment.libraries =
-            mathesis_verifier::parse_libraries(declaration.as_bytes(), manifest)?;
+            mathesis_verifier::parse_libraries(declaration.as_bytes(), &manifest)?;
     }
     Ok(Foundation { environment, files })
 }
 
 pub(super) fn profile_for(environment: &Environment) -> Result<Foundation> {
-    let name = if environment.libraries.is_empty() {
-        Profile::Mathlib
-    } else {
-        Profile::Trureturing
+    let profile_name = match environment.libraries.as_slice() {
+        [] => Profile::Mathlib,
+        [library] if library.revision == TRURETURING_DDMOG_REVISION => Profile::TrureturingDdmog,
+        _ => Profile::Trureturing,
     };
-    let foundation = profile(name)?;
+    let foundation = profile(profile_name)?;
     if foundation.environment != *environment {
-        return Err("paper environment differs from the checker-pinned Mathlib or prepared Trureturing profile".into());
+        return Err("paper environment differs from the checker-pinned profile".into());
     }
     Ok(foundation)
 }

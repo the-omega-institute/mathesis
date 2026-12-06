@@ -206,7 +206,7 @@ async fn run() -> Result<()> {
             write(output, &location)?;
         },
         ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing] [--fork-precheck], paper-fork-input, paper-fork-verify, paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
+        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing|trureturing-ddmog] [--fork-precheck], paper-fork-input, paper-fork-verify, paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
     }
     Ok(())
 }

@@ -13,6 +13,10 @@ RUN set -eu; \
     git -C "$package" sparse-checkout set --cone D5; \
     git -C "$package" checkout -q --detach "$revision"; \
     test "$(git -C "$package" rev-parse HEAD)" = "$revision"; \
-    module=$(cat library-module.txt); \
-    lake build "+$module"; \
-    test -f "$package/.lake/build/lib/lean/$(echo "$module" | tr . /).olean"
+    set --; \
+    while IFS= read -r module; do set -- "$@" "+$module"; done < library-module.txt; \
+    test "$#" -gt 0; \
+    lake build "$@"; \
+    while IFS= read -r module; do \
+        test -f "$package/.lake/build/lib/lean/$(echo "$module" | tr . /).olean"; \
+    done < library-module.txt
