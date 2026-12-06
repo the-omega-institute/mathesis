@@ -12,9 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [disabled, omega-dev, d5-dev, 542ba53d78db1c99f9c4a762387f84c94f533b72]
+        ref: [disabled, omega-dev, d5-dev, 65ce1a84ba0948632ff598ffdc62e5ff5044e5ad]
     env:
-      CHECKER_SHA: 6a95a4b647fe66128e2057b8e31444b8da2e7bee
+      CHECKER_SHA: 24b379018529c912f0359754e8cdbb2c49616234
       SELECTED_REF: ${{ matrix.ref }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -108,10 +108,16 @@ jobs:
           fi
           revision=$(jq -er '.shards[0].upstream.revision' "$evidence/plan.json")
           jq -e --arg revision "$revision" '.upstream_revision == $revision' "$evidence/result/receipt.json"
+          # Comparator's Lake output distinguishes a build from replaying saved diagnostics.
+          if grep -E 'Built (D5|OmegaMath|OmegaMathlib)([. ]|$)' "$evidence/result/kernel.log"; then
+            echo "Comparator rebuilt a prepared dependency" >&2
+            exit 1
+          fi
           case "$SELECTED_REF" in
             omega-dev) declaration="Omega.Nat.square_mul" ;;
             d5-dev) declaration="D5.S3.Arith.EuclidLemma.euclid_prime_dvd_mul" ;;
-            *) declaration="D5.S3.Arith.Lattices.Klartag.neg_sq_half_add_mul" ;;
+            *) test "$revision" = "$SELECTED_REF"
+               declaration="D5.S3.Arith.EuclidLemma.euclid_prime_dvd_mul" ;;
           esac
           jq -e --arg name "$declaration" '.receipt.library_use | .complete and any(.declarations[]; .name == $name)' "$evidence/result/receipt.json"
       - name: Archive original proof evidence

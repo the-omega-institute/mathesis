@@ -1,6 +1,7 @@
 """Materialize a synthetic paper contribution from the upstream verifier's published D5 fixture."""
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -13,12 +14,16 @@ topic.mkdir(parents=True)
 library = json.loads((checkout / "infra/verifier/library-proof.json").read_text())
 name = "fixture/paper"
 target_id = "library-demo"
+pinned = re.fullmatch("[0-9a-f]{40}", selected_ref) is not None
+euclid = selected_ref == "d5-dev" or pinned
+if not euclid and selected_ref not in {"disabled", "omega-dev"}:
+    raise SystemExit(f"Unknown acceptance case {selected_ref}")
 target = library["target"]
 source = "Synthetic engineering fixture. No contribution credit. For all real y and b, completing the square gives -y²/2 + b*y = -(y-b)²/2 + b²/2.\n"
 if selected_ref == "omega-dev":
     target = "import Mathlib\ndef wishpool_target_prop : Prop := ∀ a k : Nat, (a*k)*(a*k) = (a*a)*(k*k)\n"
     source = "For natural numbers a and k, the square of a product equals the product of their squares. Synthetic fixture without research credit.\n"
-elif selected_ref == "d5-dev":
+elif euclid:
     target = ("import Mathlib\ndef wishpool_target_prop : Prop := ∀ (p a b : Nat), "
               "(2 ≤ p ∧ (∀ m : Nat, (∃ k : Nat, p = m * k) → m = 1 ∨ m = p)) → "
               "(∃ k : Nat, a * b = p * k) → (∃ k : Nat, a = p * k) ∨ (∃ k : Nat, b = p * k)\n")
@@ -45,7 +50,7 @@ subprocess.run([checker,"paper-init",topic,name,"main",revision,"mathlib","--for
 registry=json.loads((topic/"lean/targets.json").read_text())
 original={"revision":source_commit,"path":"source.md","sha256":hash_text(source),"locator":"Complete synthetic statement","authors":["Engineering fixture"],"prior_credit":"No contribution credit. Synthetic example of the upstream verifier."}
 scope={"source_sha256":hash_text(source),"target_digest":hash_text(target),"preparer":"synthetic-proposal-fixture","reviewer":"synthetic-audit-fixture","domains":"The variables y and b range over all real numbers.","boundary_cases":"The real variables can be zero or equal.","nonvacuity":"There are real arguments with distinct values.","dependencies":"Mathlib real arithmetic and equality.","correspondence":{"reviewer":"synthetic-audit-fixture","source_statement":source,"definitions":"The square and division are the real operations.","hypotheses":"There are no additional constraints on the two real arguments.","conclusion":"Complete the square to obtain the displayed equality.","correspondence":"Both the synthetic source and the target quantify over the same two real arguments.","scope":"Synthetic engineering fixture without publication or contributor credit."}}
-if selected_ref in {"omega-dev","d5-dev"}:
+if selected_ref != "disabled":
     scope["domains"]="All of the variables range over the natural numbers."
     scope["nonvacuity"]="The domain contains natural numbers such as two, three and four."
     scope["dependencies"]="The fixed target uses natural-number arithmetic, equality and quantifiers."
@@ -63,18 +68,16 @@ registry["targets"]={target_id:row}
 save("lean/targets.json",packed(registry))
 save("lean/targets/"+target_id+"/Target.lean",target)
 base=commit("Create synthetic fixed target and its fixture inputs")
-proof=library["solution"]
 if selected_ref == "disabled":
     proof = "import Target\ntheorem wishpool_solution : wishpool_target_prop := by\n  intro y b\n  ring\n"
 elif selected_ref == "omega-dev":
     proof = ("-- trureturing-ref: dev\nimport Target\nimport OmegaMath.Data.Nat\n"
              "theorem wishpool_solution : wishpool_target_prop := Omega.Nat.square_mul\n")
-elif selected_ref == "d5-dev":
-    proof = ("-- trureturing-ref: dev\nimport Target\nimport D5.S3.Arith.EuclidLemma\n"
+else:
+    ref = selected_ref if pinned else "dev"
+    proof = (f"-- trureturing-ref: {ref}\nimport Target\nimport D5.S3.Arith.EuclidLemma\n"
              "theorem wishpool_solution : wishpool_target_prop :=\n"
              "  fun p a b hp h => D5.S3.Arith.EuclidLemma.euclid_prime_dvd_mul (Omega.Nat.prime_def.mpr hp) h\n")
-else:
-    proof=f"-- trureturing-ref: {selected_ref}\n"+proof
 save("lean/proofs/"+target_id+"/Solution.lean",proof)
 head=commit("Call the published D5 theorem")
 event={"number":7,"repository":{"full_name":name,"default_branch":"main"},"pull_request":{"number":7,"base":{"ref":"main","sha":base,"repo":{"full_name":name}},"head":{"sha":head},"user":{"id":42,"login":"fixture-contributor"}}}
