@@ -11,6 +11,8 @@ use std::{
 
 pub mod fork;
 pub mod install;
+pub(crate) mod policy;
+pub use policy::Outcome;
 pub mod source_review;
 // One Core-owned wire validator, shared without coupling the independent SDK
 // to the API workspace or introducing a second implementation of its policy.
@@ -153,14 +155,6 @@ pub struct ContributionReceipt {
     pub comparison: Option<KernelCheck>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
-#[serde(rename_all = "kebab-case")]
-pub enum Outcome {
-    Proved,
-    Disproved,
-    SourceConflict,
-}
-
 impl Outcome {
     pub fn as_str(self) -> &'static str {
         match self {
@@ -237,6 +231,14 @@ fn json<T: serde::de::DeserializeOwned>(source: &str) -> Result<T> {
 }
 
 impl Registry {
+    fn execution_policy(&self) -> policy::BasePolicy<'_> {
+        policy::BasePolicy {
+            checker: &self.harness_revision,
+            auto_merge: self.auto_merge,
+            allow_updates: self.allow_solution_updates,
+        }
+    }
+
     /// Validate wire metadata. Owner admission also checks the original Git blobs and Lean.
     pub fn validate(&self) -> Result<()> {
         if self.schema != REGISTRY_SCHEMA
@@ -475,8 +477,19 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
     let ancestor = crate::merge_base(repo, &identity.base, &identity.head)?;
     let original = Tree::read(repo, &ancestor)?;
     let changed = crate::changed_paths(&original, &head);
-    if changed.is_empty() {
-        return Err("empty contribution".into());
+    let route = policy::contribution(
+        changed.len(),
+        changed.iter().any(|path| path.starts_with(PROOF_PREFIX)),
+        ancestor == identity.base,
+    );
+    match route {
+        policy::Contribution::Empty => return Err("empty contribution".into()),
+        policy::Contribution::StaleMaintenance => {
+            return Err(
+                "update the maintenance branch to the trusted base before checking it".into(),
+            );
+        }
+        _ => {}
     }
     let mut plan = Plan {
         schema: SCHEMA.into(),
@@ -487,12 +500,7 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         repository_continuity: continuity.clone(),
         shards: vec![],
     };
-    if !changed.iter().any(|path| path.starts_with(PROOF_PREFIX)) {
-        if ancestor != plan.identity.base {
-            return Err(
-                "update the maintenance branch to the trusted base before checking it".into(),
-            );
-        }
+    if matches!(route, policy::Contribution::Maintenance) {
         let proposed = read_registry(&head)?;
         if proposed.repository != registry.repository || proposed.branch != registry.branch {
             return Err("paper origin cannot be reassigned in a maintenance PR".into());
@@ -522,14 +530,13 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
             }
         }
         for (id, target) in &registry.targets {
-            if base
-                .entries
-                .contains_key(&format!("{PROOF_PREFIX}{id}/Solution.lean"))
-                && proposed
-                    .targets
-                    .get(id)
-                    .is_none_or(|next| !target.same_statement(next))
-            {
+            let proposed_target = proposed.targets.get(id);
+            if !policy::keeps_statement(
+                base.entries
+                    .contains_key(&format!("{PROOF_PREFIX}{id}/Solution.lean")),
+                proposed_target.is_some(),
+                proposed_target.is_some_and(|next| target.same_statement(next)),
+            ) {
                 return Err(
                     "a preserved proof keeps its original target and source binding".into(),
                 );
@@ -583,26 +590,31 @@ fn submission_shard(
         .filter(|t| t.state == State::Ready)
         .ok_or("this paper target is not ready for contributions")?;
     let prefix = format!("{PROOF_PREFIX}{id}/");
-    if base.entries.contains_key(&format!("{prefix}Solution.lean")) {
-        if !registry.allow_solution_updates {
+    match policy::solution_update(
+        base.entries.contains_key(&format!("{prefix}Solution.lean")),
+        registry.allow_solution_updates,
+        based_on_current,
+    ) {
+        policy::SolutionUpdate::Preserved => {
             return Err("this paper target already has a preserved solution".into());
         }
-        if !based_on_current {
+        policy::SolutionUpdate::Stale => {
             return Err(
                 "update the proof branch to the current protected base before checking it".into(),
             );
         }
+        policy::SolutionUpdate::Verify => {}
     }
     let origin_registry = read_registry(original)?;
     let files = foundation_files(base, &registry.environment)?;
-    if origin_registry.targets.get(id) != Some(target)
-        || original.entries.get(origin::PAPER_CONTINUITY_PATH)
-            != base.entries.get(origin::PAPER_CONTINUITY_PATH)
-        || origin_registry.environment != registry.environment
-        || origin_registry.harness_revision != registry.harness_revision
-        || origin_registry.auto_merge != registry.auto_merge
-        || origin_registry.allow_solution_updates != registry.allow_solution_updates
-        || foundation_files(original, &origin_registry.environment)? != files
+    if !policy::compatible_base(
+        origin_registry.execution_policy(),
+        registry.execution_policy(),
+        origin_registry.targets.get(id) == Some(target),
+        original.entries.get(origin::PAPER_CONTINUITY_PATH)
+            == base.entries.get(origin::PAPER_CONTINUITY_PATH),
+        origin_registry.environment == registry.environment,
+    ) || foundation_files(original, &origin_registry.environment)? != files
         || [PROOF_WORKFLOW, PUBLISH_WORKFLOW]
             .iter()
             .any(|name| original.entries.get(*name) != base.entries.get(*name))
@@ -742,20 +754,27 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         &shard.verification.modules,
         &shard.environment.libraries,
     )?;
-    if result.schema != SCHEMA
-        || crate::hash(&result.identity) != crate::hash(&plan.identity)
-        || result.target != shard.id
-        || result.kind != shard.target.kind
-        || result.source != shard.target.source
-        || result.input_digest != shard.input_digest
-        || result.receipt.verdict != verdict
-        || !crate::proof_receipt_matches(
-            &shard.verification,
-            &shard.environment,
-            &result.receipt,
-            result.comparison.as_ref(),
-        )
-    {
+    if !policy::same_contribution(
+        policy::ReceiptOrigin {
+            target: &shard.id,
+            input_digest: &shard.input_digest,
+            identity_digest: &crate::hash(&plan.identity),
+        },
+        policy::ReceiptOrigin {
+            target: &result.target,
+            input_digest: &result.input_digest,
+            identity_digest: &crate::hash(&result.identity),
+        },
+        result.schema == SCHEMA,
+        result.kind == shard.target.kind,
+        result.source == shard.target.source,
+        result.receipt.verdict == verdict,
+    ) || !crate::proof_receipt_matches(
+        &shard.verification,
+        &shard.environment,
+        &result.receipt,
+        result.comparison.as_ref(),
+    ) {
         return Err("missing, stale or mismatched paper proof receipt".into());
     }
     let imports: BTreeSet<_> = std::iter::once(&shard.verification.solution)
@@ -775,29 +794,32 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         .libraries
         .iter()
         .filter(|lib| lib.roots.iter().any(|root| imports.contains(root.as_str())))
-        .map(|lib| mathesis_verifier::LibraryPin {
-            name: lib.name.clone(),
-            revision: lib.revision.clone(),
-            url: lib.url.clone(),
+        .map(|lib| policy::LibraryPin {
+            name: &lib.name,
+            revision: &lib.revision,
+            url: &lib.url,
         })
         .collect::<Vec<_>>();
-    if expected.as_slice()
-        != result
-            .receipt
-            .library_use
-            .as_ref()
-            .map(|u| u.libraries.as_slice())
-            .unwrap_or_default()
-        || expected.is_empty() && result.receipt.library_use.is_some()
-    {
+    let reported = result.receipt.library_use.as_ref().map(|usage| {
+        usage
+            .libraries
+            .iter()
+            .map(|lib| policy::LibraryPin {
+                name: &lib.name,
+                revision: &lib.revision,
+                url: &lib.url,
+            })
+            .collect::<Vec<_>>()
+    });
+    if !policy::library_receipt(&expected, reported.as_deref()) {
         return Err("compiler receipt differs from the prepared library imports".into());
     }
-    Ok(match (verdict, &result.kind) {
-        (Verdict::Proved, _) => Outcome::Proved,
-        (Verdict::Disproved, Kind::OpenQuestion) => Outcome::Disproved,
-        (Verdict::Disproved, Kind::WrittenResult) => Outcome::SourceConflict,
-        _ => return Err("the checker did not verify a proof or disproof".into()),
-    })
+    policy::outcome(
+        verdict == Verdict::Proved,
+        verdict == Verdict::Disproved,
+        result.kind == Kind::OpenQuestion,
+    )
+    .ok_or_else(|| "the checker did not verify a proof or disproof".into())
 }
 
 fn file_digests(files: &BTreeMap<String, String>) -> BTreeMap<String, String> {

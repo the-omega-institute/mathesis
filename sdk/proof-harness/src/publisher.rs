@@ -123,18 +123,20 @@ pub fn producer(run: &Value, workflow: &Value) -> bool {
 }
 
 fn trusted_producer(route: Route<'_>, run: &Value, workflow: &Value) -> bool {
-    workflow.as_u64().is_some_and(|n| n > 0)
-        && run["id"].as_u64().is_some_and(|n| n > 0)
-        && run["workflow_id"] == *workflow
-        && run["event"] == "pull_request_target"
-        && run["path"] == route.workflow()
-        && (if route.paper() {
+    crate::paper::policy::trusted_producer(crate::paper::policy::Producer {
+        workflow_id: workflow.as_u64(),
+        run_id: run["id"].as_u64(),
+        observed_workflow: run["workflow_id"].as_u64(),
+        pr_event: run["event"] == "pull_request_target",
+        exact_workflow_path: run["path"] == route.workflow(),
+        repository: if route.paper() {
             run["repository"]["full_name"] == route.repo
         } else {
             shared_proof_provider(&run["repository"])
-        })
-        && run["conclusion"] == "success"
-        && (!route.paper() || run["status"] == "completed")
+        },
+        success: run["conclusion"] == "success",
+        completed_if_required: !route.paper() || run["status"] == "completed",
+    })
 }
 pub struct Evidence {
     pub plan: Value,
@@ -176,6 +178,22 @@ fn checked_zip(raw: &[u8]) -> Result<zip::ZipArchive<Cursor<&[u8]>>> {
     )?;
     Ok(zip)
 }
+fn artifact_for_attempt(
+    route: Route<'_>,
+    artifact: &Value,
+    run: &Value,
+    number: u64,
+) -> Result<bool> {
+    let attempt = run["run_attempt"].as_u64().ok_or("missing run attempt")?;
+    let name = format!("{}-{number}-{attempt}", route.artifact_prefix());
+    Ok(crate::paper::policy::artifact_available(
+        artifact["name"] == name,
+        artifact["expired"] == false,
+        artifact["size_in_bytes"].as_u64(),
+        CAP as u64,
+    ))
+}
+
 fn checked_route_evidence(
     route: Route<'_>,
     artifact: &Value,
@@ -185,17 +203,7 @@ fn checked_route_evidence(
     raw: &[u8],
     aggregate: impl FnOnce(&Value, &Value) -> Result<()>,
 ) -> Result<Option<Evidence>> {
-    if artifact["name"]
-        != format!(
-            "{}-{number}-{}",
-            route.artifact_prefix(),
-            run["run_attempt"].as_u64().ok_or("missing run attempt")?
-        )
-        || artifact["expired"] != false
-        || artifact["size_in_bytes"]
-            .as_u64()
-            .is_none_or(|n| n > CAP as u64)
-    {
+    if !artifact_for_attempt(route, artifact, run, number)? {
         return Ok(None);
     }
     let expected = artifact["digest"]
@@ -256,23 +264,27 @@ fn checked_route_evidence(
     let id = &plan["identity"];
     // The numeric provider ID authenticates the author; preserve the original
     // login in accepted evidence even if the account is renamed before recovery.
-    if (if route.paper() {
-        id["repository"] != route.repo
-    } else {
-        !id["repository"].as_str().is_some_and(shared_proof_name)
-    }) || id["pull_request"] != number
-        || id["head"] != pr["head"]["sha"]
-        || id["contributor_id"] != pr["user"]["id"]
-        || id["head"] != run["head_sha"]
-    {
+    if !crate::paper::policy::original_pr(crate::paper::policy::PaperArtifact {
+        repository: if route.paper() {
+            id["repository"] == route.repo
+        } else {
+            id["repository"].as_str().is_some_and(shared_proof_name)
+        },
+        pr_number: id["pull_request"] == number,
+        current_head: id["head"] == pr["head"]["sha"],
+        contributor: id["contributor_id"] == pr["user"]["id"],
+        run_head: id["head"] == run["head_sha"],
+    }) {
         return Ok(None);
     }
     let record = if let Some(revision) = route.paper_revision {
         require(
-            id["harness_revision"] == revision
-                && plan["branch"] == pr["base"]["ref"]
-                && pr["number"] == number
-                && artifact["workflow_run"]["id"] == run["id"],
+            crate::paper::policy::original_execution(
+                id["harness_revision"] == revision,
+                plan["branch"] == pr["base"]["ref"],
+                pr["number"] == number,
+                artifact["workflow_run"]["id"] == run["id"],
+            ),
             "paper artifact does not match its trusted PR, checker and run identity",
         )?;
         let typed_plan: crate::paper::Plan =
@@ -334,15 +346,7 @@ fn evidence(
     n: u64,
     p: &Value,
 ) -> Result<Option<Evidence>> {
-    if a["name"]
-        != format!(
-            "{}-{n}-{}",
-            route.artifact_prefix(),
-            r["run_attempt"].as_u64().ok_or("missing run attempt")?
-        )
-        || a["expired"] != false
-        || a["size_in_bytes"].as_u64().is_none_or(|s| s > CAP as u64)
-    {
+    if !artifact_for_attempt(route, a, r, n)? {
         return Ok(None);
     }
     let id = a["id"]
@@ -1352,28 +1356,36 @@ fn preserve_paper(
             "existing paper release has a different authority or proof identity",
         )?;
         let execution = original.execution;
-        let same_attempt = evidence.record["execution"]["run_id"] == execution.run_id
-            && evidence.record["execution"]["run_attempt"] == execution.run_attempt;
         let complete = saved["draft"] == false
             && saved["assets"].as_array().is_some_and(|assets| {
                 ["record.json", "plan.json", "receipt.json", "kernel.log"]
                     .iter()
                     .all(|name| assets.iter().filter(|asset| asset["name"] == *name).count() == 1)
             });
-        if same_attempt {
-            publish_route(g, route, number, pr, &evidence)?;
-        } else if !complete {
-            let original_evidence = read_original_paper(g, route, number, pr, execution)?;
-            publish_route(g, route, number, pr, &original_evidence)?;
+        use crate::paper::policy::{Publication, existing_publication};
+        match existing_publication(
+            evidence.record["execution"]["run_id"].as_u64(),
+            evidence.record["execution"]["run_attempt"].as_u64(),
+            execution.run_id,
+            execution.run_attempt,
+            complete,
+        ) {
+            Publication::PublishAttempt => publish_route(g, route, number, pr, &evidence)?,
+            Publication::KeepOriginal => {}
+            Publication::RecoverOriginal => {
+                let original = read_original_paper(g, route, number, pr, execution)?;
+                publish_route(g, route, number, pr, &original)?;
+            }
         }
     } else {
         publish_route(g, route, number, pr, &evidence)?;
     }
-    if pr["merged"] == true
-        || evidence.plan["auto_merge"] != true
-        || evidence.record["outcome"] == "source-conflict"
-        || pr["base"]["sha"] != evidence.plan["identity"]["base"]
-    {
+    if !crate::paper::policy::try_auto_merge(
+        pr["merged"] == true,
+        evidence.plan["auto_merge"] == true,
+        evidence.record["outcome"] == "source-conflict",
+        pr["base"]["sha"] == evidence.plan["identity"]["base"],
+    ) {
         return Ok(());
     }
     let branch = evidence.plan["branch"]
