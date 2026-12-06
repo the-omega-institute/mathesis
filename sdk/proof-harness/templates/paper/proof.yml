@@ -59,13 +59,12 @@ jobs:
         id: plan
         if: github.event_name == 'pull_request_target'
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git -C contribution -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/head"
+            fetch --no-tags --filter=blob:none origin "$HEAD_SHA"
           test "$(git -C contribution rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           checker_revision=$(git -C checker rev-parse HEAD)
           test "$checker_revision" = __HARNESS_REVISION__
