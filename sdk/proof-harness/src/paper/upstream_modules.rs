@@ -35,9 +35,9 @@ fn join_dir(base: &Path, relative: &str) -> Result<PathBuf> {
     Ok(result)
 }
 
-fn source_dirs(toml: &str) -> Result<BTreeSet<PathBuf>> {
+fn source_dirs(package: &Path, toml: &str) -> Result<BTreeSet<PathBuf>> {
     let config: LakeConfig = toml::from_str(toml).map_err(|e| format!("invalid Lake TOML: {e}"))?;
-    let package_src = join_dir(Path::new(""), &config.src_dir)?;
+    let package_src = join_dir(package, &config.src_dir)?;
     if config.lean_lib.is_empty() {
         return Ok(BTreeSet::from([package_src]));
     }
@@ -114,6 +114,7 @@ fn locate(
         let object = format!("{revision}:{config_path}");
         let contents = run(&["cat-file", "blob", &object], 1_048_576)?;
         Some(source_dirs(
+            &package,
             std::str::from_utf8(&contents).map_err(|_| "Lake config is not UTF-8")?,
         )?)
     } else {
@@ -132,7 +133,7 @@ fn locate(
     if let Some(dirs) = &dirs {
         for dir in dirs {
             for (_, module) in &requested {
-                paths.push(package.join(dir).join(module));
+                paths.push(dir.join(module));
             }
         }
     } else if !package.as_os_str().is_empty() {
@@ -149,14 +150,15 @@ fn locate(
     let tree = run(&command, CAP)?;
     let mut found = BTreeSet::new();
     for path in regular_paths(&tree) {
-        if !path.starts_with(&package) || excluded.iter().any(|child| path.starts_with(child)) {
+        if excluded.iter().any(|child| path.starts_with(child)) {
             continue;
         }
-        let relative = path.strip_prefix(&package).map_err(|e| e.to_string())?;
         for (module, suffix) in &requested {
             let matched = match &dirs {
-                Some(dirs) => dirs.iter().any(|dir| relative == dir.join(suffix)),
-                None => relative.ends_with(suffix),
+                Some(dirs) => dirs.iter().any(|dir| path == dir.join(suffix)),
+                None => path
+                    .strip_prefix(&package)
+                    .is_ok_and(|relative| relative.ends_with(suffix)),
             };
             if matched {
                 found.insert((*module).clone());
@@ -195,6 +197,15 @@ mod tests {
         })
         .unwrap();
         assert_eq!(found, ["Algebra.Basic"]);
+    }
+
+    #[test]
+    fn subpackage_source_directories_are_relative_to_the_pinned_repository() {
+        assert_eq!(
+            source_dirs(Path::new("components/alpha"), "srcDir='../shared'").unwrap(),
+            BTreeSet::from([PathBuf::from("components/shared")]),
+        );
+        assert!(source_dirs(Path::new("components/alpha"), "srcDir='../../../elsewhere'").is_err());
     }
 
     #[test]
