@@ -12,9 +12,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ref: [disabled, d5-dev]
+        ref: [disabled, omega-dev, d5-dev, 542ba53d78db1c99f9c4a762387f84c94f533b72]
     env:
-      CHECKER_SHA: 2a350255490506a8b380f4214a3e796b6912f0d2
+      CHECKER_SHA: 6a95a4b647fe66128e2057b8e31444b8da2e7bee
       SELECTED_REF: ${{ matrix.ref }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
