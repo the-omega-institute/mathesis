@@ -222,6 +222,10 @@ preserves the original `elaboration.json` with `admission.json` at
 `paper-elaboration-<revision>`. The record binds the exact registry commit,
 pinned checker and original Actions run attempt. Mathesis opens the public
 proof action after validating that release and the published archive edition.
+A parentless generated repository can still carry its template's empty registry.
+When GitHub identifies that template as its source, the publisher validates the
+original empty elaboration and finishes without a release. A foreign registry
+with targets or at a later commit requires admitted location continuity.
 Maintenance elaboration carries zero proof credit. The original run and attempt
 can recover an interrupted release via the `elaboration_run` and
 `elaboration_attempt` workflow dispatch inputs.

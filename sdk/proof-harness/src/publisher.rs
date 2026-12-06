@@ -864,13 +864,36 @@ pub fn run_paper(g: &mut impl Github, event: &Value, repo: &str, revision: &str)
     )
 }
 
+fn generated_template_root(
+    g: &mut impl Github,
+    repo: &str,
+    run: &Value,
+    head: &str,
+    template: &str,
+) -> Result<bool> {
+    let provider = api(g, &format!("repos/{repo}"))?;
+    let source = &provider["template_repository"];
+    if provider["full_name"] != repo
+        || provider["id"].as_u64().is_none_or(|id| id == 0)
+        || provider["id"] != run["repository"]["id"]
+        || source["full_name"] != template
+        || source["is_template"] != true
+        || source["id"].as_u64().is_none_or(|id| id == 0)
+        || source["id"] == provider["id"]
+    {
+        return Ok(false);
+    }
+    let commit = api(g, &format!("repos/{repo}/git/commits/{head}"))?;
+    Ok(commit["sha"] == head && commit["parents"].as_array().is_some_and(Vec::is_empty))
+}
+
 fn elaboration_asset(
     g: &mut impl Github,
     route: Route<'_>,
     run: &Value,
     branch: &Value,
     workflow: &Value,
-) -> Result<(Value, Vec<u8>)> {
+) -> Result<Option<(Value, Vec<u8>)>> {
     let repo = route.repo;
     let revision = route.paper_revision.ok_or("paper checker required")?;
     let head = run["head_sha"]
@@ -914,7 +937,10 @@ fn elaboration_asset(
     )?;
     let registry: crate::paper::Registry =
         serde_json::from_slice(&read_git(g, crate::paper::REGISTRY)?).map_err(|e| e.to_string())?;
-    if registry.repository != repo {
+    let unbound_root = registry.repository != repo
+        && registry.targets.is_empty()
+        && generated_template_root(g, repo, run, head, &registry.repository)?;
+    if registry.repository != repo && !unbound_root {
         let location = authenticate_paper_location(g, repo, head)?;
         require(
             location.continuity.origin_repository == registry.repository,
@@ -1000,12 +1026,15 @@ fn elaboration_asset(
     require(bytes.len() <= CAP, "elaboration record exceeds bound")?;
     let elaboration: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     crate::paper::validate_elaboration(&registry, &elaboration)?;
-    Ok((
+    if unbound_root {
+        return Ok(None);
+    }
+    Ok(Some((
         json!({"schema":"mathesis.paper-elaboration-evidence.v1", "repository":repo,
         "revision":head, "harness_revision":revision, "execution":{"run_id":run_id,"run_attempt":attempt,
         "run_url":run_url,"workflow_id":workflow,"artifact_digest":artifact_digest},"elaboration_sha256":hash(&bytes)}),
         bytes,
-    ))
+    )))
 }
 
 fn preserve_elaboration(
@@ -1083,7 +1112,10 @@ fn preserve_elaboration(
             &format!("repos/{repo}/actions/runs/{id}/attempts/{attempt}"),
         )?;
     }
-    let (record, bytes) = elaboration_asset(g, route, &original_run, branch, workflow)?;
+    let Some((record, bytes)) = elaboration_asset(g, route, &original_run, branch, workflow)?
+    else {
+        return Ok(());
+    };
     require(
         record["revision"] == head,
         "original elaboration revision differs",
