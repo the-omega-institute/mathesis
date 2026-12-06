@@ -59,20 +59,24 @@ out = pathlib.Path("/tmp/prepared-packages")
 out.mkdir()
 for name, pkg in packages.items():
     subdir = pkg.get("subDir") or ""
-    location = pathlib.Path(name) / subdir / build_dir
-    built = base / location
-    if not built.is_dir():
-        continue
-    # The final stage already carries the baseline packages' installed files.
-    original = pathlib.Path(".lake/packages") / location
-    for file in built.rglob("*"):
-        if file.is_symlink():
-            raise SystemExit(f"unexpected symbolic link in compiled artifacts: {file}")
-        relative = file.relative_to(built)
-        if file.is_file() and not (original / relative).exists():
-            target = out / location / relative
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(file, target)
+    package = pathlib.Path(name) / subdir
+    # Lake checks the generated C and optional LLVM bitcode before it reuses
+    # a module's trace under lib/lean. Preserve these outputs and their hashes.
+    for directory in (build_dir, pathlib.Path(".lake/build/ir")):
+        location = package / directory
+        built = base / location
+        original = pathlib.Path(".lake/packages") / location
+        for file in built.rglob("*"):
+            if file.is_symlink():
+                raise SystemExit(f"unexpected symbolic link in compiled artifacts: {file}")
+            if directory != build_dir and not file.name.endswith((".c", ".c.hash", ".bc", ".bc.hash")):
+                continue
+            relative = file.relative_to(built)
+            if file.is_file() and not (original / relative).exists():
+                target = out / location / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(file, target)
+    location = package / build_dir
     if subdir and (out / location).is_dir():
         # The verifier addresses a package's Lean artifacts by its Lake name.
         alias = out / name / build_dir
