@@ -188,7 +188,9 @@ fn decide(
         "-f",
         &format!("branch={branch}"),
         "-f",
-        "per_page=1",
+        "per_page=100",
+        "--paginate",
+        "--slurp",
     ]) {
         Ok(bytes) => serde_json::from_slice::<Value>(&bytes)?,
         Err(_) => {
@@ -197,26 +199,32 @@ fn decide(
             )));
         }
     };
-    let runs = list["workflow_runs"]
-        .as_array()
-        .ok_or("invalid workflow run list")?;
-    let Some(run) = runs.first() else {
+    // The combined workflow can also receive PR events in the fork. Select the
+    // latest push/manual precheck for this branch independently of those events.
+    let pages = list.as_array().ok_or("invalid workflow run pages")?;
+    let mut selected = None;
+    for page in pages {
+        let runs = page["workflow_runs"]
+            .as_array()
+            .ok_or("invalid workflow run list")?;
+        selected = runs.iter().find(|run| {
+            run["head_sha"] == commit
+                && run["head_branch"] == branch
+                && run["repository"]["id"] == head_id
+                && run["head_repository"]["id"] == head_id
+                && run["path"] == WORKFLOW
+                && matches!(run["event"].as_str(), Some("push" | "workflow_dispatch"))
+        });
+        if selected.is_some() {
+            break;
+        }
+    }
+    let Some(run) = selected else {
         return Ok(waiting(format!(
             "Enable Actions and run the Paper target contribution workflow for {} in your fork. {actions}",
             &commit[..12]
         )));
     };
-    if run["head_sha"] != commit
-        || run["head_branch"] != branch
-        || run["repository"]["id"] != head_id
-        || run["head_repository"]["id"] != head_id
-        || run["path"] != WORKFLOW
-        || !matches!(run["event"].as_str(), Some("push" | "workflow_dispatch"))
-    {
-        return Ok(waiting(format!(
-            "Run Fork proof precheck on this PR's source branch and commit. {actions}"
-        )));
-    }
     let run_id = positive(&run["id"])?;
     let attempt = positive(&run["run_attempt"])?;
     let url = format!("{actions}/runs/{run_id}/attempts/{attempt}");

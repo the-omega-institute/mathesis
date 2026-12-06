@@ -38,10 +38,12 @@ fn lookup(runs: Vec<Value>, workflow: &[u8], jobs: Vec<Value>) -> (Decision, usi
                         "-f",
                         "branch=feat/proof",
                         "-f",
-                        "per_page=1"
+                        "per_page=100",
+                        "--paginate",
+                        "--slurp"
                     ]
                 );
-                Ok(serde_json::to_vec(&json!({"workflow_runs": runs}))?)
+                Ok(serde_json::to_vec(&json!([{"workflow_runs": runs}]))?)
             }
             2 => {
                 assert_eq!(
@@ -99,6 +101,25 @@ fn green_push_and_manual_rerun_bind_to_fork_workflow_attempt_and_base() {
         assert!(decision.admitted);
         assert!(decision.detail.contains("/actions/runs/23/attempts/3"));
     }
+}
+
+#[test]
+fn a_newer_pr_event_in_the_fork_does_not_hide_the_latest_push_precheck() {
+    let mut pr = run();
+    pr["id"] = json!(24);
+    pr["event"] = json!("pull_request_target");
+    assert!(
+        lookup(vec![pr.clone(), run()], SOURCE, vec![job()])
+            .0
+            .admitted
+    );
+    let mut failed = run();
+    failed["conclusion"] = json!("failure");
+    assert!(
+        !lookup(vec![pr, failed, run()], SOURCE, vec![job()])
+            .0
+            .admitted
+    );
 }
 
 #[test]
