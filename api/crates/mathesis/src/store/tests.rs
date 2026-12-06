@@ -3542,6 +3542,147 @@ async fn prepared_target_sidecar_is_durable_atomic_and_separate_from_proof_admis
 }
 
 #[tokio::test]
+async fn prepared_targets_use_a_gridfs_snapshot_and_upgrade_legacy_inline_documents() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let feed = parse_prepared_targets_index(include_bytes!(
+        "../../../../fixtures/prepared-paper-targets-index.json"
+    ))
+    .unwrap();
+    let legacy = PreparedTargetsSnapshot {
+        revision: 1,
+        observed_at: Some(feed.generated_at),
+        targets: feed.targets,
+    };
+    let mut inline = to_document(&legacy).unwrap();
+    inline.insert("_id", "prepared-targets");
+    inline.insert("revision", 1_i32);
+    db.store
+        .raw("paper_materials")
+        .insert_one(inline)
+        .await
+        .unwrap();
+    assert_eq!(db.store.load_prepared_targets().await.unwrap(), legacy);
+    let mut upgraded = legacy.clone();
+    upgraded.revision = 2;
+    db.store
+        .replace_prepared_targets(&upgraded, 1)
+        .await
+        .unwrap();
+    let header = db
+        .store
+        .raw("paper_materials")
+        .find_one(doc! {"_id":"prepared-targets"})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        header.get_str("storage_format"),
+        Ok("prepared-targets-gridfs-json-v1")
+    );
+    assert!(!header.contains_key("targets"));
+    let reference: BlobRef =
+        from_document(header.get_document("snapshot").unwrap().clone()).unwrap();
+    assert_eq!(db.store.load_prepared_targets().await.unwrap(), upgraded);
+    // Unchanged targets with a new revision reuse the same immutable blob.
+    let mut refreshed = upgraded.clone();
+    refreshed.revision = 3;
+    refreshed.observed_at = Some(feed.generated_at + chrono::Duration::minutes(5));
+    let files = db
+        .store
+        .raw("papers.files")
+        .count_documents(doc! {})
+        .await
+        .unwrap();
+    db.store
+        .replace_prepared_targets(&refreshed, 2)
+        .await
+        .unwrap();
+    assert_eq!(
+        db.store
+            .raw("papers.files")
+            .count_documents(doc! {})
+            .await
+            .unwrap(),
+        files
+    );
+    let header = db
+        .store
+        .raw("paper_materials")
+        .find_one(doc! {"_id":"prepared-targets"})
+        .await
+        .unwrap()
+        .unwrap();
+    let again: BlobRef = from_document(header.get_document("snapshot").unwrap().clone()).unwrap();
+    assert_eq!(again.id, reference.id);
+    assert_eq!(db.store.load_prepared_targets().await.unwrap(), refreshed);
+    assert!(matches!(
+        db.store.replace_prepared_targets(&refreshed, 2).await,
+        Err(CoreError::StaleRevision { .. })
+    ));
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn prepared_target_snapshot_corruption_and_unknown_formats_fail_closed() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let feed = parse_prepared_targets_index(include_bytes!(
+        "../../../../fixtures/prepared-paper-targets-index.json"
+    ))
+    .unwrap();
+    let snapshot = PreparedTargetsSnapshot {
+        revision: 1,
+        observed_at: Some(feed.generated_at),
+        targets: feed.targets,
+    };
+    db.store
+        .replace_prepared_targets(&snapshot, 0)
+        .await
+        .unwrap();
+    let header = db
+        .store
+        .raw("paper_materials")
+        .find_one(doc! {"_id":"prepared-targets"})
+        .await
+        .unwrap()
+        .unwrap();
+    for update in [
+        doc! {"$set":{"storage_format":"unknown"}},
+        doc! {"$unset":{"storage_format":""}},
+        doc! {"$set":{"snapshot.bytes":1_i64}},
+        doc! {"$set":{"snapshot.bytes":67_108_865_i64}},
+        doc! {"$set":{"snapshot.sha256":"0".repeat(64)}},
+        doc! {"$set":{"identities":["other/identity"]}},
+        doc! {"$set":{"snapshot.id":"missing-gridfs-snapshot"}},
+        doc! {"$set":{"targets":[]}},
+    ] {
+        db.store
+            .raw("paper_materials")
+            .update_one(doc! {"_id":"prepared-targets"}, update)
+            .await
+            .unwrap();
+        assert!(matches!(
+            db.store.load_prepared_targets().await,
+            Err(CoreError::Unavailable(_))
+        ));
+        assert!(
+            db.store.storage_audit().await.is_err(),
+            "collection must stop while the current snapshot is corrupt"
+        );
+        db.store
+            .raw("paper_materials")
+            .replace_one(doc! {"_id":"prepared-targets"}, header.clone())
+            .await
+            .unwrap();
+    }
+    assert_eq!(db.store.load_prepared_targets().await.unwrap(), snapshot);
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn public_source_reading_cache_is_immutable_and_durable() {
     let Some(db) = TestDb::open().await else {
         return;

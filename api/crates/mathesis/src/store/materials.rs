@@ -5,9 +5,9 @@ use futures::TryStreamExt;
 use mathesis_core::{
     CoreError, CoreResult,
     model::{
-        BlobRef, MaterialsSidecar, PaperTargetsSnapshot, PreparedTargetsSnapshot,
-        RequestDiscussionComment, SharedFormalizationRequest, SharedRequestsSnapshot,
-        SourceReadingCache,
+        BlobRef, MaterialsSidecar, PREPARED_TARGETS_MAX_ENTRIES, PaperTargetsSnapshot,
+        PreparedPaperTarget, PreparedTargetsSnapshot, RequestDiscussionComment,
+        SharedFormalizationRequest, SharedRequestsSnapshot, SourceReadingCache,
     },
     ports::{BlobStore, Listing, MaterialsStore},
 };
@@ -23,6 +23,30 @@ const PAPER_TARGETS: &str = "paper-targets";
 const SHARED_REQUESTS: &str = "shared-requests";
 const SHARED_FORMAT: &str = "shared-requests-gridfs-json-v1";
 const SHARED_MAX_BYTES: usize = 64 * 1024 * 1024;
+const PREPARED_TARGETS: &str = "prepared-targets";
+const PREPARED_FORMAT: &str = "prepared-targets-gridfs-json-v1";
+const PREPARED_MAX_BYTES: usize = 64 * 1024 * 1024;
+
+#[derive(Serialize, Deserialize)]
+struct PreparedTargetsHeader {
+    storage_format: String,
+    revision: u64,
+    observed_at: Option<chrono::DateTime<chrono::Utc>>,
+    snapshot: BlobRef,
+    identities: Vec<String>,
+}
+
+fn target_identities(targets: &[PreparedPaperTarget]) -> CoreResult<Vec<String>> {
+    if targets.len() > PREPARED_TARGETS_MAX_ENTRIES {
+        return Err(CoreError::invalid(
+            "prepared target inventory exceeds its bound",
+        ));
+    }
+    Ok(targets
+        .iter()
+        .map(|target| target.identity.clone())
+        .collect())
+}
 
 #[derive(Serialize, Deserialize)]
 struct SharedRequestsHeader {
@@ -101,6 +125,53 @@ impl MongoStore {
     }
 }
 
+impl MongoStore {
+    pub(super) async fn read_prepared_targets_document(
+        &self,
+        document: Document,
+    ) -> CoreResult<PreparedTargetsSnapshot> {
+        if !document.contains_key("storage_format") && !document.contains_key("snapshot") {
+            return from_document(document);
+        }
+        if document.get_str("storage_format") != Ok(PREPARED_FORMAT)
+            || document.contains_key("targets")
+        {
+            return Err(CoreError::Unavailable(
+                "unknown prepared target storage format".into(),
+            ));
+        }
+        let header: PreparedTargetsHeader = from_document(document)?;
+        if header.snapshot.bytes > PREPARED_MAX_BYTES as u64 {
+            return Err(CoreError::Unavailable(
+                "prepared target snapshot exceeds its bound".into(),
+            ));
+        }
+        let bytes = self
+            .get_blob_with_length(&header.snapshot.id, Some(header.snapshot.bytes))
+            .await?
+            .ok_or_else(|| CoreError::Unavailable("prepared target snapshot missing".into()))?;
+        if bytes.len() as u64 != header.snapshot.bytes
+            || format!("{:x}", Sha256::digest(&bytes)) != header.snapshot.sha256
+        {
+            return Err(CoreError::Unavailable(
+                "prepared target snapshot checksum mismatch".into(),
+            ));
+        }
+        let targets: Vec<PreparedPaperTarget> = serde_json::from_slice(&bytes)
+            .map_err(|_| CoreError::Unavailable("invalid prepared target snapshot".into()))?;
+        if target_identities(&targets)? != header.identities {
+            return Err(CoreError::Unavailable(
+                "prepared target snapshot index mismatch".into(),
+            ));
+        }
+        Ok(PreparedTargetsSnapshot {
+            revision: header.revision,
+            observed_at: header.observed_at,
+            targets,
+        })
+    }
+}
+
 #[async_trait]
 impl MaterialsStore for MongoStore {
     async fn source_reading(&self, key: &str) -> CoreResult<Option<SourceReadingCache>> {
@@ -134,28 +205,100 @@ impl MaterialsStore for MongoStore {
         }
     }
     async fn load_prepared_targets(&self) -> CoreResult<PreparedTargetsSnapshot> {
-        self.raw(COLLECTION)
-            .find_one(doc! {"_id":"prepared-targets"})
+        let Some(document) = self
+            .raw(COLLECTION)
+            .find_one(doc! {"_id":PREPARED_TARGETS})
             .await
             .map_err(unavailable)?
-            .map(from_document)
-            .transpose()
-            .map(Option::unwrap_or_default)
+        else {
+            return Ok(PreparedTargetsSnapshot::default());
+        };
+        self.read_prepared_targets_document(document).await
     }
     async fn replace_prepared_targets(
         &self,
         snapshot: &PreparedTargetsSnapshot,
         expected: u64,
     ) -> CoreResult<()> {
-        if snapshot.revision != expected + 1 {
+        if expected >= i64::MAX as u64 || snapshot.revision != expected + 1 {
             return Err(CoreError::invalid("invalid prepared target revision"));
         }
         let stale = || CoreError::StaleRevision {
             kind: "prepared paper targets",
             id: "prepared-targets".into(),
         };
-        let mut document = to_document(snapshot)?;
-        document.insert("_id", "prepared-targets");
+        let identities = target_identities(&snapshot.targets)?;
+        // Store only the target inventory in GridFS; revision-only refreshes
+        // reuse its immutable bytes.
+        let bytes = serde_json::to_vec(&snapshot.targets)
+            .map_err(|_| CoreError::Unavailable("encode prepared target snapshot".into()))?;
+        if bytes.len() > PREPARED_MAX_BYTES {
+            return Err(CoreError::invalid(
+                "prepared target snapshot exceeds its bound",
+            ));
+        }
+        let digest = format!("{:x}", Sha256::digest(&bytes));
+        let current = self
+            .raw(COLLECTION)
+            .find_one(doc! {"_id":PREPARED_TARGETS})
+            .await
+            .map_err(unavailable)?;
+        if current.as_ref().map(|doc| match doc.get("revision") {
+            Some(Bson::Int32(revision)) => Some(i64::from(*revision)),
+            Some(Bson::Int64(revision)) => Some(*revision),
+            _ => None,
+        }) != if expected == 0 {
+            None
+        } else {
+            Some(Some(expected as i64))
+        } {
+            return Err(stale());
+        }
+        let previous = match current.as_ref() {
+            Some(doc) if doc.contains_key("storage_format") || doc.contains_key("snapshot") => {
+                if doc.get_str("storage_format") != Ok(PREPARED_FORMAT)
+                    || doc.contains_key("targets")
+                {
+                    return Err(CoreError::Unavailable(
+                        "unknown prepared target storage format".into(),
+                    ));
+                }
+                Some(from_document::<PreparedTargetsHeader>(doc.clone())?)
+            }
+            _ => None,
+        };
+        let reference = if let Some(header) = previous.filter(|header| {
+            header.snapshot.bytes == bytes.len() as u64 && header.snapshot.sha256 == digest
+        }) {
+            let saved = self
+                .get_blob_with_length(&header.snapshot.id, Some(header.snapshot.bytes))
+                .await?
+                .ok_or_else(|| CoreError::Unavailable("prepared target snapshot missing".into()))?;
+            if saved != bytes {
+                return Err(CoreError::Unavailable(
+                    "prepared target snapshot checksum mismatch".into(),
+                ));
+            }
+            header.snapshot
+        } else {
+            BlobStore::put(
+                self,
+                &bytes,
+                "application/vnd.mathesis.prepared-targets+json",
+            )
+            .await?
+        };
+        let mut document = to_document(&PreparedTargetsHeader {
+            storage_format: PREPARED_FORMAT.into(),
+            revision: snapshot.revision,
+            observed_at: snapshot.observed_at,
+            snapshot: reference,
+            identities,
+        })?;
+        document.insert("_id", PREPARED_TARGETS);
+        // Retain prior snapshots and candidates after ambiguous Mongo outcomes.
+        // Ordinary offline GridFS collection handles unreferenced old files;
+        // deleting here could remove a snapshot already held by a reader.
         if expected == 0 {
             return self
                 .raw(COLLECTION)
@@ -173,7 +316,7 @@ impl MaterialsStore for MongoStore {
         let result = self
             .raw(COLLECTION)
             .replace_one(
-                doc! {"_id":"prepared-targets","revision":expected as i64},
+                doc! {"_id":PREPARED_TARGETS,"revision":expected as i64},
                 document,
             )
             .await
