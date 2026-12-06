@@ -1,6 +1,6 @@
 //! Read-only feedback for a fork commit, before a contribution PR exists.
 use super::{
-    Environment, Request, Result, Tree, check_workspace_files, file_digests, install,
+    Environment, Request, Result, Tree, UpstreamMode, check_workspace_files, file_digests, install,
     proof_foundation, read_registry, select_upstream, submission_shard, upstream,
 };
 use mathesis_verifier::Checker;
@@ -10,6 +10,7 @@ use std::{collections::BTreeMap, path::Path};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
+    upstream_mode: UpstreamMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) upstream: Option<upstream::Selection>,
     verification: Request,
@@ -45,6 +46,7 @@ pub fn input(
     )?;
     select_upstream(&mut shard, None, upstream::resolve)?;
     Ok(Input {
+        upstream_mode: shard.upstream_mode.ok_or("missing fork upstream mode")?,
         upstream: shard.upstream,
         verification: shard.verification,
         environment: shard.environment,
@@ -57,6 +59,7 @@ impl Input {
         let foundation = proof_foundation(
             &self.verification,
             &self.environment,
+            Some(self.upstream_mode),
             self.upstream.as_ref(),
         )?;
         if file_digests(&foundation.files) != self.environment_files {

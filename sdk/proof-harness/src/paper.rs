@@ -130,6 +130,13 @@ pub struct Plan {
     pub shards: Vec<Shard>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpstreamMode {
+    Disabled,
+    Trureturing,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Shard {
@@ -139,6 +146,9 @@ pub struct Shard {
     pub environment: Environment,
     pub environment_files: BTreeMap<String, String>,
     pub input_digest: String,
+    /// Absent only from archived plans created before per-proof selection existed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_mode: Option<UpstreamMode>,
     /// The immutable upstream selection used by this proof and its fork precheck.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub upstream: Option<upstream::Selection>,
@@ -440,8 +450,7 @@ fn plan_with_resolver(
 pub fn historical_plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
     let plan = plan_inner(repo, event, harness, true)?;
     if let [shard] = plan.shards.as_slice()
-        && shard.environment.libraries.is_empty()
-        && !upstream_request(&shard.verification)?.1.is_empty()
+        && upstream_request(&shard.verification)?.is_some()
     {
         return Err(
             "provide the original plan to replay a proof with a run-specific upstream revision"
@@ -455,13 +464,16 @@ pub fn historical_plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan
 pub fn replay_plan(repo: &Path, event: &Value, harness: &str, original: &Plan) -> Result<Plan> {
     let mut plan = plan_inner(repo, event, harness, true)?;
     if let ([candidate], [saved]) = (plan.shards.as_mut_slice(), original.shards.as_slice()) {
-        if let Some(selection) = &saved.upstream {
-            let profile =
-                proof_foundation(&candidate.verification, &saved.environment, Some(selection))?;
-            candidate.upstream = Some(selection.clone());
-            candidate.environment = profile.environment;
-            candidate.environment_files = file_digests(&profile.files);
-        }
+        let profile = proof_foundation(
+            &candidate.verification,
+            &saved.environment,
+            saved.upstream_mode,
+            saved.upstream.as_ref(),
+        )?;
+        candidate.upstream_mode = saved.upstream_mode;
+        candidate.upstream = saved.upstream.clone();
+        candidate.environment = profile.environment;
+        candidate.environment_files = file_digests(&profile.files);
         plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
     }
     if serde_json::to_value(&plan).map_err(|e| e.to_string())?
@@ -713,6 +725,7 @@ fn submission_shard(
         target: target.clone(),
         environment: registry.environment,
         environment_files: file_digests(&files),
+        upstream_mode: None,
         upstream: None,
         input_digest: String::new(),
         verification,
@@ -720,7 +733,7 @@ fn submission_shard(
 }
 
 /// The directive belongs to the immutable solution bytes. Helpers can contribute imports.
-fn upstream_request(request: &Request) -> Result<(&str, Vec<String>)> {
+fn upstream_request(request: &Request) -> Result<Option<(&str, Vec<String>)>> {
     const DIRECTIVE: &str = "-- trureturing-ref:";
     let first = request.solution.lines().next().unwrap_or_default();
     let selector = first.trim_start().strip_prefix(DIRECTIVE).map(str::trim);
@@ -736,13 +749,24 @@ fn upstream_request(request: &Request) -> Result<(&str, Vec<String>)> {
     {
         return Err("put the trureturing-ref directive on the first line of Solution.lean".into());
     }
+    let Some(selector) = selector else {
+        return Ok(None);
+    };
+    if selector.is_empty() {
+        return Err("trureturing-ref requires a ref".into());
+    }
     let mut modules = BTreeSet::new();
     for source in std::iter::once(&request.solution).chain(request.modules.values()) {
         for line in source.lines() {
             let mut words = line.split_whitespace();
             if words.next() == Some("import")
                 && let Some(module) = words.next()
-                && matches!(module.split('.').next(), Some("D5" | "Trureturing"))
+                && !matches!(
+                    module.split('.').next(),
+                    Some("Mathlib" | "Init" | "Std" | "Lean" | "Lake")
+                )
+                && module != "Target"
+                && !request.modules.contains_key(module)
             {
                 if words.next().is_some() {
                     return Err("import one upstream module per line".into());
@@ -751,10 +775,7 @@ fn upstream_request(request: &Request) -> Result<(&str, Vec<String>)> {
             }
         }
     }
-    if selector.is_some_and(str::is_empty) {
-        return Err("trureturing-ref requires a ref".into());
-    }
-    Ok((selector.unwrap_or("dev"), modules.into_iter().collect()))
+    Ok(Some((selector, modules.into_iter().collect())))
 }
 
 fn select_upstream(
@@ -762,27 +783,50 @@ fn select_upstream(
     prechecked: Option<&str>,
     resolve: ResolveUpstream,
 ) -> Result<()> {
-    let (selector, modules) = upstream_request(&shard.verification)?;
-    if prechecked == Some("") {
-        return Err("fork precheck is missing its verified trureturing revision".into());
-    }
-    let selection = resolve(selector, prechecked, &modules)?;
-    let profile = selection.foundation()?;
+    let selected = upstream_request(&shard.verification)?;
+    let (mode, selection, profile) = if let Some((selector, modules)) = selected {
+        if prechecked.is_some_and(|binding| !crate::sha(binding)) {
+            return Err("enabled proof requires its verified fork revision".into());
+        }
+        let selection = resolve(selector, prechecked, &modules)?;
+        let profile = selection.foundation()?;
+        (UpstreamMode::Trureturing, Some(selection), profile)
+    } else {
+        if prechecked.is_some_and(|binding| binding != "disabled") {
+            return Err("fork precheck did not verify disabled upstream mode".into());
+        }
+        (
+            UpstreamMode::Disabled,
+            None,
+            install::profile(install::Profile::Mathlib)?,
+        )
+    };
+    shard.upstream_mode = Some(mode);
+    shard.upstream = selection;
     shard.environment = profile.environment;
     shard.environment_files = file_digests(&profile.files);
-    shard.upstream = Some(selection);
     Ok(())
 }
 
 fn proof_foundation(
     request: &Request,
     environment: &Environment,
+    mode: Option<UpstreamMode>,
     selection: Option<&upstream::Selection>,
 ) -> Result<install::Foundation> {
-    let Some(selection) = selection else {
-        return install::profile_for(environment);
+    let expected = upstream_request(request)?;
+    let (selection, modules) = match (mode, selection, expected) {
+        (None, None, None) => return install::profile_for(environment),
+        (Some(UpstreamMode::Disabled), None, None) if environment.libraries.is_empty() => {
+            return install::profile_for(environment);
+        }
+        (Some(UpstreamMode::Trureturing), Some(selection), Some((_, modules))) => {
+            (selection, modules)
+        }
+        _ => {
+            return Err("upstream mode, selected revision and solution directive must agree".into());
+        }
     };
-    let (_, modules) = upstream_request(request)?;
     if modules != selection.modules {
         return Err("the upstream build modules differ from the proof imports".into());
     }
@@ -864,6 +908,7 @@ fn proof_shard(plan: &Plan) -> Result<&Shard> {
     let profile = proof_foundation(
         &shard.verification,
         &shard.environment,
+        shard.upstream_mode,
         shard.upstream.as_ref(),
     )?;
     if shard.environment_files != file_digests(&profile.files) {
@@ -1054,19 +1099,14 @@ pub fn contribution_foundation(
             return foundation(repo, revision, output);
         }
         let shard = proof_shard(&plan)?;
-        if shard.upstream.is_none() {
-            return foundation(repo, revision, output);
-        }
         proof_foundation(
             &shard.verification,
             &shard.environment,
+            shard.upstream_mode,
             shard.upstream.as_ref(),
         )?
     } else {
         let input: fork::Input = serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
-        if input.upstream.is_none() {
-            return foundation(repo, revision, output);
-        }
         input.foundation()?
     };
     write_foundation(

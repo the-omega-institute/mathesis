@@ -41,28 +41,101 @@ fn a_proof_selects_one_official_revision_for_its_solution_and_helpers() {
         solution: "import Target\ntheorem wishpool_solution : wishpool_target_prop := trivial"
             .into(),
     };
-    assert_eq!(upstream_request(&request).unwrap(), ("dev", Vec::new()));
+    assert_eq!(upstream_request(&request).unwrap(), None);
     request
         .solution
         .insert_str(0, "-- trureturing-ref: release/v2\n");
     assert_eq!(
         upstream_request(&request).unwrap(),
-        ("release/v2", Vec::new())
+        Some(("release/v2", Vec::new()))
     );
+    request.solution.push_str("\nimport Aux.Helpers");
     request.modules.insert(
-        "Helper".into(),
-        "import D5.Later.Addition\nimport Trureturing".into(),
+        "Aux.Helpers".into(),
+        "import Mathlib.Data.Nat.Basic\nimport D5.Later.Addition\nimport OmegaMath.Tools\nimport ThirdParty.Algebra".into(),
     );
-    let (selector, modules) = upstream_request(&request).unwrap();
+    let (selector, modules) = upstream_request(&request).unwrap().unwrap();
     assert_eq!(selector, "release/v2");
-    assert_eq!(modules, ["D5.Later.Addition", "Trureturing"]);
-    let selection = fixture_resolve("dev", None, &modules).unwrap();
-    let profile = selection.foundation().unwrap();
-    assert!(proof_foundation(&request, &profile.environment, Some(&selection)).is_ok());
-    request.modules.clear();
-    assert!(proof_foundation(&request, &profile.environment, Some(&selection)).is_err());
+    assert_eq!(
+        modules,
+        ["D5.Later.Addition", "OmegaMath.Tools", "ThirdParty.Algebra"]
+    );
+    let baseline = install::profile(install::Profile::Mathlib).unwrap();
+    assert!(
+        proof_foundation(
+            &request,
+            &baseline.environment,
+            Some(UpstreamMode::Disabled),
+            None
+        )
+        .is_err()
+    );
+    assert!(
+        proof_foundation(
+            &request,
+            &baseline.environment,
+            Some(UpstreamMode::Trureturing),
+            None
+        )
+        .is_err()
+    );
     request.solution.push_str("\n-- trureturing-ref: dev");
     assert!(upstream_request(&request).is_err());
+    request.solution = PROOF.into();
+    request
+        .modules
+        .insert("Helper".into(), "-- trureturing-ref: dev".into());
+    assert!(upstream_request(&request).is_err());
+}
+
+#[test]
+fn only_an_enabled_proof_resolves_upstream_and_binds_the_fork_revision() {
+    fn never_resolve(_: &str, _: Option<&str>, _: &[String]) -> Result<upstream::Selection> {
+        panic!("upstream lookup was not authorized by this proof")
+    }
+    let (root, base) = fixture();
+    let repo = root.path();
+    let solution = "lean/proofs/add-zero/Solution.lean";
+    save(repo, solution, PROOF);
+    let ordinary = event(&base, &commit(repo));
+    let off =
+        plan_with_resolver(repo, &ordinary, HARNESS, Some("disabled"), never_resolve).unwrap();
+    let shard = &off.shards[0];
+    assert_eq!(shard.upstream_mode, Some(UpstreamMode::Disabled));
+    assert!(shard.upstream.is_none());
+    assert!(shard.environment.libraries.is_empty());
+    assert!(result(&off, Verdict::Proved).upstream_revision.is_none());
+    for binding in ["", HARNESS] {
+        assert!(
+            plan_with_resolver(repo, &ordinary, HARNESS, Some(binding), never_resolve).is_err()
+        );
+    }
+
+    save(repo, solution, &format!("-- trureturing-ref: dev\n{PROOF}"));
+    let selected = event(&base, &commit(repo));
+    for binding in ["disabled", ""] {
+        assert!(
+            plan_with_resolver(repo, &selected, HARNESS, Some(binding), never_resolve).is_err()
+        );
+    }
+    let on = plan_with_resolver(repo, &selected, HARNESS, Some(HARNESS), fixture_resolve).unwrap();
+    let shard = &on.shards[0];
+    assert_eq!(shard.upstream_mode, Some(UpstreamMode::Trureturing));
+    assert_eq!(shard.upstream.as_ref().unwrap().revision, HARNESS);
+    let mut checked = result(&on, Verdict::Proved);
+    assert_eq!(aggregate(&on, &checked).unwrap(), Outcome::Proved);
+    checked.upstream_revision = None;
+    assert!(aggregate(&on, &checked).is_err());
+    let mut altered = on.clone();
+    altered.shards[0].upstream = None;
+    altered.shards[0].upstream_mode = Some(UpstreamMode::Disabled);
+    altered.shards[0].input_digest = input_digest(&altered, &altered.shards[0]);
+    assert!(proof_shard(&altered).is_err());
+    assert!(historical_plan(repo, &selected, HARNESS).is_err());
+    assert_eq!(
+        replay_plan(repo, &selected, HARNESS, &on).unwrap().shards[0].input_digest,
+        shard.input_digest
+    );
 }
 
 #[test]
