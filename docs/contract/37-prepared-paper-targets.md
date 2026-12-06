@@ -128,6 +128,10 @@ Sync accepts at most 20,000 fingerprints, returns the complete new inventory and
 only changed `propositions`, and reports removed identities. It uses the same live
 visibility, consent and source gates and starts no model or job. CLI/MCP project
 these reads; no downstream contribution platform or repository is modified.
+`GET /propositions/openapi.json` projects only these public data operations and
+the existing prepared-target/research-problem reads, with complete `/api/v1` paths
+relative to the public origin. NyxID data connections can discover this surface
+without advertising authenticated submission, proof or administrative operations.
 
 The optional `coverage.comparison` is a bounded source-reading result, separate
 from a compiled coverage certificate or a Lean verification receipt. It retains
