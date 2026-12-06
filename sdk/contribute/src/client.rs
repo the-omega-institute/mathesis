@@ -250,6 +250,13 @@ impl Client {
                 .query(&query),
         )
     }
+    pub fn proposition_sync(&self, known: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .post(format!("{}/propositions/sync", self.base))
+                .json(known),
+        )
+    }
     pub fn prepared_target(&self, identity: &str) -> ApiResult<Value> {
         self.get(&format!("/prepared-targets/{}", segment(identity)))
     }

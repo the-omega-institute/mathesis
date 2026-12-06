@@ -186,6 +186,47 @@ pub struct PreparedTemplateCoverage {
     pub state: PreparedTemplateCoverageState,
     pub checked: Vec<PreparedTemplateCoverageScope>,
     pub external: PreparedTemplateExternal,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub comparison: Option<PreparedCoverageComparison>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PreparedCoverageRelation {
+    Covered,
+    Partial,
+    NotFoundInScope,
+    Undetermined,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedCoverageSource {
+    pub name: String,
+    pub repository: String,
+    pub revision: String,
+    pub source_url: String,
+    pub license: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedCoverageDeclaration {
+    pub name: String,
+    pub url: String,
+    pub source_sha256: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedCoverageComparison {
+    pub relation: PreparedCoverageRelation,
+    pub query_receipt_sha256: String,
+    pub review_sha256: String,
+    pub checked_at: DateTime<Utc>,
+    pub sources: Vec<PreparedCoverageSource>,
+    pub declarations: Vec<PreparedCoverageDeclaration>,
+    pub limits: Vec<String>,
 }
 /// A statement-elaboration reading only; never a proof, admission or receipt.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -246,6 +287,52 @@ impl PreparedTargetTemplate {
             return Err(CoreError::invalid(
                 "invalid prepared target template coverage",
             ));
+        }
+        if let Some(comparison) = &self.coverage.comparison {
+            let valid_url = |value: &str| {
+                url::Url::parse(value).is_ok_and(|u| {
+                    u.scheme() == "https"
+                        && u.host_str().is_some()
+                        && u.username().is_empty()
+                        && u.password().is_none()
+                })
+            };
+            if self.coverage.external != PreparedTemplateExternal::Checked
+                || !hex(&comparison.query_receipt_sha256, 64)
+                || !hex(&comparison.review_sha256, 64)
+                || comparison.sources.is_empty()
+                || comparison.sources.len() > 4
+                || comparison.declarations.len() > 100
+                || comparison.limits.is_empty()
+                || comparison.limits.len() > 20
+                || !comparison.limits.iter().all(|l| text(l, 2000))
+                || !comparison.sources.iter().all(|s| {
+                    text(&s.name, 80)
+                        && repository(&s.repository)
+                        && hex(&s.revision, 40)
+                        && valid_url(&s.source_url)
+                        && text(&s.license, 500)
+                })
+                || !comparison.declarations.iter().all(|d| {
+                    text(&d.name, 1000)
+                        && valid_url(&d.url)
+                        && hex(&d.source_sha256, 64)
+                        && comparison.sources.iter().any(|s| {
+                            d.url.starts_with(&format!(
+                                "https://github.com/{}/blob/{}/",
+                                s.repository, s.revision
+                            ))
+                        })
+                })
+                || (matches!(
+                    comparison.relation,
+                    PreparedCoverageRelation::Covered | PreparedCoverageRelation::Partial
+                ) && comparison.declarations.is_empty())
+            {
+                return Err(CoreError::invalid(
+                    "invalid source-bound coverage comparison",
+                ));
+            }
         }
         if let PreparedTemplateLeanCheck::Passed {
             checker,

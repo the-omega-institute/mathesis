@@ -19,6 +19,37 @@ use tower::ServiceExt;
 
 use crate::AuthenticatedCaller;
 
+#[tokio::test]
+async fn proposition_discovery_advertises_only_public_data_operations_at_real_paths() {
+    let (status, spec, _) = call(&router(), "GET", "/propositions/openapi.json", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    let paths = spec["paths"].as_object().unwrap();
+    assert!(paths.contains_key("/api/v1/propositions/export"));
+    assert!(paths.contains_key("/api/v1/propositions/sync"));
+    assert!(paths.contains_key("/api/v1/prepared-targets"));
+    assert!(paths.contains_key("/api/v1/research-problems"));
+    assert!(paths.keys().all(|p| p.starts_with("/api/v1/")));
+    assert!(paths.values().all(|operations| {
+        operations
+            .as_object()
+            .unwrap()
+            .keys()
+            .all(|method| method == "get" || method == "post")
+    }));
+    assert_eq!(
+        paths
+            .values()
+            .filter(|operations| operations.get("post").is_some())
+            .count(),
+        2
+    );
+    assert!(
+        !paths
+            .keys()
+            .any(|p| p.contains("staff") || p.contains("attempt") || p.contains("submission"))
+    );
+}
+
 /// Test-only authentication: `x-test-subject` names the caller.
 async fn test_auth(
     axum::extract::State(app): axum::extract::State<Arc<App>>,

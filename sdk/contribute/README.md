@@ -190,3 +190,10 @@ then replace the inventory with `entries`. Fingerprints bind all metadata and
 evidence, not only Lean text. An unchanged sync returns no target bodies.
 The MCP tools have the same names and schemas. Prepared statements are separate
 from checked proofs and contribution records.
+
+For both source libraries together, use `propositions-export` and
+`propositions-sync known.json` (also available in MCP). The unified
+`mathesis.proposition-catalog.v1` retains typed original entries under namespaced
+identities and distinguishes `formalize`, `solve` and `reference` tasks. It returns
+`propositions` rather than `targets`. Closed/refuted problems keep their source
+history as reference records; similarity never merges original identities.
