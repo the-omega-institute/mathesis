@@ -3,19 +3,28 @@
 use super::install::{self, Foundation, Profile};
 use crate::{Result, git, sha};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
-use std::collections::BTreeSet;
+use serde_json::Value;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
+#[path = "upstream_modules.rs"]
+mod upstream_modules;
+#[path = "upstream_packages.rs"]
+mod upstream_packages;
+pub use upstream_packages::Package;
 
 const REPO: &str = "https://github.com/the-omega-institute/trureturing";
-const OMEGA: &str = "https://github.com/the-omega-institute/omegamath";
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub revision: String,
     pub modules: Vec<String>,
+    pub packages: Vec<Package>,
+    pub module_packages: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub omegamath_revision: Option<String>,
+    pub root_config_file: Option<String>,
 }
 
 fn oid(s: &str) -> bool {
@@ -24,8 +33,7 @@ fn oid(s: &str) -> bool {
 
 fn module_root(name: &str) -> Result<&str> {
     let root = name.split('.').next().unwrap_or_default();
-    if !matches!(root, "D5" | "Trureturing")
-        || name.len() > 512
+    if name.len() > 512
         || !name.split('.').all(|part| {
             part.chars()
                 .next()
@@ -42,24 +50,40 @@ fn module_root(name: &str) -> Result<&str> {
 
 impl Selection {
     pub(super) fn foundation(&self) -> Result<Foundation> {
-        if !oid(&self.revision) || self.omegamath_revision.as_deref().is_some_and(|s| !oid(s)) {
-            return Err("the library requires immutable Git commits".into());
+        if !oid(&self.revision) {
+            return Err("the proof requires an immutable upstream commit".into());
         }
-        if self.modules.is_empty() {
-            if self.omegamath_revision.is_some() {
-                return Err("a Mathlib-only proof has no upstream package dependencies".into());
-            }
-            return install::profile(Profile::Mathlib);
-        }
-        if self.modules.windows(2).any(|w| w[0] >= w[1]) {
-            return Err("the upstream module list must be sorted and unique".into());
-        }
-        let roots = self
-            .modules
-            .iter()
-            .map(|s| module_root(s))
-            .collect::<Result<BTreeSet<_>>>()?;
         let mut foundation = install::profile(Profile::Mathlib)?;
+        if self.modules.is_empty() {
+            if !self.packages.is_empty()
+                || !self.module_packages.is_empty()
+                || self.root_config_file.is_some()
+            {
+                return Err("an upstream pin without imports must not add packages".into());
+            }
+            return Ok(foundation);
+        }
+        if self.modules.windows(2).any(|w| w[0] >= w[1])
+            || self.packages.windows(2).any(|w| w[0].name >= w[1].name)
+        {
+            return Err("the upstream inputs must be sorted and unique".into());
+        }
+        let root = Package::root(
+            &self.revision,
+            self.root_config_file
+                .as_deref()
+                .ok_or("missing upstream Lake configuration")?,
+        );
+        root.validate()?;
+        let mut available = BTreeSet::from([root.name.as_str()]);
+        for p in &self.packages {
+            p.validate()?;
+            if !available.insert(&p.name) {
+                return Err("duplicate Lake dependency".into());
+            }
+        }
+        let declaration =
+            upstream_packages::library_roots(&self.modules, &self.module_packages, &available)?;
         let lakefile = foundation
             .files
             .get_mut("lakefile.toml")
@@ -73,16 +97,21 @@ impl Selection {
         let packages = manifest["packages"]
             .as_array_mut()
             .ok_or("missing pinned Lake packages")?;
-        for (name, url, rev, inherited) in [
-            ("trureturing", REPO, Some(&self.revision), false),
-            ("omegamath", OMEGA, self.omegamath_revision.as_ref(), true),
-        ] {
-            if let Some(rev) = rev {
-                packages.push(json!({"name":name, "url":url, "rev":rev, "inputRev":rev, "type":"git",
-                    "scope":"", "subDir":null, "configFile":"lakefile.toml", "manifestFile":"lake-manifest.json", "inherited":inherited}));
+        for p in std::iter::once(&root).chain(&self.packages) {
+            if let Some(base) = packages.iter().find(|row| row["name"] == p.name) {
+                if base["rev"] != p.revision
+                    || base["url"].as_str().is_none_or(|url| {
+                        url.trim_end_matches(".git") != p.url.trim_end_matches(".git")
+                    })
+                    || base["subDir"].as_str().unwrap_or("") != p.sub_dir
+                    || base["configFile"] != p.config_file
+                {
+                    return Err(format!("{} conflicts with the admitted foundation", p.name));
+                }
+            } else {
+                packages.push(p.lake_entry(p.name != root.name));
             }
         }
-        let declaration = json!({"libraries":[{"package":"trureturing","roots":roots}]});
         let declaration = format!("{declaration}\n");
         foundation.environment.libraries =
             mathesis_verifier::parse_libraries(declaration.as_bytes(), &manifest)?;
@@ -229,53 +258,115 @@ fn fetch_source(
     Ok(chosen.to_owned())
 }
 
-fn dependency_pins(upstream: &Value, foundation: &Foundation) -> Result<Option<String>> {
-    let base: Value =
-        serde_json::from_str(&foundation.files["lake-manifest.json"]).map_err(|e| e.to_string())?;
-    let packages = upstream["packages"]
-        .as_array()
-        .ok_or("missing upstream Lake packages")?;
-    let baseline = base["packages"]
-        .as_array()
-        .ok_or("missing checker Lake packages")?;
-    let mut seen = BTreeSet::new();
-    let mut omega = None;
-    for dependency in packages {
-        let name = dependency["name"]
-            .as_str()
-            .ok_or("invalid upstream Lake package")?;
-        let url = dependency["url"]
-            .as_str()
-            .unwrap_or_default()
-            .trim_end_matches(".git");
-        let rev = dependency["rev"].as_str().unwrap_or_default();
-        if !seen.insert(name)
-            || dependency["type"] != "git"
-            || !oid(rev)
-            || !dependency["subDir"].is_null()
-        {
-            return Err(format!(
-                "upstream package {name} has an incompatible Lake lock"
-            ));
+fn config_at(repo: &Path, revision: &str) -> Result<String> {
+    let entries = git(
+        repo,
+        &[
+            "ls-tree",
+            "--name-only",
+            revision,
+            "--",
+            "lakefile.lean",
+            "lakefile.toml",
+        ],
+        256,
+    )?;
+    let paths = std::str::from_utf8(&entries).map_err(|_| "invalid Lake configuration")?;
+    ["lakefile.lean", "lakefile.toml"]
+        .into_iter()
+        .find(|name| paths.lines().any(|p| p == *name))
+        .map(str::to_owned)
+        .ok_or_else(|| "trureturing revision has no Lake configuration".into())
+}
+
+fn module_owners(
+    root_repo: &Path,
+    root: &Package,
+    packages: &[Package],
+    modules: &[String],
+) -> Result<BTreeMap<String, String>> {
+    let other = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut checkouts = BTreeMap::new();
+    let mut owners = BTreeMap::new();
+    for pkg in std::iter::once(root).chain(packages) {
+        let key = (
+            pkg.url.trim_end_matches(".git").to_string(),
+            pkg.revision.clone(),
+        );
+        let repo = if key.0 == REPO && key.1 == root.revision {
+            root_repo
+        } else {
+            if !checkouts.contains_key(&key) {
+                let dir = other.path().join(&pkg.name);
+                std::fs::create_dir(&dir).map_err(|e| e.to_string())?;
+                git(&dir, &["init", "--quiet", "--bare"], 4096)?;
+                git(&dir, &["remote", "add", "origin", &pkg.url], 4096)?;
+                git(&dir, &["config", "remote.origin.promisor", "true"], 4096)?;
+                git(
+                    &dir,
+                    &["config", "remote.origin.partialclonefilter", "blob:none"],
+                    4096,
+                )?;
+                git(
+                    &dir,
+                    &[
+                        "fetch",
+                        "--quiet",
+                        "--no-tags",
+                        "--depth=1",
+                        "--filter=blob:none",
+                        "origin",
+                        &pkg.revision,
+                    ],
+                    4096,
+                )
+                .map_err(|e| {
+                    format!(
+                        "could not read locked package {} at {}: {e}",
+                        pkg.name, pkg.revision
+                    )
+                })?;
+                checkouts.insert(key.clone(), dir);
+            }
+            checkouts[&key].as_path()
+        };
+        let excludes = packages
+            .iter()
+            .filter(|p| {
+                p.url.trim_end_matches(".git") == key.0
+                    && p.revision == key.1
+                    && p.name != pkg.name
+                    && !p.sub_dir.is_empty()
+                    && (pkg.sub_dir.is_empty()
+                        || p.sub_dir.starts_with(&format!("{}/", pkg.sub_dir)))
+            })
+            .map(|p| p.sub_dir.clone())
+            .collect::<Vec<_>>();
+        for name in upstream_modules::module_sources(
+            repo,
+            &pkg.revision,
+            &pkg.sub_dir,
+            &pkg.config_file,
+            &excludes,
+            modules,
+        )? {
+            if let Some(other) = owners.insert(name.clone(), pkg.name.clone()) {
+                return Err(format!(
+                    "module {name} resolves to both {other} and {}",
+                    pkg.name
+                ));
+            }
         }
-        if name == "omegamath" && url == OMEGA && dependency["configFile"] == "lakefile.toml" {
-            omega = Some(rev.to_owned());
-        } else if !baseline.iter().any(|p| {
-            p["name"] == name
-                && p["rev"] == rev
-                && p["url"]
-                    .as_str()
-                    .is_some_and(|v| v.trim_end_matches(".git") == url)
-        }) {
+    }
+    for module in modules {
+        if !owners.contains_key(module) {
             return Err(format!(
-                "upstream package {name} at {rev} is incompatible with the admitted Lean/Mathlib foundation"
+                "no locked package provides {module} at trureturing {}",
+                root.revision
             ));
         }
     }
-    if !seen.contains("mathlib") {
-        return Err("upstream lock lacks the admitted Mathlib".into());
-    }
-    Ok(omega)
+    Ok(owners)
 }
 
 pub fn resolve(selector: &str, prechecked: Option<&str>, modules: &[String]) -> Result<Selection> {
@@ -291,7 +382,9 @@ pub fn resolve(selector: &str, prechecked: Option<&str>, modules: &[String]) -> 
         return Ok(Selection {
             revision,
             modules: Vec::new(),
-            omegamath_revision: None,
+            packages: vec![],
+            module_packages: BTreeMap::new(),
+            root_config_file: None,
         });
     }
     let foundation = install::profile(Profile::Mathlib)?;
@@ -307,10 +400,18 @@ pub fn resolve(selector: &str, prechecked: Option<&str>, modules: &[String]) -> 
         1_048_576,
     )?;
     let manifest = serde_json::from_slice(&manifest).map_err(|e| e.to_string())?;
+    let root_config_file = config_at(repo, &revision)?;
+    let root = Package::root(&revision, &root_config_file);
+    let base =
+        serde_json::from_str(&foundation.files["lake-manifest.json"]).map_err(|e| e.to_string())?;
+    let packages = upstream_packages::from_manifest(&manifest, &base, &root)?;
+    let module_packages = module_owners(repo, &root, &packages, modules)?;
     let selection = Selection {
         revision,
         modules: modules.to_vec(),
-        omegamath_revision: dependency_pins(&manifest, &foundation)?,
+        packages,
+        module_packages,
+        root_config_file: Some(root_config_file),
     };
     selection.foundation()?;
     Ok(selection)
@@ -378,33 +479,26 @@ mod tests {
     }
 
     #[test]
-    fn only_needed_library_modules_and_compatible_pins_enter_the_foundation() {
+    fn module_owner_comes_from_the_selected_lake_lock() {
+        let root = Package::root(A, "lakefile.toml");
+        let base = install::profile(Profile::Mathlib).unwrap();
+        let baseline: Value = serde_json::from_str(&base.files["lake-manifest.json"]).unwrap();
+        let mut manifest = baseline.clone();
+        let url = "https://github.com/example/new-library";
+        manifest["packages"].as_array_mut().unwrap().push(serde_json::json!({"name":"newlib","url":url,"rev":B,"type":"git","configFile":"lakefile.toml"}));
+        let packages = upstream_packages::from_manifest(&manifest, &baseline, &root).unwrap();
         let mut selected = Selection {
             revision: A.into(),
-            modules: vec!["D5.Lemma".into()],
-            omegamath_revision: Some(B.into()),
+            modules: vec!["Another.Theorem".into()],
+            packages,
+            module_packages: BTreeMap::from([("Another.Theorem".into(), "newlib".into())]),
+            root_config_file: Some("lakefile.toml".into()),
         };
-        let fixed = selected.foundation().unwrap();
-        let manifest: Value = serde_json::from_str(&fixed.files["lake-manifest.json"]).unwrap();
-        let lib = &fixed.environment.libraries[0];
-        assert_eq!(lib.revision, A);
-        assert_eq!(lib.roots, ["D5"]);
-        assert_eq!(fixed.files["library-module.txt"], "D5.Lemma\n");
-        assert!(
-            manifest["packages"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|p| p["name"] == "omegamath" && p["rev"] == B && p["url"] == OMEGA)
-        );
-        selected.modules[0] = "D5/../Target".into();
+        let f = selected.foundation().unwrap();
+        assert_eq!(f.files["library-module.txt"], "Another.Theorem\n");
+        assert_eq!(f.environment.libraries[0].name, "newlib");
+        assert_eq!(f.environment.libraries[0].revision, B);
+        selected.module_packages.clear();
         assert!(selected.foundation().is_err());
-
-        let base = install::profile(Profile::Mathlib).unwrap();
-        let mut dependencies: Value =
-            serde_json::from_str(&base.files["lake-manifest.json"]).unwrap();
-        assert_eq!(dependency_pins(&dependencies, &base).unwrap(), None);
-        dependencies["packages"].as_array_mut().unwrap()[0]["rev"] = json!(B);
-        assert!(dependency_pins(&dependencies, &base).is_err());
     }
 }

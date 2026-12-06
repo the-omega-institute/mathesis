@@ -1,4 +1,5 @@
-# The baseline contains the admitted Lean, Mathlib and Comparator.
+# Sources are fetched before any selected package is compiled. Candidate proof
+# code and GitHub credentials are absent from all build stages.
 FROM mathesis-proof-environment AS sources
 COPY --chown=65532:65532 environment/lean-toolchain environment/lakefile.toml environment/lake-manifest.json environment/mathesis-libraries.json environment/library-module.txt ./
 RUN python3 - <<'PY'
@@ -7,47 +8,77 @@ import pathlib
 import re
 import subprocess
 
-manifest = json.loads(pathlib.Path("lake-manifest.json").read_text())
-sources = {
-    "trureturing": ("https://github.com/the-omega-institute/trureturing", "D5"),
-    "omegamath": ("https://github.com/the-omega-institute/omegamath", "src"),
-}
-for pkg in manifest["packages"]:
-    if pkg["name"] not in sources:
-        continue
-    url, directory = sources[pkg["name"]]
-    revision = pkg["rev"]
-    if pkg["url"].removesuffix(".git") != url or not re.fullmatch("[0-9a-f]{40}", revision):
-        raise SystemExit("invalid pinned upstream package")
-    path = pathlib.Path(".lake/packages", pkg["name"])
-    subprocess.run(["git", "init", "--quiet", path], check=True)
+for pkg in json.loads(pathlib.Path("lake-manifest.json").read_text())["packages"]:
+    name, rev, url = (pkg[key] for key in ("name", "rev", "url"))
+    if not re.fullmatch(r"[\w-]+", name, re.ASCII) or not re.fullmatch("[0-9a-f]{40}", rev):
+        raise SystemExit("invalid package name or revision")
+    if pkg["type"] != "git" or not url.startswith("https://"):
+        raise SystemExit("expected a pinned public Git source")
+    directory = pathlib.Path(".lake/packages", name)
     def git(*args):
-        return subprocess.check_output(["git", "-C", path, *args], text=True)
-    git("remote", "add", "origin", pkg["url"])
-    git("fetch", "--quiet", "--depth=1", "--filter=blob:none", "origin", revision)
-    git("sparse-checkout", "set", "--cone", directory)
-    git("checkout", "--quiet", "--detach", revision)
-    if git("rev-parse", "HEAD").strip() != revision:
-        raise SystemExit("upstream checkout does not match the proof plan")
+        return subprocess.check_output(["git", "-c", "protocol.allow=never", "-c",
+            "protocol.https.allow=always", "-C", directory, *args], text=True)
+    if not directory.exists():
+        subprocess.run(["git", "init", "--quiet", directory], check=True)
+        git("remote", "add", "origin", url)
+        git("fetch", "--quiet", "--no-tags", "--depth=1", "origin", rev)
+        git("checkout", "--quiet", "--detach", rev)
+    if git("rev-parse", "HEAD").strip() != rev:
+        raise SystemExit(f"{name} differs from its locked commit")
 PY
 
-# Compile the selected modules without network or credentials. Only their Lean
-# artifacts are carried forward; the runtime toolchain comes from the baseline.
+# Compile the requested modules and the imports Lake needs for them. Copy
+# their Lean artifacts into a fresh runtime based on the admitted toolchain.
 FROM sources AS compiled
 RUN --network=none set -eu; \
     set --; \
     while IFS= read -r module; do set -- "$@" "+$module"; done < library-module.txt; \
     test "$#" -gt 0; \
-    lake build "$@"; \
-    while IFS= read -r module; do \
-        file=$(printf '%s' "$module" | tr . /); \
-        test -f ".lake/packages/trureturing/.lake/build/lib/lean/$file.olean"; \
-    done < library-module.txt
-RUN mkdir -p /tmp/prepared-packages && cd .lake/packages && \
-    for package in trureturing omegamath; do \
-        lib="$package/.lake/build/lib/lean"; \
-        if [ -d "$lib" ]; then cp -R --parents "$lib" /tmp/prepared-packages/; fi; \
-    done
+    lake build "$@"
+
+FROM sources AS prepared
+RUN --network=none --mount=from=compiled,source=/opt/lean-workspace/.lake/packages,target=/tmp/compiled,ro python3 - <<'PY'
+import json
+import os
+import pathlib
+import shutil
+
+manifest = json.loads(pathlib.Path("lake-manifest.json").read_text())
+packages = {p["name"]: p for p in manifest["packages"]}
+libs = json.loads(pathlib.Path("mathesis-libraries.json").read_text())["libraries"]
+owners = {root: lib["package"] for lib in libs for root in lib["roots"]}
+build_dir = pathlib.Path(".lake/build/lib/lean")
+base = pathlib.Path("/tmp/compiled")
+for module in pathlib.Path("library-module.txt").read_text().splitlines():
+    pkg = packages[owners[module.split(".")[0]]]
+    directory = base / pkg["name"] / (pkg.get("subDir") or "") / build_dir
+    if not (directory / (module.replace(".", "/") + ".olean")).is_file():
+        raise SystemExit(f"Lake did not build {module} in {pkg['name']}")
+
+out = pathlib.Path("/tmp/prepared-packages")
+out.mkdir()
+for name, pkg in packages.items():
+    subdir = pkg.get("subDir") or ""
+    location = pathlib.Path(name) / subdir / build_dir
+    built = base / location
+    if not built.is_dir():
+        continue
+    # The final stage already carries the baseline packages' installed files.
+    original = pathlib.Path(".lake/packages") / location
+    for file in built.rglob("*"):
+        if file.is_symlink():
+            raise SystemExit(f"unexpected symbolic link in compiled artifacts: {file}")
+        relative = file.relative_to(built)
+        if file.is_file() and not (original / relative).exists():
+            target = out / location / relative
+            target.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(file, target)
+    if subdir and (out / location).is_dir():
+        # The verifier addresses a package's Lean artifacts by its Lake name.
+        alias = out / name / build_dir
+        alias.parent.mkdir(parents=True, exist_ok=True)
+        alias.symlink_to(os.path.relpath(out / location, alias.parent), target_is_directory=True)
+PY
 
 FROM sources
-COPY --from=compiled --chown=65532:65532 /tmp/prepared-packages/ .lake/packages/
+COPY --from=prepared --chown=65532:65532 /tmp/prepared-packages/ .lake/packages/
