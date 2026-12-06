@@ -49,7 +49,12 @@ the entry of the same name in the workspace `lake-manifest.json`:
 - `workspace_ready` additionally requires built artifacts of every declared root
   under `.lake/packages/<package>/.lake/build/lib/lean/`.
 
-A request cannot add a library: the workspace alone decides which exist.
+The operator may set `inspect_dependencies: true` in this file. For a proof
+that imports a prepared library, the checker then also records declarations
+used through re-exports. The module's compiled path identifies its Lake
+package. The manifest supplies that package's source and immutable revision.
+Only packages imported or actually supplying a reported declaration appear
+in the receipt. The proof harness enables this for per-proof upstream locks.
 
 `GET /environment` of the verifier service returns the bound libraries as
 `libraries: [{ name, revision, roots, url? }]`, omitted when there are none.

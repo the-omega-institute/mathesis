@@ -824,7 +824,9 @@ fn proof_foundation(
             (selection, modules)
         }
         _ => {
-            return Err("upstream mode, selected revision and solution directive must agree".into());
+            return Err(
+                "upstream mode, selected revision and solution directive must agree".into(),
+            );
         }
     };
     if modules != selection.modules {
@@ -984,30 +986,39 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         })
         .map(|module| module.split('.').next().unwrap_or_default())
         .collect();
-    let expected = shard
+    let direct = shard
         .environment
         .libraries
         .iter()
         .filter(|lib| lib.roots.iter().any(|root| imports.contains(root.as_str())))
-        .map(|lib| policy::LibraryPin {
+        .map(|lib| mathesis_verifier::LibraryPin {
+            name: lib.name.clone(),
+            revision: lib.revision.clone(),
+            url: lib.url.clone(),
+        })
+        .collect::<Vec<_>>();
+    let report = result.receipt.library_use.as_ref();
+    let mut expected = direct;
+    if let (Some(selection), Some(usage)) = (&shard.upstream, report) {
+        if expected.is_empty()
+            || usage.declarations.len() > mathesis_verifier::LIBRARY_DECLARATION_CAP
+            || usage.declarations.len() as u64 > u64::from(usage.total)
+        {
+            return Err("unexpected or inconsistent proof library report".into());
+        }
+        extend_referenced_pins(&mut expected, usage, selection)?;
+    }
+    fn borrowed(lib: &mathesis_verifier::LibraryPin) -> policy::LibraryPin<'_> {
+        policy::LibraryPin {
             name: &lib.name,
             revision: &lib.revision,
             url: &lib.url,
-        })
-        .collect::<Vec<_>>();
-    let reported = result.receipt.library_use.as_ref().map(|usage| {
-        usage
-            .libraries
-            .iter()
-            .map(|lib| policy::LibraryPin {
-                name: &lib.name,
-                revision: &lib.revision,
-                url: &lib.url,
-            })
-            .collect::<Vec<_>>()
-    });
+        }
+    }
+    let expected = expected.iter().map(borrowed).collect::<Vec<_>>();
+    let reported = report.map(|usage| usage.libraries.iter().map(borrowed).collect::<Vec<_>>());
     if !policy::library_receipt(&expected, reported.as_deref()) {
-        return Err("compiler receipt differs from the prepared library imports".into());
+        return Err("compiler receipt differs from the selected package revisions".into());
     }
     policy::outcome(
         verdict == Verdict::Proved,
@@ -1015,6 +1026,33 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         result.kind == Kind::OpenQuestion,
     )
     .ok_or_else(|| "the checker did not verify a proof or disproof".into())
+}
+
+/// Add an indirect pin only if the checker observed a declaration and the
+/// selected manifest supplies that library's immutable identity.
+fn extend_referenced_pins(
+    expected: &mut Vec<mathesis_verifier::LibraryPin>,
+    usage: &mathesis_verifier::LibraryUse,
+    selected: &upstream::Selection,
+) -> Result<()> {
+    for declaration in &usage.declarations {
+        let name = &declaration.library;
+        if expected.iter().any(|p| &p.name == name) {
+            continue;
+        }
+        let package = selected
+            .packages
+            .iter()
+            .find(|p| &p.name == name && name != "mathlib")
+            .ok_or("a referenced declaration belongs to an unlocked package")?;
+        expected.push(mathesis_verifier::LibraryPin {
+            name: name.clone(),
+            revision: package.revision.clone(),
+            url: Some(package.url.trim_end_matches(".git").into()),
+        });
+    }
+    expected.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(())
 }
 
 fn file_digests(files: &BTreeMap<String, String>) -> BTreeMap<String, String> {

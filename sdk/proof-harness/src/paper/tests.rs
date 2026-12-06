@@ -20,8 +20,16 @@ fn fixture_resolve(
 ) -> Result<upstream::Selection> {
     assert_eq!(selector, "dev");
     let revision = prechecked.unwrap_or("542ba53d78db1c99f9c4a762387f84c94f533b72");
-    serde_json::from_value(json!({"revision":revision,"modules":modules}))
-        .map_err(|e| e.to_string())
+    Ok(upstream::Selection {
+        revision: revision.into(),
+        packages: Vec::new(),
+        modules: modules.to_owned(),
+        module_packages: modules
+            .iter()
+            .map(|m| (m.clone(), "trureturing".into()))
+            .collect(),
+        root_config_file: (!modules.is_empty()).then(|| "lakefile.toml".into()),
+    })
 }
 
 fn plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
@@ -136,6 +144,61 @@ fn only_an_enabled_proof_resolves_upstream_and_binds_the_fork_revision() {
         replay_plan(repo, &selected, HARNESS, &on).unwrap().shards[0].input_digest,
         shard.input_digest
     );
+}
+
+#[test]
+fn aggregation_binds_the_provenance_of_a_reexported_declaration() {
+    fn selected(
+        selector: &str,
+        prechecked: Option<&str>,
+        modules: &[String],
+    ) -> Result<upstream::Selection> {
+        let mut selected = fixture_resolve(selector, prechecked, modules)?;
+        selected.packages = vec![upstream::Package {
+            name: "dependency".into(),
+            url: "https://example.org/dependency.git".into(),
+            revision: "a".repeat(40),
+            sub_dir: "".into(),
+            config_file: "lakefile.toml".into(),
+            manifest_file: "lake-manifest.json".into(),
+        }];
+        Ok(selected)
+    }
+    let (root, base) = fixture();
+    let source = format!("-- trureturing-ref: dev\nimport Demo.Entry\n{PROOF}");
+    save(root.path(), "lean/proofs/add-zero/Solution.lean", &source);
+    let event = event(&base, &commit(root.path()));
+    let plan = plan_with_resolver(root.path(), &event, HARNESS, None, selected).unwrap();
+    let direct = &plan.shards[0].environment.libraries[0];
+    let mut receipt = result(&plan, Verdict::Proved);
+    receipt.receipt.library_use = Some(mathesis_verifier::LibraryUse {
+        libraries: vec![
+            mathesis_verifier::LibraryPin {
+                name: "dependency".into(),
+                revision: "a".repeat(40),
+                url: Some("https://example.org/dependency".into()),
+            },
+            mathesis_verifier::LibraryPin {
+                name: direct.name.clone(),
+                revision: direct.revision.clone(),
+                url: direct.url.clone(),
+            },
+        ],
+        declarations: vec![mathesis_verifier::LibraryDeclaration {
+            library: "dependency".into(),
+            module: "Dependency.Lemma".into(),
+            name: "fact".into(),
+        }],
+        total: 1,
+        complete: true,
+    });
+    assert_eq!(aggregate(&plan, &receipt).unwrap(), Outcome::Proved);
+    receipt.receipt.library_use.as_mut().unwrap().libraries[0].revision = "b".repeat(40);
+    assert!(aggregate(&plan, &receipt).is_err());
+    let usage = receipt.receipt.library_use.as_mut().unwrap();
+    usage.libraries[0].revision = "a".repeat(40);
+    usage.declarations.clear();
+    assert!(aggregate(&plan, &receipt).is_err());
 }
 
 #[test]

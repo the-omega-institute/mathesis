@@ -769,6 +769,57 @@ fn library_imports_follow_declared_roots_and_never_reach_targets_or_module_names
 }
 
 #[test]
+fn indirect_declarations_report_the_package_that_built_the_module() {
+    let rev = "0123456789abcdef0123456789abcdef01234567";
+    let names = ["direct", "transitive", "unbuilt", "mathlib"];
+    let manifest = serde_json::json!({"packages": names.map(|name| serde_json::json!({"name":name, "rev":rev, "url":format!("https://example.org/{name}")}))});
+    let dir = Path::new("/example/.lake/packages");
+    let mut artifacts = serde_json::Map::new();
+    for (module, owner) in [
+        ("Demo.Main", "direct"),
+        ("Shared.Lemma", "transitive"),
+        ("Mathlib", "mathlib"),
+    ] {
+        artifacts.insert(
+            module.into(),
+            serde_json::json!([
+                [dir.join(owner)
+                    .join(".lake/build/lib/lean")
+                    .join(format!("{module}.olean"))],
+                []
+            ]),
+        );
+    }
+    let built = BuiltPackages::from_artifacts(&manifest, &artifacts, dir).unwrap();
+    let imported = BTreeSet::from(["direct".into()]);
+    let output =
+        "MATHESIS_LIBRARY_USE_TOTAL:1:true\nMATHESIS_LIBRARY_USE:Shared.Lemma:Algebra.fact";
+    let receipt = library_use(output, &built.libraries, &imported, Some(&built.modules)).unwrap();
+    assert_eq!(receipt.declarations[0].library, "transitive");
+    assert_eq!(
+        receipt
+            .libraries
+            .iter()
+            .map(|p| p.name.as_str())
+            .collect::<Vec<_>>(),
+        ["direct", "transitive"]
+    );
+    assert_eq!(
+        receipt.libraries[1].url.as_deref(),
+        Some("https://example.org/transitive")
+    );
+    assert!(
+        library_use(
+            &output.replace("Shared.Lemma:", "Shared.Unknown:"),
+            &built.libraries,
+            &imported,
+            Some(&built.modules)
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn library_use_reports_declared_libraries_with_explicit_totals() {
     let libraries = vec![
         Library {
@@ -790,7 +841,7 @@ fn library_use_reports_declared_libraries_with_explicit_totals() {
                 Check.lean:9:0: info: MATHESIS_LIBRARY_USE:Demo.Basic:Demo.fact\n\
                 Check.lean:9:0: info: MATHESIS_LIBRARY_USE:Demo.Basic:Demo.«odd name»\n\
                 Check.lean:9:0: info: MATHESIS_LIBRARY_USE:Demo.Algebra:Demo.φ_lemma\n";
-    let report = library_use(text, &libraries, &imported).unwrap();
+    let report = library_use(text, &libraries, &imported, None).unwrap();
     assert_eq!(
         report.libraries,
         vec![LibraryPin {
@@ -816,6 +867,7 @@ fn library_use_reports_declared_libraries_with_explicit_totals() {
         "info: MATHESIS_LIBRARY_USE_TOTAL:0:false\n",
         &libraries,
         &imported,
+        None,
     )
     .unwrap();
     assert_eq!((stopped.total, stopped.complete), (0, false));
@@ -826,7 +878,10 @@ fn library_use_reports_declared_libraries_with_explicit_totals() {
         "info: MATHESIS_LIBRARY_USE_TOTAL:1:true\ninfo: MATHESIS_LIBRARY_USE:Other.Basic:Other.fact\n",
         "info: MATHESIS_LIBRARY_USE_TOTAL:0:true\ninfo: MATHESIS_LIBRARY_USE:Demo.Basic:Demo.fact\n",
     ] {
-        assert!(library_use(bad, &libraries, &imported).is_err(), "{bad}");
+        assert!(
+            library_use(bad, &libraries, &imported, None).is_err(),
+            "{bad}"
+        );
     }
 }
 

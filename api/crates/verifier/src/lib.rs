@@ -39,6 +39,8 @@ pub struct Library {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LibraryDeclarations {
+    #[serde(default)]
+    inspect_dependencies: bool,
     libraries: Vec<DeclaredLibrary>,
 }
 #[derive(Deserialize)]
@@ -61,20 +63,29 @@ fn full_revision(text: &str) -> bool {
 /// Read the operator's library declaration and bind each library to the exact
 /// revision in the workspace manifest. A workspace without the file has none.
 pub fn libraries(workspace: &Path) -> Result<Vec<Library>, String> {
+    workspace_libraries(workspace).map(|(libraries, _)| libraries)
+}
+fn workspace_libraries(workspace: &Path) -> Result<(Vec<Library>, bool), String> {
     let bytes = match std::fs::read(workspace.join(LIBRARIES_FILE)) {
         Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((vec![], false)),
         Err(_) => return Err("library declaration is unreadable".into()),
     };
     let manifest = std::fs::read(workspace.join("lake-manifest.json"))
         .map_err(|_| "dependency manifest is missing")?;
     let manifest =
         serde_json::from_slice(&manifest).map_err(|_| "dependency manifest is invalid")?;
-    parse_libraries(&bytes, &manifest)
+    resolve_libraries(&bytes, &manifest)
 }
 
 /// Resolve an operator's declaration against an already pinned Lake manifest.
 pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec<Library>, String> {
+    resolve_libraries(bytes, manifest).map(|(libraries, _)| libraries)
+}
+fn resolve_libraries(
+    bytes: &[u8],
+    manifest: &serde_json::Value,
+) -> Result<(Vec<Library>, bool), String> {
     if bytes.len() > 16 * 1024 {
         return Err("library declaration is too large".into());
     }
@@ -98,19 +109,7 @@ pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec
         let entry = manifest["packages"]
             .as_array()
             .and_then(|p| p.iter().find(|p| p["name"] == package.as_str()));
-        let revision = entry
-            .and_then(|p| p["rev"].as_str())
-            .filter(|rev| full_revision(rev))
-            .ok_or_else(|| format!("library {package} must pin a full Git revision"))?;
-        // Reported for readers who follow a declaration to its source; never fetched.
-        let url = entry
-            .and_then(|p| p["url"].as_str())
-            .filter(|url| {
-                url.starts_with("https://")
-                    && url.len() <= 300
-                    && !url.chars().any(|c| c.is_whitespace() || c.is_control())
-            })
-            .map(|url| url.trim_end_matches(".git").to_owned());
+        let (revision, url) = package_pin(&package, entry)?;
         if library.roots.is_empty() {
             return Err(format!(
                 "library {package}: declare at least one module root"
@@ -133,7 +132,27 @@ pub fn parse_libraries(bytes: &[u8], manifest: &serde_json::Value) -> Result<Vec
             url,
         });
     }
-    Ok(libraries)
+    Ok((libraries, declared.inspect_dependencies))
+}
+
+fn package_pin<'a>(
+    package: &str,
+    entry: Option<&'a serde_json::Value>,
+) -> Result<(&'a str, Option<String>), String> {
+    let revision = entry
+        .and_then(|p| p["rev"].as_str())
+        .filter(|rev| full_revision(rev))
+        .ok_or_else(|| format!("library {package} must pin a full Git revision"))?;
+    // Reported for readers who follow a declaration to its source; never fetched.
+    let url = entry
+        .and_then(|p| p["url"].as_str())
+        .filter(|url| {
+            url.starts_with("https://")
+                && url.len() <= 300
+                && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+        })
+        .map(|url| url.trim_end_matches(".git").to_owned());
+    Ok((revision, url))
 }
 /// A prepared library cannot claim a checker or toolchain root. Mathlib's
 /// dependencies can expose their own roots only from their canonical source.
@@ -756,7 +775,7 @@ impl Checker {
             return Err("target digest mismatch".into());
         }
         // The workspace alone decides which libraries exist; a request cannot add one.
-        let libraries = libraries(&self.workspace)?;
+        let (libraries, inspect_dependencies) = workspace_libraries(&self.workspace)?;
         let roots: Vec<&str> = libraries
             .iter()
             .flat_map(|library| library.roots.iter().map(String::as_str))
@@ -847,11 +866,12 @@ impl Checker {
             dir: &Path,
             root: &Path,
             out: &mut serde_json::Map<String, serde_json::Value>,
+            inspect_dependencies: bool,
         ) -> Result<(), String> {
             for entry in std::fs::read_dir(dir).map_err(|e| e.to_string())? {
                 let path = entry.map_err(|e| e.to_string())?.path();
                 if path.is_dir() {
-                    artifacts_in(&path, root, out)?;
+                    artifacts_in(&path, root, out, inspect_dependencies)?;
                 } else if path.extension().is_some_and(|s| s == "olean") {
                     let name = path
                         .strip_prefix(root)
@@ -859,7 +879,11 @@ impl Checker {
                         .with_extension("")
                         .to_string_lossy()
                         .replace(['/', '\\'], ".");
-                    out.insert(name, import_artifacts(&path));
+                    if out.insert(name.clone(), import_artifacts(&path)).is_some()
+                        && inspect_dependencies
+                    {
+                        return Err(format!("multiple prepared packages built {name}"));
+                    }
                 }
             }
             Ok(())
@@ -871,7 +895,7 @@ impl Checker {
                 .path()
                 .join(".lake/build/lib/lean");
             if lib.is_dir() {
-                artifacts_in(&lib, &lib, &mut artifacts)?;
+                artifacts_in(&lib, &lib, &mut artifacts, inspect_dependencies)?;
             }
         }
         if modules.iter().any(|name| {
@@ -914,6 +938,23 @@ impl Checker {
                 }
             }
         }
+        let inspected = if inspect_dependencies && !imported_libraries.is_empty() {
+            Some(BuiltPackages::from_artifacts(
+                &manifest,
+                &artifacts,
+                &work.join(".lake/packages"),
+            )?)
+        } else {
+            None
+        };
+        let inspection_libraries = inspected
+            .as_ref()
+            .map_or(libraries.as_slice(), |built| built.libraries.as_slice());
+        let inspection_roots: BTreeSet<_> = inspection_libraries
+            .iter()
+            .flat_map(|library| library.roots.iter().map(String::as_str))
+            .collect();
+        let inspection_roots: Vec<_> = inspection_roots.into_iter().collect();
         for name in build_order {
             let setup = work.join(format!("{name}.setup.json"));
             std::fs::write(
@@ -946,7 +987,11 @@ impl Checker {
                     &request.modules,
                 );
                 if !imported_libraries.is_empty() {
-                    source.push_str(&library_inspection(constant, &request.modules, &roots));
+                    source.push_str(&library_inspection(
+                        constant,
+                        &request.modules,
+                        &inspection_roots,
+                    ));
                 }
                 std::fs::write(work.join("Check.lean"), source).map_err(|e| e.to_string())?;
             }
@@ -992,7 +1037,12 @@ impl Checker {
                 let library_use = if imported_libraries.is_empty() {
                     None
                 } else {
-                    Some(library_use(&text, &libraries, &imported_libraries)?)
+                    Some(library_use(
+                        &text,
+                        inspection_libraries,
+                        &imported_libraries,
+                        inspected.as_ref().map(|built| &built.modules),
+                    )?)
                 };
                 return Ok((verdict, toolchain, axioms, used_constants, library_use));
             }
@@ -1285,11 +1335,68 @@ run_meta do
     )
 }
 
+/// The same .olean paths passed to Lean determine which package supplied a
+/// re-exported declaration. A locked package with no artifacts adds no roots.
+struct BuiltPackages {
+    libraries: Vec<Library>,
+    modules: BTreeMap<String, String>,
+}
+
+impl BuiltPackages {
+    fn from_artifacts(
+        manifest: &serde_json::Value,
+        artifacts: &serde_json::Map<String, serde_json::Value>,
+        package_dir: &Path,
+    ) -> Result<Self, String> {
+        let mut roots_by_package: BTreeMap<&str, BTreeSet<&str>> = BTreeMap::new();
+        let mut modules = BTreeMap::new();
+        let mut libraries = Vec::new();
+        let entries: BTreeMap<_, _> = manifest["packages"]
+            .as_array()
+            .ok_or("missing package lock")?
+            .iter()
+            .filter_map(|p| p["name"].as_str().map(|name| (name, p)))
+            .collect();
+        for (module, files) in artifacts {
+            let Some(path) = files[0][0].as_str() else {
+                return Err("invalid compiled module path".into());
+            };
+            let package = Path::new(path)
+                .strip_prefix(package_dir)
+                .ok()
+                .and_then(|p| p.iter().next())
+                .and_then(|name| name.to_str())
+                .ok_or("compiled module outside package directory")?;
+            let root = module.split('.').next().unwrap_or_default();
+            if package != "mathlib" && entries.contains_key(package) && identifier(root) {
+                roots_by_package.entry(package).or_default().insert(root);
+                modules.insert(module.clone(), package.to_owned());
+            }
+        }
+        for (package, roots) in roots_by_package {
+            let (revision, url) = package_pin(package, entries.get(package).copied())?;
+            let roots = roots
+                .into_iter()
+                .filter(|root| root_owner_allowed(root, package, url.as_deref()))
+                .map(str::to_owned)
+                .collect();
+            libraries.push(Library {
+                name: package.to_owned(),
+                revision: revision.to_owned(),
+                url,
+                roots,
+            });
+        }
+        Ok(Self { libraries, modules })
+    }
+}
+
 /// Read the library report printed by the trusted Check module.
 fn library_use(
     text: &str,
     libraries: &[Library],
     imported: &BTreeSet<String>,
+    compiled_modules: Option<&BTreeMap<String, String>>,
 ) -> Result<LibraryUse, String> {
     let after = |line: &'_ str, marker: &str| -> Option<String> {
         line.split_once(marker)
@@ -1312,10 +1419,10 @@ fn library_use(
             continue;
         };
         let root = module.split('.').next().unwrap_or_default();
-        let Some(library) = libraries
-            .iter()
-            .find(|library| library.roots.iter().any(|r| r == root))
-        else {
+        let Some(library) = libraries.iter().find(|lib| {
+            lib.roots.iter().any(|r| r == root)
+                && compiled_modules.is_none_or(|modules| modules.get(module) == Some(&lib.name))
+        }) else {
             return Err("library inspection named an undeclared library".into());
         };
         // Unusual names stay counted in `total` but are not carried as text.
@@ -1341,7 +1448,10 @@ fn library_use(
     Ok(LibraryUse {
         libraries: libraries
             .iter()
-            .filter(|library| imported.contains(&library.name))
+            .filter(|library| {
+                imported.contains(&library.name)
+                    || declarations.iter().any(|d| d.library == library.name)
+            })
             .map(|library| LibraryPin {
                 name: library.name.clone(),
                 revision: library.revision.clone(),
