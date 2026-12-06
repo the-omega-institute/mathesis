@@ -1,4 +1,6 @@
 //! One read-only lookup before an opted-in topic builds the official checker.
+mod policy;
+
 use serde_json::Value;
 use std::{collections::BTreeSet, env, error::Error, fs, io::Write, process::Command};
 
@@ -106,7 +108,7 @@ fn existing_formal(
     commit: &str,
     baseline: &str,
     read: &mut impl FnMut(&[&str]) -> Result<Vec<u8>>,
-) -> Result<Option<Decision>> {
+) -> Result<Option<String>> {
     let pr = &event["pull_request"];
     let number = positive(&pr["number"])?;
     let topic = repo_name(&event["repository"]["full_name"])?;
@@ -164,24 +166,21 @@ fn existing_formal(
                 continue;
             }
             let active = run["status"] == "in_progress";
-            let passed = run["status"] == "completed"
-                && run["conclusion"] == "success"
-                && check["status"] == "completed"
-                && check["conclusion"] == "success";
-            if active || passed {
+            if policy::reusable_run(
+                active,
+                run["status"] == "completed",
+                run["conclusion"] == "success",
+                check["status"] == "completed",
+                check["conclusion"] == "success",
+            ) {
                 let state = if active {
                     "is already running"
                 } else {
                     "already passed"
                 };
-                return Ok(Some(Decision {
-                    admitted: false,
-                    existing: true,
-                    noop: false,
-                    detail: format!(
-                        "Formal verification {state} for this topic base and PR commit. https://github.com/{topic}/actions/runs/{run_id}/attempts/{attempt}"
-                    ),
-                }));
+                return Ok(Some(format!(
+                    "Formal verification {state} for this topic base and PR commit. https://github.com/{topic}/actions/runs/{run_id}/attempts/{attempt}"
+                )));
             }
         }
     }
@@ -198,10 +197,13 @@ fn decide(
     let base = &pr["base"];
     let head_id = positive(&head["repo"]["id"])?;
     let base_id = positive(&base["repo"]["id"])?;
-    if base_id != positive(&event["repository"]["id"])?
-        || base_id == head_id
-        || pr["state"] != "open"
-    {
+    let external_open_pr = policy::external_pr(
+        pr["state"] == "open",
+        positive(&event["repository"]["id"])?,
+        base_id,
+        head_id,
+    );
+    if !external_open_pr {
         return Err("this gate expects an open, cross-repository PR".into());
     }
     let fork = repo_name(&head["repo"]["full_name"])?;
@@ -213,7 +215,13 @@ fn decide(
         .ok_or("missing PR source branch")?;
     let api = format!("repos/{fork}");
     let actions = format!("https://github.com/{fork}/actions");
-    let recovery_links = if event["action"] == "edited" {
+    let action = match event["action"].as_str() {
+        Some("opened") => policy::PrAction::Opened,
+        Some("reopened") => policy::PrAction::Reopened,
+        Some("edited") => policy::PrAction::Edited,
+        _ => policy::PrAction::Other,
+    };
+    let recovery_links = if matches!(action, policy::PrAction::Edited) {
         let Some(before) = event["changes"]["body"].get("from") else {
             return Ok(ignored_edit());
         };
@@ -257,19 +265,26 @@ fn decide(
         let runs = page["workflow_runs"]
             .as_array()
             .ok_or("invalid workflow run list")?;
-        selected = runs.iter().find(|run| {
-            run["head_sha"] == commit
-                && run["head_branch"] == branch
-                && run["repository"]["id"] == head_id
-                && run["head_repository"]["id"] == head_id
-                && run["path"] == WORKFLOW
-                && matches!(run["event"].as_str(), Some("push" | "workflow_dispatch"))
+        selected = runs.iter().find_map(|run| {
+            let source = policy::SourceRun {
+                fork: head_id,
+                run_repo: run["repository"]["id"].as_u64()?,
+                head_repo: run["head_repository"]["id"].as_u64()?,
+                same_head: run["head_sha"] == commit,
+                same_branch: run["head_branch"] == branch,
+                same_workflow: run["path"] == WORKFLOW,
+                push_or_dispatch: matches!(
+                    run["event"].as_str(),
+                    Some("push" | "workflow_dispatch")
+                ),
+            };
+            source.matches().then_some((run, source))
         });
         if selected.is_some() {
             break;
         }
     }
-    let Some(run) = selected else {
+    let Some((run, selected_source)) = selected else {
         if recovery_links.is_some() {
             return Ok(ignored_edit());
         }
@@ -280,19 +295,25 @@ fn decide(
     };
     let run_id = positive(&run["id"])?;
     let attempt = positive(&run["run_attempt"])?;
-    if let Some(links) = recovery_links
-        && !links.contains(&run_id.to_string())
-        && !links.contains(&format!("{run_id}/attempts/{attempt}"))
-    {
+    let recovery_allowed = policy::recovery_allowed(
+        &action,
+        recovery_links.as_ref().is_some_and(|links| {
+            links.contains(&run_id.to_string())
+                || links.contains(&format!("{run_id}/attempts/{attempt}"))
+        }),
+    );
+    if !recovery_allowed {
         return Ok(ignored_edit());
     }
     let url = format!("{actions}/runs/{run_id}/attempts/{attempt}");
-    if run["status"] != "completed" {
+    let run_completed = run["status"] == "completed";
+    if !run_completed {
         return Ok(waiting(format!(
             "Fork proof precheck is still pending. Recheck this PR after it finishes. {url}"
         )));
     }
-    if run["conclusion"] != "success" {
+    let run_succeeded = run["conclusion"] == "success";
+    if !run_succeeded {
         return Ok(waiting(format!(
             "Fork proof precheck did not pass. Open its log, fix the solution and push again, or rerun a cancelled check. {url}"
         )));
@@ -305,7 +326,8 @@ fn decide(
         "-H",
         "Accept: application/vnd.github.raw+json",
     ])?;
-    if source != expected_workflow {
+    let trusted_workflow_bytes = source == expected_workflow;
+    if !trusted_workflow_bytes {
         return Ok(waiting(format!(
             "Sync the topic's paper-proof.yml workflow into your branch and run it again. {actions}"
         )));
@@ -315,19 +337,26 @@ fn decide(
     let jobs = reply["jobs"].as_array().ok_or("invalid workflow jobs")?;
     let marker = format!("Verified against {baseline}");
     let found = jobs.iter().any(|job| {
-        job["run_id"] == run_id
-            && job["run_attempt"] == attempt
-            && job["head_sha"] == commit
-            && job["name"] == JOB
-            && job["status"] == "completed"
-            && job["conclusion"] == "success"
-            && job["steps"].as_array().is_some_and(|steps| {
+        policy::Job {
+            expected_run: run_id,
+            actual_run: job["run_id"].as_u64().unwrap_or_default(),
+            expected_attempt: attempt,
+            actual_attempt: job["run_attempt"].as_u64().unwrap_or_default(),
+            same_head: job["head_sha"] == commit,
+            named_precheck: job["name"] == JOB,
+            completed: job["status"] == "completed",
+            success: job["conclusion"] == "success",
+            current_base_step_passed: job["steps"].as_array().is_some_and(|steps| {
                 steps.iter().any(|step| {
-                    step["name"] == marker
-                        && step["status"] == "completed"
-                        && step["conclusion"] == "success"
+                    policy::base_step_passed(
+                        step["name"] == marker,
+                        step["status"] == "completed",
+                        step["conclusion"] == "success",
+                    )
                 })
-            })
+            }),
+        }
+        .matches()
     });
     if !found {
         return Ok(waiting(format!(
@@ -335,18 +364,28 @@ fn decide(
             &baseline[..12]
         )));
     }
-    if let Some(existing) = existing_formal(event, commit, baseline, &mut read)? {
-        return Ok(existing);
+    let previous = existing_formal(event, commit, baseline, &mut read)?;
+    let dispatch = policy::Evidence {
+        external_open_pr,
+        recovery_allowed,
+        selected_source_run: selected_source.matches(),
+        run_completed,
+        run_succeeded,
+        trusted_workflow_bytes,
+        matching_job: found,
     }
+    .dispatch(previous.is_some());
     Ok(Decision {
-        admitted: true,
-        existing: false,
+        admitted: dispatch.start,
+        existing: dispatch.reuse,
         noop: false,
-        detail: format!(
-            "Fork proof precheck verified {} against {}. {url}",
-            &commit[..12],
-            &baseline[..12]
-        ),
+        detail: previous.unwrap_or_else(|| {
+            format!(
+                "Fork proof precheck verified {} against {}. {url}",
+                &commit[..12],
+                &baseline[..12]
+            )
+        }),
     })
 }
 
