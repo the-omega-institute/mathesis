@@ -33,16 +33,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
+      - name: Select a run that produced paper evidence
+        id: origin
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORIGIN_RUN: ${{ github.event.workflow_run.id }}
+          ORIGIN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          produced=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/$ORIGIN_ATTEMPT/jobs?per_page=100" \
+            --jq 'any(.jobs[]; .name == "Paper contribution checks" and .conclusion == "success" and any(.steps[]; .name == "Preserve actual inputs and receipts" and .conclusion == "success"))')
+          echo "produced=$produced" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: github.event_name != 'workflow_run' || steps.origin.outputs.produced == 'true'
         with:
           repository: the-omega-institute/mathesis
           ref: __HARNESS_REVISION__
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        if: github.event_name != 'workflow_run' || steps.origin.outputs.produced == 'true'
         with:
           toolchain: 1.95.0
-      - run: cargo build --locked --release --manifest-path sdk/proof-harness/Cargo.toml
+      - if: github.event_name != 'workflow_run' || steps.origin.outputs.produced == 'true'
+        run: cargo build --locked --release --manifest-path sdk/proof-harness/Cargo.toml
       - name: Preserve the original receipt with exact execution provenance
+        if: github.event_name != 'workflow_run' || steps.origin.outputs.produced == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
