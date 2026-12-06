@@ -14,6 +14,7 @@ pub mod install;
 pub(crate) mod policy;
 pub use policy::Outcome;
 pub mod source_review;
+pub mod upstream;
 // One Core-owned wire validator, shared without coupling the independent SDK
 // to the API workspace or introducing a second implementation of its policy.
 #[path = "../../../api/crates/layer2-core/src/model/paper_origin.rs"]
@@ -138,6 +139,9 @@ pub struct Shard {
     pub environment: Environment,
     pub environment_files: BTreeMap<String, String>,
     pub input_digest: String,
+    /// The immutable upstream selection used by this proof and its fork precheck.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream: Option<upstream::Selection>,
     pub verification: Request,
 }
 
@@ -150,6 +154,8 @@ pub struct ContributionReceipt {
     pub kind: Kind,
     pub source: Source,
     pub input_digest: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub upstream_revision: Option<String>,
     pub receipt: Receipt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<KernelCheck>,
@@ -400,13 +406,70 @@ fn check_source(repo: &Path, revision: &str, source: &Source) -> Result<()> {
 }
 
 pub fn plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
-    plan_inner(repo, event, harness, false)
+    plan_with_precheck(repo, event, harness, None)
+}
+
+pub fn plan_with_precheck(
+    repo: &Path,
+    event: &Value,
+    harness: &str,
+    prechecked: Option<&str>,
+) -> Result<Plan> {
+    plan_with_resolver(repo, event, harness, prechecked, upstream::resolve)
+}
+
+type ResolveUpstream = fn(&str, Option<&str>, &[String]) -> Result<upstream::Selection>;
+
+fn plan_with_resolver(
+    repo: &Path,
+    event: &Value,
+    harness: &str,
+    prechecked: Option<&str>,
+    resolve: ResolveUpstream,
+) -> Result<Plan> {
+    let mut plan = plan_inner(repo, event, harness, false)?;
+    if let [shard] = plan.shards.as_mut_slice() {
+        select_upstream(shard, prechecked, resolve)?;
+        plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
+    }
+    Ok(plan)
 }
 
 /// Reconstruct an original v1 receipt input, including pre-artifact-admission
 /// registries. This grants no new readiness or proof acceptance.
 pub fn historical_plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
-    plan_inner(repo, event, harness, true)
+    let plan = plan_inner(repo, event, harness, true)?;
+    if let [shard] = plan.shards.as_slice()
+        && shard.environment.libraries.is_empty()
+        && !upstream_request(&shard.verification)?.1.is_empty()
+    {
+        return Err(
+            "provide the original plan to replay a proof with a run-specific upstream revision"
+                .into(),
+        );
+    }
+    Ok(plan)
+}
+
+/// Reconstruct the historical Git input using the exact archived library selection.
+pub fn replay_plan(repo: &Path, event: &Value, harness: &str, original: &Plan) -> Result<Plan> {
+    let mut plan = plan_inner(repo, event, harness, true)?;
+    if let ([candidate], [saved]) = (plan.shards.as_mut_slice(), original.shards.as_slice()) {
+        if let Some(selection) = &saved.upstream {
+            let profile =
+                proof_foundation(&candidate.verification, &saved.environment, Some(selection))?;
+            candidate.upstream = Some(selection.clone());
+            candidate.environment = profile.environment;
+            candidate.environment_files = file_digests(&profile.files);
+        }
+        plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
+    }
+    if serde_json::to_value(&plan).map_err(|e| e.to_string())?
+        != serde_json::to_value(original).map_err(|e| e.to_string())?
+    {
+        return Err("archived plan does not match the historical proof input".into());
+    }
+    Ok(plan)
 }
 
 fn read_continuity(tree: &Tree<'_>) -> Result<Option<origin::PaperRepositoryContinuity>> {
@@ -650,9 +713,84 @@ fn submission_shard(
         target: target.clone(),
         environment: registry.environment,
         environment_files: file_digests(&files),
+        upstream: None,
         input_digest: String::new(),
         verification,
     })
+}
+
+/// The directive belongs to the immutable solution bytes. Helpers can contribute imports.
+fn upstream_request(request: &Request) -> Result<(&str, Vec<String>)> {
+    const DIRECTIVE: &str = "-- trureturing-ref:";
+    let first = request.solution.lines().next().unwrap_or_default();
+    let selector = first.trim_start().strip_prefix(DIRECTIVE).map(str::trim);
+    if request
+        .solution
+        .lines()
+        .skip(1)
+        .any(|line| line.trim_start().starts_with(DIRECTIVE))
+        || request.modules.values().any(|s| {
+            s.lines()
+                .any(|line| line.trim_start().starts_with(DIRECTIVE))
+        })
+    {
+        return Err("put the trureturing-ref directive on the first line of Solution.lean".into());
+    }
+    let mut modules = BTreeSet::new();
+    for source in std::iter::once(&request.solution).chain(request.modules.values()) {
+        for line in source.lines() {
+            let mut words = line.split_whitespace();
+            if words.next() == Some("import")
+                && let Some(module) = words.next()
+                && matches!(module.split('.').next(), Some("D5" | "Trureturing"))
+            {
+                if words.next().is_some() {
+                    return Err("import one upstream module per line".into());
+                }
+                modules.insert(module.to_owned());
+            }
+        }
+    }
+    if selector.is_some_and(str::is_empty) {
+        return Err("trureturing-ref requires a ref".into());
+    }
+    Ok((selector.unwrap_or("dev"), modules.into_iter().collect()))
+}
+
+fn select_upstream(
+    shard: &mut Shard,
+    prechecked: Option<&str>,
+    resolve: ResolveUpstream,
+) -> Result<()> {
+    let (selector, modules) = upstream_request(&shard.verification)?;
+    if prechecked == Some("") {
+        return Err("fork precheck is missing its verified trureturing revision".into());
+    }
+    let selection = resolve(selector, prechecked, &modules)?;
+    let profile = selection.foundation()?;
+    shard.environment = profile.environment;
+    shard.environment_files = file_digests(&profile.files);
+    shard.upstream = Some(selection);
+    Ok(())
+}
+
+fn proof_foundation(
+    request: &Request,
+    environment: &Environment,
+    selection: Option<&upstream::Selection>,
+) -> Result<install::Foundation> {
+    let Some(selection) = selection else {
+        return install::profile_for(environment);
+    };
+    let (_, modules) = upstream_request(request)?;
+    if modules != selection.modules {
+        return Err("the upstream build modules differ from the proof imports".into());
+    }
+    let foundation = selection.foundation()?;
+    if foundation.environment != *environment {
+        return Err("proof environment differs from the selected upstream revision".into());
+    }
+    Ok(foundation)
 }
 
 fn valid_identity(identity: &Identity) -> bool {
@@ -677,6 +815,10 @@ fn input_digest(plan: &Plan, shard: &Shard) -> String {
         &shard.environment_files,
         &shard.verification,
     ));
+    let original = match &shard.upstream {
+        Some(selection) => crate::hash(&(original, selection)),
+        None => original,
+    };
     match &plan.repository_continuity {
         Some(record) => crate::hash(&(original, record)),
         None => original,
@@ -719,7 +861,11 @@ fn proof_shard(plan: &Plan) -> Result<&Shard> {
         return Err("supporting modules cannot shadow the Comparator challenge".into());
     }
     shard.target.check_lean(&shard.verification.target)?;
-    let profile = install::profile_for(&shard.environment)?;
+    let profile = proof_foundation(
+        &shard.verification,
+        &shard.environment,
+        shard.upstream.as_ref(),
+    )?;
     if shard.environment_files != file_digests(&profile.files) {
         return Err("invalid paper proof environment lock identity".into());
     }
@@ -728,7 +874,7 @@ fn proof_shard(plan: &Plan) -> Result<&Shard> {
 
 pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceipt> {
     let shard = proof_shard(plan)?;
-    check_environment_files(
+    check_workspace_files(
         &checker.workspace,
         &shard.environment,
         &shard.environment_files,
@@ -742,6 +888,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         kind: shard.target.kind.clone(),
         source: shard.target.source.clone(),
         input_digest: shard.input_digest.clone(),
+        upstream_revision: shard.upstream.as_ref().map(|u| u.revision.clone()),
         receipt,
         comparison,
     })
@@ -749,6 +896,9 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
 
 pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
     let shard = proof_shard(plan)?;
+    if result.upstream_revision.as_deref() != shard.upstream.as_ref().map(|u| u.revision.as_str()) {
+        return Err("proof receipt differs from the selected upstream revision".into());
+    }
     let verdict = mathesis_verifier::preflight_prepared_project(
         &shard.verification.solution,
         &shard.verification.modules,
@@ -858,9 +1008,18 @@ pub(super) fn check_environment_files(
     environment: &Environment,
     expected: &BTreeMap<String, String>,
 ) -> Result<()> {
-    if &Environment::read(workspace)? != environment
-        || &file_digests(&install::profile_for(environment)?.files) != expected
-    {
+    if &file_digests(&install::profile_for(environment)?.files) != expected {
+        return Err("invalid registered paper environment files".into());
+    }
+    check_workspace_files(workspace, environment, expected)
+}
+
+fn check_workspace_files(
+    workspace: &Path,
+    environment: &Environment,
+    expected: &BTreeMap<String, String>,
+) -> Result<()> {
+    if &Environment::read(workspace)? != environment {
         return Err("prepared paper environment differs from the admitted profile".into());
     }
     for (name, identity) in expected {
@@ -879,6 +1038,49 @@ pub fn foundation(repo: &Path, revision: &str, output: &Path) -> Result<()> {
     let tree = Tree::read(repo, revision)?;
     let registry = read_registry(&tree)?;
     let files = foundation_files(&tree, &registry.environment)?;
+    write_foundation(output, files, !registry.environment.libraries.is_empty())
+}
+
+/// Render a run-specific proof image exclusively from the validated plan or fork input.
+pub fn contribution_foundation(
+    repo: &Path,
+    revision: &str,
+    output: &Path,
+    data: &Value,
+) -> Result<()> {
+    let profile = if data.get("shards").is_some() {
+        let plan: Plan = serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
+        if plan.maintenance {
+            return foundation(repo, revision, output);
+        }
+        let shard = proof_shard(&plan)?;
+        if shard.upstream.is_none() {
+            return foundation(repo, revision, output);
+        }
+        proof_foundation(
+            &shard.verification,
+            &shard.environment,
+            shard.upstream.as_ref(),
+        )?
+    } else {
+        let input: fork::Input = serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
+        if input.upstream.is_none() {
+            return foundation(repo, revision, output);
+        }
+        input.foundation()?
+    };
+    write_foundation(
+        output,
+        profile.files,
+        !profile.environment.libraries.is_empty(),
+    )
+}
+
+fn write_foundation(
+    output: &Path,
+    files: BTreeMap<String, String>,
+    with_library: bool,
+) -> Result<()> {
     let directory = output.join("environment");
     fs::create_dir(output)
         .and_then(|()| fs::create_dir(&directory))
@@ -886,7 +1088,7 @@ pub fn foundation(repo: &Path, revision: &str, output: &Path) -> Result<()> {
     for (name, content) in files {
         fs::write(directory.join(name), content).map_err(|e| e.to_string())?;
     }
-    if !registry.environment.libraries.is_empty() {
+    if with_library {
         let baseline = output.join("mathlib/environment");
         fs::create_dir_all(&baseline).map_err(|e| e.to_string())?;
         for (name, content) in install::profile(install::Profile::Mathlib)?.files {

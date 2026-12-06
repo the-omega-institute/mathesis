@@ -151,6 +151,12 @@ Proof and helper files may import a module available in that prepared
 library. Target statements use the fixed Mathlib proposition language in
 both profiles.
 
+### Upstream revision for a proof submission
+
+A paper admits its target over the registered Lean and Mathlib environment. When a contribution is checked, the trusted checker resolves the official `the-omega-institute/trureturing` `dev` branch for that proof. A contributor can choose a branch, tag or full commit with one first-line comment in `Solution.lean`, such as `-- trureturing-ref: dev`. Put ordinary Lean imports in the solution or its helpers. The checker derives the D5 and Trureturing modules to build from those source files. A Mathlib-only submission records its resolved revision and uses the Mathlib image.
+
+The fork precheck records the resolved SHA in its verified step for the topic base. Formal verification reads that original run and attempt, verifies the selected revision against the official repository and rebuilds the proof. The one-shard plan stores `upstream.revision`, the build modules and the environment file digests. `upstream_revision` in the original contribution receipt binds the same commit. The compiler's `receipt.library_use` identifies the actual imported libraries and referenced declarations. A later submission resolves the ref again. To reconstruct a run with the original package selections, pass its archived `plan.json` as the last argument of `paper-history-plan`.
+
 ## Verification and publication
 
 `paper-plan <git-repo> <event.json> <harness-sha> <plan.json>` reads the

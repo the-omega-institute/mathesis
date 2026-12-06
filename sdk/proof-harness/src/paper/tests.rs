@@ -12,6 +12,59 @@ const ZERO_EQUALS_ONE: &str = include_str!("../../tests/fixtures/paper/zero-equa
 const PROOF: &str = include_str!("../../tests/fixtures/paper/proof.lean");
 const DISPROOF: &str = include_str!("../../tests/fixtures/paper/disproof.lean");
 
+// Supply the immutable GitHub result at the resolution boundary.
+fn fixture_resolve(
+    selector: &str,
+    prechecked: Option<&str>,
+    modules: &[String],
+) -> Result<upstream::Selection> {
+    assert_eq!(selector, "dev");
+    let revision = prechecked.unwrap_or("542ba53d78db1c99f9c4a762387f84c94f533b72");
+    serde_json::from_value(json!({"revision":revision,"modules":modules}))
+        .map_err(|e| e.to_string())
+}
+
+fn plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
+    plan_with_resolver(repo, event, harness, None, fixture_resolve)
+}
+
+#[test]
+fn a_proof_selects_one_official_revision_for_its_solution_and_helpers() {
+    let target = "import Mathlib\ndef wishpool_target_prop : Prop := True".to_owned();
+    let mut request = Request {
+        required_declaration: None,
+        inspect_constants: vec![],
+        modules: BTreeMap::new(),
+        target_digest: digest(&target),
+        toolchain: String::new(),
+        target,
+        solution: "import Target\ntheorem wishpool_solution : wishpool_target_prop := trivial"
+            .into(),
+    };
+    assert_eq!(upstream_request(&request).unwrap(), ("dev", Vec::new()));
+    request
+        .solution
+        .insert_str(0, "-- trureturing-ref: release/v2\n");
+    assert_eq!(
+        upstream_request(&request).unwrap(),
+        ("release/v2", Vec::new())
+    );
+    request.modules.insert(
+        "Helper".into(),
+        "import D5.Later.Addition\nimport Trureturing".into(),
+    );
+    let (selector, modules) = upstream_request(&request).unwrap();
+    assert_eq!(selector, "release/v2");
+    assert_eq!(modules, ["D5.Later.Addition", "Trureturing"]);
+    let selection = fixture_resolve("dev", None, &modules).unwrap();
+    let profile = selection.foundation().unwrap();
+    assert!(proof_foundation(&request, &profile.environment, Some(&selection)).is_ok());
+    request.modules.clear();
+    assert!(proof_foundation(&request, &profile.environment, Some(&selection)).is_err());
+    request.solution.push_str("\n-- trureturing-ref: dev");
+    assert!(upstream_request(&request).is_err());
+}
+
 #[test]
 fn route_word_repositories_remain_supported() {
     let cases: Value = serde_json::from_str(include_str!(
@@ -365,6 +418,7 @@ fn result(plan: &Plan, verdict: Verdict) -> ContributionReceipt {
         solution_digest(&shard.verification.solution, &shard.verification.modules);
     let toolchain = shard.environment.label();
     ContributionReceipt {
+        upstream_revision: shard.upstream.as_ref().map(|u| u.revision.clone()),
         schema: SCHEMA.into(),
         identity: plan.identity.clone(),
         target: shard.id.clone(),
@@ -587,8 +641,12 @@ fn disproof_and_written_source_conflict_are_distinct() {
     save(repo, "lean/proofs/zero-equals-one/Solution.lean", DISPROOF);
     let head = commit(repo);
     let mut plan = plan(repo, &event(&base, &head), HARNESS).unwrap();
-    let receipt = result(&plan, Verdict::Disproved);
+    let mut receipt = result(&plan, Verdict::Disproved);
     assert_eq!(aggregate(&plan, &receipt).unwrap(), Outcome::Disproved);
+    let replay = replay_plan(repo, &event(&base, &head), HARNESS, &plan).unwrap();
+    assert_eq!(replay.shards[0].input_digest, plan.shards[0].input_digest);
+    receipt.upstream_revision = Some(HARNESS.into());
+    assert!(aggregate(&plan, &receipt).is_err());
     plan.shards[0].target.kind = Kind::WrittenResult;
     plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
     assert_eq!(

@@ -48,6 +48,8 @@ theorem wishpool_solution : wishpool_target_prop := by
   sorry
 ```
 
+Each proof check resolves the official `the-omega-institute/trureturing` `dev` branch. To select another official branch, tag or full commit, put a comment such as `-- trureturing-ref: refs/heads/dev` on the first line of `Solution.lean`. Import the required `D5` or `Trureturing` modules in the solution or its helpers. The fork precheck records the commit, and the formal check reuses it. Inspect the run's `plan.json` and `proof-output/receipt.json` for the resolved revision and any referenced upstream declarations.
+
 For a disproof, declare `wishpool_disproof : ¬ wishpool_target_prop` instead.
 Helpers belong under `lean/proofs/TARGET_ID/Modules/`; a helper at
 `Modules/Helpers/Bounds.lean` is imported as `Helpers.Bounds`. Submit one target
