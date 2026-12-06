@@ -29,6 +29,8 @@ struct Mock {
     starter_id: Option<u64>,
     elaboration: Option<Vec<u8>>,
     registry: Option<Value>,
+    provider: Value,
+    commit: Value,
 }
 fn fixture() -> Mock {
     let identity = json!({"repository":REPO,"pull_request":7,"contributor":"original-author","contributor_id":42,"base":"b".repeat(40),"head":"a".repeat(40),"harness_revision":"c".repeat(40)});
@@ -58,6 +60,8 @@ fn fixture() -> Mock {
         starter_id: None,
         elaboration: None,
         registry: None,
+        provider: Value::Null,
+        commit: Value::Null,
     };
     m.repack(false);
     m
@@ -326,12 +330,22 @@ impl Github for Mock {
                 paper::PUBLISH_WORKFLOW => include_str!("../templates/paper/publish.yml")
                     .replace("__HARNESS_REVISION__", &"c".repeat(40))
                     .into_bytes(),
+                paper::origin::PAPER_CONTINUITY_PATH => return Ok(None),
                 _ => return Err("unexpected Git content".into()),
             };
             return Ok(Some(bytes));
         }
         let result = if path == &format!("repos/{REPO}") {
             json!({"id":1475848738,"full_name":REPO,"default_branch":"main"})
+        } else if path == "repos/fixture/paper" {
+            self.provider.clone()
+        } else if path
+            == &format!(
+                "repos/fixture/paper/git/commits/{}",
+                self.run["head_sha"].as_str().unwrap()
+            )
+        {
+            self.commit.clone()
         } else if path.contains("/jobs?") {
             json!({"jobs":[{"name":"Paper contribution checks","conclusion":"success","steps":[{"name":"Extract target statements for maintenance validation","conclusion":"success"},{"name":"Preserve actual inputs and receipts","conclusion":"success"}]}]})
         } else if path.ends_with("/pulls/7") {
@@ -537,12 +551,16 @@ fn paper_publication_and_recovery_use_durable_author_id_after_rename() {
     }
 }
 
-#[test]
-fn paper_elaboration_preserves_the_original_record_and_recovers_without_credit() {
+fn paper_elaboration_fixture(repository: &str, empty: bool) -> Mock {
     let mut mock = paper_fixture(false);
-    let registry: Value =
+    let mut registry: Value =
         serde_json::from_str(include_str!("fixtures/paper/targets.json")).unwrap();
     let plan: Value = serde_json::from_slice(&mock.plan_raw).unwrap();
+    registry["repository"] = repository.into();
+    if empty {
+        registry["primary"] = Value::Null;
+        registry["targets"] = json!({});
+    }
     let targets: serde_json::Map<String, Value> = registry["targets"]
         .as_object()
         .unwrap()
@@ -553,9 +571,73 @@ fn paper_elaboration_preserves_the_original_record_and_recovers_without_credit()
     mock.run["event"] = "push".into();
     mock.run["head_branch"] = "main".into();
     mock.artifact["name"] = "paper-proof-catalog-1".into();
-    mock.elaboration = Some(original.clone());
+    mock.elaboration = Some(original);
     mock.registry = Some(registry);
     mock.repack(false);
+    mock
+}
+
+#[test]
+fn only_a_generated_unbound_empty_root_finishes_without_publishing() {
+    let mut mock = paper_elaboration_fixture("fixture/template", true);
+    let populated = paper_elaboration_fixture("fixture/template", false);
+    mock.provider = json!({"id":mock.run["repository"]["id"],"full_name":"fixture/paper",
+        "template_repository":{"id":900,"full_name":"fixture/template","is_template":true}});
+    mock.commit = json!({"sha":mock.run["head_sha"],"parents":[]});
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8,"run_attempt":1}});
+    let run =
+        |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
+    run(&mut mock).unwrap();
+    assert!(
+        !mock
+            .calls
+            .iter()
+            .flatten()
+            .any(|a| a.contains("repository-continuity.json"))
+    );
+    for (field, value) in [
+        (
+            "commit",
+            json!({"sha":mock.run["head_sha"],"parents":[{"sha":"b".repeat(40)}]}),
+        ),
+        ("commit", json!({"sha":"b".repeat(40),"parents":[]})),
+        (
+            "template",
+            json!({"id":900,"full_name":"fixture/unrelated","is_template":true}),
+        ),
+        ("template", Value::Null),
+        ("id", json!(901)),
+        ("targets", populated.registry.unwrap()["targets"].clone()),
+    ] {
+        let registry = mock.registry.clone();
+        let provider = mock.provider.clone();
+        let commit = mock.commit.clone();
+        match field {
+            "commit" => mock.commit = value,
+            "template" => mock.provider["template_repository"] = value,
+            "id" => mock.provider["id"] = value,
+            "targets" => mock.registry.as_mut().unwrap()["targets"] = value,
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            run(&mut mock).unwrap_err(),
+            "missing original continuity Git blob"
+        );
+        mock.commit = commit;
+        mock.provider = provider;
+        mock.registry = registry;
+    }
+    mock.elaboration = Some(b"{}".to_vec());
+    mock.repack(false);
+    assert!(run(&mut mock).unwrap_err().contains("elaboration record"));
+    assert_eq!((mock.creates(), mock.merges()), (0, 0));
+    assert!(mock.assets.is_empty());
+}
+
+#[test]
+fn paper_elaboration_preserves_the_original_record_and_recovers_without_credit() {
+    let mut mock = paper_elaboration_fixture("fixture/paper", false);
+    let original = mock.elaboration.clone().unwrap();
     let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8,"run_attempt":1}});
     let run =
         |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
