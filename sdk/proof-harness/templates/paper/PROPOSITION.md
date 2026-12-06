@@ -6,6 +6,8 @@ audit in `lean/preparation/TARGET_ID/`. The worksheet guides the existing native
 schema; it is not an extra registry or an admission receipt. Keep incomplete
 targets `preparing` and name the precise missing work.
 
+A portal may register the received Lean file immediately as a `submitted-proposition` in state `preparing`. This entry binds the manuscript's `path` and `sha256` in the same checked tree and the exact `target_digest`. Source review supplies the classification, pinned source, credit and bilingual reading before the target can become ready.
+
 ## Copy and complete for each target
 
 | Item | Required content |

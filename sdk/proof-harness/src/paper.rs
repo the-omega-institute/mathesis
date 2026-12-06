@@ -48,6 +48,7 @@ pub struct Registry {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "kebab-case")]
 pub enum Kind {
+    SubmittedProposition,
     WrittenResult,
     OpenQuestion,
 }
@@ -62,11 +63,15 @@ pub enum State {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Source {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub revision: String,
     pub path: String,
     pub sha256: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub locator: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub authors: Vec<String>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub prior_credit: String,
 }
 
@@ -109,6 +114,7 @@ pub struct Target {
     pub state: State,
     pub source: Source,
     pub target_digest: String,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub reading: BTreeMap<String, Reading>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review: Option<Review>,
@@ -286,10 +292,30 @@ impl Target {
 
     fn validate(&self) -> Result<()> {
         let source = &self.source;
-        if !crate::sha(&source.revision)
-            || !source_path(&source.path)
+        if !source_path(&source.path)
             || !hex_digest(&source.sha256)
             || !hex_digest(&self.target_digest)
+        {
+            return Err("invalid paper source or Lean target identity".into());
+        }
+        if self.kind == Kind::SubmittedProposition {
+            if self.state != State::Preparing
+                || !source.revision.is_empty()
+                || !source.locator.is_empty()
+                || !source.authors.is_empty()
+                || !source.prior_credit.is_empty()
+                || !self.reading.is_empty()
+                || self.review.is_some()
+                || self.request_alias.is_some()
+            {
+                return Err(
+                    "a submitted proposition only binds a manuscript and a preparing Lean target"
+                        .into(),
+                );
+            }
+            return Ok(());
+        }
+        if !crate::sha(&source.revision)
             || !crate::reviewed_text(&source.locator)
             || !crate::reviewed_text(&source.prior_credit)
             || source.authors.is_empty()
@@ -368,20 +394,29 @@ fn target_path(id: &str) -> String {
 }
 
 fn check_source(repo: &Path, revision: &str, source: &Source) -> Result<()> {
-    crate::git(
-        repo,
-        &["merge-base", "--is-ancestor", &source.revision, revision],
-        1024,
-    )
-    .map_err(|_| "recorded paper source commit is unavailable or outside the checked history")?;
-    let reference = format!("{}:{}", source.revision, source.path);
+    // A submitted proposition binds the manuscript blob in the tree being checked.
+    // A classified paper target additionally pins the original source commit.
+    let source_revision = if source.revision.is_empty() {
+        revision
+    } else {
+        crate::git(
+            repo,
+            &["merge-base", "--is-ancestor", &source.revision, revision],
+            1024,
+        )
+        .map_err(
+            |_| "recorded paper source commit is unavailable or outside the checked history",
+        )?;
+        &source.revision
+    };
+    let reference = format!("{source_revision}:{}", source.path);
     // Resolve a single exact Git entry instead of re-reading the whole source tree.
     let entry = crate::git(
         repo,
         &[
             "ls-tree",
             "-z",
-            &source.revision,
+            source_revision,
             "--",
             &format!(":(literal){}", source.path),
         ],

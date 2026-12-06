@@ -418,6 +418,41 @@ fn registry_has_optional_primary_and_immutable_source_digests() {
 }
 
 #[test]
+fn submitted_proposition_registers_exact_bytes_before_source_attribution() {
+    let mut registry: Value = json(REGISTRY_BYTES).unwrap();
+    let submitted = serde_json::json!({
+        "kind": "submitted-proposition", "state": "preparing",
+        "source": {"path": "README.md", "sha256": digest(SOURCE)},
+        "target_digest": digest(ADD_ZERO)
+    });
+    registry["targets"]["add-zero"] = submitted.clone();
+    let checked: Registry = serde_json::from_value(registry.clone()).unwrap();
+    checked.validate().unwrap();
+    let target = &checked.targets["add-zero"];
+    target.check_lean(ADD_ZERO).unwrap();
+    assert!(target.check_lean(ZERO_EQUALS_ONE).is_err());
+    assert_eq!(serde_json::to_value(target).unwrap(), submitted);
+    for (key, value) in [
+        ("state", serde_json::json!("ready")),
+        ("kind", serde_json::json!("written-result")),
+        ("target_digest", serde_json::json!("invalid")),
+        (
+            "source",
+            serde_json::json!({"path":"../README.md","sha256":digest(SOURCE)}),
+        ),
+    ] {
+        let mut invalid = registry.clone();
+        invalid["targets"]["add-zero"][key] = value;
+        assert!(
+            serde_json::from_value::<Registry>(invalid)
+                .unwrap()
+                .validate()
+                .is_err()
+        );
+    }
+}
+
+#[test]
 fn alias_binds_the_original_target_and_has_truthful_audit_operation_ids() {
     let mut registry: Registry = json(REGISTRY_BYTES).unwrap();
     let target = registry.targets.get_mut("add-zero").unwrap();
