@@ -64,7 +64,7 @@ The example is illustrative. Unknown fields are refused at every level.
 | `problem.posers` | Ordered original posers as the source names them: `name` (at most 300 characters) and an optional public HTTPS `profile_url`. At most 50. |
 | `problem.posers_unknown` | Required exactly when `posers` is empty: why no poser is named (at most 1,000 characters). |
 | `problem.source` | The existing `Source`: `kind`, `locator`, optional `year`. |
-| `problem.status` | `open` or `partially_resolved`. No other value is accepted. |
+| `problem.status` | `open`, `partially_resolved`, `resolved`, `refuted` or `unclear`. Each is a dated curator reading, with the same required source evidence. |
 | `problem.status_evidence` | 1 to 10 items `{url, checked_on, observed}`: a public HTTPS page without credentials, the calendar day (`YYYY-MM-DD`) the curator opened it, and what it showed (at most 2,000 characters). A day more than one calendar day ahead of the server's UTC date is refused. |
 | `problem.msc` | Optional, at most 8 MSC codes. |
 | `problem.directions` | Optional research-direction tags: at most 16 distinct lowercase ASCII slugs of at most 80 characters. |

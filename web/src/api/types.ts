@@ -2012,7 +2012,10 @@ export type ResearchProblemSummary = ResearchProblemLink & {
     | 'partial'
     | 'conflicting'
     | 'curated_open'
-    | 'curated_partially_resolved';
+    | 'curated_partially_resolved'
+    | 'curated_resolved'
+    | 'curated_refuted'
+    | 'curated_unclear';
   /** Present exactly for a curated status: the day its evidence was last checked. */
   status_as_of?: string;
   notes: number;
@@ -2029,7 +2032,7 @@ export type CuratedProblem = {
   posers: { name: string; profile_url?: string }[];
   posers_unknown?: string;
   source: Source;
-  status: 'open' | 'partially_resolved';
+  status: 'open' | 'partially_resolved' | 'resolved' | 'refuted' | 'unclear';
   status_as_of: string;
   status_evidence: StatusEvidence[];
   msc: string[];

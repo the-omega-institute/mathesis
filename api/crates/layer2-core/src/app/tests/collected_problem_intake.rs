@@ -39,6 +39,47 @@ fn delivery(value: serde_json::Value) -> CollectedProblemDelivery {
     serde_json::from_value(value).unwrap()
 }
 
+#[tokio::test]
+async fn dated_resolution_and_refutation_update_the_existing_problem_without_erasing_history() {
+    let w = world(&["curator"]).await;
+    let curator = w.person("curator", &[]).await;
+    let first = envelope("outreach", "status-history", 1, NAME, "A391810");
+    let receipt = w
+        .app
+        .collect_problem(&curator, delivery(first))
+        .await
+        .unwrap();
+    for (version, status, expected) in [
+        (2, "refuted", ResearchProblemStatus::CuratedRefuted),
+        (3, "unclear", ResearchProblemStatus::CuratedUnclear),
+        (4, "resolved", ResearchProblemStatus::CuratedResolved),
+    ] {
+        let mut value = envelope("outreach", "status-history", version, NAME, "A391810");
+        value["problem"]["status"] = status.into();
+        value["problem"]["status_evidence"][0]["observed"] = "A later source supplies evidence for this dated status update; this is not a venue verification receipt.".into();
+        let next = w
+            .app
+            .collect_problem(&curator, delivery(value))
+            .await
+            .unwrap();
+        assert_eq!(receipt.research_problem, next.research_problem);
+        assert_eq!(
+            w.app
+                .research_problem(&receipt.research_problem)
+                .await
+                .unwrap()
+                .summary
+                .status,
+            expected
+        );
+    }
+    let original = CollectedProblemStore::get(w.stores.as_ref(), "status-history", Some(1))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(original.delivery.problem.status, CuratedStatus::Open);
+}
+
 async fn world(operators: &[&str]) -> World {
     let mut w = World::new().await;
     w.app = App::with_internal_accounts(

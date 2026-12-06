@@ -164,6 +164,119 @@ async fn incorrect_members_archives_authors_and_version_do_not_enter_the_snapsho
 }
 
 #[tokio::test]
+async fn prepared_authors_accept_only_the_existing_unambiguous_spelling_rule() {
+    let (w, _) = world().await;
+    let mut feed = fixture();
+    feed["targets"][0]["source"]["authors"] = json!(["Author, Original"]);
+    assert_eq!(
+        w.app
+            .reconcile_prepared_targets_index(&encoded(&feed))
+            .await
+            .unwrap(),
+        1
+    );
+    let id = feed["targets"][0]["identity"].as_str().unwrap();
+    assert!(w.app.prepared_target(id).await.is_ok());
+    assert_eq!(
+        w.app
+            .prepared_targets(PreparedTargetsQuery::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    // Initials, substring matching, different people and extra authors confer no binding.
+    for names in [
+        json!(["O. Author"]),
+        json!(["Author"]),
+        json!(["Other Author"]),
+        json!(["Original Author", "Other Author"]),
+    ] {
+        feed["targets"][0]["source"]["authors"] = names;
+        feed["generated_at"] = json!("2026-12-02T00:00:01Z");
+        assert_eq!(
+            w.app
+                .reconcile_prepared_targets_index(&encoded(&feed))
+                .await
+                .unwrap(),
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn prepared_sync_detects_metadata_changes_and_removals_without_starting_work() {
+    use crate::app::{PreparedTargetFingerprint, PreparedTargetsSync};
+    let (w, _) = world().await;
+    let mut feed = fixture();
+    w.app
+        .reconcile_prepared_targets_index(&encoded(&feed))
+        .await
+        .unwrap();
+    let queued = w.stores.queued().await;
+    let first = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync::default())
+        .await
+        .unwrap();
+    assert_eq!(first.targets.len(), 1);
+    let unchanged = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync {
+            known: first.entries.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(unchanged.targets.is_empty() && unchanged.removed.is_empty());
+    assert_eq!(first.snapshot_sha256, unchanged.snapshot_sha256);
+    feed["generated_at"] = json!("2026-12-02T00:00:01Z");
+    feed["targets"][0]["target"]["reading"]["en"]["motivation"] =
+        json!("Corrected mathematical motivation.");
+    w.app
+        .reconcile_prepared_targets_index(&encoded(&feed))
+        .await
+        .unwrap();
+    let changed = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync {
+            known: first.entries.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(changed.targets.len(), 1);
+    assert_ne!(changed.snapshot_sha256, first.snapshot_sha256);
+    feed["generated_at"] = json!("2026-12-02T00:00:02Z");
+    feed["targets"] = json!([]);
+    w.app
+        .reconcile_prepared_targets_index(&encoded(&feed))
+        .await
+        .unwrap();
+    let removed = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync {
+            known: changed.entries,
+        })
+        .await
+        .unwrap();
+    assert!(removed.entries.is_empty() && removed.targets.is_empty());
+    assert_eq!(removed.removed, vec![first.entries[0].identity.clone()]);
+    let duplicate = PreparedTargetFingerprint {
+        identity: "duplicate".into(),
+        sha256: "a".repeat(64),
+    };
+    assert!(
+        w.app
+            .prepared_targets_export(PreparedTargetsSync {
+                known: vec![duplicate.clone(), duplicate]
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(w.stores.queued().await, queued);
+}
+
+#[tokio::test]
 async fn zipped_text_cannot_use_a_standalone_tex_alias() {
     use sha2::{Digest, Sha256};
     let (w, publisher) = world().await;

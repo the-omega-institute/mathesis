@@ -17,6 +17,9 @@ pub const COLLECTED_PROBLEM_LICENSES: [&str; 3] = ["CC-BY-4.0", "CC-BY-SA-4.0", 
 pub enum CuratedStatus {
     Open,
     PartiallyResolved,
+    Resolved,
+    Refuted,
+    Unclear,
 }
 
 /// One public page the curator opened, the day it was opened and what it showed.
@@ -389,15 +392,17 @@ mod tests {
     }
 
     #[test]
-    fn intake_admits_only_open_or_partially_resolved_and_no_unknown_fields() {
+    fn intake_retains_dated_status_updates_and_rejects_unknown_fields() {
         for status in ["settled", "solved", "proved", "related_research", ""] {
             let mut value = envelope();
             value["problem"]["status"] = status.into();
             assert!(parse(value).is_err(), "{status}");
         }
         let mut value = envelope();
-        value["problem"]["status"] = "partially_resolved".into();
-        parse(value).unwrap().validate().unwrap();
+        for status in ["partially_resolved", "resolved", "refuted", "unclear"] {
+            value["problem"]["status"] = status.into();
+            parse(value.clone()).unwrap().validate().unwrap();
+        }
         for pointer in [
             "",
             "/problem",

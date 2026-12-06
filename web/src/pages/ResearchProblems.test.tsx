@@ -290,6 +290,22 @@ describe('directly collected curated problems', () => {
 });
 
 describe('problem-centred research records', () => {
+  it('keeps refutations readable while excluding them from the open directory', async () => {
+    const listConjectures = vi.fn(async () => ({ items: [], next_before: null }));
+    renderWithApp(
+      <ConjecturesPage />,
+      fakeApi({
+        listResearchProblems: vi.fn(async () => ({
+          items: [{ ...problem.summary, status: 'curated_refuted' as const }],
+          next_before: null,
+        })),
+        listConjectures,
+      }),
+    );
+    await waitFor(() => expect(listConjectures).toHaveBeenCalled());
+    expect(screen.queryByRole('link', { name: problem.summary.title })).not.toBeInTheDocument();
+  });
+
   it('excludes settled questions and paper histories from the open problem directory', async () => {
     const listConjectures = vi.fn(async () => ({ items: [], next_before: null }));
     renderWithApp(

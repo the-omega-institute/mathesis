@@ -48,7 +48,7 @@ An accepted author paper requires current publication status,
 public visibility, the same current and accepted edition and source digest, and
 the genuine exact-version public archive-consent marker. A collected paper requires
 its current published edition, publication authorization and CC BY 4.0 license.
-Author names must match the source record. Every public read repeats the live
+Author names match the ordered source record using the existing conservative `canonical_author_name` spelling rule; only an unambiguous Family, Given spelling is reordered. Initials, substrings, changed author order and extra names never establish a binding. Stored source credit is preserved. Every public read repeats the live
 edition, visibility, consent and digest gates. A later revision, withdrawal or
 private visibility hides stale preparation while retaining the durable snapshot.
 Legacy proof and request routes retain their existing policy.
@@ -99,3 +99,17 @@ figures or tables cannot be resolved from the supplied text. A PDF pin does not
 establish visual consultation. SDK staging puts the two files in a separate
 `source-readings/<work>/` output subtree, covered by the output seal, so paper
 metadata, per-paper manifests and immutable collection editions stay unchanged.
+
+The read-only listing also filters `kind` (`written-result`, `open-question`) and
+`priority` (`start_here`, `next`, `deep`) before pagination.
+`GET /prepared-targets/export` returns `mathesis.prepared-targets-export.v1`:
+`snapshot_sha256`, the complete ordered `entries` inventory (`identity`, SHA-256
+of the complete public entry), all current `targets`, and an empty `removed` list.
+`POST /prepared-targets/sync` accepts at most 10,000 distinct `known` fingerprints
+and returns the complete new inventory, only new/changed targets, and all removed
+identities. Clients apply the complete response atomically, removing those
+identities and replacing their inventory. Visibility and source-version changes
+are checked on every export; metadata and evidence changes alter fingerprints.
+This POST performs no write, queue admission, model invocation or proof operation.
+An unavailable source read fails the response rather than instructing cache deletion.
+The SDK CLI and MCP expose these same domain reads.
