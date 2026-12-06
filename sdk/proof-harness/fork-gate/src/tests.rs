@@ -32,7 +32,7 @@ fn lookup(runs: Vec<Value>, workflow: &[u8], jobs: Vec<Value>) -> (Decision, usi
                 assert_eq!(
                     args,
                     [
-                        "repos/contributor/paper/actions/workflows/paper-fork-precheck.yml/runs",
+                        "repos/contributor/paper/actions/workflows/paper-proof.yml/runs",
                         "-f",
                         &format!("head_sha={HEAD}"),
                         "-f",

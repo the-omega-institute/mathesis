@@ -2,9 +2,9 @@
 use serde_json::Value;
 use std::{env, error::Error, fs, io::Write, process::Command};
 
-const WORKFLOW: &str = ".github/workflows/paper-fork-precheck.yml";
-const FILENAME: &str = "paper-fork-precheck.yml";
-const JOB: &str = "Verify fork solution";
+const WORKFLOW: &str = ".github/workflows/paper-proof.yml";
+const FILENAME: &str = "paper-proof.yml";
+const JOB: &str = "Fork proof precheck";
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
 
 struct Decision {
@@ -202,7 +202,7 @@ fn decide(
         .ok_or("invalid workflow run list")?;
     let Some(run) = runs.first() else {
         return Ok(waiting(format!(
-            "Enable Actions and run Fork proof precheck for {} in your fork. {actions}",
+            "Enable Actions and run the Paper target contribution workflow for {} in your fork. {actions}",
             &commit[..12]
         )));
     };
@@ -240,7 +240,7 @@ fn decide(
     ])?;
     if source != expected_workflow {
         return Ok(waiting(format!(
-            "Sync the topic's Fork proof precheck workflow into your branch and run it again. {actions}"
+            "Sync the topic's paper-proof.yml workflow into your branch and run it again. {actions}"
         )));
     }
     let jobs_path = format!("{api}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100");
