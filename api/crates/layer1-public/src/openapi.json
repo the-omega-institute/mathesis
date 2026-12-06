@@ -3818,7 +3818,7 @@
             "description": "Changed content under a published version, a predecessor other than the current version, a changed name or source, a problem_id of another operator or producer, or a named source question already collected under another problem_id"
           },
           "422": {
-            "description": "Envelope outside the schema or its bounds, a status other than open or partially_resolved, or evidence dated in the future"
+            "description": "Invalid envelope, unsupported status, missing dated evidence or evidence dated in the future"
           }
         }
       }
@@ -4881,6 +4881,29 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "written-result",
+                "open-question"
+              ]
+            }
+          },
+          {
+            "name": "priority",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "start_here",
+                "next",
+                "deep"
+              ]
+            }
           }
         ],
         "responses": {
@@ -4989,6 +5012,52 @@
           }
         },
         "security": []
+      }
+    },
+    "/prepared-targets/export": {
+      "get": {
+        "operationId": "exportPreparedTargets",
+        "summary": "Download the complete current public prepared bank",
+        "responses": {
+          "200": {
+            "description": "One live source-gated inventory. Only changed targets are returned for sync; removed identities must be removed from the local cache. No models or jobs are started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedTargetsExport"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/prepared-targets/sync": {
+      "post": {
+        "operationId": "syncPreparedTargets",
+        "summary": "Read changes against a bounded client inventory without starting work",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreparedTargetsSync"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One live source-gated inventory. Only changed targets are returned for sync; removed identities must be removed from the local cache. No models or jobs are started.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreparedTargetsExport"
+                }
+              }
+            }
+          }
+        }
       }
     }
   },
@@ -9960,9 +10029,12 @@
               "partial",
               "conflicting",
               "curated_open",
-              "curated_partially_resolved"
+              "curated_partially_resolved",
+              "curated_resolved",
+              "curated_refuted",
+              "curated_unclear"
             ],
-            "description": "settled, partial and conflicting come from source-audited settlements. curated_open and curated_partially_resolved are a curator's dated reading of a directly collected problem (see status_as_of), never a Mathesis audit result; a work naming the problem does not change them."
+            "description": "curated_* records a curator’s dated source reading, including later resolutions and refutations, never a Mathesis proof receipt or source-audited settlement. Original versions and evidence remain immutable."
           },
           "status_as_of": {
             "type": "string",
@@ -10180,7 +10252,10 @@
           "status": {
             "enum": [
               "open",
-              "partially_resolved"
+              "partially_resolved",
+              "resolved",
+              "refuted",
+              "unclear"
             ],
             "description": "The curator's reading. A settlement cannot be asserted through collection."
           },
@@ -10375,7 +10450,10 @@
           "status": {
             "enum": [
               "open",
-              "partially_resolved"
+              "partially_resolved",
+              "resolved",
+              "refuted",
+              "unclear"
             ]
           },
           "status_as_of": {
@@ -12890,6 +12968,73 @@
             }
           },
           "msc": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "PreparedTargetFingerprint": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "identity",
+          "sha256"
+        ],
+        "properties": {
+          "identity": {
+            "type": "string",
+            "maxLength": 2048
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreparedTargetsSync": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "known": {
+            "type": "array",
+            "maxItems": 10000,
+            "items": {
+              "$ref": "#/components/schemas/PreparedTargetFingerprint"
+            }
+          }
+        }
+      },
+      "PreparedTargetsExport": {
+        "type": "object",
+        "required": [
+          "schema",
+          "snapshot_sha256",
+          "entries",
+          "targets",
+          "removed"
+        ],
+        "properties": {
+          "schema": {
+            "const": "mathesis.prepared-targets-export.v1"
+          },
+          "snapshot_sha256": {
+            "type": "string"
+          },
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreparedTargetFingerprint"
+            }
+          },
+          "targets": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PreparedPaperTarget"
+            }
+          },
+          "removed": {
             "type": "array",
             "items": {
               "type": "string"

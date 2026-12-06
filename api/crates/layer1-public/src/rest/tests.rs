@@ -42,6 +42,34 @@ async fn test_auth(
     next.run(request).await
 }
 
+#[tokio::test]
+async fn prepared_bank_exports_and_sync_are_public_reads_with_strict_inventories() {
+    let app = router();
+    let (status, full, _) = call(&app, "GET", "/prepared-targets/export", None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(full["schema"], "mathesis.prepared-targets-export.v1");
+    assert_eq!(full["targets"], serde_json::json!([]));
+    let (status, delta, _) = call(
+        &app,
+        "POST",
+        "/prepared-targets/sync",
+        None,
+        Some(serde_json::json!({"known":[{"identity":"old/target","sha256":"a".repeat(64)}]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(delta["removed"], serde_json::json!(["old/target"]));
+    let (status, _, _) = call(
+        &app,
+        "POST",
+        "/prepared-targets/sync",
+        None,
+        Some(serde_json::json!({"known":[],"start_model":true})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
 /// Reads any upload as a paper with one theorem and one lemma.
 struct OneTheorem;
 
@@ -2540,7 +2568,13 @@ async fn curated_problem_intake_is_operator_only_and_its_entry_matches_the_docum
     );
     assert_eq!(
         spec["components"]["schemas"]["CuratedProblem"]["properties"]["status"]["enum"],
-        serde_json::json!(["open", "partially_resolved"])
+        serde_json::json!([
+            "open",
+            "partially_resolved",
+            "resolved",
+            "refuted",
+            "unclear"
+        ])
     );
 }
 

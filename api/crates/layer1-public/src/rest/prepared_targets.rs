@@ -1,17 +1,36 @@
 //! Read-only projection of source-bound Mathesis preparations.
 use super::{ApiResult, AppState, Path, Query};
-use axum::{Json, Router, extract::State, response::IntoResponse, routing::get};
-use mathesis_core::app::{App, PreparedTargetsQuery};
+use axum::{
+    Json, Router,
+    extract::State,
+    response::IntoResponse,
+    routing::{get, post},
+};
+use mathesis_core::app::{App, PreparedTargetsQuery, PreparedTargetsSync};
 use serde::Deserialize;
 use std::sync::Arc;
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
         .route("/prepared-targets", get(list))
+        .route("/prepared-targets/export", get(export))
+        .route("/prepared-targets/sync", post(sync))
         .route("/prepared-targets/sources/{work}", get(source))
         .route("/prepared-targets/sources/{work}/reading", get(reading))
         .route("/prepared-targets/sources/{work}/pdf", get(pdf))
         .route("/prepared-targets/{identity}", get(target))
+}
+async fn export(State(app): AppState) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.prepared_targets_export(PreparedTargetsSync::default())
+            .await?,
+    ))
+}
+async fn sync(
+    State(app): AppState,
+    Json(known): Json<PreparedTargetsSync>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.prepared_targets_export(known).await?))
 }
 async fn list(
     State(app): AppState,

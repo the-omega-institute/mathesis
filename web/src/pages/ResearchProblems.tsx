@@ -19,7 +19,7 @@ import { safeHttpUrl, sourceHref, sourceLabel } from '../lib/links';
 import { resultLabel } from '../lib/statements';
 import { Link } from '../routing/router';
 
-type CuratedSummaryStatus = 'curated_open' | 'curated_partially_resolved';
+type CuratedSummaryStatus = `curated_${CuratedProblem['status']}`;
 const statuses: Record<Exclude<ResearchProblemSummary['status'], CuratedSummaryStatus>, string> = {
   related_research: 'Reviewed research',
   settled: 'Settled',
@@ -30,14 +30,19 @@ const statuses: Record<Exclude<ResearchProblemSummary['status'], CuratedSummaryS
 const curatedReadings: Record<CuratedProblem['status'], string> = {
   open: 'Open as of {date}',
   partially_resolved: 'Partially resolved as of {date}',
+  resolved: 'Resolved as of {date}',
+  refuted: 'Refuted as of {date}',
+  unclear: 'Status unclear as of {date}',
 };
 function curatedReading(status: CuratedProblem['status'], asOf: string): string {
   return t(curatedReadings[status], { date: formatDate(asOf) });
 }
 function statusText(summary: ResearchProblemSummary): string {
-  if (summary.status !== 'curated_open' && summary.status !== 'curated_partially_resolved')
-    return t(statuses[summary.status]);
-  const status = summary.status === 'curated_open' ? 'open' : 'partially_resolved';
+  if (!summary.status.startsWith('curated_'))
+    return t(
+      statuses[summary.status as Exclude<ResearchProblemSummary['status'], CuratedSummaryStatus>],
+    );
+  const status = summary.status.slice('curated_'.length) as CuratedProblem['status'];
   return `${t('Curated')} · ${curatedReading(status, summary.status_as_of ?? '')}`;
 }
 const roles: Record<SourceContribution['role'], string> = {
