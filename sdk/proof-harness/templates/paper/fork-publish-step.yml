@@ -1,0 +1,12 @@
+      - name: Select a run that produced paper evidence
+        id: origin
+        if: github.event_name == 'workflow_run'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORIGIN_RUN: ${{ github.event.workflow_run.id }}
+          ORIGIN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+        run: |
+          set -euo pipefail
+          produced=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/$ORIGIN_ATTEMPT/jobs?per_page=100" \
+            --jq 'any(.jobs[]; .name == "Paper contribution checks" and .conclusion == "success" and any(.steps[]; .name == "Preserve actual inputs and receipts" and .conclusion == "success"))')
+          echo "produced=$produced" >> "$GITHUB_OUTPUT"

@@ -102,7 +102,7 @@ fn live_identity(selection: &Selection<'_>, github: &mut impl Github) -> Result<
 }
 
 fn migration_plan(repo: &Path, identity: Identity) -> Result<Plan> {
-    if merge_base(repo, &identity)? != identity.base {
+    if merge_base(repo, &identity.base, &identity.head)? != identity.base {
         return Err("maintenance PR must include the exact current main revision".into());
     }
     let base = Tree::read(repo, &identity.base)?;

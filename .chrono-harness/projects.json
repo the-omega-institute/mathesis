@@ -307,6 +307,7 @@
             "1.95.0",
             "cargo",
             "test",
+            "--workspace",
             "--locked",
             "--manifest-path",
             "sdk/proof-harness/Cargo.toml",
