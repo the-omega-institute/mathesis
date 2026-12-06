@@ -39,6 +39,7 @@ jobs:
           harness="$PWD/checker/sdk/proof-harness/target/release/mathesis-proof-harness"
           evidence="$RUNNER_TEMP/evidence"
           python3 .github/acceptance/paper-fixture.py "$harness" "$CHECKER_SHA" "$SELECTED_REF" "$evidence" checker
+          cp "$evidence/topic/lean/targets.json" "$evidence/targets.json"
           base=$(cat "$evidence/base")
           head=$(cat "$evidence/head")
           "$harness" paper-fork-input "$evidence/topic" "$base" "$head" "$CHECKER_SHA" "$evidence/input.json"
@@ -104,6 +105,7 @@ jobs:
           if-no-files-found: warn
           path: |
             ${{ runner.temp }}/evidence/plan.json
+            ${{ runner.temp }}/evidence/targets.json
             ${{ runner.temp }}/evidence/event.json
             ${{ runner.temp }}/evidence/input.json
             ${{ runner.temp }}/evidence/environment
