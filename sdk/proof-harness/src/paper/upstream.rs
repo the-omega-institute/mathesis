@@ -174,7 +174,12 @@ fn fetch_source(
     };
     let chosen = previous.unwrap_or(&tip);
     if refname.is_some() && chosen == tip {
-        if !read_files {
+        // Branch refs point to commits. Tags may instead name a tree or blob.
+        if !read_files
+            && refname
+                .as_deref()
+                .is_some_and(|r| r.starts_with("refs/heads/"))
+        {
             return Ok(chosen.to_owned());
         }
         run(
@@ -217,6 +222,9 @@ fn fetch_source(
                 "trureturing revision not reachable from the selected official refs".into(),
             );
         }
+    }
+    if run(&["cat-file", "-t", chosen], 64)?.as_slice() != b"commit\n" {
+        return Err("the selected trureturing object is not a commit".into());
     }
     Ok(chosen.to_owned())
 }
@@ -324,6 +332,7 @@ mod tests {
             Ok(match args[0] {
                 "ls-remote" => format!("{B}\trefs/heads/dev\n").into_bytes(),
                 "for-each-ref" => format!("{B}\n").into_bytes(),
+                "cat-file" => b"commit\n".to_vec(),
                 _ => Vec::new(),
             })
         };
@@ -357,6 +366,14 @@ mod tests {
             ("refs/tags/v1".into(), B.into())
         );
         assert!(named_ref(&tags, "missing").is_err());
+        let tree_tag = |args: &[&str], cap| {
+            if args[0] == "cat-file" {
+                Ok(b"tree\n".to_vec())
+            } else {
+                tags(args, cap)
+            }
+        };
+        assert!(fetch_source(&tree_tag, "v1", None, false).is_err());
         assert!(fetch_source(&tags, A, Some(B), true).is_err());
     }
 
