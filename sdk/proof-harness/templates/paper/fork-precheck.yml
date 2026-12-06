@@ -52,9 +52,8 @@
           harness=checker/sdk/proof-harness/target/release/mathesis-proof-harness
           "$harness" paper-fork-input contribution "$BASE_SHA" "$GITHUB_SHA" __HARNESS_REVISION__ "$RUNNER_TEMP/input.json"
           "$harness" paper-foundation contribution "$BASE_SHA" "$RUNNER_TEMP/proof-image" "$RUNNER_TEMP/input.json"
-          marker=$(jq -er 'if .upstream == null then "" else .upstream.revision |
-            select(test("^[0-9a-f]{40}$")) | " with trureturing " + . end' "$RUNNER_TEMP/input.json")
-          echo "upstream_marker=$marker" >> "$GITHUB_OUTPUT"
+          revision=$(jq -er '.upstream.revision | select(test("^[0-9a-f]{40}$"))' "$RUNNER_TEMP/input.json")
+          echo "upstream_revision=$revision" >> "$GITHUB_OUTPUT"
       - name: Prepare the pinned offline environment
         if: steps.base.outputs.proof == 'true'
         run: |
@@ -67,7 +66,7 @@
             docker build -f checker/sdk/proof-harness/templates/paper/Dockerfile -t mathesis-proof-environment "$image"
           fi
           bash checker/sdk/proof-harness/templates/configure-sandbox.sh
-      - name: Verified against ${{ steps.base.outputs.sha }}${{ steps.input.outputs.upstream_marker }}
+      - name: Verified against ${{ steps.base.outputs.sha }} with trureturing ${{ steps.input.outputs.upstream_revision }}
         if: steps.base.outputs.proof == 'true'
         run: |
           set -euo pipefail

@@ -3,6 +3,7 @@ use serde_json::json;
 
 const HEAD: &str = "1111111111111111111111111111111111111111";
 const BASE: &str = "2222222222222222222222222222222222222222";
+const UPSTREAM: &str = "c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2c2";
 const SOURCE: &[u8] = b"trusted workflow bytes\n";
 
 fn event() -> Value {
@@ -19,7 +20,7 @@ fn run() -> Value {
 
 fn job() -> Value {
     json!({"run_id":23,"run_attempt":3,"head_sha":HEAD,"name":JOB,"status":"completed",
-        "conclusion":"success","steps":[{"name":format!("Verified against {BASE}"),
+        "conclusion":"success","steps":[{"name":format!("Verified against {BASE} with trureturing {UPSTREAM}"),
         "status":"completed","conclusion":"success"}]})
 }
 
@@ -121,7 +122,7 @@ fn green_push_and_manual_rerun_bind_to_fork_workflow_attempt_and_base() {
         let (decision, reads) = lookup(vec![r], SOURCE, vec![job()]);
         assert_eq!(reads, 4);
         assert!(decision.admitted);
-        assert_eq!(decision.upstream_revision, None);
+        assert_eq!(decision.upstream_revision.as_deref(), Some(UPSTREAM));
         assert!(decision.detail.contains("/actions/runs/23/attempts/3"));
     }
 }
@@ -187,10 +188,10 @@ fn a_newer_pr_event_in_the_fork_does_not_hide_the_latest_push_precheck() {
 fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
     let check = json!({"app":{"id":15368,"slug":"github-actions"}, "name":"Fork proof precheck",
         "head_sha":HEAD,"status":"completed","conclusion":"success",
-        "external_id":format!("paper-proof:7:{BASE}:{HEAD}:31:2")});
+        "external_id":format!("paper-proof:7:{BASE}:{HEAD}:31:2:{UPSTREAM}")});
     let formal = json!({"id":31,"run_attempt":2,"event":"pull_request_target","path":".github/workflows/paper-proof.yml",
         "head_sha":HEAD,"repository":{"id":5},"head_repository":{"id":8},"status":"completed","conclusion":"success"});
-    let bound_evidence = |check: Value, run: Value, revision: Option<&str>| -> Option<String> {
+    let bound_evidence = |check: Value, run: Value, revision: &str| -> Option<String> {
         existing_formal(&event(), HEAD, BASE, revision, &mut |args| {
             if args[0].ends_with("/check-runs") {
                 Ok(serde_json::to_vec(
@@ -203,13 +204,16 @@ fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
         })
         .unwrap()
     };
-    let evidence = |check, run| bound_evidence(check, run, None);
+    let evidence = |check, run| bound_evidence(check, run, UPSTREAM);
     let mut library_check = check.clone();
     library_check["external_id"] = json!(format!("paper-proof:7:{BASE}:{HEAD}:31:2:{HEAD}"));
-    assert!(bound_evidence(library_check.clone(), formal.clone(), Some(HEAD)).is_some());
-    assert!(bound_evidence(library_check.clone(), formal.clone(), Some(BASE)).is_none());
-    assert!(bound_evidence(check.clone(), formal.clone(), Some(HEAD)).is_none());
+    assert!(bound_evidence(library_check.clone(), formal.clone(), HEAD).is_some());
+    assert!(bound_evidence(library_check.clone(), formal.clone(), BASE).is_none());
+    assert!(bound_evidence(check.clone(), formal.clone(), HEAD).is_none());
     assert!(evidence(library_check, formal.clone()).is_none());
+    let mut unbound = check.clone();
+    unbound["external_id"] = json!(format!("paper-proof:7:{BASE}:{HEAD}:31:2"));
+    assert!(evidence(unbound, formal.clone()).is_none());
     let original = evidence(check.clone(), formal.clone()).unwrap();
     assert!(original.contains("already passed"));
     let mut active = formal.clone();
@@ -301,7 +305,13 @@ fn green_workflow_requires_a_successful_proof_step_for_this_base_and_attempt() {
         ("/head_sha", json!(BASE)),
         ("/run_id", json!(26)),
         ("/run_attempt", json!(2)),
-        ("/steps/0/name", json!(format!("Verified against {HEAD}"))),
+        (
+            "/steps/0/name",
+            json!(format!(
+                "Verified against {HEAD} with trureturing {UPSTREAM}"
+            )),
+        ),
+        ("/steps/0/name", json!(format!("Verified against {BASE}"))),
         ("/steps/0/conclusion", json!("skipped")),
         ("/steps", json!([])),
     ] {

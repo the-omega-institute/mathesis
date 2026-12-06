@@ -112,7 +112,7 @@ fn existing_formal(
     event: &Value,
     commit: &str,
     baseline: &str,
-    upstream_revision: Option<&str>,
+    upstream_revision: &str,
     read: &mut impl FnMut(&[&str]) -> Result<Vec<u8>>,
 ) -> Result<Option<String>> {
     let pr = &event["pull_request"];
@@ -155,7 +155,7 @@ fn existing_formal(
                     let mut parts = s.split(':');
                     let run_id = parts.next()?.parse::<u64>().ok()?;
                     let attempt = parts.next()?.parse::<u64>().ok()?;
-                    (parts.next() == upstream_revision && parts.next().is_none())
+                    (parts.next() == Some(upstream_revision) && parts.next().is_none())
                         .then_some((run_id, attempt))
                 })
                 .filter(|(id, attempt)| *id > 0 && *attempt > 0)
@@ -353,11 +353,7 @@ fn decide(
             ))
         });
         let (step, marker) = markers.next()?;
-        let (base, revision) = match marker.split_once(" with trureturing ") {
-            Some((base, revision)) if valid_sha(revision) => (base, Some(revision)),
-            Some(_) => return None,
-            None => (marker, None),
-        };
+        let (base, revision) = marker.split_once(" with trureturing ")?;
         policy::Job {
             expected_run: run_id,
             actual_run: job["run_id"].as_u64().unwrap_or_default(),
@@ -368,7 +364,10 @@ fn decide(
             completed: job["status"] == "completed",
             success: job["conclusion"] == "success",
             current_base_step_passed: policy::base_step_passed(
-                base == baseline && markers.next().is_none() && candidates.next().is_none(),
+                base == baseline
+                    && valid_sha(revision)
+                    && markers.next().is_none()
+                    && candidates.next().is_none(),
                 step["status"] == "completed",
                 step["conclusion"] == "success",
             ),
@@ -397,7 +396,7 @@ fn decide(
         admitted: dispatch.start,
         existing: dispatch.reuse,
         noop: false,
-        upstream_revision: upstream_revision.map(str::to_owned),
+        upstream_revision: Some(upstream_revision.to_owned()),
         detail: previous.unwrap_or_else(|| {
             format!(
                 "Fork proof precheck verified {} against {}. {url}",
