@@ -313,6 +313,21 @@ fn template_json(feed: &Value, passed: bool) -> Value {
 }
 
 #[test]
+fn feed_size_bound_is_thirty_two_mebibytes() {
+    assert_eq!(PREPARED_TARGETS_MAX_BYTES, 32 * 1024 * 1024);
+    let mut bytes = encoded(&fixture());
+    let compact = bytes.len();
+    // JSON whitespace pads the valid feed past the previous 8 MiB cap.
+    bytes.resize(9 * 1024 * 1024, b' ');
+    assert!(bytes.len() > 8 * 1024 * 1024 && bytes.len() > compact);
+    assert!(parse_prepared_targets_index(&bytes).is_ok());
+    bytes.resize(PREPARED_TARGETS_MAX_BYTES, b' ');
+    assert!(parse_prepared_targets_index(&bytes).is_ok());
+    bytes.push(b' ');
+    assert!(parse_prepared_targets_index(&bytes).is_err());
+}
+
+#[test]
 fn entries_without_template_parse_and_roundtrip_unchanged() {
     let feed = fixture();
     assert!(feed["targets"][0].get("template").is_none());
