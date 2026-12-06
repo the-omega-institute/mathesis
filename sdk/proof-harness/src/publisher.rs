@@ -1444,6 +1444,83 @@ fn preserve_paper(
     )
 }
 
+/// Repository-scoped provider activity binds an installed App to the generated
+/// topic. Copied Git history or a bot name in the review packet cannot bind it.
+fn authenticate_review_merger(
+    g: &mut impl Github,
+    repo: &str,
+    pr: &Value,
+    branch: &str,
+    source_revision: &str,
+) -> Result<()> {
+    let actor = &pr["merged_by"];
+    let login = actor["login"]
+        .as_str()
+        .filter(|s| crate::github_login(s))
+        .ok_or("missing actual source-admission owner")?;
+    let id = actor["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("missing source-admission actor ID")?;
+    if actor["type"] == "User" {
+        let permission = api(g, &format!("repos/{repo}/collaborators/{login}/permission"))?;
+        return require(
+            permission["user"]["id"] == id
+                && permission["user"]["login"] == login
+                && matches!(
+                    permission["permission"].as_str(),
+                    Some("admin" | "maintain")
+                ),
+            "source admission needs the authenticated repository owner or maintainer",
+        );
+    }
+    require(
+        actor["type"] == "Bot"
+            && login.ends_with("[bot]")
+            && pr["user"]["id"] == id
+            && pr["user"]["type"] == "Bot"
+            && pr["head"]["repo"]["full_name"] == repo
+            && pr["head"]["repo"]["id"].as_u64().is_some_and(|n| n > 0)
+            && pr["head"]["repo"]["id"] == pr["base"]["repo"]["id"]
+            && crate::paper::branch_name(branch)
+            && crate::sha(source_revision),
+        "source review must be submitted and merged in this repository by its publication App",
+    )?;
+    let events = api(
+        g,
+        &format!("repos/{repo}/activity?ref=refs/heads/{branch}&direction=asc&per_page=2"),
+    )?;
+    let rows = events
+        .as_array()
+        .ok_or("missing original branch publication activity")?;
+    let [created, frozen] = rows.as_slice() else {
+        return Err("missing original branch creation and source push".into());
+    };
+    let reference = format!("refs/heads/{branch}");
+    require(
+        [created, frozen].iter().all(|row| {
+            row["ref"] == reference && row["actor"]["type"] == "Bot" && row["actor"]["id"] == id
+        }) && created["activity_type"] == "branch_creation"
+            && created["before"] == "0".repeat(40)
+            && created["after"].as_str().is_some_and(crate::sha)
+            && frozen["activity_type"] == "push"
+            && frozen["before"] == created["after"]
+            && frozen["after"] == source_revision,
+        "source-review App differs from the repository creation or frozen source push",
+    )?;
+    let commit = api(g, &format!("repos/{repo}/commits/{source_revision}"))?;
+    require(
+        commit["sha"] == source_revision
+            && commit["parents"]
+                .as_array()
+                .is_some_and(|parents| parents.len() == 1 && parents[0]["sha"] == created["after"])
+            && commit["author"]["type"] == "Bot"
+            && commit["author"]["id"] == id
+            && commit["commit"]["verification"]["verified"] == true,
+        "source-review App does not own the verified frozen publication commit",
+    )
+}
+
 fn authenticate_paper_source(g: &mut impl Github, route: Route<'_>, plan: &Value) -> Result<()> {
     let target = &plan["shards"][0]["target"];
     let admission = &target["review"]["evidence"];
@@ -1459,24 +1536,20 @@ fn authenticate_paper_source(g: &mut impl Github, route: Route<'_>, plan: &Value
         .filter(|n| *n > 0)
         .ok_or("missing owner source-admission PR")?;
     let pr = api(g, &format!("repos/{repo}/pulls/{number}"))?;
-    let actor = pr["merged_by"]["login"]
-        .as_str()
-        .filter(|s| crate::github_login(s))
-        .ok_or("missing actual source-admission owner")?;
-    let permission = api(g, &format!("repos/{repo}/collaborators/{actor}/permission"))?;
+    let branch = plan["branch"].as_str().ok_or("missing paper branch")?;
     require(
         pr["merged"] == true
+            && pr["number"] == number
             && pr["base"]["repo"]["full_name"] == repo
-            && pr["base"]["ref"] == plan["branch"]
-            && pr["merged_by"]["type"] == "User"
-            && pr["merged_by"]["id"].as_u64().is_some_and(|n| n > 0)
-            && permission["user"]["id"] == pr["merged_by"]["id"]
-            && permission["user"]["login"] == actor
-            && matches!(
-                permission["permission"].as_str(),
-                Some("admin" | "maintain")
-            ),
+            && pr["base"]["ref"] == branch,
         "source admission is not an authenticated protected owner maintenance merge",
+    )?;
+    authenticate_review_merger(
+        g,
+        repo,
+        &pr,
+        branch,
+        target["source"]["revision"].as_str().unwrap_or_default(),
     )?;
     let merge = pr["merge_commit_sha"]
         .as_str()
@@ -1664,4 +1737,93 @@ fn read_original_paper(
     evidence(g, route, original, &run, number, pr)?.ok_or_else(|| {
         "original proof evidence is unavailable; preserve the existing release identity".into()
     })
+}
+
+#[cfg(test)]
+mod review_publication_tests {
+    use super::*;
+
+    struct Provider {
+        activities: Value,
+        source: Value,
+    }
+
+    impl Github for Provider {
+        fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
+            assert_eq!(args.len(), 2);
+            assert_eq!(args[0], "api");
+            let response = match args[1].as_str() {
+                "repos/example/paper/activity?ref=refs/heads/main&direction=asc&per_page=2" => {
+                    &self.activities
+                }
+                path if path == format!("repos/example/paper/commits/{}", "a".repeat(40)) => {
+                    &self.source
+                }
+                path => panic!("unexpected GitHub read {path}"),
+            };
+            Ok(Some(serde_json::to_vec(response).unwrap()))
+        }
+    }
+
+    fn fixture() -> (Provider, Value) {
+        let root = "b".repeat(40);
+        let source = "a".repeat(40);
+        let actor = json!({"id": 87, "login":"release-app[bot]","type":"Bot"});
+        let topic = json!({"full_name":"example/paper","id":42});
+        let pr =
+            json!({"user":actor,"merged_by":actor,"head":{"repo":topic},"base":{"repo":topic}});
+        let activities = json!([
+            {"actor":actor,"ref":"refs/heads/main","activity_type":"branch_creation","before":"0".repeat(40),"after":root},
+            {"actor":actor,"ref":"refs/heads/main","activity_type":"push","before":root,"after":source}
+        ]);
+        let commit = json!({"sha":source,"parents":[{"sha":root}],"author":actor,"commit":{"verification":{"verified":true}}});
+        (
+            Provider {
+                activities,
+                source: commit,
+            },
+            pr,
+        )
+    }
+
+    fn check(provider: &mut Provider, pr: &Value) -> Result<()> {
+        authenticate_review_merger(provider, "example/paper", pr, "main", &"a".repeat(40))
+    }
+
+    #[test]
+    fn review_app_must_own_the_topic_and_its_original_frozen_push() {
+        let (mut provider, pr) = fixture();
+        check(&mut provider, &pr).unwrap();
+        for (path, value) in [
+            ("/user/id", json!(89)),
+            ("/head/repo/id", json!(7)),
+            ("/head/repo/full_name", json!("fork/paper")),
+            ("/merged_by/type", json!("Organization")),
+        ] {
+            let (mut provider, mut changed) = fixture();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(check(&mut provider, &changed).is_err(), "{path}");
+        }
+        for (path, value) in [
+            ("/0/actor/id", json!(96)),
+            ("/1/actor/id", json!(96)),
+            ("/1/ref", json!("refs/heads/another")),
+            ("/1/activity_type", json!("pr_merge")),
+            ("/1/before", json!("c".repeat(40))),
+            ("/1/after", json!("c".repeat(40))),
+        ] {
+            let (mut provider, pr) = fixture();
+            *provider.activities.pointer_mut(path).unwrap() = value;
+            assert!(check(&mut provider, &pr).is_err(), "{path}");
+        }
+        for (path, value) in [
+            ("/author/id", json!(89)),
+            ("/parents/0/sha", json!("c".repeat(40))),
+            ("/commit/verification/verified", json!(false)),
+        ] {
+            let (mut provider, pr) = fixture();
+            *provider.source.pointer_mut(path).unwrap() = value;
+            assert!(check(&mut provider, &pr).is_err(), "{path}");
+        }
+    }
 }
