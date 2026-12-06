@@ -101,6 +101,19 @@ fn lookup_event(
 }
 
 #[test]
+fn opened_and_reopened_read_the_current_push_even_without_a_body_link() {
+    for action in ["opened", "reopened"] {
+        let mut pr = event();
+        pr["action"] = json!(action);
+        pr["pull_request"]["body"] = json!("No run link");
+        let (result, _) = lookup_event(&pr, vec![run()], SOURCE, vec![job()]);
+        assert!(result.admitted && !result.existing && !result.noop);
+        let (missing, _) = lookup_event(&pr, vec![], SOURCE, vec![]);
+        assert!(!missing.admitted && !missing.existing && !missing.noop);
+    }
+}
+
+#[test]
 fn green_push_and_manual_rerun_bind_to_fork_workflow_attempt_and_base() {
     for trigger in ["push", "workflow_dispatch"] {
         let mut r = run();
@@ -138,7 +151,7 @@ fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
         "external_id":format!("paper-proof:7:{BASE}:{HEAD}:31:2")});
     let formal = json!({"id":31,"run_attempt":2,"event":"pull_request_target","path":".github/workflows/paper-proof.yml",
         "head_sha":HEAD,"repository":{"id":5},"head_repository":{"id":8},"status":"completed","conclusion":"success"});
-    let evidence = |check: Value, run: Value| -> Option<Decision> {
+    let evidence = |check: Value, run: Value| -> Option<String> {
         existing_formal(&event(), HEAD, BASE, &mut |args| {
             if args[0].ends_with("/check-runs") {
                 Ok(serde_json::to_vec(
@@ -152,14 +165,18 @@ fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
         .unwrap()
     };
     let original = evidence(check.clone(), formal.clone()).unwrap();
-    assert!(original.existing && !original.admitted);
+    assert!(original.contains("already passed"));
     let mut active = formal.clone();
     active["status"] = json!("in_progress");
     active["conclusion"] = Value::Null;
     let mut started = check.clone();
     started["status"] = json!("in_progress");
     started["conclusion"] = Value::Null;
-    assert!(evidence(started, active).unwrap().existing);
+    assert!(
+        evidence(started, active)
+            .unwrap()
+            .contains("already running")
+    );
     for (pointer, value) in [
         ("/head_repository/id", json!(70)),
         ("/conclusion", json!("failure")),

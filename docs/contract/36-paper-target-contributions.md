@@ -431,3 +431,22 @@ the PR open with recovery instructions. A contributor can mark a draft ready or
 add the successful run link to the existing PR description to request a fresh
 lookup. The subsequent formal run provides the original paper receipt. A topic
 maintainer's same-repository maintenance still follows the ordinary workflow.
+
+### Checking the paper policy with Verus
+
+Run `mise run verify-paper-policy` from the repository root. The fork gate,
+paper proof harness and publisher compile the Rust functions imported by
+`sdk/proof-harness/verification.rs`. Verus checks their postconditions for all
+inputs with assumptions and external proof bodies disabled. The gate checks
+the fork, head, branch, workflow, original run and attempt, completed Lean
+step for the topic base, PR action, and reuse of an existing formal result.
+Opening or reopening a PR with matching evidence can start the formal check
+without a body link. An edited PR needs the matching newly added recovery link.
+
+The paper-side proofs cover receipt matching, library-pin order, fixed-target
+updates, proof versus disproof outcomes, and original PR/run/attempt conditions
+used by publication. GitHub authentication, JSON and Git decoding, hashes,
+Lean kernel and NanoDa evidence, event delivery, uploaded bytes and repository
+writes supply inputs or effects at the boundary. The provider fixtures and
+real fork runs exercise those interfaces. The product's active checker is the
+revision selected by the downstream paper.
