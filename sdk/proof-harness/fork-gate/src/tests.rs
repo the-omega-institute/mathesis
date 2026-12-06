@@ -122,7 +122,7 @@ fn green_push_and_manual_rerun_bind_to_fork_workflow_attempt_and_base() {
         let (decision, reads) = lookup(vec![r], SOURCE, vec![job()]);
         assert_eq!(reads, 4);
         assert!(decision.admitted);
-        assert_eq!(decision.upstream_revision.as_deref(), Some(UPSTREAM));
+        assert_eq!(decision.upstream_binding.as_deref(), Some(UPSTREAM));
         assert!(decision.detail.contains("/actions/runs/23/attempts/3"));
     }
 }
@@ -136,8 +136,13 @@ fn reads_the_resolved_library_revision_from_one_verified_step() {
     ));
     let (result, _) = lookup(vec![run()], SOURCE, vec![verified.clone()]);
     assert!(result.admitted);
-    assert_eq!(result.upstream_revision.as_deref(), Some(upstream));
+    assert_eq!(result.upstream_binding.as_deref(), Some(upstream));
 
+    let mut disabled = job();
+    disabled["steps"][0]["name"] = json!(format!("Verified against {BASE} without trureturing"));
+    let (result, _) = lookup(vec![run()], SOURCE, vec![disabled]);
+    assert!(result.admitted);
+    assert_eq!(result.upstream_binding.as_deref(), Some("disabled"));
     let mut duplicate = verified.clone();
     duplicate["steps"]
         .as_array_mut()

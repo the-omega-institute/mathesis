@@ -70,7 +70,7 @@ jobs:
           checker_revision=$(git -C checker rev-parse HEAD)
           test "$checker_revision" = __HARNESS_REVISION__
           upstream=()
-          if [ "${FORK_PROOF_ADMITTED:-}" = true ]; then upstream+=("$FORK_UPSTREAM_REVISION"); fi
+          if [ "${FORK_PROOF_ADMITTED:-}" = true ]; then upstream+=("$FORK_UPSTREAM_BINDING"); fi
           checker/sdk/proof-harness/target/release/mathesis-proof-harness paper-plan \
             contribution "$GITHUB_EVENT_PATH" "$checker_revision" "$RUNNER_TEMP/plan.json" "${upstream[@]}"
           echo "maintenance=$(jq -r .maintenance "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"

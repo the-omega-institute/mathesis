@@ -13,7 +13,7 @@ struct Decision {
     admitted: bool,
     existing: bool,
     noop: bool,
-    upstream_revision: Option<String>,
+    upstream_binding: Option<String>,
     detail: String,
 }
 
@@ -22,7 +22,7 @@ fn waiting(detail: String) -> Decision {
         admitted: false,
         existing: false,
         noop: false,
-        upstream_revision: None,
+        upstream_binding: None,
         detail,
     }
 }
@@ -32,7 +32,7 @@ fn ignored_edit() -> Decision {
         admitted: false,
         existing: false,
         noop: true,
-        upstream_revision: None,
+        upstream_binding: None,
         detail: "PR edits only recheck a newly added Actions link for the current fork precheck."
             .into(),
     }
@@ -112,7 +112,7 @@ fn existing_formal(
     event: &Value,
     commit: &str,
     baseline: &str,
-    upstream_revision: &str,
+    upstream_binding: &str,
     read: &mut impl FnMut(&[&str]) -> Result<Vec<u8>>,
 ) -> Result<Option<String>> {
     let pr = &event["pull_request"];
@@ -155,7 +155,7 @@ fn existing_formal(
                     let mut parts = s.split(':');
                     let run_id = parts.next()?.parse::<u64>().ok()?;
                     let attempt = parts.next()?.parse::<u64>().ok()?;
-                    (parts.next() == Some(upstream_revision) && parts.next().is_none())
+                    (parts.next() == Some(upstream_binding) && parts.next().is_none())
                         .then_some((run_id, attempt))
                 })
                 .filter(|(id, attempt)| *id > 0 && *attempt > 0)
@@ -353,7 +353,15 @@ fn decide(
             ))
         });
         let (step, marker) = markers.next()?;
-        let (base, revision) = marker.split_once(" with trureturing ")?;
+        let (base, binding) = if let Some(base) = marker.strip_suffix(" without trureturing") {
+            (base, "disabled")
+        } else {
+            let (base, revision) = marker.split_once(" with trureturing ")?;
+            if !valid_sha(revision) {
+                return None;
+            }
+            (base, revision)
+        };
         policy::Job {
             expected_run: run_id,
             actual_run: job["run_id"].as_u64().unwrap_or_default(),
@@ -364,24 +372,21 @@ fn decide(
             completed: job["status"] == "completed",
             success: job["conclusion"] == "success",
             current_base_step_passed: policy::base_step_passed(
-                base == baseline
-                    && valid_sha(revision)
-                    && markers.next().is_none()
-                    && candidates.next().is_none(),
+                base == baseline && markers.next().is_none() && candidates.next().is_none(),
                 step["status"] == "completed",
                 step["conclusion"] == "success",
             ),
         }
         .matches()
-        .then_some(revision)
+        .then_some(binding)
     });
-    let Some(upstream_revision) = verified else {
+    let Some(upstream_binding) = verified else {
         return Ok(waiting(format!(
             "Run Fork proof precheck against current topic commit {} and recheck this PR. {url}",
             &baseline[..12]
         )));
     };
-    let previous = existing_formal(event, commit, baseline, upstream_revision, &mut read)?;
+    let previous = existing_formal(event, commit, baseline, upstream_binding, &mut read)?;
     let dispatch = policy::Evidence {
         external_open_pr,
         recovery_allowed,
@@ -396,7 +401,7 @@ fn decide(
         admitted: dispatch.start,
         existing: dispatch.reuse,
         noop: false,
-        upstream_revision: Some(upstream_revision.to_owned()),
+        upstream_binding: Some(upstream_binding.to_owned()),
         detail: previous.unwrap_or_else(|| {
             format!(
                 "Fork proof precheck verified {} against {}. {url}",
@@ -422,12 +427,12 @@ fn main() -> Result<()> {
         .open(env::var("GITHUB_OUTPUT")?)?;
     writeln!(
         outputs,
-        "admitted={}\nexisting={}\nnoop={}\ndetail={}\nupstream_revision={}",
+        "admitted={}\nexisting={}\nnoop={}\ndetail={}\nupstream_binding={}",
         decision.admitted,
         decision.existing,
         decision.noop,
         decision.detail,
-        decision.upstream_revision.as_deref().unwrap_or("")
+        decision.upstream_binding.as_deref().unwrap_or("")
     )?;
     let mut summary = fs::OpenOptions::new()
         .append(true)
