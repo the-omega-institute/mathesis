@@ -164,6 +164,184 @@ async fn incorrect_members_archives_authors_and_version_do_not_enter_the_snapsho
 }
 
 #[tokio::test]
+async fn prepared_authors_accept_only_the_existing_unambiguous_spelling_rule() {
+    let (w, _) = world().await;
+    let mut feed = fixture();
+    feed["targets"][0]["source"]["authors"] = json!(["Author, Original"]);
+    assert_eq!(
+        w.app
+            .reconcile_prepared_targets_index(&encoded(&feed))
+            .await
+            .unwrap(),
+        1
+    );
+    let id = feed["targets"][0]["identity"].as_str().unwrap();
+    assert!(w.app.prepared_target(id).await.is_ok());
+    assert_eq!(
+        w.app
+            .prepared_targets(PreparedTargetsQuery::default())
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    // Initials, substring matching, different people and extra authors confer no binding.
+    for names in [
+        json!(["O. Author"]),
+        json!(["Author"]),
+        json!(["Other Author"]),
+        json!(["Original Author", "Other Author"]),
+    ] {
+        feed["targets"][0]["source"]["authors"] = names;
+        feed["generated_at"] = json!("2026-12-02T00:00:01Z");
+        assert_eq!(
+            w.app
+                .reconcile_prepared_targets_index(&encoded(&feed))
+                .await
+                .unwrap(),
+            0
+        );
+    }
+}
+
+#[tokio::test]
+async fn prepared_sync_detects_metadata_changes_and_removals_without_starting_work() {
+    use crate::app::{PreparedTargetFingerprint, PreparedTargetsSync};
+    let (w, _) = world().await;
+    let mut feed = fixture();
+    w.app
+        .reconcile_prepared_targets_index(&encoded(&feed))
+        .await
+        .unwrap();
+    let queued = w.stores.queued().await;
+    let first = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync::default())
+        .await
+        .unwrap();
+    assert_eq!(first.targets.len(), 1);
+    let unchanged = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync {
+            known: first.entries.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(unchanged.targets.is_empty() && unchanged.removed.is_empty());
+    assert_eq!(first.snapshot_sha256, unchanged.snapshot_sha256);
+    feed["generated_at"] = json!("2026-12-02T00:00:01Z");
+    feed["targets"][0]["target"]["reading"]["en"]["motivation"] =
+        json!("Corrected mathematical motivation.");
+    w.app
+        .reconcile_prepared_targets_index(&encoded(&feed))
+        .await
+        .unwrap();
+    let changed = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync {
+            known: first.entries.clone(),
+        })
+        .await
+        .unwrap();
+    assert_eq!(changed.targets.len(), 1);
+    assert_ne!(changed.snapshot_sha256, first.snapshot_sha256);
+    feed["generated_at"] = json!("2026-12-02T00:00:02Z");
+    feed["targets"] = json!([]);
+    w.app
+        .reconcile_prepared_targets_index(&encoded(&feed))
+        .await
+        .unwrap();
+    let removed = w
+        .app
+        .prepared_targets_export(PreparedTargetsSync {
+            known: changed.entries,
+        })
+        .await
+        .unwrap();
+    assert!(removed.entries.is_empty() && removed.targets.is_empty());
+    assert_eq!(removed.removed, vec![first.entries[0].identity.clone()]);
+    let duplicate = PreparedTargetFingerprint {
+        identity: "duplicate".into(),
+        sha256: "a".repeat(64),
+    };
+    assert!(
+        w.app
+            .prepared_targets_export(PreparedTargetsSync {
+                known: vec![duplicate.clone(), duplicate]
+            })
+            .await
+            .is_err()
+    );
+    assert_eq!(w.stores.queued().await, queued);
+}
+
+#[tokio::test]
+async fn unified_catalog_keeps_solving_formalization_and_closed_history_distinct() {
+    use crate::app::PreparedTargetsSync;
+    let (w, publisher) = world().await;
+    w.app
+        .reconcile_prepared_targets_index(&encoded(&fixture()))
+        .await
+        .unwrap();
+    let mut problem = json!({"schema":"mathesis.collected-problem.v1","producer":"publisher",
+        "problem_id":"catalog-problem","version":1,"previous_version":null,"authorize_publication":true,
+        "problem":{"name":"A source conjecture","statement":"For every positive integer n, P(n).",
+            "posers":[{"name":"Original Poser"}],"source":{"kind":"url","locator":"https://example.org/problem"},
+            "status":"open","status_evidence":[{"url":"https://example.org/problem","checked_on":"2026-11-11","observed":"The source poses this question."}],
+            "source_license":"Restated in the curator's words","license":"CC-BY-4.0"}});
+    w.app
+        .collect_problem(&publisher, serde_json::from_value(problem.clone()).unwrap())
+        .await
+        .unwrap();
+    let before = w.stores.queued().await;
+    let first = w
+        .app
+        .proposition_catalog(PreparedTargetsSync::default())
+        .await
+        .unwrap();
+    let value = serde_json::to_value(&first).unwrap();
+    assert_eq!(first.entries.len(), 2);
+    assert_eq!(value["propositions"][0]["task"], "formalize");
+    assert_eq!(value["propositions"][1]["task"], "solve");
+    assert!(first.entries[0].identity.starts_with("prepared:"));
+    assert!(first.entries[1].identity.starts_with("research:"));
+    let repeat = w
+        .app
+        .proposition_catalog(PreparedTargetsSync {
+            known: first.entries.clone(),
+        })
+        .await
+        .unwrap();
+    assert!(repeat.propositions.is_empty() && repeat.removed.is_empty());
+    assert_eq!(first.snapshot_sha256, repeat.snapshot_sha256);
+    problem["version"] = json!(2);
+    problem["previous_version"] = json!(1);
+    problem["problem"]["status"] = json!("refuted");
+    problem["problem"]["status_evidence"][0]["observed"] = json!(
+        "A later source provides a counterexample; this dated reading is not a Mathesis verifier receipt."
+    );
+    w.app
+        .collect_problem(&publisher, serde_json::from_value(problem).unwrap())
+        .await
+        .unwrap();
+    let next = w
+        .app
+        .proposition_catalog(PreparedTargetsSync {
+            known: first.entries,
+        })
+        .await
+        .unwrap();
+    assert_eq!(next.propositions.len(), 1);
+    assert_eq!(
+        serde_json::to_value(&next.propositions[0]).unwrap()["task"],
+        "reference"
+    );
+    assert_eq!(next.propositions[0].source_version, Some(2));
+    assert_eq!(w.stores.queued().await, before);
+}
+
+#[tokio::test]
 async fn zipped_text_cannot_use_a_standalone_tex_alias() {
     use sha2::{Digest, Sha256};
     let (w, publisher) = world().await;
@@ -344,6 +522,41 @@ fn optional_template_with_passed_or_pending_statement_check_roundtrips() {
         let parsed = parse_prepared_targets_index(&encoded(&feed)).unwrap();
         assert!(parsed.targets[0].template.is_some());
         assert_eq!(serde_json::to_value(&parsed).unwrap(), feed);
+    }
+}
+
+#[test]
+fn coverage_comparisons_retain_pinned_sources_without_accepting_unbound_declarations() {
+    let mut feed = fixture();
+    feed["targets"][0]["template"] = template_json(&feed, true);
+    let coverage = &mut feed["targets"][0]["template"]["coverage"];
+    coverage["external"] = json!("checked");
+    coverage["comparison"] = json!({"relation":"partial","query_receipt_sha256":"a".repeat(64),
+        "review_sha256":"b".repeat(64),"checked_at":"2026-12-06T00:00:00Z",
+        "sources":[{"name":"mathlib","repository":"fixture/library","revision":"c".repeat(40),
+            "source_url":"https://github.com/fixture/library","license":"Apache-2.0"}],
+        "declarations":[{"name":"Nat.add_zero","url":format!("https://github.com/fixture/library/blob/{}/Number.lean","c".repeat(40)),
+            "source_sha256":"d".repeat(64)}],"limits":["Bounded source comparison, not a compiled coverage certificate."]});
+    assert_eq!(
+        serde_json::to_value(parse_prepared_targets_index(&encoded(&feed)).unwrap()).unwrap(),
+        feed
+    );
+    for kind in ["pin", "hash", "missing_declaration", "unchecked"] {
+        let mut wrong = feed.clone();
+        let c = &mut wrong["targets"][0]["template"]["coverage"];
+        match kind {
+            "pin" => {
+                c["comparison"]["declarations"][0]["url"] =
+                    json!("https://github.com/fixture/library/blob/main/Number.lean")
+            }
+            "hash" => c["comparison"]["query_receipt_sha256"] = json!("unbound"),
+            "missing_declaration" => c["comparison"]["declarations"] = json!([]),
+            _ => c["external"] = json!("not_checked"),
+        }
+        assert!(
+            parse_prepared_targets_index(&encoded(&wrong)).is_err(),
+            "{kind}"
+        );
     }
 }
 

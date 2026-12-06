@@ -14,6 +14,95 @@ pub struct PreparedTargetsQuery {
     pub version: Option<u32>,
     pub limit: Option<u32>,
     pub before: Option<String>,
+    pub kind: Option<PreparedTargetKind>,
+    pub priority: Option<PreparedTargetPriority>,
+}
+
+// Preserve order and exact names apart from the existing, conservative
+// Family, Given spelling rule. This compares source metadata, not identities.
+fn source_authors_match(left: &[String], right: &[String]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .all(|(a, b)| canonical_author_name(a) == canonical_author_name(b))
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedTargetFingerprint {
+    pub identity: String,
+    /// Digest of the complete public entry, including metadata and evidence.
+    pub sha256: String,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PreparedTargetsSync {
+    pub known: Vec<PreparedTargetFingerprint>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PreparedTargetsExport {
+    pub schema: &'static str,
+    pub snapshot_sha256: String,
+    pub entries: Vec<PreparedTargetFingerprint>,
+    pub targets: Vec<PreparedPaperTarget>,
+    pub removed: Vec<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PropositionTask {
+    Formalize,
+    Solve,
+    Reference,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "origin", content = "entry", rename_all = "snake_case")]
+pub enum PropositionData {
+    PaperTarget(Box<PreparedPaperTarget>),
+    ResearchProblem(Box<super::ResearchProblem>),
+}
+
+#[derive(Debug, Serialize)]
+pub struct PropositionPacket {
+    pub identity: String,
+    pub source_version: Option<u32>,
+    pub task: PropositionTask,
+    pub data: PropositionData,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PropositionCatalog {
+    pub schema: &'static str,
+    pub snapshot_sha256: String,
+    pub entries: Vec<PreparedTargetFingerprint>,
+    pub propositions: Vec<PropositionPacket>,
+    pub removed: Vec<String>,
+}
+
+fn known_inventory(known: PreparedTargetsSync, max: usize) -> CoreResult<BTreeMap<String, String>> {
+    if known.known.len() > max {
+        return Err(CoreError::invalid("sync inventory exceeds its bounds"));
+    }
+    let mut prior = BTreeMap::new();
+    for entry in known.known {
+        if entry.identity.is_empty()
+            || entry.identity.len() > 2048
+            || entry.identity.chars().any(char::is_control)
+            || entry.sha256.len() != 64
+            || !entry
+                .sha256
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || prior.insert(entry.identity, entry.sha256).is_some()
+        {
+            return Err(CoreError::invalid("invalid or duplicate sync entry"));
+        }
+    }
+    Ok(prior)
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -67,7 +156,7 @@ impl App {
             let Some(source) = sources[&key].as_ref().filter(|s| {
                 s.public.kind == target.source.kind
                     && s.archive.sha256 == target.archive_sha256
-                    && s.public.authors == target.source.authors
+                    && source_authors_match(&s.public.authors, &target.source.authors)
             }) else {
                 continue;
             };
@@ -220,58 +309,7 @@ impl App {
         &self,
         query: PreparedTargetsQuery,
     ) -> CoreResult<Listing<PreparedPaperTarget>> {
-        let search = query.q.as_deref().unwrap_or_default().trim().to_lowercase();
-        if query
-            .q
-            .as_ref()
-            .is_some_and(|q| q.chars().count() > 200 || q.chars().any(char::is_control))
-        {
-            return Err(CoreError::invalid(
-                "prepared target search exceeds its bounds",
-            ));
-        }
-        if query.version.is_some() && query.work.is_none() {
-            return Err(CoreError::invalid("version filter requires a source work"));
-        }
-        let snapshot = self.ports.materials.load_prepared_targets().await?;
-        let mut sources = BTreeMap::new();
-        let mut rows = Vec::new();
-        for target in snapshot.targets {
-            if query.work.as_ref().is_some_and(|w| w != &target.work)
-                || query.version.is_some_and(|v| v != target.version)
-            {
-                continue;
-            }
-            let key = (target.work.clone(), target.version);
-            if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.clone()) {
-                entry.insert(
-                    self.prepared_source(&target.work, Some(target.version))
-                        .await?,
-                );
-            }
-            let Some(source) = sources[&key].as_ref() else {
-                continue;
-            };
-            if source.public.kind == target.source.kind
-                && source.archive.sha256 == target.archive_sha256
-                && source.public.authors == target.source.authors
-                && self.prepared_reading_current(source, &target).await?
-                && (search.is_empty()
-                    || target.target.reading.values().any(|reading| {
-                        [&reading.title, &reading.statement, &reading.motivation]
-                            .iter()
-                            .any(|s| s.to_lowercase().contains(&search))
-                    }))
-            {
-                rows.push(target);
-            }
-        }
-        rows.sort_by(|a, b| {
-            a.selection
-                .priority
-                .cmp(&b.selection.priority)
-                .then_with(|| a.identity.cmp(&b.identity))
-        });
+        let rows = self.prepared_target_rows(&query).await?;
         let start = match query.before {
             None => 0,
             Some(cursor) => {
@@ -294,6 +332,193 @@ impl App {
         Ok(Listing { items, next_before })
     }
 
+    /// One live, visibility-gated read. The caller can compare the complete
+    /// fingerprint inventory to its cache; no history, model or job is created.
+    pub async fn prepared_targets_export(
+        &self,
+        known: PreparedTargetsSync,
+    ) -> CoreResult<PreparedTargetsExport> {
+        let mut prior = known_inventory(known, PREPARED_TARGETS_MAX_ENTRIES)?;
+        let rows = self
+            .prepared_target_rows(&PreparedTargetsQuery::default())
+            .await?;
+        let mut entries = Vec::with_capacity(rows.len());
+        let mut targets = Vec::new();
+        for target in rows {
+            let bytes = serde_json::to_vec(&target)
+                .map_err(|_| CoreError::Unavailable("prepared target encoding failed".into()))?;
+            let digest = format!("{:x}", Sha256::digest(bytes));
+            if prior.remove(&target.identity).as_ref() != Some(&digest) {
+                targets.push(target.clone());
+            }
+            entries.push(PreparedTargetFingerprint {
+                identity: target.identity,
+                sha256: digest,
+            });
+        }
+        let inventory = serde_json::to_vec(&entries)
+            .map_err(|_| CoreError::Unavailable("prepared inventory encoding failed".into()))?;
+        Ok(PreparedTargetsExport {
+            schema: "mathesis.prepared-targets-export.v1",
+            snapshot_sha256: format!("{:x}", Sha256::digest(inventory)),
+            entries,
+            targets,
+            removed: prior.into_keys().collect(),
+        })
+    }
+
+    /// One consumption contract, preserving distinct original identities and
+    /// task kinds. Related histories and closed/unclear problems stay reference
+    /// data; neither a title match nor a source association merges propositions.
+    pub async fn proposition_catalog(
+        &self,
+        known: PreparedTargetsSync,
+    ) -> CoreResult<PropositionCatalog> {
+        let mut prior = known_inventory(known, PREPARED_TARGETS_MAX_ENTRIES * 2)?;
+        let mut packets = BTreeMap::new();
+        for target in self
+            .prepared_target_rows(&PreparedTargetsQuery::default())
+            .await?
+        {
+            let identity = format!("prepared:{}", target.identity);
+            let covered = target
+                .template
+                .as_ref()
+                .and_then(|t| t.coverage.comparison.as_ref())
+                .is_some_and(|c| c.relation == PreparedCoverageRelation::Covered);
+            let task = if covered {
+                PropositionTask::Reference
+            } else {
+                match target.target.kind {
+                    PreparedTargetKind::WrittenResult => PropositionTask::Formalize,
+                    PreparedTargetKind::OpenQuestion => PropositionTask::Solve,
+                }
+            };
+            packets.insert(
+                identity.clone(),
+                PropositionPacket {
+                    identity,
+                    source_version: Some(target.version),
+                    task,
+                    data: PropositionData::PaperTarget(Box::new(target)),
+                },
+            );
+        }
+        for (id, problem) in self.problem_library(None, None).await? {
+            let identity = format!("research:{id}");
+            let task = if matches!(
+                problem.summary.status,
+                super::ResearchProblemStatus::CuratedOpen
+                    | super::ResearchProblemStatus::CuratedPartiallyResolved
+            ) {
+                PropositionTask::Solve
+            } else {
+                PropositionTask::Reference
+            };
+            let source_version = problem.curated.as_ref().map(|p| p.version);
+            packets.insert(
+                identity.clone(),
+                PropositionPacket {
+                    identity,
+                    source_version,
+                    task,
+                    data: PropositionData::ResearchProblem(Box::new(problem)),
+                },
+            );
+        }
+        if packets.len() > PREPARED_TARGETS_MAX_ENTRIES * 2 {
+            return Err(CoreError::Unavailable(
+                "proposition catalog exceeds export bounds".into(),
+            ));
+        }
+        let mut entries = Vec::with_capacity(packets.len());
+        let mut propositions = Vec::new();
+        for (identity, packet) in packets {
+            let bytes = serde_json::to_vec(&packet)
+                .map_err(|_| CoreError::Unavailable("proposition encoding failed".into()))?;
+            let digest = format!("{:x}", Sha256::digest(bytes));
+            if prior.remove(&identity).as_ref() != Some(&digest) {
+                propositions.push(packet);
+            }
+            entries.push(PreparedTargetFingerprint {
+                identity,
+                sha256: digest,
+            });
+        }
+        let bytes = serde_json::to_vec(&entries)
+            .map_err(|_| CoreError::Unavailable("proposition inventory encoding failed".into()))?;
+        Ok(PropositionCatalog {
+            schema: "mathesis.proposition-catalog.v1",
+            snapshot_sha256: format!("{:x}", Sha256::digest(bytes)),
+            entries,
+            propositions,
+            removed: prior.into_keys().collect(),
+        })
+    }
+
+    async fn prepared_target_rows(
+        &self,
+        query: &PreparedTargetsQuery,
+    ) -> CoreResult<Vec<PreparedPaperTarget>> {
+        let search = query.q.as_deref().unwrap_or_default().trim().to_lowercase();
+        if query
+            .q
+            .as_ref()
+            .is_some_and(|q| q.chars().count() > 200 || q.chars().any(char::is_control))
+        {
+            return Err(CoreError::invalid(
+                "prepared target search exceeds its bounds",
+            ));
+        }
+        if query.version.is_some() && query.work.is_none() {
+            return Err(CoreError::invalid("version filter requires a source work"));
+        }
+        let snapshot = self.ports.materials.load_prepared_targets().await?;
+        let mut sources = BTreeMap::new();
+        let mut rows = Vec::new();
+        for target in snapshot.targets {
+            if query.work.as_ref().is_some_and(|w| w != &target.work)
+                || query.version.is_some_and(|v| v != target.version)
+                || query.kind.is_some_and(|kind| kind != target.target.kind)
+                || query
+                    .priority
+                    .is_some_and(|priority| priority != target.selection.priority)
+            {
+                continue;
+            }
+            let key = (target.work.clone(), target.version);
+            if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.clone()) {
+                entry.insert(
+                    self.prepared_source(&target.work, Some(target.version))
+                        .await?,
+                );
+            }
+            let Some(source) = sources[&key].as_ref() else {
+                continue;
+            };
+            if source.public.kind == target.source.kind
+                && source.archive.sha256 == target.archive_sha256
+                && source_authors_match(&source.public.authors, &target.source.authors)
+                && self.prepared_reading_current(source, &target).await?
+                && (search.is_empty()
+                    || target.target.reading.values().any(|reading| {
+                        [&reading.title, &reading.statement, &reading.motivation]
+                            .iter()
+                            .any(|s| s.to_lowercase().contains(&search))
+                    }))
+            {
+                rows.push(target);
+            }
+        }
+        rows.sort_by(|a, b| {
+            a.selection
+                .priority
+                .cmp(&b.selection.priority)
+                .then_with(|| a.identity.cmp(&b.identity))
+        });
+        Ok(rows)
+    }
+
     pub async fn prepared_target(&self, identity: &str) -> CoreResult<PreparedPaperTarget> {
         let snapshot = self.ports.materials.load_prepared_targets().await?;
         let target = snapshot
@@ -307,7 +532,7 @@ impl App {
         if source.as_ref().is_none_or(|s| {
             s.public.kind != target.source.kind
                 || s.archive.sha256 != target.archive_sha256
-                || s.public.authors != target.source.authors
+                || !source_authors_match(&s.public.authors, &target.source.authors)
         }) {
             return Err(CoreError::not_found("prepared target", identity));
         }

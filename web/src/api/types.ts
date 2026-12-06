@@ -96,6 +96,21 @@ export type PreparedTargetTemplate = {
     state: 'new';
     checked: 'paper_repository_targets'[];
     external: 'not_checked' | 'checked';
+    comparison?: {
+      relation: 'covered' | 'partial' | 'not_found_in_scope' | 'undetermined';
+      query_receipt_sha256: string;
+      review_sha256: string;
+      checked_at: string;
+      sources: {
+        name: string;
+        repository: string;
+        revision: string;
+        source_url: string;
+        license: string;
+      }[];
+      declarations: { name: string; url: string; source_sha256: string }[];
+      limits: string[];
+    };
   };
   lean_check:
     | {
@@ -2012,7 +2027,10 @@ export type ResearchProblemSummary = ResearchProblemLink & {
     | 'partial'
     | 'conflicting'
     | 'curated_open'
-    | 'curated_partially_resolved';
+    | 'curated_partially_resolved'
+    | 'curated_resolved'
+    | 'curated_refuted'
+    | 'curated_unclear';
   /** Present exactly for a curated status: the day its evidence was last checked. */
   status_as_of?: string;
   notes: number;
@@ -2029,7 +2047,7 @@ export type CuratedProblem = {
   posers: { name: string; profile_url?: string }[];
   posers_unknown?: string;
   source: Source;
-  status: 'open' | 'partially_resolved';
+  status: 'open' | 'partially_resolved' | 'resolved' | 'refuted' | 'unclear';
   status_as_of: string;
   status_evidence: StatusEvidence[];
   msc: string[];

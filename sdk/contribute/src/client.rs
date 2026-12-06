@@ -229,6 +229,44 @@ impl Client {
             None => request,
         })
     }
+    pub fn prepared_targets(&self, args: &Value) -> ApiResult<Value> {
+        let mut query = Vec::new();
+        for name in [
+            "q", "work", "version", "kind", "priority", "limit", "before",
+        ] {
+            if let Some(value) = args.get(name).filter(|v| !v.is_null()) {
+                query.push((
+                    name,
+                    value
+                        .as_str()
+                        .map(str::to_owned)
+                        .unwrap_or_else(|| value.to_string()),
+                ));
+            }
+        }
+        self.send(
+            self.http
+                .get(format!("{}/prepared-targets", self.base))
+                .query(&query),
+        )
+    }
+    pub fn proposition_sync(&self, known: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .post(format!("{}/propositions/sync", self.base))
+                .json(known),
+        )
+    }
+    pub fn prepared_target(&self, identity: &str) -> ApiResult<Value> {
+        self.get(&format!("/prepared-targets/{}", segment(identity)))
+    }
+    pub fn sync_prepared_targets(&self, known: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .post(format!("{}/prepared-targets/sync", self.base))
+                .json(known),
+        )
+    }
     pub fn review(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/submissions/{}/review", segment(id)))
     }

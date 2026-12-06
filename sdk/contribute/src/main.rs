@@ -132,6 +132,31 @@ fn main() -> ExitCode {
         ["papers", query] => print(client.papers(&serde_json::json!({"q": query}))),
         ["paper", record] => print(client.paper(record)),
         ["research-problems"] => print(client.research_problems(&serde_json::json!({}))),
+        ["propositions-export"] => print(client.get("/propositions/export")),
+        ["propositions-sync", file] => match read_json(file) {
+            Ok(value) => print(client.proposition_sync(&value)),
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(2)
+            }
+        },
+        ["prepared-targets"] => print(client.prepared_targets(&serde_json::json!({}))),
+        ["prepared-targets", query] => match read_json(query) {
+            Ok(value) => print(client.prepared_targets(&value)),
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(2)
+            }
+        },
+        ["prepared-target", identity] => print(client.prepared_target(identity)),
+        ["prepared-export"] => print(client.get("/prepared-targets/export")),
+        ["prepared-sync", inventory] => match read_json(inventory) {
+            Ok(value) => print(client.sync_prepared_targets(&value)),
+            Err(error) => {
+                eprintln!("{error}");
+                ExitCode::from(2)
+            }
+        },
         ["research-problems", cursor] => {
             print(client.research_problems(&serde_json::json!({"before":cursor})))
         }
@@ -519,6 +544,12 @@ mod tests {
                 "formalization-project",
                 "papers",
                 "paper",
+                "propositions-export",
+                "propositions-sync",
+                "prepared-targets",
+                "prepared-target",
+                "prepared-export",
+                "prepared-sync",
                 "research-problems",
                 "research-problem",
                 "review",

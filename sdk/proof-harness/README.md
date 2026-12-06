@@ -192,3 +192,19 @@ schemas and whole-record source binding hashes are unchanged. Source audits with
 `disposition: revise` return `requires_source_revision`; fully rehashed source
 weakening/vacuity examples remain refused because of the recorded source review,
 not because a syntactic checker establishes semantic equivalence.
+
+### Run proof feedback on fork pushes
+
+An owner generating a new paper can append `--fork-precheck` after the profile
+in `paper-init`. The installed `Paper target contribution` workflow includes the `Fork proof
+precheck` job on fork pushes and manual branch runs. Keep both workflow files
+and the checker revision together when adopting a new overlay.
+
+Enable Actions in your fork and push the solution branch. The check uses the
+upstream default branch's target and the solution and helpers at your commit.
+A correct proof or disproof runs through the same offline verifier used by
+paper PRs. Read the Lean diagnostic on a failure. When the fork passes, open
+the proof PR. If you already opened it, mark a draft ready or add the successful
+fork run link to the PR description. If the base advances, run the precheck
+again on the same branch. Only the paper's own formal workflow publishes a
+proof receipt.

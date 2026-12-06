@@ -18,6 +18,9 @@ pub enum ResearchProblemStatus {
     /// Unlike the values above, it is never derived from a Mathesis source audit.
     CuratedOpen,
     CuratedPartiallyResolved,
+    CuratedResolved,
+    CuratedRefuted,
+    CuratedUnclear,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -255,7 +258,7 @@ fn status(outcomes: &[ConjectureOutcome]) -> ResearchProblemStatus {
 }
 
 impl App {
-    async fn problem_library(
+    pub(super) async fn problem_library(
         &self,
         focus: Option<&str>,
         before: Option<&str>,
@@ -508,6 +511,9 @@ impl App {
                     Some(CuratedStatus::PartiallyResolved) => {
                         ResearchProblemStatus::CuratedPartiallyResolved
                     }
+                    Some(CuratedStatus::Resolved) => ResearchProblemStatus::CuratedResolved,
+                    Some(CuratedStatus::Refuted) => ResearchProblemStatus::CuratedRefuted,
+                    Some(CuratedStatus::Unclear) => ResearchProblemStatus::CuratedUnclear,
                     None => status(&outcomes),
                 };
                 // Record order is stable across note revisions; it is also the note-page cursor.

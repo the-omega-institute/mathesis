@@ -322,7 +322,7 @@ pub fn identity(event: &serde_json::Value, harness_revision: &str) -> Result<Ide
 pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     let base = Tree::read(repo, &identity.base)?;
     let head = Tree::read(repo, &identity.head)?;
-    let original = Tree::read(repo, &merge_base(repo, &identity)?)?;
+    let original = Tree::read(repo, &merge_base(repo, &identity.base, &identity.head)?)?;
     let registry = base.registry()?;
     let environment_files = environment_files(&base)?;
     let changed = changed_paths(&original, &head);
@@ -460,13 +460,9 @@ pub fn plan(repo: &Path, identity: Identity) -> Result<Plan> {
     })
 }
 
-fn merge_base(repo: &Path, identity: &Identity) -> Result<String> {
-    let ancestor = String::from_utf8(git(
-        repo,
-        &["merge-base", &identity.base, &identity.head],
-        1024,
-    )?)
-    .map_err(|_| "invalid merge base")?;
+fn merge_base(repo: &Path, base: &str, head: &str) -> Result<String> {
+    let ancestor = String::from_utf8(git(repo, &["merge-base", base, head], 1024)?)
+        .map_err(|_| "invalid merge base")?;
     Ok(ancestor.trim().into())
 }
 
@@ -664,15 +660,25 @@ fn proof_receipt_matches(
     receipt: &Receipt,
     comparison: Option<&kernel::KernelCheck>,
 ) -> bool {
-    receipt.target_digest == request.target_digest
-        && receipt.solution_digest == solution_digest(&request.solution, &request.modules)
-        && receipt.toolchain == environment.label()
-        && [Verdict::Proved, Verdict::Disproved].contains(&receipt.verdict)
-        && receipt
+    use paper::policy::{ProofInputs, compiler_receipt};
+    compiler_receipt(
+        ProofInputs {
+            target: &request.target_digest,
+            solution: &solution_digest(&request.solution, &request.modules),
+            toolchain: &environment.label(),
+        },
+        ProofInputs {
+            target: &receipt.target_digest,
+            solution: &receipt.solution_digest,
+            toolchain: &receipt.toolchain,
+        },
+        matches!(receipt.verdict, Verdict::Proved | Verdict::Disproved),
+        receipt
             .axioms
             .iter()
-            .all(|a| mathesis_verifier::STANDARD_AXIOMS.contains(&a.as_str()))
-        && comparison.is_some_and(|check| check.matches_project(request, environment))
+            .all(|a| mathesis_verifier::STANDARD_AXIOMS.contains(&a.as_str())),
+        comparison.is_some_and(|check| check.matches_project(request, environment)),
+    )
 }
 
 pub fn request_backlink(plan: &Plan, body: &str) -> Result<()> {

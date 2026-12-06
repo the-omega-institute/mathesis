@@ -220,3 +220,46 @@ it('shows a pending statement check and renders no template section without one'
   expect(screen.queryByText(/Lean statement check/)).not.toBeInTheDocument();
   expect(screen.queryByText('Statement template')).not.toBeInTheDocument();
 });
+
+it('shows scoped existing coverage separately from the original paper role and proof verification', async () => {
+  const url = `https://github.com/fixture/library/blob/${'c'.repeat(40)}/Number.lean`;
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({
+      preparedTarget: async () => ({
+        ...row,
+        template: {
+          ...template,
+          coverage: {
+            ...template.coverage,
+            external: 'checked',
+            comparison: {
+              relation: 'covered',
+              query_receipt_sha256: 'a'.repeat(64),
+              review_sha256: 'b'.repeat(64),
+              checked_at: '2026-12-06T00:00:00Z',
+              sources: [
+                {
+                  name: 'mathlib',
+                  repository: 'fixture/library',
+                  revision: 'c'.repeat(40),
+                  source_url: 'https://github.com/fixture/library',
+                  license: 'Apache-2.0',
+                },
+              ],
+              declarations: [{ name: 'Nat.add_zero', url, source_sha256: 'd'.repeat(64) }],
+              limits: ['Bounded source comparison; not a compiled coverage certificate.'],
+            },
+          },
+        },
+      }),
+    }),
+  );
+  expect(await screen.findByText('Existing coverage found')).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Nat.add_zero' })).toHaveAttribute('href', url);
+  expect(
+    screen.getByText('Bounded source comparison; not a compiled coverage certificate.'),
+  ).toBeVisible();
+  expect(screen.queryByText('Awaiting formalization')).not.toBeInTheDocument();
+  expect(screen.queryByText('Verified')).not.toBeInTheDocument();
+});

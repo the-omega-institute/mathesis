@@ -1,0 +1,39 @@
+name: Paper proof policy
+on:
+  pull_request:
+    paths: &proof_inputs
+      - .config/mise/conf.d/chrono-harness.toml
+      - .config/mise/conf.d/paper-policy.toml
+      - .github/workflows/paper-policy.yml
+      - sdk/proof-harness/verification.rs
+      - sdk/proof-harness/fork-gate/src/main.rs
+      - sdk/proof-harness/fork-gate/src/policy.rs
+      - sdk/proof-harness/src/lib.rs
+      - sdk/proof-harness/src/paper.rs
+      - sdk/proof-harness/src/paper/policy.rs
+      - sdk/proof-harness/src/publisher.rs
+  push:
+    branches: [develop, main]
+    paths: *proof_inputs
+permissions:
+  contents: read
+jobs:
+  prove:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - uses: jdx/mise-action@3277a0f272901982804abc53abd93520db809be4
+        with:
+          version: 2026.11.12
+          install: false
+          cache: false
+      - run: mise install http:verus
+      - run: mise run verify-paper-policy
+        env:
+          MISE_TASK_RUN_AUTO_INSTALL: 'false'

@@ -171,3 +171,29 @@ CI perform the independent check. Include the canonical request link in the PR,
 read any Lean diagnostic, and push corrections to that same PR. Existing historical
 proof APIs and receipt downloads remain readable; they do not replace this shared
 fixed-target GitHub intake or its source/admission/credit authority.
+
+Prepared proposition data uses the same Mathesis public snapshot, without model
+calls at read time:
+
+```sh
+mathesis-contribute prepared-targets
+mathesis-contribute prepared-targets filters.json
+mathesis-contribute prepared-target 'origin-repository/target-id'
+mathesis-contribute prepared-export > bank.json
+mathesis-contribute prepared-sync known.json > changes.json
+```
+
+`filters.json` supports `q`, `work`, `version`, `kind`, `priority`, `limit` and
+`before`. For sync, save `{"known": <entries from the previous response>}`.
+Apply every changed `targets` entry and every `removed` identity atomically,
+then replace the inventory with `entries`. Fingerprints bind all metadata and
+evidence, not only Lean text. An unchanged sync returns no target bodies.
+The MCP tools have the same names and schemas. Prepared statements are separate
+from checked proofs and contribution records.
+
+For both source libraries together, use `propositions-export` and
+`propositions-sync known.json` (also available in MCP). The unified
+`mathesis.proposition-catalog.v1` retains typed original entries under namespaced
+identities and distinguishes `formalize`, `solve` and `reference` tasks. It returns
+`propositions` rather than `targets`. Closed/refuted problems keep their source
+history as reference records; similarity never merges original identities.

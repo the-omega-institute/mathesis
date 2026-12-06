@@ -22,7 +22,10 @@ mod paper_research;
 mod paper_targets;
 mod prepared_targets;
 mod source_readings;
-pub use prepared_targets::{PreparedPaperSource, PreparedTargetsQuery};
+pub use prepared_targets::{
+    PreparedPaperSource, PreparedTargetFingerprint, PreparedTargetsExport, PreparedTargetsQuery,
+    PreparedTargetsSync, PropositionCatalog, PropositionData, PropositionPacket, PropositionTask,
+};
 mod papers;
 pub use paper_research::{PaperRequest, PaperResearch, ResearchResult};
 mod preparation;
