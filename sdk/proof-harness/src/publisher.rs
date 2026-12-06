@@ -903,16 +903,11 @@ fn elaboration_asset(
         ])?
         .ok_or_else(|| "missing admitted paper Git source".into())
     };
-    for (path, bytes) in crate::paper::install::workflows(revision) {
-        let installed = read_git(g, path)?;
-        if installed != bytes.as_bytes() {
-            require(
-                path == crate::paper::PROOF_WORKFLOW
-                    && installed == crate::paper::install::gated_workflow(revision).as_bytes(),
-                "elaboration workflow differs from pinned checker",
-            )?;
-        }
-    }
+    crate::paper::install::check_pair(
+        revision,
+        &read_git(g, crate::paper::PROOF_WORKFLOW)?,
+        &read_git(g, crate::paper::PUBLISH_WORKFLOW)?,
+    )?;
     let registry: crate::paper::Registry =
         serde_json::from_slice(&read_git(g, crate::paper::REGISTRY)?).map_err(|e| e.to_string())?;
     if registry.repository != repo {

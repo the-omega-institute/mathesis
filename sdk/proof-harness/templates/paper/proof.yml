@@ -32,11 +32,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          EXTERNAL_ID: paper-proof:${{ github.event.pull_request.number }}:${{ github.event.pull_request.base.sha }}:${{ github.event.pull_request.head.sha }}:${{ github.run_id }}:${{ github.run_attempt }}
         run: |
           set -euo pipefail
-          id=$(jq -n --arg head "$HEAD_SHA" --arg binding "$EXTERNAL_ID" --arg url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            '{name:"Mathesis paper proof",external_id:$binding,head_sha:$head,status:"in_progress",details_url:$url}' | \
+          id=$(jq -n --arg head "$HEAD_SHA" --arg url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            '{name:"Mathesis paper proof",head_sha:$head,status:"in_progress",details_url:$url}' | \
             gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - --jq .id)
           echo "check_id=$id" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683

@@ -124,6 +124,33 @@ pub(crate) fn gated_workflow(revision: &str) -> String {
     .replace("__HARNESS_REVISION__", revision)
 }
 
+fn gated_publisher(revision: &str) -> String {
+    const STEPS: &str = "    steps:\n";
+    const GUARDED_STEP: &str = "      - if: github.event_name != 'workflow_run' || steps.origin.outputs.produced == 'true'\n        ";
+    let (publisher, steps) = include_str!("../../templates/paper/publish.yml")
+        .split_once(STEPS)
+        .expect("the paper publisher contains its steps");
+    format!(
+        "{publisher}{STEPS}{}{}",
+        include_str!("../../templates/paper/fork-publish-step.yml"),
+        steps.replace("      - ", GUARDED_STEP)
+    )
+    .replace("__HARNESS_REVISION__", revision)
+}
+
+/// Both files come from the same installation option and checker revision.
+pub(crate) fn check_pair(revision: &str, proof: &[u8], publisher: &[u8]) -> Result<()> {
+    let [(_, standard_proof), (_, standard_publisher)] = workflows(revision);
+    if (proof == standard_proof.as_bytes() && publisher == standard_publisher.as_bytes())
+        || (proof == gated_workflow(revision).as_bytes()
+            && publisher == gated_publisher(revision).as_bytes())
+    {
+        Ok(())
+    } else {
+        Err("protected workflow pair differs from the pinned paper template".into())
+    }
+}
+
 pub(super) fn guides() -> [(&'static str, &'static str); 3] {
     [
         ("README.md", include_str!("../../templates/paper/README.md")),
@@ -160,17 +187,11 @@ pub(super) fn prepare_guides(workspace: &Path) -> Result<()> {
 }
 
 pub(super) fn check_workflows(tree: &Tree<'_>, registry: &Registry) -> Result<()> {
-    for (path, content) in workflows(&registry.harness_revision) {
-        let actual = tree.source(path, 128 * 1024)?;
-        if actual != content
-            && !(path == PROOF_WORKFLOW && actual == gated_workflow(&registry.harness_revision))
-        {
-            return Err(format!(
-                "protected workflow {path} differs from the pinned paper template"
-            ));
-        }
-    }
-    Ok(())
+    check_pair(
+        &registry.harness_revision,
+        tree.source(PROOF_WORKFLOW, 128 * 1024)?.as_bytes(),
+        tree.source(PUBLISH_WORKFLOW, 128 * 1024)?.as_bytes(),
+    )
 }
 
 /// Install into an existing paper repository or render a small overlay for an
@@ -228,6 +249,7 @@ pub fn init_with_fork(
         .collect::<BTreeMap<String, String>>();
     if fork_precheck {
         files.insert(PROOF_WORKFLOW.into(), gated_workflow(revision));
+        files.insert(PUBLISH_WORKFLOW.into(), gated_publisher(revision));
     }
     files.insert(
         REGISTRY.into(),
@@ -352,6 +374,13 @@ mod fork_tests {
             gated_workflow(&revision)
         );
         assert_ne!(fs::read(&workflow).unwrap(), old);
+        let plain_publish = fs::read(ordinary.join(PUBLISH_WORKFLOW)).unwrap();
+        let opted_publish = fs::read(opted.join(PUBLISH_WORKFLOW)).unwrap();
+        let opted_proof = fs::read(&workflow).unwrap();
+        assert!(check_pair(&revision, &old, &plain_publish).is_ok());
+        assert!(check_pair(&revision, &opted_proof, &opted_publish).is_ok());
+        assert!(check_pair(&revision, &old, &opted_publish).is_err());
+        assert!(check_pair(&revision, &opted_proof, &plain_publish).is_err());
         assert_eq!(
             fs::read_dir(opted.join(".github/workflows"))
                 .unwrap()

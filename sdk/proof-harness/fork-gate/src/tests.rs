@@ -80,7 +80,7 @@ fn lookup_event(
                     [
                         &format!("repos/topic/paper/commits/{HEAD}/check-runs"),
                         "-f",
-                        "check_name=Mathesis paper proof",
+                        "check_name=Fork proof precheck",
                         "-f",
                         "app_id=15368",
                         "-f",
@@ -133,7 +133,7 @@ fn a_newer_pr_event_in_the_fork_does_not_hide_the_latest_push_precheck() {
 
 #[test]
 fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
-    let check = json!({"app":{"id":15368,"slug":"github-actions"}, "name":"Mathesis paper proof",
+    let check = json!({"app":{"id":15368,"slug":"github-actions"}, "name":"Fork proof precheck",
         "head_sha":HEAD,"status":"completed","conclusion":"success",
         "external_id":format!("paper-proof:7:{BASE}:{HEAD}:31:2")});
     let formal = json!({"id":31,"run_attempt":2,"event":"pull_request_target","path":".github/workflows/paper-proof.yml",

@@ -57,14 +57,15 @@ jobs:
           ADMITTED: ${{ steps.gate.outputs.admitted }}
           DETAIL: ${{ steps.gate.outputs.detail }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          CHECK_BINDING: paper-proof:${{ github.event.pull_request.number }}:${{ github.event.pull_request.base.sha }}:${{ github.event.pull_request.head.sha }}:${{ github.run_id }}:${{ github.run_attempt }}
         run: |
           set -euo pipefail
           conclusion=action_required
           if [ "$ADMITTED" = true ]; then conclusion=success; fi
-          jq -n --arg head "$HEAD_SHA" --arg conclusion "$conclusion" \
+          jq -n --arg head "$HEAD_SHA" --arg binding "$CHECK_BINDING" --arg conclusion "$conclusion" \
             --arg detail "${DETAIL:-The fork precheck could not be read. Open the admission run for the error.}" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            '{name:"Fork proof precheck",head_sha:$head,status:"completed",conclusion:$conclusion,details_url:$url,output:{title:"Fork proof admission",summary:$detail}}' | \
+            '{name:"Fork proof precheck",external_id:$binding,head_sha:$head,status:"completed",conclusion:$conclusion,details_url:$url,output:{title:"Fork proof admission",summary:$detail}}' | \
             gh api --method POST "repos/$GITHUB_REPOSITORY/check-runs" --input - >/dev/null
           test "$ADMITTED" = true
   check:

@@ -8,7 +8,7 @@ publish = false
 
 [workspace]
 members = ["fork-gate"]
-default-members = [".", "fork-gate"]
+default-members = ["."]
 resolver = "3"
 
 [dependencies]

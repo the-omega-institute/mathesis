@@ -116,7 +116,7 @@ fn existing_formal(
     let response: Value = serde_json::from_slice(&read(&[
         &checks_path,
         "-f",
-        "check_name=Mathesis paper proof",
+        "check_name=Fork proof precheck",
         "-f",
         "app_id=15368",
         "-f",
@@ -134,7 +134,7 @@ fn existing_formal(
         for check in checks {
             if check["app"]["id"] != 15368
                 || check["app"]["slug"] != "github-actions"
-                || check["name"] != "Mathesis paper proof"
+                || check["name"] != "Fork proof precheck"
                 || check["head_sha"] != commit
                 || !(check["status"] == "in_progress" || check["conclusion"] == "success")
             {
