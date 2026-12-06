@@ -1,0 +1,311 @@
+//! One read-only lookup before an opted-in topic builds the official checker.
+use serde_json::Value;
+use std::{env, error::Error, fs, io::Write, process::Command};
+
+const WORKFLOW: &str = ".github/workflows/paper-fork-precheck.yml";
+const FILENAME: &str = "paper-fork-precheck.yml";
+const JOB: &str = "Verify fork solution";
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+
+struct Decision {
+    admitted: bool,
+    existing: bool,
+    detail: String,
+}
+
+fn waiting(detail: String) -> Decision {
+    Decision {
+        admitted: false,
+        existing: false,
+        detail,
+    }
+}
+
+fn positive(field: &Value) -> Result<u64> {
+    field
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or_else(|| "missing GitHub identifier".into())
+}
+
+fn sha(field: &Value) -> Result<&str> {
+    field
+        .as_str()
+        .filter(|s| {
+            s.len() == 40
+                && s.bytes()
+                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        })
+        .ok_or_else(|| "invalid GitHub commit SHA".into())
+}
+
+fn repo_name(field: &Value) -> Result<&str> {
+    let slug = field.as_str().ok_or("missing GitHub repository name")?;
+    let valid = |part: &str| {
+        !part.is_empty()
+            && part != "."
+            && part != ".."
+            && part
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+    };
+    if matches!(slug.split_once('/'), Some((owner, repo)) if valid(owner) && valid(repo)) {
+        Ok(slug)
+    } else {
+        Err("invalid GitHub repository name".into())
+    }
+}
+
+fn github(args: &[&str]) -> Result<Vec<u8>> {
+    let result = Command::new("gh")
+        .args(["api", "--hostname", "github.com", "--method", "GET"])
+        .args(args)
+        .output()?;
+    if !result.status.success() {
+        // Keep the original diagnostic in the run log, outside Actions outputs.
+        eprintln!("{}", String::from_utf8_lossy(&result.stderr));
+        return Err("GitHub read failed".into());
+    }
+    Ok(result.stdout)
+}
+
+fn existing_formal(
+    event: &Value,
+    commit: &str,
+    baseline: &str,
+    read: &mut impl FnMut(&[&str]) -> Result<Vec<u8>>,
+) -> Result<Option<Decision>> {
+    let pr = &event["pull_request"];
+    let number = positive(&pr["number"])?;
+    let topic = repo_name(&event["repository"]["full_name"])?;
+    let api = format!("repos/{topic}");
+    let prefix = format!("paper-proof:{number}:{baseline}:{commit}:");
+    let checks_path = format!("{api}/commits/{commit}/check-runs");
+    let response: Value = serde_json::from_slice(&read(&[
+        &checks_path,
+        "-f",
+        "check_name=Mathesis paper proof",
+        "-f",
+        "app_id=15368",
+        "-f",
+        "filter=all",
+        "-f",
+        "per_page=100",
+        "--paginate",
+        "--slurp",
+    ])?)?;
+    let pages = response.as_array().ok_or("invalid topic check pages")?;
+    for page in pages {
+        let checks = page["check_runs"]
+            .as_array()
+            .ok_or("invalid topic check list")?;
+        for check in checks {
+            if check["app"]["id"] != 15368
+                || check["app"]["slug"] != "github-actions"
+                || check["name"] != "Mathesis paper proof"
+                || check["head_sha"] != commit
+                || !(check["status"] == "in_progress" || check["conclusion"] == "success")
+            {
+                continue;
+            }
+            let Some((run_id, attempt)) = check["external_id"]
+                .as_str()
+                .and_then(|s| s.strip_prefix(&prefix))
+                .and_then(|s| s.split_once(':'))
+                .and_then(|(id, attempt)| {
+                    Some((id.parse::<u64>().ok()?, attempt.parse::<u64>().ok()?))
+                })
+                .filter(|(id, attempt)| *id > 0 && *attempt > 0)
+            else {
+                continue;
+            };
+            let path = format!("{api}/actions/runs/{run_id}/attempts/{attempt}");
+            let run: Value = serde_json::from_slice(&read(&[&path])?)?;
+            if run["id"] != run_id
+                || run["run_attempt"] != attempt
+                || run["event"] != "pull_request_target"
+                || run["path"] != ".github/workflows/paper-proof.yml"
+                || run["head_sha"] != commit
+                || run["repository"]["id"] != event["repository"]["id"]
+                || run["head_repository"]["id"] != pr["head"]["repo"]["id"]
+            {
+                continue;
+            }
+            let active = run["status"] == "in_progress";
+            let passed = run["status"] == "completed"
+                && run["conclusion"] == "success"
+                && check["status"] == "completed"
+                && check["conclusion"] == "success";
+            if active || passed {
+                let state = if active {
+                    "is already running"
+                } else {
+                    "already passed"
+                };
+                return Ok(Some(Decision {
+                    admitted: false,
+                    existing: true,
+                    detail: format!(
+                        "Formal verification {state} for this topic base and PR commit. https://github.com/{topic}/actions/runs/{run_id}/attempts/{attempt}"
+                    ),
+                }));
+            }
+        }
+    }
+    Ok(None)
+}
+
+fn decide(
+    event: &Value,
+    expected_workflow: &[u8],
+    mut read: impl FnMut(&[&str]) -> Result<Vec<u8>>,
+) -> Result<Decision> {
+    let pr = &event["pull_request"];
+    let head = &pr["head"];
+    let base = &pr["base"];
+    let head_id = positive(&head["repo"]["id"])?;
+    let base_id = positive(&base["repo"]["id"])?;
+    if base_id != positive(&event["repository"]["id"])?
+        || base_id == head_id
+        || pr["state"] != "open"
+    {
+        return Err("this gate expects an open, cross-repository PR".into());
+    }
+    let fork = repo_name(&head["repo"]["full_name"])?;
+    let commit = sha(&head["sha"])?;
+    let baseline = sha(&base["sha"])?;
+    let branch = head["ref"]
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .ok_or("missing PR source branch")?;
+    let api = format!("repos/{fork}");
+    let actions = format!("https://github.com/{fork}/actions");
+    let runs_path = format!("{api}/actions/workflows/{FILENAME}/runs");
+    let list = match read(&[
+        &runs_path,
+        "-f",
+        &format!("head_sha={commit}"),
+        "-f",
+        &format!("branch={branch}"),
+        "-f",
+        "per_page=1",
+    ]) {
+        Ok(bytes) => serde_json::from_slice::<Value>(&bytes)?,
+        Err(_) => {
+            return Ok(waiting(format!(
+                "Could not read the fork precheck. Check Actions access, sync the workflow from the topic and retry. {actions}"
+            )));
+        }
+    };
+    let runs = list["workflow_runs"]
+        .as_array()
+        .ok_or("invalid workflow run list")?;
+    let Some(run) = runs.first() else {
+        return Ok(waiting(format!(
+            "Enable Actions and run Fork proof precheck for {} in your fork. {actions}",
+            &commit[..12]
+        )));
+    };
+    if run["head_sha"] != commit
+        || run["head_branch"] != branch
+        || run["repository"]["id"] != head_id
+        || run["head_repository"]["id"] != head_id
+        || run["path"] != WORKFLOW
+        || !matches!(run["event"].as_str(), Some("push" | "workflow_dispatch"))
+    {
+        return Ok(waiting(format!(
+            "Run Fork proof precheck on this PR's source branch and commit. {actions}"
+        )));
+    }
+    let run_id = positive(&run["id"])?;
+    let attempt = positive(&run["run_attempt"])?;
+    let url = format!("{actions}/runs/{run_id}/attempts/{attempt}");
+    if run["status"] != "completed" {
+        return Ok(waiting(format!(
+            "Fork proof precheck is still pending. Recheck this PR after it finishes. {url}"
+        )));
+    }
+    if run["conclusion"] != "success" {
+        return Ok(waiting(format!(
+            "Fork proof precheck did not pass. Open its log, fix the solution and push again, or rerun a cancelled check. {url}"
+        )));
+    }
+    let file = format!("{api}/contents/{WORKFLOW}");
+    let source = read(&[
+        &file,
+        "-f",
+        &format!("ref={commit}"),
+        "-H",
+        "Accept: application/vnd.github.raw+json",
+    ])?;
+    if source != expected_workflow {
+        return Ok(waiting(format!(
+            "Sync the topic's Fork proof precheck workflow into your branch and run it again. {actions}"
+        )));
+    }
+    let jobs_path = format!("{api}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100");
+    let reply: Value = serde_json::from_slice(&read(&[&jobs_path])?)?;
+    let jobs = reply["jobs"].as_array().ok_or("invalid workflow jobs")?;
+    let marker = format!("Verified against {baseline}");
+    let found = jobs.iter().any(|job| {
+        job["run_id"] == run_id
+            && job["run_attempt"] == attempt
+            && job["head_sha"] == commit
+            && job["name"] == JOB
+            && job["status"] == "completed"
+            && job["conclusion"] == "success"
+            && job["steps"].as_array().is_some_and(|steps| {
+                steps.iter().any(|step| {
+                    step["name"] == marker
+                        && step["status"] == "completed"
+                        && step["conclusion"] == "success"
+                })
+            })
+    });
+    if !found {
+        return Ok(waiting(format!(
+            "Run Fork proof precheck against current topic commit {} and recheck this PR. {url}",
+            &baseline[..12]
+        )));
+    }
+    if let Some(existing) = existing_formal(event, commit, baseline, &mut read)? {
+        return Ok(existing);
+    }
+    Ok(Decision {
+        admitted: true,
+        existing: false,
+        detail: format!(
+            "Fork proof precheck verified {} against {}. {url}",
+            &commit[..12],
+            &baseline[..12]
+        ),
+    })
+}
+
+fn main() -> Result<()> {
+    let event = serde_json::from_slice(&fs::read(env::var("GITHUB_EVENT_PATH")?)?)?;
+    // The caller supplies the protected base checkout as the working directory.
+    let decision = match decide(&event, &fs::read(WORKFLOW)?, github) {
+        Ok(value) => value,
+        Err(error) => {
+            eprintln!("{error}");
+            waiting("GitHub could not verify the fork precheck for this PR. Check the run log and retry on the same PR.".to_string())
+        }
+    };
+    let mut outputs = fs::OpenOptions::new()
+        .append(true)
+        .open(env::var("GITHUB_OUTPUT")?)?;
+    writeln!(
+        outputs,
+        "admitted={}\nexisting={}\ndetail={}",
+        decision.admitted, decision.existing, decision.detail
+    )?;
+    let mut summary = fs::OpenOptions::new()
+        .append(true)
+        .open(env::var("GITHUB_STEP_SUMMARY")?)?;
+    writeln!(summary, "{}", decision.detail)?;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests;

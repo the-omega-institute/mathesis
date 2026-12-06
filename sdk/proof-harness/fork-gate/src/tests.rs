@@ -1,0 +1,238 @@
+use super::*;
+use serde_json::json;
+
+const HEAD: &str = "1111111111111111111111111111111111111111";
+const BASE: &str = "2222222222222222222222222222222222222222";
+const SOURCE: &[u8] = b"trusted workflow bytes\n";
+
+fn event() -> Value {
+    json!({"repository": {"id": 5, "full_name":"topic/paper"}, "pull_request": {"number":7, "state": "open",
+        "head":{"repo":{"id":8,"full_name":"contributor/paper"}, "sha":HEAD, "ref":"feat/proof"},
+        "base":{"repo":{"id":5}, "sha":BASE}}})
+}
+
+fn run() -> Value {
+    json!({"id":23,"run_attempt":3,"head_sha":HEAD,"head_branch":"feat/proof",
+        "repository":{"id":8},"head_repository":{"id":8},"path":WORKFLOW,"event":"push",
+        "status":"completed","conclusion":"success"})
+}
+
+fn job() -> Value {
+    json!({"run_id":23,"run_attempt":3,"head_sha":HEAD,"name":JOB,"status":"completed",
+        "conclusion":"success","steps":[{"name":format!("Verified against {BASE}"),
+        "status":"completed","conclusion":"success"}]})
+}
+
+fn lookup(runs: Vec<Value>, workflow: &[u8], jobs: Vec<Value>) -> (Decision, usize) {
+    let mut requests = 0;
+    let decision = decide(&event(), SOURCE, |args| {
+        requests += 1;
+        match requests {
+            1 => {
+                assert_eq!(
+                    args,
+                    [
+                        "repos/contributor/paper/actions/workflows/paper-fork-precheck.yml/runs",
+                        "-f",
+                        &format!("head_sha={HEAD}"),
+                        "-f",
+                        "branch=feat/proof",
+                        "-f",
+                        "per_page=1"
+                    ]
+                );
+                Ok(serde_json::to_vec(&json!({"workflow_runs": runs}))?)
+            }
+            2 => {
+                assert_eq!(
+                    args,
+                    [
+                        &format!("repos/contributor/paper/contents/{WORKFLOW}"),
+                        "-f",
+                        &format!("ref={HEAD}"),
+                        "-H",
+                        "Accept: application/vnd.github.raw+json"
+                    ]
+                );
+                Ok(workflow.to_vec())
+            }
+            3 => {
+                assert_eq!(
+                    args,
+                    ["repos/contributor/paper/actions/runs/23/attempts/3/jobs?per_page=100"]
+                );
+                Ok(serde_json::to_vec(&json!({"jobs":jobs}))?)
+            }
+            4 => {
+                assert_eq!(
+                    args,
+                    [
+                        &format!("repos/topic/paper/commits/{HEAD}/check-runs"),
+                        "-f",
+                        "check_name=Mathesis paper proof",
+                        "-f",
+                        "app_id=15368",
+                        "-f",
+                        "filter=all",
+                        "-f",
+                        "per_page=100",
+                        "--paginate",
+                        "--slurp"
+                    ]
+                );
+                Ok(br#"[{"total_count":0,"check_runs":[]}]"#.to_vec())
+            }
+            _ => panic!("unexpected extra request"),
+        }
+    })
+    .unwrap();
+    (decision, requests)
+}
+
+#[test]
+fn green_push_and_manual_rerun_bind_to_fork_workflow_attempt_and_base() {
+    for trigger in ["push", "workflow_dispatch"] {
+        let mut r = run();
+        r["event"] = json!(trigger);
+        let (decision, reads) = lookup(vec![r], SOURCE, vec![job()]);
+        assert_eq!(reads, 4);
+        assert!(decision.admitted);
+        assert!(decision.detail.contains("/actions/runs/23/attempts/3"));
+    }
+}
+
+#[test]
+fn successful_and_active_formal_runs_are_reused_only_for_this_pr_and_attempt() {
+    let check = json!({"app":{"id":15368,"slug":"github-actions"}, "name":"Mathesis paper proof",
+        "head_sha":HEAD,"status":"completed","conclusion":"success",
+        "external_id":format!("paper-proof:7:{BASE}:{HEAD}:31:2")});
+    let formal = json!({"id":31,"run_attempt":2,"event":"pull_request_target","path":".github/workflows/paper-proof.yml",
+        "head_sha":HEAD,"repository":{"id":5},"head_repository":{"id":8},"status":"completed","conclusion":"success"});
+    let evidence = |check: Value, run: Value| -> Option<Decision> {
+        existing_formal(&event(), HEAD, BASE, &mut |args| {
+            if args[0].ends_with("/check-runs") {
+                Ok(serde_json::to_vec(
+                    &json!([{"check_runs":[]},{"check_runs":[check]}]),
+                )?)
+            } else {
+                assert_eq!(args, ["repos/topic/paper/actions/runs/31/attempts/2"]);
+                Ok(serde_json::to_vec(&run)?)
+            }
+        })
+        .unwrap()
+    };
+    let original = evidence(check.clone(), formal.clone()).unwrap();
+    assert!(original.existing && !original.admitted);
+    let mut active = formal.clone();
+    active["status"] = json!("in_progress");
+    active["conclusion"] = Value::Null;
+    let mut started = check.clone();
+    started["status"] = json!("in_progress");
+    started["conclusion"] = Value::Null;
+    assert!(evidence(started, active).unwrap().existing);
+    for (pointer, value) in [
+        ("/head_repository/id", json!(70)),
+        ("/conclusion", json!("failure")),
+        ("/run_attempt", json!(3)),
+        ("/event", json!("push")),
+        ("/path", json!("other.yml")),
+    ] {
+        let mut other = formal.clone();
+        *other.pointer_mut(pointer).unwrap() = value;
+        assert!(evidence(check.clone(), other).is_none());
+    }
+    for (pointer, value) in [
+        (
+            "/external_id",
+            json!(format!("paper-proof:1:{BASE}:{HEAD}:31:2")),
+        ),
+        ("/app/id", json!(42)),
+        (
+            "/external_id",
+            json!(format!("paper-proof:7:{HEAD}:{HEAD}:31:2")),
+        ),
+    ] {
+        let mut other = check.clone();
+        *other.pointer_mut(pointer).unwrap() = value;
+        assert!(evidence(other, formal.clone()).is_none());
+    }
+}
+
+#[test]
+fn missing_pending_failed_cancelled_and_skipped_stop_before_job_lookup() {
+    let (missing, reads) = lookup(vec![], SOURCE, vec![]);
+    assert_eq!(reads, 1);
+    assert!(!missing.admitted && missing.detail.contains("Enable Actions"));
+    for (status, conclusion, message) in [
+        ("in_progress", Value::Null, "pending"),
+        ("completed", json!("cancelled"), "did not pass"),
+        ("completed", json!("failure"), "did not pass"),
+        ("completed", json!("skipped"), "did not pass"),
+    ] {
+        let mut r = run();
+        r["status"] = json!(status);
+        r["conclusion"] = conclusion;
+        let (decision, reads) = lookup(vec![r], SOURCE, vec![]);
+        assert!(!decision.admitted && decision.detail.contains(message));
+        assert_eq!(reads, 1);
+    }
+}
+
+#[test]
+fn wrong_repository_revision_branch_trigger_or_workflow_is_rejected() {
+    for (pointer, value) in [
+        ("/head_sha", json!(BASE)),
+        ("/repository/id", json!(7)),
+        ("/head_repository/id", json!(7)),
+        ("/head_branch", json!("other")),
+        ("/event", json!("pull_request_target")),
+        ("/path", json!("other.yml")),
+    ] {
+        let mut r = run();
+        *r.pointer_mut(pointer).unwrap() = value;
+        let (decision, reads) = lookup(vec![r], SOURCE, vec![]);
+        assert!(!decision.admitted);
+        assert_eq!(reads, 1);
+    }
+    let (decision, reads) = lookup(vec![run()], b"changed", vec![job()]);
+    assert!(!decision.admitted && decision.detail.contains("Sync"));
+    assert_eq!(reads, 2);
+}
+
+#[test]
+fn green_workflow_requires_a_successful_proof_step_for_this_base_and_attempt() {
+    assert!(!lookup(vec![run()], SOURCE, vec![]).0.admitted);
+    for (pointer, value) in [
+        ("/name", json!("Other job")),
+        ("/conclusion", json!("skipped")),
+        ("/head_sha", json!(BASE)),
+        ("/run_id", json!(26)),
+        ("/run_attempt", json!(2)),
+        ("/steps/0/name", json!(format!("Verified against {HEAD}"))),
+        ("/steps/0/conclusion", json!("skipped")),
+        ("/steps", json!([])),
+    ] {
+        let mut j = job();
+        *j.pointer_mut(pointer).unwrap() = value;
+        assert!(
+            !lookup(vec![run()], SOURCE, vec![j]).0.admitted,
+            "{pointer}"
+        );
+    }
+}
+
+#[test]
+fn inaccessible_fork_and_invalid_pr_do_not_start_formal_verification() {
+    let inaccessible = decide(&event(), SOURCE, |_| Err("permission denied".into())).unwrap();
+    assert!(!inaccessible.admitted && inaccessible.detail.contains("Actions access"));
+    for (pointer, value) in [
+        ("/pull_request/head/repo/full_name", json!("../../test")),
+        ("/pull_request/head/repo/id", json!(5)),
+        ("/pull_request/head/sha", Value::Null),
+        ("/repository/id", json!(9)),
+    ] {
+        let mut e = event();
+        *e.pointer_mut(pointer).unwrap() = value;
+        assert!(decide(&e, SOURCE, |_| panic!("invalid PR should not query GitHub")).is_err());
+    }
+}

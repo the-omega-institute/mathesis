@@ -6,6 +6,11 @@ rust-version = "1.93"
 license = "Apache-2.0"
 publish = false
 
+[workspace]
+members = ["fork-gate"]
+default-members = [".", "fork-gate"]
+resolver = "3"
+
 [dependencies]
 mathesis-verifier = { path = "../../api/crates/verifier" }
 chrono = "0.4"
