@@ -96,6 +96,21 @@ export type PreparedTargetTemplate = {
     state: 'new';
     checked: 'paper_repository_targets'[];
     external: 'not_checked' | 'checked';
+    comparison?: {
+      relation: 'covered' | 'partial' | 'not_found_in_scope' | 'undetermined';
+      query_receipt_sha256: string;
+      review_sha256: string;
+      checked_at: string;
+      sources: {
+        name: string;
+        repository: string;
+        revision: string;
+        source_url: string;
+        license: string;
+      }[];
+      declarations: { name: string; url: string; source_sha256: string }[];
+      limits: string[];
+    };
   };
   lean_check:
     | {

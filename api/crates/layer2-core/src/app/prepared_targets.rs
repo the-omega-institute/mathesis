@@ -51,6 +51,60 @@ pub struct PreparedTargetsExport {
     pub removed: Vec<String>,
 }
 
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PropositionTask {
+    Formalize,
+    Solve,
+    Reference,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "origin", content = "entry", rename_all = "snake_case")]
+pub enum PropositionData {
+    PaperTarget(Box<PreparedPaperTarget>),
+    ResearchProblem(Box<super::ResearchProblem>),
+}
+
+#[derive(Debug, Serialize)]
+pub struct PropositionPacket {
+    pub identity: String,
+    pub source_version: Option<u32>,
+    pub task: PropositionTask,
+    pub data: PropositionData,
+}
+
+#[derive(Debug, Serialize)]
+pub struct PropositionCatalog {
+    pub schema: &'static str,
+    pub snapshot_sha256: String,
+    pub entries: Vec<PreparedTargetFingerprint>,
+    pub propositions: Vec<PropositionPacket>,
+    pub removed: Vec<String>,
+}
+
+fn known_inventory(known: PreparedTargetsSync, max: usize) -> CoreResult<BTreeMap<String, String>> {
+    if known.known.len() > max {
+        return Err(CoreError::invalid("sync inventory exceeds its bounds"));
+    }
+    let mut prior = BTreeMap::new();
+    for entry in known.known {
+        if entry.identity.is_empty()
+            || entry.identity.len() > 2048
+            || entry.identity.chars().any(char::is_control)
+            || entry.sha256.len() != 64
+            || !entry
+                .sha256
+                .bytes()
+                .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
+            || prior.insert(entry.identity, entry.sha256).is_some()
+        {
+            return Err(CoreError::invalid("invalid or duplicate sync entry"));
+        }
+    }
+    Ok(prior)
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct PreparedPaperSource {
     pub kind: PreparedSourceKind,
@@ -284,28 +338,7 @@ impl App {
         &self,
         known: PreparedTargetsSync,
     ) -> CoreResult<PreparedTargetsExport> {
-        if known.known.len() > PREPARED_TARGETS_MAX_ENTRIES {
-            return Err(CoreError::invalid(
-                "prepared sync inventory exceeds its bounds",
-            ));
-        }
-        let mut prior = BTreeMap::new();
-        for entry in known.known {
-            if entry.identity.is_empty()
-                || entry.identity.len() > 2048
-                || entry.identity.chars().any(char::is_control)
-                || entry.sha256.len() != 64
-                || !entry
-                    .sha256
-                    .bytes()
-                    .all(|c| c.is_ascii_digit() || (b'a'..=b'f').contains(&c))
-                || prior.insert(entry.identity, entry.sha256).is_some()
-            {
-                return Err(CoreError::invalid(
-                    "invalid or duplicate prepared sync entry",
-                ));
-            }
-        }
+        let mut prior = known_inventory(known, PREPARED_TARGETS_MAX_ENTRIES)?;
         let rows = self
             .prepared_target_rows(&PreparedTargetsQuery::default())
             .await?;
@@ -330,6 +363,95 @@ impl App {
             snapshot_sha256: format!("{:x}", Sha256::digest(inventory)),
             entries,
             targets,
+            removed: prior.into_keys().collect(),
+        })
+    }
+
+    /// One consumption contract, preserving distinct original identities and
+    /// task kinds. Related histories and closed/unclear problems stay reference
+    /// data; neither a title match nor a source association merges propositions.
+    pub async fn proposition_catalog(
+        &self,
+        known: PreparedTargetsSync,
+    ) -> CoreResult<PropositionCatalog> {
+        let mut prior = known_inventory(known, PREPARED_TARGETS_MAX_ENTRIES * 2)?;
+        let mut packets = BTreeMap::new();
+        for target in self
+            .prepared_target_rows(&PreparedTargetsQuery::default())
+            .await?
+        {
+            let identity = format!("prepared:{}", target.identity);
+            let covered = target
+                .template
+                .as_ref()
+                .and_then(|t| t.coverage.comparison.as_ref())
+                .is_some_and(|c| c.relation == PreparedCoverageRelation::Covered);
+            let task = if covered {
+                PropositionTask::Reference
+            } else {
+                match target.target.kind {
+                    PreparedTargetKind::WrittenResult => PropositionTask::Formalize,
+                    PreparedTargetKind::OpenQuestion => PropositionTask::Solve,
+                }
+            };
+            packets.insert(
+                identity.clone(),
+                PropositionPacket {
+                    identity,
+                    source_version: Some(target.version),
+                    task,
+                    data: PropositionData::PaperTarget(Box::new(target)),
+                },
+            );
+        }
+        for (id, problem) in self.problem_library(None, None).await? {
+            let identity = format!("research:{id}");
+            let task = if matches!(
+                problem.summary.status,
+                super::ResearchProblemStatus::CuratedOpen
+                    | super::ResearchProblemStatus::CuratedPartiallyResolved
+            ) {
+                PropositionTask::Solve
+            } else {
+                PropositionTask::Reference
+            };
+            let source_version = problem.curated.as_ref().map(|p| p.version);
+            packets.insert(
+                identity.clone(),
+                PropositionPacket {
+                    identity,
+                    source_version,
+                    task,
+                    data: PropositionData::ResearchProblem(Box::new(problem)),
+                },
+            );
+        }
+        if packets.len() > PREPARED_TARGETS_MAX_ENTRIES * 2 {
+            return Err(CoreError::Unavailable(
+                "proposition catalog exceeds export bounds".into(),
+            ));
+        }
+        let mut entries = Vec::with_capacity(packets.len());
+        let mut propositions = Vec::new();
+        for (identity, packet) in packets {
+            let bytes = serde_json::to_vec(&packet)
+                .map_err(|_| CoreError::Unavailable("proposition encoding failed".into()))?;
+            let digest = format!("{:x}", Sha256::digest(bytes));
+            if prior.remove(&identity).as_ref() != Some(&digest) {
+                propositions.push(packet);
+            }
+            entries.push(PreparedTargetFingerprint {
+                identity,
+                sha256: digest,
+            });
+        }
+        let bytes = serde_json::to_vec(&entries)
+            .map_err(|_| CoreError::Unavailable("proposition inventory encoding failed".into()))?;
+        Ok(PropositionCatalog {
+            schema: "mathesis.proposition-catalog.v1",
+            snapshot_sha256: format!("{:x}", Sha256::digest(bytes)),
+            entries,
+            propositions,
             removed: prior.into_keys().collect(),
         })
     }

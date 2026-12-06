@@ -54,7 +54,11 @@ function TemplateSummary({
       <p className="badge-row">
         <span className="badge badge-muted">{t(TEMPLATE_ROLES[template.role])}</span>{' '}
         <span className="badge badge-muted">
-          {template.status === 'open' ? t('Open problem') : t('Awaiting formalization')}
+          {template.coverage.comparison?.relation === 'covered'
+            ? t('Existing coverage found')
+            : template.status === 'open'
+              ? t('Open problem')
+              : t('Awaiting formalization')}
         </span>{' '}
         <span
           className={check.state === 'passed' ? 'badge badge-good' : 'badge badge-warn'}
@@ -74,6 +78,32 @@ function TemplateSummary({
             )
           : t("New relative to this paper repository's targets; external libraries checked.")}
       </p>
+      {template.coverage.comparison ? (
+        <div>
+          <p>
+            {t(
+              {
+                covered: 'Covered by the inspected declarations',
+                partial: 'Partially covered by the inspected declarations',
+                not_found_in_scope: 'No coverage found in the inspected sources',
+                undetermined: 'Coverage undetermined in the inspected sources',
+              }[template.coverage.comparison.relation],
+            )}
+          </p>
+          {template.coverage.comparison.declarations.map((declaration) => (
+            <p key={`${declaration.url}:${declaration.name}`}>
+              <ExternalLink href={declaration.url}>{declaration.name}</ExternalLink>
+            </p>
+          ))}
+          {detail
+            ? template.coverage.comparison.limits.map((limit) => (
+                <p className="muted" key={limit}>
+                  {limit}
+                </p>
+              ))
+            : null}
+        </div>
+      ) : null}
       {detail ? (
         <details>
           <summary>{t('Statement template')}</summary>

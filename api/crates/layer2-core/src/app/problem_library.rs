@@ -258,7 +258,7 @@ fn status(outcomes: &[ConjectureOutcome]) -> ResearchProblemStatus {
 }
 
 impl App {
-    async fn problem_library(
+    pub(super) async fn problem_library(
         &self,
         focus: Option<&str>,
         before: Option<&str>,

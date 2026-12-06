@@ -113,3 +113,29 @@ are checked on every export; metadata and evidence changes alter fingerprints.
 This POST performs no write, queue admission, model invocation or proof operation.
 An unavailable source read fails the response rather than instructing cache deletion.
 The SDK CLI and MCP expose these same domain reads.
+
+`GET /propositions/export` and `POST /propositions/sync` supply the common
+`mathesis.proposition-catalog.v1` consumption contract for paper preparations and
+the lasting research-problem library. Namespaced `prepared:` and `research:`
+identities preserve original authority; similar statements never merge by text.
+Each packet retains the typed original public entry and its actual source version
+(null when that source has no version), plus `formalize`, `solve` or `reference`.
+Written paper results are formalization tasks; paper open questions and currently
+curated open/partially resolved problems are solving tasks. Closed, unclear and
+related-history records remain reference data. Existing status, compilation and
+comparison limitations remain visible; task kind grants no proof or credit authority.
+Sync accepts at most 20,000 fingerprints, returns the complete new inventory and
+only changed `propositions`, and reports removed identities. It uses the same live
+visibility, consent and source gates and starts no model or job. CLI/MCP project
+these reads; no downstream contribution platform or repository is modified.
+
+The optional `coverage.comparison` is a bounded source-reading result, separate
+from a compiled coverage certificate or a Lean verification receipt. It retains
+`covered`, `partial`, `not_found_in_scope` or `undetermined`, actual source/library
+pins, exact declaration links and source hashes, query/review digests, the check
+date and explicit search limits. It requires `external: checked`; covered/partial
+readings require actual returned declarations. Raw comparison arguments, private
+review and provider logs remain outside the public projection. Catalog joins the
+original saved query receipt before emitting this block. Complete source coverage
+moves a unified packet to reference data, preserving its original paper role and
+statement; it does not create or reassign proof credit.
