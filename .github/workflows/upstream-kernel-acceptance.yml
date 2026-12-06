@@ -6,15 +6,15 @@ permissions:
   contents: read
 jobs:
   proof:
-    name: D5 / ${{ matrix.ref }}
+    name: Kernel / ${{ matrix.ref }}
     runs-on: ubuntu-24.04
     timeout-minutes: 80
     strategy:
       fail-fast: false
       matrix:
-        ref: [dev, 542ba53d78db1c99f9c4a762387f84c94f533b72]
+        ref: [disabled, omega-dev, d5-dev, 542ba53d78db1c99f9c4a762387f84c94f533b72]
     env:
-      CHECKER_SHA: cd0582257e5b5124759ccbe4026e07bd1a9f6587
+      CHECKER_SHA: 2a350255490506a8b380f4214a3e796b6912f0d2
       SELECTED_REF: ${{ matrix.ref }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -42,17 +42,28 @@ jobs:
           base=$(cat "$evidence/base")
           head=$(cat "$evidence/head")
           "$harness" paper-fork-input "$evidence/topic" "$base" "$head" "$CHECKER_SHA" "$evidence/input.json"
-          upstream=$(jq -er '.upstream.revision' "$evidence/input.json")
+          if [ "$SELECTED_REF" = disabled ]; then
+            jq -e '.upstream_mode == "disabled" and .upstream == null' "$evidence/input.json"
+            upstream=disabled
+          else
+            jq -e '.upstream_mode == "trureturing"' "$evidence/input.json"
+            upstream=$(jq -er '.upstream.revision' "$evidence/input.json")
+          fi
           "$harness" paper-plan "$evidence/topic" "$evidence/event.json" "$CHECKER_SHA" "$evidence/plan.json" "$upstream"
-          jq -e --arg pin "$upstream" '.shards[0].upstream.revision == $pin' "$evidence/plan.json"
+          jq -e --arg binding "$upstream" '.shards[0] |
+            if $binding == "disabled" then .upstream_mode == "disabled" and .upstream == null
+            else .upstream_mode == "trureturing" and .upstream.revision == $binding end' "$evidence/plan.json"
           "$harness" paper-foundation "$evidence/topic" "$base" "$RUNNER_TEMP/image" "$evidence/plan.json"
           cp -r "$RUNNER_TEMP/image/environment" "$evidence/"
       - name: Build the actual pinned Mathlib base and resolved library environment
         run: |
           set -euo pipefail
-          test -d "$RUNNER_TEMP/image/mathlib/environment"
-          docker build -f checker/sdk/proof-harness/templates/Dockerfile -t mathesis-proof-environment "$RUNNER_TEMP/image/mathlib"
-          docker build -f checker/sdk/proof-harness/templates/paper/Dockerfile -t mathesis-proof-environment "$RUNNER_TEMP/image"
+          baseline="$RUNNER_TEMP/image"
+          if [ "$SELECTED_REF" != disabled ]; then baseline="$baseline/mathlib"; fi
+          docker build -f checker/sdk/proof-harness/templates/Dockerfile -t mathesis-proof-environment "$baseline"
+          if [ "$SELECTED_REF" != disabled ]; then
+            docker build -f checker/sdk/proof-harness/templates/paper/Dockerfile -t mathesis-proof-environment "$RUNNER_TEMP/image"
+          fi
       - name: Configure the offline Comparator sandbox
         run: bash checker/sdk/proof-harness/templates/configure-sandbox.sh
       - name: Verify the exact statement and require compiler evidence for the upstream theorem
@@ -72,10 +83,18 @@ jobs:
           "$harness" paper-aggregate "$evidence/plan.json" "$evidence/result/receipt.json" | tee "$evidence/outcome"
           test "$(cat "$evidence/outcome")" = proved
           test -s "$evidence/result/kernel.log"
+          if [ "$SELECTED_REF" = disabled ]; then
+            jq -e '.receipt.verdict == "proved" and .receipt.library_use == null' "$evidence/result/receipt.json"
+            exit 0
+          fi
           revision=$(jq -er '.shards[0].upstream.revision' "$evidence/plan.json")
-          jq -e --arg pin "$revision" \
-            '.receipt.library_use | .complete and any(.libraries[]; .name == "trureturing" and .revision == $pin)
-             and any(.declarations[]; .name == "D5.S3.Arith.Lattices.Klartag.neg_sq_half_add_mul")' "$evidence/result/receipt.json"
+          jq -e --arg revision "$revision" '.upstream_revision == $revision' "$evidence/result/receipt.json"
+          case "$SELECTED_REF" in
+            omega-dev) declaration="Omega.Nat.square_mul" ;;
+            d5-dev) declaration="D5.S3.Arith.EuclidLemma.euclid_prime_dvd_mul" ;;
+            *) declaration="D5.S3.Arith.Lattices.Klartag.neg_sq_half_add_mul" ;;
+          esac
+          jq -e --arg name "$declaration" '.receipt.library_use | .complete and any(.declarations[]; .name == $name)' "$evidence/result/receipt.json"
       - name: Archive original proof evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02

@@ -15,6 +15,14 @@ name = "fixture/paper"
 target_id = "library-demo"
 target = library["target"]
 source = "Synthetic engineering fixture. No contribution credit. For all real y and b, completing the square gives -y²/2 + b*y = -(y-b)²/2 + b²/2.\n"
+if selected_ref == "omega-dev":
+    target = "import Mathlib\ndef wishpool_target_prop : Prop := ∀ a k : Nat, (a*k)*(a*k) = (a*a)*(k*k)\n"
+    source = "For natural numbers a and k, the square of a product equals the product of their squares. Synthetic fixture without research credit.\n"
+elif selected_ref == "d5-dev":
+    target = ("import Mathlib\ndef wishpool_target_prop : Prop := ∀ (p a b : Nat), "
+              "(2 ≤ p ∧ (∀ m : Nat, (∃ k : Nat, p = m * k) → m = 1 ∨ m = p)) → "
+              "(∃ k : Nat, a * b = p * k) → (∃ k : Nat, a = p * k) ∨ (∃ k : Nat, b = p * k)\n")
+    source = "For a natural number p of at least two with only one and itself as divisors, divisibility of a product by p implies divisibility of one of the two natural factors. Synthetic fixture without contribution credit.\n"
 def hash_text(s):
     return hashlib.sha256(s.encode()).hexdigest()
 def packed(value):
@@ -37,10 +45,16 @@ subprocess.run([checker,"paper-init",topic,name,"main",revision,"mathlib","--for
 registry=json.loads((topic/"lean/targets.json").read_text())
 original={"revision":source_commit,"path":"source.md","sha256":hash_text(source),"locator":"Complete synthetic statement","authors":["Engineering fixture"],"prior_credit":"No contribution credit. Synthetic example of the upstream verifier."}
 scope={"source_sha256":hash_text(source),"target_digest":hash_text(target),"preparer":"synthetic-proposal-fixture","reviewer":"synthetic-audit-fixture","domains":"The variables y and b range over all real numbers.","boundary_cases":"The real variables can be zero or equal.","nonvacuity":"There are real arguments with distinct values.","dependencies":"Mathlib real arithmetic and equality.","correspondence":{"reviewer":"synthetic-audit-fixture","source_statement":source,"definitions":"The square and division are the real operations.","hypotheses":"There are no additional constraints on the two real arguments.","conclusion":"Complete the square to obtain the displayed equality.","correspondence":"Both the synthetic source and the target quantify over the same two real arguments.","scope":"Synthetic engineering fixture without publication or contributor credit."}}
-row={"kind":"written-result","state":"ready","source":original,"target_digest":hash_text(target),"reading":{l:{"title":"Completing a square","statement":source,"value":"It exercises the resolver and the existing kernel verifier."} for l in ("en","zh")},"review":scope.copy()}
+if selected_ref in {"omega-dev","d5-dev"}:
+    scope["domains"]="All of the variables range over the natural numbers."
+    scope["nonvacuity"]="The domain contains natural numbers such as two, three and four."
+    scope["dependencies"]="The fixed target uses natural-number arithmetic, equality and quantifiers."
+    scope["boundary_cases"]="The original universally quantified statement covers zero-valued factors."
+    scope["correspondence"].update(source_statement=source,definitions="All multiplication and order relations are on natural numbers.", hypotheses=source, conclusion=source,correspondence="The Lean target is the literal quantified natural-number statement in the synthetic source.")
+row={"kind":"written-result","state":"ready","source":original,"target_digest":hash_text(target),"reading":{l:{"title":"Synthetic kernel acceptance","statement":source,"value":"It exercises the resolver and the existing kernel verifier."} for l in ("en","zh")},"review":scope.copy()}
 proposal={"schema":"mathesis.paper-target-proposal.v1","repository":name,"target_id":target_id,"source_digest":hash_text(source),"source":original,"kind":row["kind"],"producer_operation":scope["preparer"],"target":{"state":"preparing","lean":target,"target_digest":hash_text(target)},"environment":registry["environment"],"sources":{"source.md":{"sha256":hash_text(source)}},"clauses":[{"id":"whole","source":"source.md","excerpt":source,"lean_fragment":"wishpool_target_prop"}],"review_scope":scope,"reading":{l:{f:source for f in ("title","statement","motivation","contribution","credit")} for l in ("en","zh")}}
 proposal_bytes=packed(proposal)
-audit={"schema":"mathesis.paper-target-audit.v1","repository":name,"target_id":target_id,"source_digest":hash_text(source),"proposal_digest":hash_text(proposal_bytes),"reviewer_operation":scope["reviewer"],"disposition":"supported","omitted_source_clauses":[],"source_completeness_argument":"The fixture covers both variables and the complete equality, with multiplication, the real exponents and both divisions by two.","clauses":[{"clause":"whole","verdict":"matches",**{k:source for k in ("quantifiers","definitions","hypotheses","conclusion","boundary_cases","nonvacuity","dependencies","scope_and_credit")}}]}
+audit={"schema":"mathesis.paper-target-audit.v1","repository":name,"target_id":target_id,"source_digest":hash_text(source),"proposal_digest":hash_text(proposal_bytes),"reviewer_operation":scope["reviewer"],"disposition":"supported","omitted_source_clauses":[],"source_completeness_argument":source*2,"clauses":[{"clause":"whole","verdict":"matches",**{k:source for k in ("quantifiers","definitions","hypotheses","conclusion","boundary_cases","nonvacuity","dependencies","scope_and_credit")}}]}
 audit_bytes=packed(audit)
 save("lean/preparation/"+target_id+"/proposal.json",proposal_bytes)
 save("lean/preparation/"+target_id+"/audit.json",audit_bytes)
@@ -50,7 +64,16 @@ save("lean/targets.json",packed(registry))
 save("lean/targets/"+target_id+"/Target.lean",target)
 base=commit("Create synthetic fixed target and its fixture inputs")
 proof=library["solution"]
-if selected_ref != "dev":
+if selected_ref == "disabled":
+    proof = "import Target\ntheorem wishpool_solution : wishpool_target_prop := by\n  intro y b\n  ring\n"
+elif selected_ref == "omega-dev":
+    proof = ("-- trureturing-ref: dev\nimport Target\nimport OmegaMath.Data.Nat\n"
+             "theorem wishpool_solution : wishpool_target_prop := Omega.Nat.square_mul\n")
+elif selected_ref == "d5-dev":
+    proof = ("-- trureturing-ref: dev\nimport Target\nimport D5.S3.Arith.EuclidLemma\n"
+             "theorem wishpool_solution : wishpool_target_prop :=\n"
+             "  fun p a b hp h => D5.S3.Arith.EuclidLemma.euclid_prime_dvd_mul (Omega.Nat.prime_def.mpr hp) h\n")
+else:
     proof=f"-- trureturing-ref: {selected_ref}\n"+proof
 save("lean/proofs/"+target_id+"/Solution.lean",proof)
 head=commit("Call the published D5 theorem")
