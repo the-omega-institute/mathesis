@@ -126,7 +126,7 @@ pub(crate) fn gated_workflow(revision: &str) -> String {
 
 fn gated_publisher(revision: &str) -> String {
     const STEPS: &str = "    steps:\n";
-    const GUARDED_STEP: &str = "      - if: github.event_name != 'workflow_run' || steps.origin.outputs.produced == 'true'\n        ";
+    const GUARDED_STEP: &str = "      - if: github.event_name == 'workflow_dispatch' || steps.origin.outputs.produced == 'true'\n        ";
     let (publisher, steps) = include_str!("../../templates/paper/publish.yml")
         .split_once(STEPS)
         .expect("the paper publisher contains its steps");

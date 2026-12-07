@@ -224,7 +224,13 @@ pinned checker and original Actions run attempt. Mathesis opens the public
 proof action after validating that release and the published archive edition.
 A parentless generated repository can still carry its template's empty registry.
 When GitHub identifies that template as its source, the publisher validates the
-original empty elaboration and finishes without a release. A foreign registry
+original empty elaboration and finishes without a release. With fork prechecks enabled,
+the initial push first checks the original commit and generating template. An
+empty copy skips the Lean job. A successful maintenance PR keeps its original
+workflow artifact. The completion publisher starts building the Rust publisher
+for a PR after the exact proof step and artifact upload both succeed. A merged
+maintenance PR with a complete proof-free file list skips the publisher build.
+A foreign registry
 with targets or at a later commit requires admitted location continuity.
 Maintenance elaboration carries zero proof credit. The original run and attempt
 can recover an interrupted release via the `elaboration_run` and

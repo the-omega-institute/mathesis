@@ -19,6 +19,40 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  initial:
+    name: Inspect initial paper registry
+    if: >-
+      github.event_name == 'push' && github.event.created && !github.event.repository.fork &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      empty_copy: ${{ steps.registry.outputs.empty_copy }}
+    steps:
+      - id: registry
+        name: Identify an empty copy of the generating template
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          # The registry is data at the push SHA. Only a parentless copy still
+          # naming its generating template can omit the environment smoke test.
+          gh api "repos/$GITHUB_REPOSITORY/contents/lean/targets.json?ref=$GITHUB_SHA" \
+            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/registry.json"
+          gh api "repos/$GITHUB_REPOSITORY" > "$RUNNER_TEMP/repository.json"
+          gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" > "$RUNNER_TEMP/commit.json"
+          empty_copy=$(jq -n --slurpfile r "$RUNNER_TEMP/registry.json" \
+            --slurpfile repo "$RUNNER_TEMP/repository.json" --slurpfile c "$RUNNER_TEMP/commit.json" \
+            --arg name "$GITHUB_REPOSITORY" --argjson id "$GITHUB_REPOSITORY_ID" \
+            --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
+              $repo[0].id == $id and $repo[0].full_name == $name and
+              $repo[0].template_repository.is_template == true and
+              $r[0].repository == $repo[0].template_repository.full_name and $r[0].repository != $name and
+              $r[0].schema == "mathesis.paper-targets.v1" and $r[0].branch == $branch and
+              $r[0].harness_revision == "__HARNESS_REVISION__" and $r[0].targets == {} and
+              $c[0].sha == $sha and $c[0].parents == []')
+          echo "empty_copy=$empty_copy" >> "$GITHUB_OUTPUT"
   admission:
     name: Fork proof admission
     if: >-
@@ -72,12 +106,12 @@ jobs:
           test "$ADMITTED" = true
   check:
     name: Paper contribution checks
-    needs: admission
+    needs: [initial, admission]
     env:
       FORK_PROOF_ADMITTED: ${{ needs.admission.outputs.admitted }}
       FORK_UPSTREAM_BINDING: ${{ needs.admission.outputs.upstream_binding }}
     if: >-
-      !cancelled() &&
+      !cancelled() && needs.initial.result != 'failure' && needs.initial.outputs.empty_copy != 'true' &&
       ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
       ((github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id && github.event.action != 'edited') ||
       (needs.admission.result == 'success' && needs.admission.outputs.admitted == 'true'))) ||
