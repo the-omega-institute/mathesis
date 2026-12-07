@@ -20,39 +20,47 @@ concurrency:
 
 jobs:
   initial:
-    name: Inspect initial paper registry
+    name: Inspect publication registry
     if: >-
-      github.event_name == 'push' && github.event.created && !github.event.repository.fork &&
+      github.event_name == 'push' && !github.event.repository.fork && !github.event.deleted &&
       github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
-      empty_copy: ${{ steps.registry.outputs.empty_copy }}
+      preparation: ${{ steps.registry.outputs.preparation }}
     steps:
       - id: registry
-        name: Identify an empty copy of the generating template
+        name: Identify a generated publication awaiting source review
         env:
           GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          CREATED: ${{ github.event.created }}
         run: |
           set -euo pipefail
-          # The registry is data at the push SHA. Only a parentless copy still
-          # naming its generating template can omit the environment smoke test.
-          gh api "repos/$GITHUB_REPOSITORY/contents/lean/targets.json?ref=$GITHUB_SHA" \
-            -H 'Accept: application/vnd.github.raw+json' > "$RUNNER_TEMP/registry.json"
-          gh api "repos/$GITHUB_REPOSITORY" > "$RUNNER_TEMP/repository.json"
-          gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" > "$RUNNER_TEMP/commit.json"
-          empty_copy=$(jq -n --slurpfile r "$RUNNER_TEMP/registry.json" \
-            --slurpfile repo "$RUNNER_TEMP/repository.json" --slurpfile c "$RUNNER_TEMP/commit.json" \
-            --arg name "$GITHUB_REPOSITORY" --argjson id "$GITHUB_REPOSITORY_ID" \
-            --arg sha "$GITHUB_SHA" --arg branch "$GITHUB_REF_NAME" '
-              $repo[0].id == $id and $repo[0].full_name == $name and
-              $repo[0].template_repository.is_template == true and
-              $r[0].repository == $repo[0].template_repository.full_name and $r[0].repository != $name and
-              $r[0].schema == "mathesis.paper-targets.v1" and $r[0].branch == $branch and
-              $r[0].harness_revision == "__HARNESS_REVISION__" and $r[0].targets == {} and
-              $c[0].sha == $sha and $c[0].parents == []')
-          echo "empty_copy=$empty_copy" >> "$GITHUB_OUTPUT"
+          # All reads are bound to the event's commits. An unavailable or ambiguous
+          # input retains the full verification job.
+          registry() {
+            gh api "repos/$GITHUB_REPOSITORY/contents/lean/targets.json?ref=$1" -H 'Accept: application/vnd.github.raw+json'
+          }
+          if ! registry "$GITHUB_SHA" > "$RUNNER_TEMP/current.json" ||
+             ! jq -e '.targets == {} or ([.targets[].state] == ["preparing"])' "$RUNNER_TEMP/current.json" >/dev/null; then
+            exit 0
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY" > "$RUNNER_TEMP/repository.json" ||
+             ! gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA?per_page=100" > "$RUNNER_TEMP/commit.json"; then
+            exit 0
+          fi
+          echo null > "$RUNNER_TEMP/previous.json"
+          if [[ "$CREATED" != true ]] && ! registry "$BEFORE" > "$RUNNER_TEMP/previous.json"; then
+            exit 0
+          fi
+          preparation=$(jq -nr --slurpfile current "$RUNNER_TEMP/current.json" --slurpfile previous "$RUNNER_TEMP/previous.json" \
+            --slurpfile repo "$RUNNER_TEMP/repository.json" --slurpfile commit "$RUNNER_TEMP/commit.json" \
+            --slurpfile event "$GITHUB_EVENT_PATH" '
+              __PUBLICATION_FILTER__
+              initial_publication($current[0]; $previous[0]; $repo[0]; $commit[0]; $event[0]; "__HARNESS_REVISION__")') || exit 0
+          echo "preparation=$preparation" >> "$GITHUB_OUTPUT"
   admission:
     name: Fork proof admission
     if: >-
@@ -111,7 +119,7 @@ jobs:
       FORK_PROOF_ADMITTED: ${{ needs.admission.outputs.admitted }}
       FORK_UPSTREAM_BINDING: ${{ needs.admission.outputs.upstream_binding }}
     if: >-
-      !cancelled() && needs.initial.result != 'failure' && needs.initial.outputs.empty_copy != 'true' &&
+      !cancelled() && needs.initial.outputs.preparation != 'true' &&
       ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
       ((github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id && github.event.action != 'edited') ||
       (needs.admission.result == 'success' && needs.admission.outputs.admitted == 'true'))) ||
