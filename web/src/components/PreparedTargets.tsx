@@ -28,6 +28,94 @@ const TEMPLATE_ROLES: Record<PreparedTargetTemplate['role'], string> = {
   other_result: 'Other result',
   open_question: 'Open problem',
 };
+const PRIORITIES: Record<PreparedPaperTarget['selection']['priority'], string> = {
+  start_here: 'Start here',
+  next: 'Build on earlier results',
+  deep: 'Larger undertaking',
+};
+
+function TargetRow({ row }: { row: PreparedPaperTarget }) {
+  const locale = useLocale();
+  const reading = targetReading(row, locale);
+  const check = row.template?.lean_check;
+  const dependencies = row.selection.dependencies;
+  const unresolved = dependencies.filter((dependency) => !dependency.target_identity).length;
+  return (
+    <li className="prepared-target-row">
+      <div className="prepared-target-main">
+        <p className="prepared-target-kind">
+          {t(row.target.kind === 'open-question' ? 'Open problem' : 'Written result')}
+          {row.template ? ` · ${t(TEMPLATE_ROLES[row.template.role])}` : ''}
+        </p>
+        <Link
+          className="formalization-request-heading"
+          to={{ kind: 'formalizations', view: 'list', prepared: row.identity }}
+        >
+          <InlineLatex source={reading.title} />
+        </Link>
+        <div className="formalization-request-value">
+          <Markdown text={reading.motivation} skipHtml literalRelativeLinks />
+        </div>
+        <p className="prepared-target-source">
+          <Link to={{ kind: 'paper', record: row.work, version: String(row.version) }}>
+            {t('Source paper')}
+          </Link>
+          {' · '}
+          {t('Version {version}', { version: row.version })}
+          <span className="prepared-target-authors">
+            {' · '}
+            {row.source.authors.join(', ')}
+          </span>
+        </p>
+      </div>
+      <dl className="prepared-target-facts">
+        <div>
+          <dt>{t('Priority')}</dt>
+          <dd>{t(PRIORITIES[row.selection.priority])}</dd>
+        </div>
+        <div>
+          <dt>{t('Lean statement')}</dt>
+          <dd
+            className={check?.state === 'passed' ? 'prepared-check-passed' : 'muted'}
+            title={
+              check?.state === 'passed'
+                ? t('checked on {date}', { date: check.checked_at.slice(0, 10) })
+                : undefined
+            }
+          >
+            {t(check?.state === 'passed' ? 'Compiles' : 'Check pending')}
+          </dd>
+        </div>
+        <div>
+          <dt>{t('Dependencies')}</dt>
+          <dd>
+            {dependencies.length
+              ? t('{count} prerequisites', { count: dependencies.length })
+              : t('None listed')}
+            {unresolved ? (
+              <span className="muted">
+                {' '}
+                · {t('{count} not yet prepared', { count: unresolved })}
+              </span>
+            ) : null}
+          </dd>
+        </div>
+      </dl>
+      {row.template?.coverage.comparison ? (
+        <p className="prepared-target-coverage">
+          {t(
+            {
+              covered: 'Covered by the inspected declarations',
+              partial: 'Partially covered by the inspected declarations',
+              not_found_in_scope: 'No coverage found in the inspected sources',
+              undetermined: 'Coverage undetermined in the inspected sources',
+            }[row.template.coverage.comparison.relation],
+          )}
+        </p>
+      ) : null}
+    </li>
+  );
+}
 
 function TemplateSummary({
   template,
@@ -71,13 +159,15 @@ function TemplateSummary({
             : t('Lean statement check pending')}
         </span>
       </p>
-      <p className="muted">
-        {template.coverage.external === 'not_checked'
-          ? t(
-              "New relative to this paper repository's targets; external libraries not yet checked.",
-            )
-          : t("New relative to this paper repository's targets; external libraries checked.")}
-      </p>
+      {!template.coverage.comparison ? (
+        <p className="muted">
+          {template.coverage.external === 'not_checked'
+            ? t(
+                "New relative to this paper repository's targets; external libraries not yet checked.",
+              )
+            : t("New relative to this paper repository's targets; external libraries checked.")}
+        </p>
+      ) : null}
       {template.coverage.comparison ? (
         <div>
           <p>
@@ -123,7 +213,7 @@ function TemplateSummary({
   );
 }
 
-function Entry({ row, detail = false }: { row: PreparedPaperTarget; detail?: boolean }) {
+function Entry({ row }: { row: PreparedPaperTarget }) {
   const locale = useLocale();
   const [packageError, setPackageError] = useState(false);
   const [downloading, setDownloading] = useState(false);
@@ -163,18 +253,11 @@ function Entry({ row, detail = false }: { row: PreparedPaperTarget; detail?: boo
       setDownloading(false);
     }
   };
-  const path = { kind: 'formalizations' as const, view: 'list' as const, prepared: row.identity };
   return (
     <article className="formalization-request-card">
-      {detail ? (
-        <h1>
-          <InlineLatex source={reading.title} />
-        </h1>
-      ) : (
-        <Link className="formalization-request-heading" to={path}>
-          <InlineLatex source={reading.title} />
-        </Link>
-      )}
+      <h1>
+        <InlineLatex source={reading.title} />
+      </h1>
       <p className="entry-meta">
         {t(
           row.target.kind === 'open-question' ? 'Open mathematical question' : 'Statement prepared',
@@ -183,93 +266,125 @@ function Entry({ row, detail = false }: { row: PreparedPaperTarget; detail?: boo
         <Link to={{ kind: 'paper', record: row.work, version: String(row.version) }}>
           {t('Source paper')}
         </Link>
+        {' · '}
+        {t('Version {version}', { version: row.version })}
       </p>
-      {row.template ? <TemplateSummary template={row.template} detail={detail} /> : null}
+      {row.template ? <TemplateSummary template={row.template} detail /> : null}
       <Markdown text={reading.motivation} skipHtml literalRelativeLinks />
-      {detail ? (
-        <div className="formalization-request-detail">
-          <h2>{t('The result to formalize')}</h2>
-          <Markdown text={reading.statement} skipHtml literalRelativeLinks />
-          <h2>{t('Why formalize this result')}</h2>
-          <Markdown text={reading.contribution} skipHtml literalRelativeLinks />
-          <p>
-            {t(
-              'You can read or download this proposed statement. Proof submissions open once its Lean statement has been checked.',
-            )}
-          </p>
-          <p>
-            <button type="button" className="text-button" onClick={() => downloadTarget(row)}>
-              {t('Download Lean target')}
-            </button>
-            {' · '}
-            {packagePath ? (
-              <>
-                <button
-                  type="button"
-                  className="text-button"
-                  disabled={downloading}
-                  onClick={downloadPackage}
-                >
-                  {t('Download target package')}
-                </button>
-                {' · '}
-              </>
-            ) : null}
-            <Link to={{ kind: 'learn_lean' }}>{t('Learn Lean')}</Link>
-          </p>
-          {packageError ? (
-            <p role="alert">{t('The target package could not be verified. Please try again.')}</p>
+      <div className="formalization-request-detail">
+        <h2>
+          {t(
+            row.target.kind === 'open-question'
+              ? 'The problem to solve'
+              : 'The result to formalize',
+          )}
+        </h2>
+        <Markdown text={reading.statement} skipHtml literalRelativeLinks />
+        <h2>
+          {t(
+            row.target.kind === 'open-question'
+              ? 'Why solve this problem'
+              : 'Why formalize this result',
+          )}
+        </h2>
+        <Markdown text={reading.contribution} skipHtml literalRelativeLinks />
+        <p>
+          {t(
+            'Download this target for your Lean project or downstream proof service. Compilation checks the statement; a complete proof is a separate step.',
+          )}
+        </p>
+        <p>
+          <button type="button" className="text-button" onClick={() => downloadTarget(row)}>
+            {t('Download Lean target')}
+          </button>
+          {' · '}
+          {packagePath ? (
+            <>
+              <button
+                type="button"
+                className="text-button"
+                disabled={downloading}
+                onClick={downloadPackage}
+              >
+                {t('Download target package')}
+              </button>
+              {' · '}
+            </>
           ) : null}
+          <Link to={{ kind: 'learn_lean' }}>{t('Learn Lean')}</Link>
+        </p>
+        {packageError ? (
+          <p role="alert">{t('The target package could not be verified. Please try again.')}</p>
+        ) : null}
+        <p>
+          {t(
+            'Use the fixed statement with your editor or AI. Its Lean environment and complete source are included below.',
+          )}
+        </p>
+        <details>
+          <summary>{t('Complete Lean statement and assumptions')}</summary>
+          <pre className="lean-source">
+            <code>{row.target.lean}</code>
+          </pre>
+          <p>{row.target.environment.lean_toolchain}</p>
           <p>
-            {t(
-              'Use the fixed statement with your editor or AI. Its Lean environment and complete source are included below.',
-            )}
+            Mathlib <code>{row.target.environment.mathlib_revision}</code>
           </p>
-          <details>
-            <summary>{t('Complete Lean statement and assumptions')}</summary>
-            <pre className="lean-source">
-              <code>{row.target.lean}</code>
-            </pre>
-            <p>{row.target.environment.lean_toolchain}</p>
-            <p>
-              Mathlib <code>{row.target.environment.mathlib_revision}</code>
-            </p>
-          </details>
-          <details>
-            <summary>{t('Mathematical source and prior work')}</summary>
-            <p>
-              <ExternalLink href={row.source.reading?.pdf_url ?? row.source.url}>
-                {t('Read the original manuscript')}
-              </ExternalLink>
-            </p>
-            <Markdown text={reading.credit} skipHtml literalRelativeLinks />
-          </details>
+        </details>
+        <details>
+          <summary>{t('Mathematical source and prior work')}</summary>
+          <p>
+            <ExternalLink href={row.source.reading?.pdf_url ?? row.source.url}>
+              {t('Read the original manuscript')}
+            </ExternalLink>
+          </p>
+          <Markdown text={reading.credit} skipHtml literalRelativeLinks />
+        </details>
+        <section className="prepared-target-dependencies">
+          <h2>{t('Results to build on')}</h2>
+          <p className="entry-meta">{t(PRIORITIES[row.selection.priority])}</p>
+          <Markdown
+            text={row.selection.reason[locale === 'zh' ? 'zh' : 'en']}
+            skipHtml
+            literalRelativeLinks
+          />
           {row.selection.dependencies.length ? (
-            <details>
-              <summary>{t('Results to build on')}</summary>
-              <ul>
-                {row.selection.dependencies.map((dependency) => (
-                  <li key={dependency.entry_id}>
-                    {dependency.target_identity ? (
-                      <Link
-                        to={{
-                          kind: 'formalizations',
-                          view: 'list',
-                          prepared: dependency.target_identity,
-                        }}
-                      >
-                        {dependency.entry_id}
-                      </Link>
-                    ) : (
-                      dependency.entry_id
-                    )}
-                  </li>
-                ))}
-              </ul>
-            </details>
-          ) : null}
-        </div>
-      ) : null}
+            <ul>
+              {row.selection.dependencies.map((dependency) => (
+                <li key={dependency.entry_id}>
+                  {dependency.target_identity ? (
+                    <Link
+                      to={{
+                        kind: 'formalizations',
+                        view: 'list',
+                        prepared: dependency.target_identity,
+                      }}
+                    >
+                      {dependency.entry_id}
+                    </Link>
+                  ) : (
+                    <>
+                      {dependency.entry_id}{' '}
+                      <span className="muted">· {t('Target preparation pending')}</span>
+                    </>
+                  )}
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="muted">
+              {t(
+                'No target dependencies are listed. See the template for mathematical prerequisites.',
+              )}
+            </p>
+          )}
+          <p className="small muted">
+            {t(
+              'These are preparation prerequisites. Verified Lean proof dependencies are recorded separately.',
+            )}
+          </p>
+        </section>
+      </div>
     </article>
   );
 }
@@ -287,7 +402,7 @@ export function PreparedTargetDetail({ identity }: { identity: string }) {
         </Link>
       </p>
       <Async state={data.state} onRetry={data.reload}>
-        {(row) => <Entry row={row} detail />}
+        {(row) => <Entry row={row} />}
       </Async>
     </section>
   );
@@ -304,58 +419,150 @@ export function PreparedTargets({
 }) {
   const api = useApi();
   const [query, setQuery] = useState(initialQuery);
-  const [before, setBefore] = useState<string>();
+  const [draft, setDraft] = useState(initialQuery);
+  const [kind, setKind] = useState<PreparedPaperTarget['target']['kind'] | ''>('');
+  const [priority, setPriority] = useState<PreparedPaperTarget['selection']['priority'] | ''>('');
+  const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
+  const before = cursors[cursors.length - 1];
   const data = useAsync(
     useCallback(
       (signal: AbortSignal) =>
         api.preparedTargets(
-          { work, version, q: query || undefined, limit: 100, before },
+          {
+            work,
+            version,
+            q: query || undefined,
+            kind: kind || undefined,
+            priority: priority || undefined,
+            limit: 25,
+            before,
+          },
           { signal },
         ),
-      [api, work, version, query, before],
+      [api, work, version, query, kind, priority, before],
     ),
   );
   if (work && !before && data.state.status === 'ok' && !data.state.value.items.length) return null;
   return (
     <section className="formalization-requests" aria-label={t('Paper formalization targets')}>
-      <h2>{t('Paper formalization targets')}</h2>
+      <h2 className={!work ? 'visually-hidden' : undefined}>{t('Paper formalization targets')}</h2>
       {!work ? (
-        <label>
-          {t('Search targets')}{' '}
-          <input
-            type="search"
-            value={query}
-            onChange={(event) => {
-              setQuery(event.target.value);
-              setBefore(undefined);
+        <>
+          <form
+            className="prepared-target-filters"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setQuery(draft.trim());
+              setCursors([undefined]);
             }}
-          />
-        </label>
+          >
+            <label className="prepared-target-search">
+              {t('Search targets')}{' '}
+              <input
+                type="search"
+                value={draft}
+                onChange={(event) => setDraft(event.target.value)}
+              />
+            </label>
+            <label>
+              {t('Statement kind')}
+              <select
+                aria-label={t('Statement kind')}
+                value={kind}
+                onChange={(event) => {
+                  setKind(event.target.value as typeof kind);
+                  setCursors([undefined]);
+                }}
+              >
+                <option value="">{t('All statements')}</option>
+                <option value="written-result">{t('Written results')}</option>
+                <option value="open-question">{t('Open problems')}</option>
+              </select>
+            </label>
+            <label>
+              {t('Priority')}
+              <select
+                aria-label={t('Priority')}
+                value={priority}
+                onChange={(event) => {
+                  setPriority(event.target.value as typeof priority);
+                  setCursors([undefined]);
+                }}
+              >
+                <option value="">{t('All priorities')}</option>
+                {Object.entries(PRIORITIES).map(([value, label]) => (
+                  <option key={value} value={value}>
+                    {t(label)}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <button type="submit">{t('Search')}</button>
+          </form>
+          <p className="small muted prepared-target-note">
+            {t('Statement compilation and proof completion are recorded separately.')}
+          </p>
+        </>
       ) : null}
       <Async state={data.state} onRetry={data.reload}>
         {(page) => {
           const rows = page.items;
           return (
             <>
-              {rows.map((row) => (
-                <Entry key={row.identity} row={row} />
-              ))}
+              {rows.length ? (
+                <>
+                  <p className="small muted prepared-target-page-count">
+                    {t('{count} targets on this page', { count: rows.length })}
+                  </p>
+                  <ul className="prepared-target-list">
+                    {rows.map((row) => (
+                      <TargetRow key={row.identity} row={row} />
+                    ))}
+                  </ul>
+                </>
+              ) : null}
               {!rows.length ? (
                 <p className="muted">{t('No prepared targets match this selection.')}</p>
               ) : null}
-              {page.next_before ? (
-                <button type="button" onClick={() => setBefore(page.next_before!)}>
-                  {t('More targets')}
-                </button>
-              ) : null}
+              <div className="prepared-target-pagination">
+                {before ? (
+                  <button type="button" onClick={() => setCursors(cursors.slice(0, -1))}>
+                    {t('Previous page')}
+                  </button>
+                ) : null}
+                {page.next_before ? (
+                  <button type="button" onClick={() => setCursors([...cursors, page.next_before!])}>
+                    {t('More targets')}
+                  </button>
+                ) : null}
+              </div>
             </>
           );
         }}
       </Async>
       {before ? (
-        <button type="button" onClick={() => setBefore(undefined)}>
+        <button type="button" className="text-button" onClick={() => setCursors([undefined])}>
           {t('First page')}
         </button>
+      ) : null}
+      {!work ? (
+        <div className="small prepared-target-data">
+          <details>
+            <summary>{t('About these targets')}</summary>
+            <p>
+              {t(
+                'Each entry includes its source version, full statement, motivation, dependencies and Lean target. Open problems and written results keep their own status.',
+              )}
+            </p>
+          </details>
+          <p>
+            <a href="/api/v1/propositions/export" download="mathesis-propositions.json">
+              {t('Download proposition data')}
+            </a>
+            {' · '}
+            <a href="/api/v1/propositions/openapi.json">{t('Data API')}</a>
+          </p>
+        </div>
       ) : null}
     </section>
   );

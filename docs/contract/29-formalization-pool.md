@@ -2,7 +2,16 @@
 
 Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding.
 
-The formalization list and Lean contribution entry read the shared request
+Formalizations defaults to a compact, paginated list of prepared paper targets.
+Each row shows the source version, statement kind, priority, listed preparation
+prerequisites and exact-target Lean statement check. Full templates, credit,
+coverage limits and unresolved prerequisite identities remain in the detail.
+Compilation is separate from proof completion; listed preparation prerequisites
+are not verified Lean proof dependencies. Search, kind and priority filters use
+the existing prepared-target API before pagination. The existing library graph
+is available through the explicit graph view, preserving focused graph links.
+
+The separate shared-request list and Lean contribution entry read the shared request
 snapshot. Users can filter open, claimed and merged requests and read each
 request's Markdown, mathematical notation, discussion and contribution evidence
 inside Mathesis. Task titles and leaderboard request numbers use stable in-site

@@ -77,7 +77,7 @@ it('links a prepared mathematical target to its exact paper version and stable d
     'href',
     '/papers/example-paper?version=2',
   );
-  expect(screen.getByText(/Statement prepared/)).toBeVisible();
+  expect(screen.getByText('Check pending')).toBeVisible();
   expect(list).toHaveBeenCalledWith(
     expect.objectContaining({ work: row.work, version: 2 }),
     expect.anything(),
@@ -185,6 +185,63 @@ const template: NonNullable<PreparedPaperTarget['template']> = {
     checked_at: '2026-12-01T00:00:00Z',
   },
 };
+
+it('filters before pagination and resets the cursor when the kind or priority changes', async () => {
+  const list = vi.fn(async () => ({ items: [{ ...row, template }], next_before: row.identity }));
+  renderWithApp(<PreparedTargets />, fakeApi({ preparedTargets: list }));
+  expect(await screen.findByText('Compiles')).toBeVisible();
+  expect(screen.queryByText('Defs text')).not.toBeInTheDocument();
+  await userEvent.click(screen.getByRole('button', { name: 'More targets' }));
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ before: row.identity, limit: 25 }),
+    expect.anything(),
+  );
+  await userEvent.selectOptions(screen.getByLabelText('Statement kind'), 'open-question');
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ before: undefined, kind: 'open-question' }),
+    expect.anything(),
+  );
+  await userEvent.selectOptions(screen.getByLabelText('Priority'), 'deep');
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ before: undefined, kind: 'open-question', priority: 'deep' }),
+    expect.anything(),
+  );
+  const calls = list.mock.calls.length;
+  await userEvent.type(screen.getByRole('searchbox', { name: 'Search targets' }), 'window');
+  expect(list).toHaveBeenCalledTimes(calls);
+  await userEvent.click(screen.getByRole('button', { name: 'Search' }));
+  expect(list).toHaveBeenLastCalledWith(
+    expect.objectContaining({ q: 'window', before: undefined }),
+    expect.anything(),
+  );
+});
+
+it('keeps unresolved prerequisites visible and links prepared dependencies by stable identity', async () => {
+  const dependencies = [
+    { entry_id: 'lemma-1', target_identity: 'mathesis-papers/example/lemma-1' },
+    { entry_id: 'lemma-2', target_identity: null },
+  ];
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({
+      preparedTarget: async () => ({
+        ...row,
+        template,
+        selection: { ...row.selection, dependencies },
+      }),
+    }),
+  );
+  expect(await screen.findByRole('heading', { name: 'Results to build on' })).toBeVisible();
+  expect(screen.getByRole('link', { name: 'lemma-1' })).toHaveAttribute(
+    'href',
+    '/formalizations?view=list&prepared=mathesis-papers%2Fexample%2Flemma-1',
+  );
+  expect(screen.getByText(/Target preparation pending/)).toBeVisible();
+  expect(screen.getByText('lemma-2')).toBeVisible();
+  expect(
+    screen.getByText(/Verified Lean proof dependencies are recorded separately/),
+  ).toBeVisible();
+});
 
 it('shows the optional template with a statement check that is not a proof', async () => {
   renderWithApp(

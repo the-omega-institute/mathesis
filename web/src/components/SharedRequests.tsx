@@ -338,7 +338,7 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
     <section className="formalization-requests" aria-label={t('Shared formalization requests')}>
       {detail ? (
         <p>
-          <Link to={{ kind: 'formalizations', view: 'list' }}>
+          <Link to={{ kind: 'formalizations', view: 'list', source: 'requests' }}>
             {t('Back to awaiting formalization')}
           </Link>
         </p>
@@ -642,7 +642,11 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                   </a>
                                   {' · '}
                                   <Link
-                                    to={{ kind: 'formalizations', view: 'list' }}
+                                    to={{
+                                      kind: 'formalizations',
+                                      view: 'list',
+                                      source: 'requests',
+                                    }}
                                     onClick={chooseReady}
                                   >
                                     {t('Choose a ready target')}
@@ -679,7 +683,11 @@ export function SharedRequests({ initialQuery = '' }: { initialQuery?: string })
                                   </a>
                                   {' · '}
                                   <Link
-                                    to={{ kind: 'formalizations', view: 'list' }}
+                                    to={{
+                                      kind: 'formalizations',
+                                      view: 'list',
+                                      source: 'requests',
+                                    }}
                                     onClick={chooseReady}
                                   >
                                     {t('Choose a ready target')}

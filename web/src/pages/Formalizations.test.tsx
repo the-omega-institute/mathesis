@@ -11,7 +11,7 @@ import { coefficientRequest } from '../test/priorityFixtures';
 
 beforeEach(() => {
   // RouterProvider reads the real URL; a detail test must not select the next test's target.
-  window.history.replaceState(null, '', '/formalizations?view=list');
+  window.history.replaceState(null, '', '/formalizations?view=list&source=requests');
 });
 
 const url = 'https://github.com/the-omega-institute/trureturing-requests/issues/575';
@@ -37,6 +37,24 @@ const request: SharedFormalizationRequest = {
   paper_repository: 'https://github.com/mathesis-papers/paper',
   lean_source: null,
 };
+
+it('opens the paper target list by default and loads the shared queue only when selected', async () => {
+  window.history.replaceState(null, '', '/formalizations');
+  const api = fakeApi();
+  renderWithApp(<FormalizationsPage />, api);
+  expect(await screen.findByRole('heading', { name: 'Paper formalization targets' })).toBeVisible();
+  expect(api.sharedFormalizationRequests).not.toHaveBeenCalled();
+  expect(screen.getByRole('link', { name: 'Existing DAG' })).toHaveAttribute(
+    'href',
+    '/formalizations?view=graph',
+  );
+  await userEvent.click(screen.getByRole('link', { name: 'Shared requests' }));
+  expect(await screen.findByLabelText('Search requests')).toBeVisible();
+  expect(api.sharedFormalizationRequests).toHaveBeenCalledTimes(1);
+  expect(
+    screen.queryByRole('heading', { name: 'Paper formalization targets' }),
+  ).not.toBeInTheDocument();
+});
 
 it('omits curated administrative requester attribution while preserving mathematical and proof credit', async () => {
   window.history.replaceState(null, '', '/formalizations?view=list&request=563');
@@ -937,7 +955,7 @@ it('shows target-specific value and preparation gaps while hiding registration m
 });
 
 it('invites Chinese readers to ready proof submission and preparation discussion separately', async () => {
-  window.history.replaceState(null, '', '/formalizations?view=list');
+  window.history.replaceState(null, '', '/formalizations?view=list&source=requests');
   act(() => setLocale('zh'));
   renderWithApp(
     <FormalizationsPage view="list" />,
