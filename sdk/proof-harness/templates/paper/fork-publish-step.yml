@@ -5,8 +5,17 @@
           GH_TOKEN: ${{ github.token }}
           ORIGIN_RUN: ${{ github.event.workflow_run.id }}
           ORIGIN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          ORIGIN_EVENT: ${{ github.event.workflow_run.event }}
         run: |
           set -euo pipefail
-          produced=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/$ORIGIN_ATTEMPT/jobs?per_page=100" \
-            --jq 'any(.jobs[]; .name == "Paper contribution checks" and .conclusion == "success" and any(.steps[]; .name == "Preserve actual inputs and receipts" and .conclusion == "success"))')
+          case "$ORIGIN_EVENT" in
+            pull_request_target) evidence_step='Check the exact proof in the offline sandbox' ;;
+            push|workflow_dispatch) evidence_step='Extract target statements for maintenance validation' ;;
+            *) exit 1 ;;
+          esac
+          produced=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/$ORIGIN_ATTEMPT/jobs?per_page=100" |
+            jq -r --arg step "$evidence_step" 'any(.jobs[];
+              .name == "Paper contribution checks" and .conclusion == "success" and
+              any(.steps[]; .name == $step and .conclusion == "success") and
+              any(.steps[]; .name == "Preserve actual inputs and receipts" and .conclusion == "success"))')
           echo "produced=$produced" >> "$GITHUB_OUTPUT"
