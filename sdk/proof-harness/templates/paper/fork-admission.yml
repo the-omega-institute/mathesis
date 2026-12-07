@@ -119,7 +119,7 @@ jobs:
       FORK_PROOF_ADMITTED: ${{ needs.admission.outputs.admitted }}
       FORK_UPSTREAM_BINDING: ${{ needs.admission.outputs.upstream_binding }}
     if: >-
-      !cancelled() && needs.initial.outputs.preparation != 'true' &&
+      !cancelled() && !(needs.initial.result == 'success' && needs.initial.outputs.preparation == 'true') &&
       ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
       ((github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id && github.event.action != 'edited') ||
       (needs.admission.result == 'success' && needs.admission.outputs.admitted == 'true'))) ||
