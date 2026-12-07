@@ -2,7 +2,6 @@ def frozen_file:
   . == "lean/targets.json" or . == "README.md" or . == ".chrono-harness/FILEMAP.json" or
   . == ".chrono-harness/template-answers.yml" or . == "lean/engineering/.chrono-harness/template-answers.yml" or
   startswith("lean/preparation/") or test("^lean/targets/[^/]+/Target\\.lean$");
-
 def initial_publication($current; $previous; $repo; $commit; $event; $revision):
   $repo.template_repository as $template |
   $repo.id == $event.repository.id and $repo.full_name == $event.repository.full_name and
