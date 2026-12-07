@@ -24,8 +24,6 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:
-      - name: Free disposable runner space for the pinned Mathlib cache
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
       - name: Attach the contribution gate to the actual PR head
         if: github.event_name == 'pull_request_target'
         id: headcheck
@@ -54,7 +52,15 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Build the trusted checker
-        run: cargo build --locked --release --manifest-path checker/sdk/proof-harness/Cargo.toml
+        run: |
+          # The checker uses Cargo and its own target directory. Reclaim the
+          # unrelated toolchains concurrently and join both before building Lean.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc &
+          cleanup_pid=$!
+          build_status=0
+          cargo build --locked --release --manifest-path checker/sdk/proof-harness/Cargo.toml || build_status=$?
+          wait "$cleanup_pid"
+          exit "$build_status"
       - name: Read candidate Git objects and select the target
         id: plan
         if: github.event_name == 'pull_request_target'

@@ -206,6 +206,8 @@ jobs:
             [ -f "$package/Cargo.toml" ] || continue
             (cd "$package" && cargo clippy --locked --workspace --all-targets -- -D warnings)
           done
+      - name: Check generated publication selection
+        run: jq -ne -L sdk/proof-harness/templates/paper -f sdk/proof-harness/tests/publication.jq
       - name: Test every SDK package
         run: |
           set -euo pipefail

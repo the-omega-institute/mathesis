@@ -299,6 +299,17 @@
       "language": "rust",
       "tests_for": "sdk-proof-harness",
       "actions": {
+        "publication-selection": {
+          "operation": "test.publication-selection",
+          "tool": "jq",
+          "argv": [
+            "-ne",
+            "-L",
+            "sdk/proof-harness/templates/paper",
+            "-f",
+            "sdk/proof-harness/tests/publication.jq"
+          ]
+        },
         "execute": {
           "operation": "test.sdk-proof-harness",
           "tool": "rustup",

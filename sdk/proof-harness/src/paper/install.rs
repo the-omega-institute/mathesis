@@ -118,7 +118,12 @@ pub(crate) fn gated_workflow(revision: &str) -> String {
         .expect("the canonical paper workflow contains its formal job");
     format!(
         "{}{RUNNER}{steps}{}",
-        include_str!("../../templates/paper/fork-admission.yml"),
+        include_str!("../../templates/paper/fork-admission.yml").replace(
+            "__PUBLICATION_FILTER__",
+            &include_str!("../../templates/paper/publication.jq")
+                .trim_end()
+                .replace('\n', "\n              "),
+        ),
         include_str!("../../templates/paper/fork-precheck.yml")
     )
     .replace("__HARNESS_REVISION__", revision)
