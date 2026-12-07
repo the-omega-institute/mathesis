@@ -8,14 +8,17 @@ export function FormalizationNav({
 }) {
   return (
     <nav className="section-tabs" aria-label={t('Formalization views')}>
-      <Link to={{ kind: 'formalizations' }} aria-current={active === 'graph' ? 'page' : undefined}>
-        {t('Existing DAG')}
-      </Link>
       <Link
         to={{ kind: 'formalizations', view: 'list' }}
         aria-current={active === 'requests' ? 'page' : undefined}
       >
-        {t('Awaiting formalization')}
+        {t('Targets')}
+      </Link>
+      <Link
+        to={{ kind: 'formalizations', view: 'graph' }}
+        aria-current={active === 'graph' ? 'page' : undefined}
+      >
+        {t('Existing DAG')}
       </Link>
       <Link
         to={{ kind: 'leaderboard', category: 'formalization' }}

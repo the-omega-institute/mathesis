@@ -268,7 +268,15 @@ export function versionBody(source: File, note: string, processingConsent?: stri
 
 export interface ApiClient {
   preparedTargets(
-    query?: { work?: string; version?: number; q?: string; limit?: number; before?: string },
+    query?: {
+      work?: string;
+      version?: number;
+      q?: string;
+      kind?: PreparedPaperTarget['target']['kind'];
+      priority?: PreparedPaperTarget['selection']['priority'];
+      limit?: number;
+      before?: string;
+    },
     options?: RequestOptions,
   ): Promise<Listing<PreparedPaperTarget>>;
   preparedTarget(identity: string, options?: RequestOptions): Promise<PreparedPaperTarget>;

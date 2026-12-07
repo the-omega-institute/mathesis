@@ -1,5 +1,44 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  Targets: '命题列表',
+  'About these targets': '关于这些目标',
+  'Statement compilation and proof completion are recorded separately.':
+    '命题陈述编译与证明完成分别记录。',
+  'The problem to solve': '待解决的问题',
+  'Why solve this problem': '解决这个问题的价值',
+  'Browse precise statements, their prerequisites and the Lean work still to do.':
+    '浏览完整命题、必要依赖和仍待完成的 Lean 工作。',
+  'Target sources': '目标来源',
+  'Paper targets': '论文命题',
+  'Shared requests': '共享请求',
+  'Start here': '从这里开始',
+  'Build on earlier results': '在前序结果上继续',
+  'Larger undertaking': '较深入的工作',
+  Priority: '优先次序',
+  Compiles: '编译通过',
+  'Check pending': '待检查',
+  Dependencies: '依赖',
+  '{count} prerequisites': '{count} 项前置命题',
+  'None listed': '未列出',
+  '{count} not yet prepared': '{count} 项待准备',
+  'Target preparation pending': '目标尚待准备',
+  'No target dependencies are listed. See the template for mathematical prerequisites.':
+    '未列出目标间依赖；数学前置知识请见命题模板。',
+  'These are preparation prerequisites. Verified Lean proof dependencies are recorded separately.':
+    '这里列出命题准备所需的前置结果；经过核验的 Lean 证明依赖另行记录。',
+  'Download this target for your Lean project or downstream proof service. Compilation checks the statement; a complete proof is a separate step.':
+    '可下载此目标用于 Lean 工程或下游证明服务。编译检查命题陈述；完整证明另行验证。',
+  'Each entry includes its source version, full statement, motivation, dependencies and Lean target. Open problems and written results keep their own status.':
+    '每条命题保留来源版本、完整陈述、研究价值、依赖和 Lean 目标。开放问题与已有论文结果分别标明状态。',
+  'Statement kind': '命题类型',
+  'Written results': '论文结果',
+  'All priorities': '全部优先次序',
+  'The Lean column records statement compilation. Proof completion and existing library coverage are checked separately.':
+    'Lean 栏记录陈述的编译状态；证明完成与已有知识覆盖分别核查。',
+  '{count} targets on this page': '本页 {count} 条命题',
+  'Download proposition data': '下载命题数据',
+  'Data API': '数据接口',
+  'Previous page': '上一页',
   'Paper formalization targets': '论文形式化目标',
   'Search targets': '搜索目标',
   'No prepared targets match this selection.': '当前筛选下没有已准备的目标。',

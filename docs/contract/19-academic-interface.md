@@ -37,8 +37,9 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   resolved problems and open community conjectures. Read all collection pages before
   filtering so completed or bibliographic records cannot hide the open questions.
   Completed research histories remain accessible from their linked paper pages.
-- Formalizations opens a subject dependency graph from the published mathematical
-  library itself. Library membership and subject availability do not depend on
+- Formalizations opens the prepared-target list, with separate paper-target and
+  shared-request sources. The explicit graph view opens the subject dependency
+  graph from the published mathematical library itself. Library membership and subject availability do not depend on
   Mathesis paper records. Classify known modules by their mathematical topics and
   retain actual cross-subject prerequisites. Paper-specific results and requests
   belong on paper pages. Graph edges preserve the published dependency evidence;
