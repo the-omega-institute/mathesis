@@ -640,3 +640,243 @@ fn canonical_preprint_fingerprints_ignore_object_insertion_order_and_bind_array_
         canonical_research_digest(&json!({"a":[1,2],"z":{"a":1,"b":2}}))
     );
 }
+
+#[tokio::test]
+async fn selected_rounds_publish_citations_and_pins_without_external_excerpts() {
+    let w = World::new().await;
+    let owner = w.person("owner", &[]).await;
+    let reviewer = w.person("worker", &[Role::Reviewer]).await;
+    let p = w
+        .app
+        .new_research_project(&owner, question())
+        .await
+        .unwrap();
+    let run = w
+        .app
+        .start_exploration(&owner, &p.id, request(&p, "citation-test"))
+        .await
+        .unwrap();
+    w.app.save_exploration_evidence(&reviewer, &run.id, ExplorationEvidence {
+        query: "graph coloring".into(), observed_at: chrono::Utc::now(),
+        literature: json!({"status":"retrieved","response_sha256":"literature-pin","sources":[{"id":"crossref:1","title":"Graph result","doi":"10.1234/graph","url":"https://doi.org/10.1234/graph","abstract":"EXTERNAL-ABSTRACT","full_text_opened":false}]}),
+        formalization: json!({"status":"retrieved","publication":{"source_commit":"source-pin"},"index_revision":"index-pin","result":{"hits":[{"module_path":"Graph/Coloring.lean","source_sha256":"module-pin","source_excerpt":"EXTERNAL-SOURCE-EXCERPT","declarations":[{"identity":{"name_key":"Graph.color"},"name":"Graph.color","kind":"theorem","extra":"EXTERNAL-DECLARATION"}]}]}}),
+    }).await.unwrap();
+    w.app
+        .finish_exploration_round(&reviewer, &run.id, 0, result())
+        .await
+        .unwrap();
+    let p = w.app.research_project(&owner, &p.id).await.unwrap();
+    let mut input = publication(&p);
+    input.research_rounds = vec![format!("{}@1", run.id)];
+    let release = w
+        .app
+        .publish_preprint(&owner, AuthenticationMethod::CookieSession, &p.id, input)
+        .await
+        .unwrap();
+    let note = &release.resources[0].text;
+    for expected in [
+        "10.1234/graph",
+        "https://doi.org/10.1234/graph",
+        "source-pin",
+        "index-pin",
+        "Graph/Coloring.lean",
+        "Graph.color",
+        "literature-pin",
+    ] {
+        assert!(note.contains(expected), "{expected}");
+    }
+    for excluded in [
+        "EXTERNAL-ABSTRACT",
+        "EXTERNAL-SOURCE-EXCERPT",
+        "EXTERNAL-DECLARATION",
+    ] {
+        assert!(!note.contains(excluded), "{excluded}");
+    }
+    assert_eq!(release.digest, release.content_digest());
+}
+
+#[tokio::test]
+async fn publication_enforces_total_selection_and_media_limits_before_storage() {
+    let w = World::new().await;
+    let owner = w.person("owner", &[]).await;
+    let mut p = w
+        .app
+        .new_research_project(&owner, question())
+        .await
+        .unwrap();
+    let mut input = publication(&p);
+    input.research_rounds = vec!["missing@1".into(); 101];
+    assert!(
+        w.app
+            .publish_preprint(&owner, AuthenticationMethod::CookieSession, &p.id, input)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("100")
+    );
+    // Stored metadata models three individually valid files without allocating
+    // their bytes: the aggregate public package must still reject 90 MiB.
+    for n in 0..3 {
+        p.resources.push(ProjectResource {
+            id: format!("media-{n}"),
+            version: 1,
+            title: "Media".into(),
+            kind: "media".into(),
+            text: String::new(),
+            url: None,
+            rights: ResourceRights::Owned,
+            media: Some(ProjectMedia {
+                filename: "file.bin".into(),
+                content_type: "application/octet-stream".into(),
+                blob: BlobRef {
+                    id: format!("blob-{n}"),
+                    bytes: 30 * 1024 * 1024,
+                    sha256: "a".repeat(64),
+                },
+            }),
+            creator: owner.person.clone(),
+            editor: owner.person.clone(),
+            created_at: chrono::Utc::now(),
+        });
+    }
+    p.revision += 1;
+    ExplorationStore::replace_project(w.stores.as_ref(), &p, 0)
+        .await
+        .unwrap();
+    let mut input = publication(&p);
+    input.resource_versions = p.resources.iter().map(|r| format!("{}@1", r.id)).collect();
+    assert!(
+        w.app
+            .publish_preprint(&owner, AuthenticationMethod::CookieSession, &p.id, input)
+            .await
+            .unwrap_err()
+            .to_string()
+            .contains("64 MiB")
+    );
+    assert!(
+        w.app
+            .preprint_releases(None, None, None)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn existing_paper_permissions_require_linked_authors_and_pin_numeric_accounts() {
+    use crate::ports::RecordStore;
+    let w = World::new().await;
+    let owner = w.person("owner", &[]).await;
+    let other = w.person("other", &[]).await;
+    let mut s = w.submit(&owner, "t", false).await;
+    let update = |revision, maintainers| RepositoryAccessUpdate {
+        revision,
+        maintainers,
+    };
+    assert!(
+        w.app
+            .set_paper_repository_access(&other, &s.id, update(s.revision, vec![]))
+            .await
+            .is_err()
+    );
+    assert!(
+        w.app
+            .set_paper_repository_access(
+                &owner,
+                &s.id,
+                update(s.revision, vec![owner.person.clone()])
+            )
+            .await
+            .is_err()
+    );
+    let identity = VerifiedIdentity {
+        subject: owner.person.clone(),
+        name: None,
+        email: None,
+        picture: None,
+    };
+    w.app
+        .bind_verified_github(
+            &identity,
+            GithubIdentity {
+                id: 123,
+                login: "author".into(),
+                verified_at: chrono::Utc::now(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(
+        w.app
+            .set_paper_repository_access(
+                &owner,
+                &s.id,
+                update(s.revision, vec![other.person.clone()])
+            )
+            .await
+            .is_err()
+    );
+    s = w
+        .app
+        .set_paper_repository_access(
+            &owner,
+            &s.id,
+            update(s.revision, vec![owner.person.clone()]),
+        )
+        .await
+        .unwrap();
+    let record = Record {
+        kind: SubmissionKind::Paper,
+        id: "WP-2026-0099".into(),
+        publication: None,
+        submission: s.id.clone(),
+        title: s.title.clone(),
+        authors: s.authors.clone(),
+        basis: AdmissionBasis::EscapeWitness,
+        accepted_by: owner.person.clone(),
+        accepted_at: chrono::Utc::now(),
+    };
+    RecordStore::insert(w.stores.as_ref(), &record)
+        .await
+        .unwrap();
+    let plan = w.app.paper_repository_access(&record.id).await.unwrap();
+    assert_eq!(plan.maintainers[0].id, 123);
+    w.app
+        .bind_verified_github(
+            &identity,
+            GithubIdentity {
+                id: 456,
+                login: "new-account".into(),
+                verified_at: chrono::Utc::now(),
+            },
+        )
+        .await
+        .unwrap();
+    let plan = w.app.paper_repository_access(&record.id).await.unwrap();
+    assert!(plan.maintainers.is_empty());
+    assert_eq!(plan.managed_identities[0].id, 123);
+    assert!(
+        !serde_json::to_string(&plan)
+            .unwrap()
+            .contains("A Theorem body")
+    );
+    s = w
+        .app
+        .set_paper_repository_access(
+            &owner,
+            &s.id,
+            update(s.revision, vec![owner.person.clone()]),
+        )
+        .await
+        .unwrap();
+    let plan = w.app.paper_repository_access(&record.id).await.unwrap();
+    assert_eq!(plan.maintainers[0].id, 456);
+    assert_eq!(plan.managed_identities.len(), 2);
+    assert!(
+        w.app
+            .set_paper_repository_access(&owner, &s.id, update(s.revision - 1, vec![]))
+            .await
+            .is_err()
+    );
+}

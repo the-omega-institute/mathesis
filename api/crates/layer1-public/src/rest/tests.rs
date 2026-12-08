@@ -2930,3 +2930,145 @@ async fn shared_request_snapshot_requires_admin_and_conflicting_retries_do_not_r
             .is_empty()
     );
 }
+
+#[tokio::test]
+async fn independent_project_media_versions_and_public_release_enforce_real_route_authority() {
+    use crate::auth::RequestAuthentication;
+    use mathesis_core::model::AuthenticationMethod;
+    let app = router().layer(middleware::from_fn(
+        |mut request: Request, next: Next| async move {
+            if request.headers().get("x-test-cookie").is_some() {
+                request
+                    .extensions_mut()
+                    .insert(RequestAuthentication(AuthenticationMethod::CookieSession));
+            }
+            next.run(request).await
+        },
+    ));
+    use serde_json::json;
+    let (status, p, _) = call(
+        &app,
+        "POST",
+        "/projects",
+        Some("owner"),
+        Some(json!({"seed":"Can a triangle be two-colored?"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let id = p["id"].as_str().unwrap();
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("/projects/{id}"),
+            Some("outsider"),
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        call(&app, "GET", &format!("/projects/{id}"), None, None)
+            .await
+            .0,
+        StatusCode::UNAUTHORIZED
+    );
+    let metadata=json!({"revision":p["revision"],"id":null,"title":"Uploaded drawing","kind":"media","text":"Author drawing","url":null,"rights":"owned"}).to_string();
+    let bytes = b"<svg onload='untrusted'>drawing</svg>";
+    let req = Request::builder()
+        .method("POST")
+        .uri(format!("/projects/{id}/media"))
+        .header("x-test-subject", "owner")
+        .header(
+            header::CONTENT_TYPE,
+            format!("multipart/form-data; boundary={BOUNDARY}"),
+        )
+        .body(Body::from(multipart(&[
+            ("metadata", None, metadata.as_bytes()),
+            ("file", Some("figure.svg"), bytes),
+        ])))
+        .unwrap();
+    let (status, p, _) = send(&app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    let resource = p["resources"][0]["id"].as_str().unwrap();
+    let file_path = format!("/projects/{id}/resources/{resource}/1/file");
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(&file_path)
+                .header("x-test-subject", "owner")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        resp.headers()[header::CONTENT_TYPE],
+        "application/octet-stream"
+    );
+    assert_eq!(resp.headers()[header::CONTENT_DISPOSITION], "attachment");
+    assert_eq!(resp.headers()[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+    assert_eq!(
+        axum::body::to_bytes(resp.into_body(), 1024).await.unwrap(),
+        &bytes[..]
+    );
+    assert_eq!(
+        call(&app, "GET", &file_path, Some("outsider"), None)
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let input = json!({"revision":p["revision"],"request_key":"public-route-test","authors":["A. Author"],"abstract_text":"An exploratory example","resource_versions":[format!("{resource}@1")],"research_rounds":[],"rights_confirmed":true,"license":"CC-BY-4.0"});
+    let publish = format!("/projects/{id}/releases");
+    assert_eq!(
+        call(&app, "POST", &publish, Some("owner"), Some(input.clone()))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let req = Request::builder()
+        .method("POST")
+        .uri(&publish)
+        .header("x-test-subject", "owner")
+        .header("x-test-cookie", "1")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(input.to_string()))
+        .unwrap();
+    let (status, release, _) = send(&app, req).await;
+    assert_eq!(status, StatusCode::OK);
+    let public_id = release["id"].as_str().unwrap();
+    assert_eq!(
+        call(&app, "GET", &format!("/preprints/{public_id}"), None, None)
+            .await
+            .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("/preprints/{public_id}/resources/{resource}/1/file"),
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::OK
+    );
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("/preprints/{public_id}/resources/{resource}/2/file"),
+            None,
+            None
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(release.get("members").is_none());
+    assert!(release.get("provider_binding").is_none());
+}

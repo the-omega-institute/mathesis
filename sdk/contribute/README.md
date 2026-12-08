@@ -197,3 +197,32 @@ For both source libraries together, use `propositions-export` and
 identities and distinguishes `formalize`, `solve` and `reference` tasks. It returns
 `propositions` rather than `targets`. Closed/refuted problems keep their source
 history as reference records; similarity never merges original identities.
+
+## Independent exploration and preprints
+
+`new-project` saves one sentence privately. It does not start external AI work.
+Use the returned project revision and a stable request key for explicit execution:
+
+```sh
+mathesis-contribute new-project question.json
+mathesis-contribute project <project-id>
+mathesis-contribute explore-project <project-id> run.json
+mathesis-contribute project-runs <project-id>
+mathesis-contribute stop-project-run <project-id> <run-id>
+mathesis-contribute resume-project-run <project-id> <run-id>
+mathesis-contribute preprints
+mathesis-contribute preprint <release-id>
+```
+
+`question.json`: `{"seed":"Can every finite connected graph be two-colored?"}`.
+`run.json` includes `revision`, `request_key`, `rounds` (1–5), `minutes` (1–60)
+and `processing_request: "ai-review-request-2026-10-29"`. The owner authorizes
+platform-funded work; media remains inventory-only. Round/time bounds are not
+actual token or currency receipts. Continuation preserves previous result provenance.
+
+`edit-project`, `project-resource`, `project-member`, `project-repository` and
+`paper-repository-access` project the same API inputs and owner/member rules.
+The same names are MCP tools. A desired repository plan does not establish that
+GitHub applied a grant. Public preprint release requires the owner's browser
+rights/license confirmation; machine bearer credentials do not publish releases.
+See [OpenAPI](../../api/crates/layer1-public/src/openapi.json) for exact bodies.

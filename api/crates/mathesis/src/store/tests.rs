@@ -4253,3 +4253,194 @@ async fn request_discussion_survives_mongo_restart_snapshot_refresh_and_concurre
     );
     db.drop().await;
 }
+
+#[tokio::test]
+async fn exploration_mongo_round_trip_cas_membership_unique_identity_and_immutable_releases() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let memory = Arc::new(mathesis_core::memory::MemoryStores::default());
+    let mut ports = memory.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    let shared = Arc::new(db.store.clone());
+    ports.people = shared.clone();
+    ports.exploration = shared.clone();
+    ports.blobs = shared;
+    let app = App::new(ports, Policy::default(), BTreeSet::new());
+    let identity = |name: &str| VerifiedIdentity {
+        subject: name.into(),
+        name: None,
+        email: None,
+        picture: None,
+    };
+    let owner = app.caller(&identity("owner")).await.unwrap();
+    let member = app.caller(&identity("member")).await.unwrap();
+    let github = GithubIdentity {
+        id: 123,
+        login: "verified-author".into(),
+        verified_at: Utc::now(),
+    };
+    app.bind_verified_github(&identity("owner"), github.clone())
+        .await
+        .unwrap();
+    assert!(
+        app.bind_verified_github(&identity("member"), github)
+            .await
+            .is_err()
+    );
+    let p = app
+        .new_research_project(
+            &owner,
+            NewResearchProject {
+                seed: "Can every connected graph have two colors?".into(),
+                title: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let mut p = app
+        .set_project_member(
+            &owner,
+            &p.id,
+            p.revision,
+            member.person.clone(),
+            Some(ProjectRole::Contributor),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        app.research_projects(&member, None, None)
+            .await
+            .unwrap()
+            .items[0]
+            .id,
+        p.id
+    );
+    assert!(matches!(
+        ExplorationStore::replace_project(&db.store, &p, p.revision - 1).await,
+        Err(CoreError::StaleRevision { .. })
+    ));
+    p = app
+        .add_project_media(
+            &owner,
+            &p.id,
+            NewProjectResource {
+                revision: p.revision,
+                id: None,
+                title: "Source figure".into(),
+                kind: "media".into(),
+                text: "Synthetic figure".into(),
+                url: None,
+                rights: ResourceRights::Owned,
+            },
+            "figure.png".into(),
+            b"\x89PNG\r\n\x1a\nsynthetic".to_vec(),
+        )
+        .await
+        .unwrap();
+    let run = app
+        .start_exploration(
+            &owner,
+            &p.id,
+            NewExplorationRun {
+                revision: p.revision,
+                request_key: "mongo-run".into(),
+                rounds: 1,
+                minutes: 15,
+                processing_request: "ai-review-request-2026-10-29".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ExplorationStore::run_count(
+            &db.store,
+            &owner.person,
+            Utc::now() - chrono::Duration::minutes(1)
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    let mut duplicate = ExplorationStore::run(&db.store, &run.id)
+        .await
+        .unwrap()
+        .unwrap();
+    duplicate.id = uuid_like();
+    assert!(
+        ExplorationStore::insert_run(&db.store, &duplicate)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        ExplorationStore::pending_runs(&db.store, 10, None)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    p = app.research_project(&owner, &p.id).await.unwrap();
+    let release = app
+        .publish_preprint(
+            &owner,
+            AuthenticationMethod::CookieSession,
+            &p.id,
+            NewPreprintRelease {
+                revision: p.revision,
+                request_key: "mongo-release".into(),
+                authors: vec!["A. Author".into()],
+                abstract_text: "Synthetic research fixture".into(),
+                resource_versions: vec![format!("{}@1", p.resources[0].id)],
+                research_rounds: vec![],
+                rights_confirmed: true,
+                license: "CC-BY-4.0".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    let frozen = ExplorationStore::release(&reopened, &release.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(frozen.digest, frozen.content_digest());
+    assert_eq!(frozen.resources.len(), 1);
+    let blob = &frozen.resources[0].media.as_ref().unwrap().blob;
+    assert_eq!(
+        BlobStore::get(&reopened, &blob.id).await.unwrap().unwrap(),
+        b"\x89PNG\r\n\x1a\nsynthetic"
+    );
+    let mut duplicate = frozen.clone();
+    duplicate.id = uuid_like();
+    duplicate.request_key = "another-key".into();
+    assert!(
+        ExplorationStore::insert_release(&reopened, &duplicate)
+            .await
+            .is_err()
+    );
+    app.set_project_member(&owner, &p.id, p.revision, member.person.clone(), None)
+        .await
+        .unwrap();
+    assert!(
+        app.research_projects(&member, None, None)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(app.research_project(&member, &p.id).await.is_err());
+    assert_eq!(
+        ExplorationStore::release(&reopened, &release.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .digest,
+        release.digest
+    );
+    db.drop().await;
+}

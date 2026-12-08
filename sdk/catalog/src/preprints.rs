@@ -265,7 +265,10 @@ pub(crate) fn append_to_output(input: &Path, output: &Path, organization: &str) 
         }
         body.push_str(&format!("</ul><p><a href=\"https://github.com/{organization}/{repo}\">Public paper repository</a></p>"));
         fs::create_dir_all(output.join("site").join(repo))?;
-        write_text(&output.join("site").join(repo).join("index.html"),&publishing::page(&title,&body))?;
+        write_text(
+            &output.join("site").join(repo).join("index.html"),
+            &publishing::page(&title, &body),
+        )?;
         directory.push_str(&format!(
             "<li><a href=\"../{repo}/\">{}</a></li>",
             html(&title)
@@ -273,7 +276,10 @@ pub(crate) fn append_to_output(input: &Path, output: &Path, organization: &str) 
     }
     directory.push_str("</ul>");
     fs::create_dir_all(output.join("site/preprints"))?;
-    write_text(&output.join("site/preprints/index.html"),&publishing::page("Preprints",&directory))?;
+    write_text(
+        &output.join("site/preprints/index.html"),
+        &publishing::page("Preprints", &directory),
+    )?;
     let site_index = output.join("site/index.html");
     let home = fs::read_to_string(&site_index)?;
     write_text(
@@ -287,4 +293,123 @@ pub(crate) fn append_to_output(input: &Path, output: &Path, organization: &str) 
     write_json(&output.join("site/materials-index.json"), &materials)?;
     write_json(&output.join("catalog/preprints.json"), &index)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tests::{mock_server, temp};
+    const PAPER: &str = "00000000-0000-4000-8000-000000000001";
+    const FIRST: &str = "00000000-0000-4000-8000-000000000002";
+    const SECOND: &str = "00000000-0000-4000-8000-000000000003";
+    const MEDIA: &str = "00000000-0000-4000-8000-000000000004";
+    fn release(id: &str, version: u64) -> PreprintRelease {
+        let mut r:PreprintRelease=serde_json::from_value(json!({"id":id,"paper":PAPER,"version":version,"request_key":format!("release-{version}"),"request_digest":"request-digest","title":"A public question","authors":["A. Author"],"abstract_text":"Exploration","statement":"Can this happen?","resources":[{"id":MEDIA,"version":1,"title":"Figure","kind":"media","text":"Author-selected description","url":null,"rights":"owned","media":{"filename":"figure.bin","content_type":"application/octet-stream","blob":{"id":"private-blob-id","bytes":7,"sha256":sha256(b"FIGURE!")}},"creator":"owner","editor":"owner","created_at":"2026-12-08T00:00:00Z"}],"license":"CC-BY-4.0","digest":"","published_at":"2026-12-08T00:00:00Z","source_revision":version,"rights_confirmed_at":"2026-12-08T00:00:00Z"})).unwrap();
+        r.digest = r.content_digest();
+        r
+    }
+    fn serve(
+        mode: &'static str,
+    ) -> (
+        String,
+        std::sync::mpsc::Sender<()>,
+        std::thread::JoinHandle<()>,
+    ) {
+        let first = release(FIRST, 1);
+        let second = release(SECOND, 2);
+        mock_server(move |path| {
+            assert!(
+                !path.contains("/projects") && !path.contains("/submissions"),
+                "public staging must not read private research"
+            );
+            let body = |v: Value| (200, serde_json::to_vec(&v).unwrap());
+            if path.starts_with("/api/v1/preprints?") {
+                return if path.contains("before=page2") {
+                    body(json!({"items":[first],"next_before":null}))
+                } else {
+                    body(json!({"items":[second],"next_before":"page2"}))
+                };
+            }
+            if path.ends_with("/repository") {
+                return body(
+                    json!({"paper":PAPER,"generation":1,"maintainers":[],"managed_identities":[],"public_access":"read_and_fork","maintainer_access":"push_via_protected_branch","contribution_policy":"Proposals grant no write access"}),
+                );
+            }
+            if path.ends_with("/file") {
+                return (
+                    200,
+                    if mode == "media" {
+                        b"CHANGED".to_vec()
+                    } else {
+                        b"FIGURE!".to_vec()
+                    },
+                );
+            }
+            if path == format!("/api/v1/preprints/{FIRST}") {
+                let mut value = serde_json::to_value(&first).unwrap();
+                if mode == "manifest" {
+                    value["statement"] = json!("Changed after listing");
+                }
+                return body(value);
+            }
+            if path == format!("/api/v1/preprints/{SECOND}") {
+                return body(serde_json::to_value(&second).unwrap());
+            }
+            (404, vec![])
+        })
+    }
+    #[test]
+    fn public_preprints_traverse_pages_freeze_versions_and_feed_hashed_materials() {
+        let root = temp("preprints-all-pages");
+        let stage = root.join("snapshot");
+        let (base, stop, join) = serve("ok");
+        snapshot(&base, &stage).unwrap();
+        stop.send(()).unwrap();
+        join.join().unwrap();
+        let index: Value =
+            serde_json::from_slice(&fs::read(stage.join("index.json")).unwrap()).unwrap();
+        assert_eq!(index["repositories"].as_array().unwrap().len(), 1);
+        assert_eq!(index["repositories"][0]["releases"][0]["version"], 1);
+        assert_eq!(index["repositories"][0]["releases"][1]["version"], 2);
+        let repo = stage.join(format!("paper-{PAPER}"));
+        assert_eq!(
+            fs::read(repo.join(format!("preprints/v1/media/{MEDIA}-1"))).unwrap(),
+            b"FIGURE!"
+        );
+        let output = root.join("rendered");
+        fs::create_dir_all(output.join("site")).unwrap();
+        fs::write(output.join("site/index.html"), "<main></main>").unwrap();
+        write_json(&output.join("site/materials-index.json"),&json!({"schema":"mathesis.materials-index.v1","generated_at":"2026-12-08T00:00:00Z","entries":[]})).unwrap();
+        append_to_output(&stage, &output, "mathesis-papers").unwrap();
+        let materials: Value =
+            serde_json::from_slice(&fs::read(output.join("site/materials-index.json")).unwrap())
+                .unwrap();
+        assert_eq!(materials["entries"].as_array().unwrap().len(), 2);
+        assert_eq!(materials["entries"][0]["kind"], "preprint");
+        assert!(
+            materials["entries"][1]["repository_url"]
+                .as_str()
+                .unwrap()
+                .ends_with(&format!("paper-{PAPER}"))
+        );
+        let files = file_hashes(&output).unwrap();
+        assert!(files.contains_key(&format!("site/paper-{PAPER}/index.html")));
+        let manifest = repo.join("preprints/v1/manifest.json");
+        let mut value: Value = serde_json::from_slice(&fs::read(&manifest).unwrap()).unwrap();
+        value["manifest"]["statement"] = json!("tampered");
+        write_json(&manifest, &value).unwrap();
+        assert!(append_to_output(&stage, &output, "mathesis-papers").is_err());
+    }
+    #[test]
+    fn altered_public_manifest_or_media_aborts_without_promoting_partial_snapshot() {
+        for mode in ["manifest", "media"] {
+            let root = temp(&format!("preprints-bad-{mode}"));
+            let stage = root.join("snapshot");
+            let (base, stop, join) = serve(mode);
+            assert!(snapshot(&base, &stage).is_err());
+            assert!(!stage.exists());
+            stop.send(()).unwrap();
+            join.join().unwrap();
+        }
+    }
 }

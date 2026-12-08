@@ -315,3 +315,84 @@ pub fn canonical_research_digest(value: &serde_json::Value) -> String {
     write(value, &mut bytes);
     format!("{:x}", Sha256::digest(bytes))
 }
+
+impl ExplorationEvidence {
+    /// Public citation metadata deliberately excludes copyrighted abstracts,
+    /// source excerpts and arbitrary provider fields from the private receipt.
+    pub fn citation_metadata(&self) -> serde_json::Value {
+        use serde_json::{Value, json};
+        fn selected(value: &Value, keys: &[&str]) -> Value {
+            let mut out = serde_json::Map::new();
+            for key in keys {
+                if let Some(value) = value.get(key) {
+                    out.insert((*key).into(), value.clone());
+                }
+            }
+            Value::Object(out)
+        }
+        let mut literature = selected(
+            &self.literature,
+            &["status", "provider", "query", "response_sha256", "limits"],
+        );
+        literature["sources"] = Value::Array(
+            self.literature["sources"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|s| {
+                    selected(
+                        s,
+                        &[
+                            "id",
+                            "title",
+                            "doi",
+                            "url",
+                            "retrieved_scope",
+                            "full_text_opened",
+                        ],
+                    )
+                })
+                .collect(),
+        );
+        let mut formalization = selected(
+            &self.formalization,
+            &[
+                "status",
+                "query",
+                "publication",
+                "index_revision",
+                "response_sha256",
+                "scope",
+                "limits",
+            ],
+        );
+        formalization["hits"] = Value::Array(
+            self.formalization["result"]["hits"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|h| {
+                    let mut hit = selected(
+                        h,
+                        &[
+                            "module_path",
+                            "source_sha256",
+                            "excerpt_truncated",
+                            "declarations_truncated",
+                        ],
+                    );
+                    hit["declarations"] = Value::Array(
+                        h["declarations"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .map(|d| selected(d, &["identity", "name", "kind"]))
+                            .collect(),
+                    );
+                    hit
+                })
+                .collect(),
+        );
+        json!({"query":self.query,"observed_at":self.observed_at,"literature":literature,"formalization":formalization})
+    }
+}

@@ -777,6 +777,16 @@ impl App {
             text(author, 300, "author name")?;
         }
         text(&input.abstract_text, 20_000, "abstract")?;
+        if input
+            .resource_versions
+            .len()
+            .saturating_add(input.research_rounds.len())
+            > 100
+        {
+            return Err(CoreError::invalid(
+                "select at most 100 resources and research rounds",
+            ));
+        }
         let mut seen = BTreeSet::new();
         let mut resources = Vec::new();
         for key in &input.resource_versions {
@@ -796,6 +806,13 @@ impl App {
                 ));
             }
             resources.push(r.clone());
+        }
+        let media_bytes = resources
+            .iter()
+            .filter_map(|r| r.media.as_ref())
+            .fold(0_u64, |sum, m| sum.saturating_add(m.blob.bytes));
+        if media_bytes > 64 * 1024 * 1024 {
+            return Err(CoreError::invalid("selected public media exceeds 64 MiB"));
         }
         for key in &input.research_rounds {
             if !seen.insert(key) {
@@ -837,6 +854,14 @@ impl App {
                 body.push('\n');
             }
             body.push_str(&format!("Input snapshot: {}. This is model-assisted research, not an independent proof receipt.\n",run.input_digest));
+            if let Some(evidence) = &run.evidence {
+                body.push_str("\n### Retrieved citation metadata\n\nThese are retrieved metadata and source-index candidates, not opened full text, relevance or proof receipts. External abstracts and source excerpts are omitted.\n\n```json\n");
+                body.push_str(
+                    &serde_json::to_string_pretty(&evidence.citation_metadata())
+                        .map_err(|_| CoreError::invalid("invalid citation metadata"))?,
+                );
+                body.push_str("\n```\n");
+            }
             resources.push(ProjectResource {
                 id: format!("research-{}", run.id),
                 version: number as u32,
@@ -851,8 +876,24 @@ impl App {
                 created_at: round.completed_at.unwrap_or(run.created_at),
             });
         }
-        let previous = self.ports.exploration.releases(Some(id), 100, None).await?;
-        let version = previous.items.iter().map(|r| r.version).max().unwrap_or(0) + 1;
+        let mut latest_version = 0;
+        let mut before = None;
+        loop {
+            let page = self
+                .ports
+                .exploration
+                .releases(Some(id), 100, before)
+                .await?;
+            latest_version =
+                latest_version.max(page.items.iter().map(|r| r.version).max().unwrap_or(0));
+            before = page.next_before;
+            if before.is_none() {
+                break;
+            }
+        }
+        let version = latest_version
+            .checked_add(1)
+            .ok_or_else(|| CoreError::invalid("preprint version exhausted"))?;
         let now = self.ports.clock.now();
         let mut r = PreprintRelease {
             id: new_uuid(),
@@ -871,6 +912,13 @@ impl App {
             source_revision: p.revision,
             rights_confirmed_at: now,
         };
+        if serde_json::to_vec(&r)
+            .map_err(|_| CoreError::invalid("invalid public release"))?
+            .len()
+            > 12 * 1024 * 1024
+        {
+            return Err(CoreError::invalid("public release metadata exceeds 12 MiB"));
+        }
         r.digest = r.content_digest();
         self.ports.exploration.insert_release(&r).await?;
         Ok(r)

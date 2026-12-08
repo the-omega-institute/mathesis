@@ -270,3 +270,26 @@ The complete formalization tree is covered by `.mathesis/rendered.json` and
 [FORMALIZATION_REPOSITORY.md](../../docs/FORMALIZATION_REPOSITORY.md) for the
 schemas, anonymous image probe, real snapshot, commands, publisher handoff and
 the design-only next package splitting SolveFile stores.
+
+## Author-published preprints
+
+```sh
+mathesis-catalog preprints --api-base https://mathesis.example --output /tmp/preprints-stage
+mathesis-catalog render --snapshot /tmp/mathesis-snapshot \
+  --output /tmp/mathesis-output --organization mathesis-papers \
+  --site-base https://mathesis.example --preprints /tmp/preprints-stage
+mathesis-catalog check --output /tmp/mathesis-output
+```
+
+Preprint collection traverses every public page, rereads each exact release,
+verifies its canonical manifest and downloads only selected media with byte-size
+and SHA-256 validation. Failure never promotes a partial stage. No private project
+or manuscript endpoint is read. Versions share `paper-<project-id>` and preserve
+ordered authors, explicit license, server time and selected research citations.
+
+The projection owns `PREPRINTS.md`, `preprints/` and `.mathesis/preprints.json`;
+unrelated repository drafts coexist. Preprints join the existing site material
+index and generated hashes, without inflating accepted-paper/proof statistics.
+The existing external publisher holds GitHub credentials, performs CAS writes,
+preserves frozen versions and reconciles Core's numeric GitHub access plans.
+A Core preprint or desired access plan alone is not a GitHub publication receipt.

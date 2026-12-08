@@ -77,3 +77,17 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   selected immutable package through the existing publisher. It executes no
   uploaded code and neither replaces current paper publication/verification nor
   creates another GitHub credential store in the server.
+
+- Existing accepted-paper repositories retain their original allocator and mapping.
+  The submitter selects only linked authors through
+  `/submissions/{id}/repository-access`; the public GitHub-only plan at
+  `/papers/{record}/repository-access` may survive source privacy to revoke old
+  grants. The publisher must check the original `paper.json` record binding and
+  cannot allocate a new repository or copy private paper bytes from this plan.
+- Selected research rounds export actual citation URLs/DOIs, query/time and exact
+  formalization identities/pins. Provider abstracts, source excerpts and arbitrary
+  provider fields are omitted from that citation export. Public package limits
+  are enforced in Core before persistence, independently of SDK validation.
+- `/preprints/{id}/materials` consumes the existing exact-version materials sidecar.
+  A repository link appears only after actual publisher discovery, under the same
+  public URL boundary and last-valid-index replacement contract as §33.

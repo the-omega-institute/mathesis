@@ -13,6 +13,18 @@ and independently verified Lean contributions. Formerly Wishpool.
 | [mathesis-papers/formalization](https://github.com/mathesis-papers/formalization) | Read the public results and evidence index; use the task's contribution action to submit a proof. |
 | [mathesis-papers/catalog](https://github.com/mathesis-papers/catalog) | Maintain catalog synchronization and publication. |
 
+Start an independent research project at `/explore` with a single question and
+optional images, audio, video or documents. Keep versioned notes and references,
+invite collaborators, and request bounded AI exploration using actual literature
+metadata and the admitted formalization index. Resume from saved findings. Media
+is stored and previewed; automatic transcription and video understanding are not enabled.
+
+Authors can publish a selected, immutable **preprint** without editorial admission.
+Each version retains authors, public time, license and content fingerprint.
+Private project material stays private until selected for release. The existing
+catalog publisher manages public paper repositories and verified NyxID/GitHub
+maintainer access. [Research services and integration](docs/RESEARCH_WORKSPACE_DELIVERY_STATUS.md)
+
 Lean projects can carry up to 512 modules with nested paths, original authors,
 formalization contributors, source references and a Git revision. Upload a project
 folder or archive, preserve dependency pins, and run compatibility preflight.
