@@ -1,5 +1,7 @@
 # 从一句话探索到公开 preprint
 
+> 2026-12-08 交付状态：本文对应历史独立分支，不能代表最新 `develop` 的能力或缺口。见[交付范围与整合说明](RESEARCH_WORKSPACE_DELIVERY_STATUS.md)。
+
 需求基线见 [研究服务需求清单](RESEARCH_SERVICE_REQUIREMENTS.md)。本文是候选
 方案；其中默认公开策略、具体对象模型和许可/收存建议不能视为用户已逐项确认
 的要求。2026-12-04 的 [研究服务实施设计](RESEARCH_SERVICE_PLAN.md) 已依据实际

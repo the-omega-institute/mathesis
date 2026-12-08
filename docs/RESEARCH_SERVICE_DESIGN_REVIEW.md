@@ -1,5 +1,7 @@
 # 研究服务设计审阅记录
 
+> 2026-12-08 交付状态：本文对应历史独立分支，不能代表最新 `develop` 的能力或缺口。见[交付范围与整合说明](RESEARCH_WORKSPACE_DELIVERY_STATUS.md)。
+
 2026-12-04。交付对象是 [研究服务实施设计](RESEARCH_SERVICE_PLAN.md) 及五份关联
 Markdown 更新，运行源码基线为 `f58262619743956aa202201e5e7740dd74c70949`。
 本记录由主编排者聚合实际工作席的 compact conclusions；没有读取诊断日志正文，

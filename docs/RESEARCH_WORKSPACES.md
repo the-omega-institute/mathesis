@@ -1,5 +1,7 @@
 # Research workspaces
 
+> Delivery status (2026-12-08): this document describes the historical branch, not the latest `develop`. See [scope and integration status](RESEARCH_WORKSPACE_DELIVERY_STATUS.md).
+
 Product direction update (2026-12-03): Mathesis manages a public GitHub repository
 for each published paper. The intended services are seed-based ongoing exploration
 and independent preprint publication; see the [implementation design](RESEARCH_SERVICE_PLAN.md)

@@ -1,5 +1,7 @@
 # Mathesis 研究服务实施设计
 
+> 2026-12-08 交付状态：本文对应历史独立分支，不能代表最新 `develop` 的能力或缺口。见[交付范围与整合说明](RESEARCH_WORKSPACE_DELIVERY_STATUS.md)。
+
 2026-12-04；基线 `f58262619743956aa202201e5e7740dd74c70949`。本文交付设计，未实现 Explore、preprint 或 GitHub 集成。
 需求以 [R01–R12 / C01–C12](RESEARCH_SERVICE_REQUIREMENTS.md) 为准；[前案](EXPLORATION_AND_PREPRINT.md) 保留候选与历史语义，本文作为后续实现入口。
 **事实**指本席核对的源码或已提供的结论；**建议**是待产品采纳的默认；**待核验**（ASSUMED-UNVERIFIED）是接入验收项，不冒充现网能力证明。

@@ -347,6 +347,8 @@ credentials for author resources.
 
 ## Research services
 
+> This section describes the historical prototype branch. See [delivery scope and integration status](docs/RESEARCH_WORKSPACE_DELIVERY_STATUS.md) before comparing with current `develop`.
+
 The next service model separates ongoing exploration from a one-line seed,
 independent preprint publication and review/verification. Mathesis-managed public
 paper repositories receive explicitly authorized publication versions. See the

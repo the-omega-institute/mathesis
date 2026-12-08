@@ -1,5 +1,7 @@
 # Research services architecture
 
+> Delivery status (2026-12-08): this document describes the historical branch, not the latest `develop`. See [scope and integration status](RESEARCH_WORKSPACE_DELIVERY_STATUS.md).
+
 The [research workspace](RESEARCH_WORKSPACES.md) adds an explicitly shared,
 versioned resource library beside each manuscript. Inviting a collaborator never
 grants private review access. Repository archives retain source binding and
