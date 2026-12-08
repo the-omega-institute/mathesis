@@ -1,5 +1,6 @@
 """Stage the latest published trureturing compiler shards for Lake's local cache."""
 from collections import defaultdict
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -8,22 +9,92 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from urllib.parse import quote
+from urllib.request import urlopen
 
-# The publisher owns Release discovery, historical shard locations and digests.
-TOOLS = "https://github.com/the-omega-institute/trureturing-tools.git"
-REVISION = "60cf57d00e3dd8904867e0ac01601528c44e0ccd"
 REPO = "https://github.com/the-omega-institute/trureturing"
+API = "repos/the-omega-institute/trureturing"
+TAG = re.compile(r"lean-modules-([a-f0-9]{40})")
+SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
-def publisher(directory):
-    for args in (["init", "-q"], ["remote", "add", "origin", TOOLS],
-                 ["sparse-checkout", "set", "tools/scripts"],
-                 ["fetch", "-q", "--no-tags", "--depth=1", "--filter=blob:none", "origin", REVISION],
-                 ["checkout", "-q", "--detach", REVISION]):
-        subprocess.run(["git", "-C", directory, *args], check=True, timeout=120)
-    sys.path.insert(0, str(directory / "tools/scripts/worktree"))
-    from lean_module_remote import Remote
-    return Remote(directory)
+def read_json(path, optional=False):
+    response = subprocess.run(["gh", "api", f"{API}/{path}"], capture_output=True, timeout=60)
+    if optional and response.returncode and b"(HTTP 404)" in response.stderr:
+        return None
+    response.check_returncode()
+    return json.loads(response.stdout)
+
+
+def download(tag, name, size, digest, path):
+    if (not re.fullmatch(r"lean-modules-[a-f0-9]{40}(?:-part-[0-9]+)?", tag)
+            or not re.fullmatch(r"[A-Za-z0-9_.-]+", name)
+            or not SHA256.fullmatch(digest) or size <= 0):
+        raise ValueError("invalid published Release asset")
+    url = f"{REPO}/releases/download/{tag}/{quote(name)}"
+    actual = hashlib.sha256()
+    with urlopen(url, timeout=60) as response, path.open("wb") as output:
+        while block := response.read(1024 * 1024):
+            if output.tell() + len(block) > size:
+                raise ValueError("Release asset exceeds its published size")
+            actual.update(block)
+            output.write(block)
+        if output.tell() != size or actual.hexdigest() != digest:
+            raise ValueError("Release asset differs from its published digest or size")
+
+
+def latest_index(directory):
+    # Several products publish in this repository. Only the compiler's completed
+    # index is a cache. Follow protected dev in first-parent order, so a late
+    # historical publication cannot displace a newer compiler Release.
+    branch = read_json("branches/dev")
+    tip = branch["commit"]["sha"]
+    if not branch["protected"] or not re.fullmatch("[a-f0-9]{40}", tip):
+        raise ValueError("missing protected compiler publication branch")
+    refs = subprocess.check_output(
+        ["git", "ls-remote", "--refs", REPO, "refs/tags/lean-modules-*"], text=True, timeout=60)
+    sources = set()
+    for line in refs.splitlines():
+        sha, ref = line.split()
+        match = TAG.fullmatch(ref.removeprefix("refs/tags/"))
+        if match and sha == match[1]:
+            sources.add(sha)
+    subprocess.run(["git", "init", "--bare", "--quiet", directory], check=True)
+    depth = 128
+    while sources:
+        subprocess.run(["git", "-C", directory, "fetch", "--quiet", "--filter=tree:0",
+                        "--no-tags", f"--depth={depth}", REPO, tip], check=True, timeout=90)
+        history = subprocess.check_output(
+            ["git", "-C", directory, "rev-list", "--first-parent", tip], text=True).splitlines()
+        for sha in history:
+            if sha not in sources:
+                continue
+            sources.remove(sha)
+            tag = f"lean-modules-{sha}"
+            release = read_json(f"releases/tags/{tag}", optional=True)
+            if not release or release["draft"] or release["prerelease"] or release["tag_name"] != tag:
+                continue
+            assets = {asset["name"]: asset for asset in release["assets"] if asset["state"] == "uploaded"}
+            index = assets.get("index.json")
+            if index is None:
+                continue
+            # Older verified publications carry the same promotion as a receipt.
+            receipt = json.dumps({"index_digest": index["digest"], "version": tag},
+                                 separators=(",", ":")).encode()
+            promoted = assets.get("published.json", {}).get("digest") == "sha256:" + hashlib.sha256(receipt).hexdigest()
+            if index["label"] == "verified-compiler-index" or promoted:
+                path = directory / "index.json"
+                download(tag, "index.json", index["size"], index["digest"].removeprefix("sha256:"), path)
+                data = json.loads(path.read_bytes())
+                if (data["schema"], data["kind"], data["source"], data["version"]) != (
+                        "lean-module-shards-v1", "compiler", sha, tag):
+                    raise ValueError("published index differs from its Release")
+                return data
+        shallow = directory / "shallow"
+        if not shallow.is_file() or history[-1] not in shallow.read_text().splitlines():
+            break
+        depth *= 2
+    return None
 
 
 def selected_shards(index, roots):
@@ -59,7 +130,7 @@ def stage_shard(archive, wanted, packages, staging):
                 package = {".": "trureturing", "reg": "reg"}.get(row["build"])
                 if package not in packages or row.get("plugin_input") or row.get("extra_builds"):
                     continue
-                if not all(part.replace("'","_").isidentifier() for part in name.split(".")):
+                if not all(part.replace("'", "_").isidentifier() for part in name.split(".")):
                     continue
                 prefix = Path(row["build"])
                 path = name.replace(".", "/")
@@ -118,8 +189,7 @@ def prepare(image):
     destination = image / "release-cache"
     with tempfile.TemporaryDirectory(dir=image.parent) as temporary:
         directory = Path(temporary)
-        remote = publisher(directory)
-        index = remote.latest()
+        index = latest_index(directory)
         if not index or index.get("kind") != "compiler":
             print("No published trureturing compiler index")
             return
@@ -132,7 +202,7 @@ def prepare(image):
             if row.get("artifact_kind") != "compiler" or not names <= set(row["members"]):
                 raise ValueError("compiler shard differs from published targets")
             archive = directory / "shard.tar.gz"
-            remote.download(row, archive)
+            download(row["version"], row["asset"], row["bytes"], row["sha256"], archive)
             count += stage_shard(archive, names, official_packages, staging)
             archive.unlink()
         staging.rename(destination)
@@ -143,5 +213,5 @@ if __name__ == "__main__":
     try:
         prepare(Path(sys.argv[1]).resolve())
     except Exception as error:
-        # Failure of the optional publisher client leaves the image unseeded.
+        # Failure to read the optional cache leaves the image unseeded.
         print(f"trureturing Release cache unavailable: {error}. Building from pinned sources.", file=sys.stderr)
