@@ -66,6 +66,7 @@ struct FakeNyxId {
     issuer: String,
     /// code -> (expected PKCE challenge, nonce to embed)
     codes: Mutex<HashMap<String, (String, String)>>,
+    github: Mutex<Option<Value>>,
 }
 
 async fn token(
@@ -105,6 +106,7 @@ async fn token(
     let id_token = sign(json!({
         "sub": "user-1", "iss": p.issuer, "aud": CLIENT_ID, "exp": now() + 3600, "iat": now(),
         "nonce": nonce, "name": "Ada Lovelace", "email": "ada@example.org",
+        "github_id": 999999, "github_login": "untrusted-oidc-name",
     }));
     (
         StatusCode::OK,
@@ -154,6 +156,7 @@ async fn harness_with_cma(enabled: bool) -> Harness {
     let provider = Arc::new(FakeNyxId {
         issuer: issuer.clone(),
         codes: Mutex::default(),
+        github: Mutex::default(),
     });
     let jwk = signing_key().1.clone();
     let discovery = json!({
@@ -183,6 +186,15 @@ async fn harness_with_cma(enabled: bool) -> Harness {
         .route("/api/v1/sandbox-profiles/{id}/revisions/{revision}", get(|axum::extract::Path((id,revision)):axum::extract::Path<(String,u64)>| async move {
             assert_eq!(revision,3);
             Json(json!({"content":{"model_access":if id == "sbp_managed" {"chronoai_managed"} else {"own_credentials"}}}))
+        }))
+        .route("/api/v1/proxy/s/api-github/user",get(|State(p):State<Arc<FakeNyxId>>,headers:axum::http::HeaderMap|async move {
+            if headers.get(header::AUTHORIZATION).and_then(|v|v.to_str().ok())!=Some("Bearer opaque") {
+                return (StatusCode::UNAUTHORIZED,Json(json!({"error":"unavailable"})));
+            }
+            match p.github.lock().unwrap().clone() {
+                Some(value)=>(StatusCode::OK,Json(value)),
+                None=>(StatusCode::NOT_FOUND,Json(json!({"error":"connection_absent"}))),
+            }
         }))
         .route("/oauth/token", post(token))
         .route("/gateway/v1/chat/completions", post(gateway))
@@ -1037,4 +1049,47 @@ async fn author_cma_consent_is_ordinary_generation_fenced_and_donation_slots_are
             .status,
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn github_binding_comes_from_the_verified_exchange_connection_and_is_optional() {
+    for connected in [false, true] {
+        let h = harness().await;
+        if connected {
+            *h.provider.github.lock().unwrap() =
+                Some(json!({"id":12345,"login":"verified-github-author"}));
+        }
+        let (state, nonce, challenge, binding) = begin(&h, "/explore").await;
+        h.provider
+            .codes
+            .lock()
+            .unwrap()
+            .insert("github-code".into(), (challenge, nonce));
+        let reply = send(
+            &h.router,
+            get_req(
+                &format!("/auth/callback?code=github-code&state={state}"),
+                Some(&binding),
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        let session = cookie_pair(&reply.cookies, "wp_session");
+        let me = send(&h.router, get_req("/api/v1/me", Some(&session))).await;
+        assert_eq!(me.status, StatusCode::OK);
+        if connected {
+            assert_eq!(me.json["github"]["id"], 12345);
+            assert_eq!(me.json["github"]["login"], "verified-github-author");
+        } else {
+            assert!(me.json["github"].is_null());
+        }
+        assert!(!me.json.to_string().contains("opaque"));
+        assert!(!me.json.to_string().contains("untrusted-oidc-name"));
+        assert!(
+            h.client
+                .connected_github("wrong-connection-token")
+                .await
+                .is_none()
+        );
+    }
 }

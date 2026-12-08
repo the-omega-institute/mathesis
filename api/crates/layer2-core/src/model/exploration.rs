@@ -113,6 +113,8 @@ pub struct ExplorationSnapshot {
     pub seed: String,
     pub resources: Vec<ProjectResource>,
     pub prior_findings: Vec<PriorExploration>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub history_limits: Vec<String>,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct PriorExploration {

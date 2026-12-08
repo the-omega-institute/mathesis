@@ -548,7 +548,17 @@ impl Client {
             body,
         )
     }
-    pub fn paper_repository_access(&self,id:&str,body:&Value)->ApiResult<Value> {self.send(self.http.put(format!("{}/submissions/{}/repository-access",self.base,segment(id))).json(body))}
+    pub fn paper_repository_access(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .put(format!(
+                    "{}/submissions/{}/repository-access",
+                    self.base,
+                    segment(id)
+                ))
+                .json(body),
+        )
+    }
     pub fn projects(&self, before: Option<&str>) -> ApiResult<Value> {
         self.get(&format!(
             "/projects?limit=25{}",

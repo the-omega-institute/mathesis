@@ -232,7 +232,13 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
-        ["paper-repository-access",id,file] => match read_json(file) {Ok(body)=>print(client.paper_repository_access(id,&body)),Err(e)=>{eprintln!("{e}");ExitCode::FAILURE}},
+        ["paper-repository-access", id, file] => match read_json(file) {
+            Ok(body) => print(client.paper_repository_access(id, &body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
         ["projects"] => print(client.projects(None)),
         ["projects", before] => print(client.projects(Some(before))),
         ["project", id] => print(client.project(id)),

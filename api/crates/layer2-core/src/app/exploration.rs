@@ -431,19 +431,35 @@ impl App {
                 "stop or finish the current exploration first",
             ));
         }
-        let previous = self.ports.exploration.runs(id, 2, None).await?;
+        // Empty/failed retries must not hide the latest useful research.
+        let mut previous = Vec::new();
+        let mut before = None;
+        loop {
+            let page = self.ports.exploration.runs(id, 20, before).await?;
+            for run in page.items {
+                if !run.rounds.is_empty() {
+                    previous.push(run);
+                }
+                if previous.len() == 2 {
+                    break;
+                }
+            }
+            before = page.next_before;
+            if previous.len() == 2 || before.is_none() {
+                break;
+            }
+        }
         let mut latest = BTreeMap::new();
         for resource in &p.resources {
             latest.insert(resource.id.clone(), resource.clone());
         }
-        let snapshot = ExplorationSnapshot {
+        let mut snapshot = ExplorationSnapshot {
             project_revision: p.revision,
             seed_revision: p.seed_revision,
             title: p.title.clone(),
             seed: p.seed.clone(),
             resources: latest.into_values().collect(),
             prior_findings: previous
-                .items
                 .into_iter()
                 .filter(|r| !r.rounds.is_empty())
                 .map(|r| PriorExploration {
@@ -454,7 +470,26 @@ impl App {
                     rounds: r.rounds,
                 })
                 .collect(),
+            history_limits: vec!["Context includes at most the two most recent runs with saved findings; older research remains in project history.".into()],
         };
+        // Keep original rounds byte-for-byte. Omit older complete rounds when
+        // bounded context cannot carry them, and name that omission explicitly.
+        while serde_json::to_vec(&snapshot)
+            .map_err(|_| CoreError::invalid("invalid snapshot"))?
+            .len()
+            > 511 * 1024
+        {
+            let Some(prior) = snapshot.prior_findings.last_mut() else {
+                break;
+            };
+            prior.rounds.remove(0);
+            if prior.rounds.is_empty() {
+                snapshot.prior_findings.pop();
+            }
+            if snapshot.history_limits.len() == 1 {
+                snapshot.history_limits.push("Older saved rounds were omitted to fit the context bound; this input is not the complete research history.".into());
+            }
+        }
         if serde_json::to_vec(&snapshot)
             .map_err(|_| CoreError::invalid("invalid snapshot"))?
             .len()

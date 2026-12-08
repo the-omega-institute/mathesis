@@ -880,3 +880,106 @@ async fn existing_paper_permissions_require_linked_authors_and_pin_numeric_accou
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn empty_retries_do_not_hide_useful_findings_and_context_omissions_are_explicit() {
+    let w = World::new().await;
+    let owner = w.person("owner", &[]).await;
+    let reviewer = w.person("worker", &[Role::Reviewer]).await;
+    let mut p = w
+        .app
+        .new_research_project(&owner, question())
+        .await
+        .unwrap();
+    let first = w
+        .app
+        .start_exploration(&owner, &p.id, request(&p, "first-findings"))
+        .await
+        .unwrap();
+    w.app
+        .finish_exploration_round(&reviewer, &first.id, 0, result())
+        .await
+        .unwrap();
+    w.app
+        .control_exploration(&owner, &p.id, &first.id, false)
+        .await
+        .unwrap();
+    for n in 0..2 {
+        p = w.app.research_project(&owner, &p.id).await.unwrap();
+        let empty = w
+            .app
+            .start_exploration(&owner, &p.id, request(&p, &format!("empty-{n}")))
+            .await
+            .unwrap();
+        w.app
+            .control_exploration(&owner, &p.id, &empty.id, false)
+            .await
+            .unwrap();
+    }
+    p = w.app.research_project(&owner, &p.id).await.unwrap();
+    let next = w
+        .app
+        .start_exploration(&owner, &p.id, request(&p, "continue-after-failures"))
+        .await
+        .unwrap();
+    let (_, stored) = w
+        .app
+        .exploration_execution(&reviewer, &next.id)
+        .await
+        .unwrap();
+    assert_eq!(stored.input.prior_findings[0].run, first.id);
+    w.app
+        .control_exploration(&owner, &p.id, &next.id, false)
+        .await
+        .unwrap();
+    // Two large saved histories can exceed the model input bound even when
+    // the current question is short. Keep newest complete rounds, without
+    // truncating or relabelling any saved historical result.
+    let mut saved = ExplorationStore::run(w.stores.as_ref(), &first.id)
+        .await
+        .unwrap()
+        .unwrap();
+    let mut large = result();
+    large.summary = "x".repeat(29_000);
+    large.findings = vec!["y".repeat(29_000)];
+    saved.rounds = vec![large; 5];
+    let expected = saved.revision;
+    saved.revision += 1;
+    ExplorationStore::replace_run(w.stores.as_ref(), &saved, expected)
+        .await
+        .unwrap();
+    let mut another = saved.clone();
+    another.id = crate::ids::new_uuid();
+    another.request_key = "large-history".into();
+    ExplorationStore::insert_run(w.stores.as_ref(), &another)
+        .await
+        .unwrap();
+    p = w.app.research_project(&owner, &p.id).await.unwrap();
+    let next = w
+        .app
+        .start_exploration(&owner, &p.id, request(&p, "bounded-context"))
+        .await
+        .unwrap();
+    let (_, stored) = w
+        .app
+        .exploration_execution(&reviewer, &next.id)
+        .await
+        .unwrap();
+    assert!(serde_json::to_vec(&stored.input).unwrap().len() <= 512 * 1024);
+    assert!(
+        stored
+            .input
+            .history_limits
+            .iter()
+            .any(|s| s.contains("omitted"))
+    );
+    assert_eq!(
+        ExplorationStore::run(w.stores.as_ref(), &first.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .rounds
+            .len(),
+        5
+    );
+}
