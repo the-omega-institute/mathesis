@@ -39,6 +39,15 @@ pub struct Listing<T> {
 
 #[async_trait]
 pub trait PersonStore: Send + Sync {
+    async fn bind_verified_github(
+        &self,
+        _id: &PersonId,
+        _github: &crate::model::GithubIdentity,
+    ) -> CoreResult<()> {
+        Err(crate::CoreError::Unavailable(
+            "verified GitHub identity storage unavailable".into(),
+        ))
+    }
     async fn upsert_sign_in(
         &self,
         identity: &VerifiedIdentity,
@@ -181,6 +190,7 @@ pub enum JobKind {
     Referee,
     PaperExplanation,
     CollectedExplanation,
+    Exploration,
     CollectedFormalization,
     /// The independent verifier reads a curated problem's Lean target.
     CollectedProblemTarget,
@@ -467,6 +477,7 @@ pub trait MaterialsStore: Send + Sync {
 }
 
 pub struct Ports {
+    pub exploration: Arc<dyn ExplorationStore>,
     pub materials: Arc<dyn MaterialsStore>,
     pub archives: Arc<dyn ArchiveRegistry>,
     pub collected: Arc<dyn CollectedPaperStore>,
@@ -698,3 +709,44 @@ impl ArchiveRegistry for UnavailableArchiveRegistry {
         ))
     }
 }
+
+/// Independent projects/runs/releases; none requires a Submission record.
+#[async_trait]
+pub trait ExplorationStore: Send + Sync {
+    async fn run_count(&self, owner: &PersonId, since: DateTime<Utc>) -> CoreResult<u64>;
+    async fn project(&self, id: &str) -> CoreResult<Option<ResearchProject>>;
+    async fn insert_project(&self, p: &ResearchProject) -> CoreResult<()>;
+    async fn replace_project(&self, p: &ResearchProject, expected: u64) -> CoreResult<()>;
+    async fn projects(
+        &self,
+        person: &PersonId,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<ResearchProject>>;
+    async fn run(&self, id: &str) -> CoreResult<Option<ExplorationRun>>;
+    async fn run_request(&self, project: &str, key: &str) -> CoreResult<Option<ExplorationRun>>;
+    async fn insert_run(&self, r: &ExplorationRun) -> CoreResult<()>;
+    async fn replace_run(&self, r: &ExplorationRun, expected: u64) -> CoreResult<()>;
+    async fn runs(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<ExplorationRun>>;
+    async fn pending_runs(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<ExplorationRun>>;
+    async fn release(&self, id: &str) -> CoreResult<Option<PreprintRelease>>;
+    async fn release_request(&self, paper: &str, key: &str) -> CoreResult<Option<PreprintRelease>>;
+    async fn insert_release(&self, r: &PreprintRelease) -> CoreResult<()>;
+    async fn releases(
+        &self,
+        paper: Option<&str>,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<PreprintRelease>>;
+}
+
+use crate::model::{ExplorationRun, PreprintRelease, ResearchProject};

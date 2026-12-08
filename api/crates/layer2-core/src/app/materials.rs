@@ -12,6 +12,16 @@ impl App {
         let mut admitted = BTreeMap::new();
         for entry in entries {
             let public = match entry.kind {
+                MaterialsKind::Preprint => self
+                    .ports
+                    .exploration
+                    .release(&entry.id)
+                    .await?
+                    .is_some_and(|r| {
+                        r.version == u64::from(entry.materials.version)
+                            && entry.materials.repository_url
+                                == format!("https://github.com/mathesis-papers/paper-{}", r.paper)
+                    }),
                 MaterialsKind::Collected => self
                     .ports
                     .collected

@@ -24,6 +24,7 @@ const ARCHIVE_INDEX_MAX_BYTES: usize = 1024 * 1024;
 const ARCHIVE_INDEX_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Worker {
+    pub literature: Arc<dyn mathesis_review::exploration::BibliographicSearch>,
     pub knowledge: Option<Arc<dyn crate::knowledge::KnowledgeSource>>,
     pub review_concurrency: usize,
     pub collection_concurrency: usize,
@@ -305,7 +306,8 @@ impl Worker {
                 tracing::warn!(reason, "job will be retried");
                 if matches!(
                     job.kind,
-                    JobKind::CollectedFormalization
+                    JobKind::Exploration
+                        | JobKind::CollectedFormalization
                         | JobKind::CollectedExplanation
                         | JobKind::CollectedProblemTarget
                 ) {
@@ -329,6 +331,9 @@ impl Worker {
     }
 
     async fn process(&self, job: &LeasedJob) -> Result<bool, Failure> {
+        if job.kind == JobKind::Exploration {
+            return self.exploration_job(job).await;
+        }
         if job.kind == JobKind::CollectedExplanation {
             return self.collected_explanation_job(job).await;
         }
@@ -393,7 +398,8 @@ impl Worker {
             Err(error) => return Err(error.into()),
         };
         match job.kind {
-            JobKind::CollectedFormalization
+            JobKind::Exploration
+            | JobKind::CollectedFormalization
             | JobKind::CollectedExplanation
             | JobKind::CollectedProblemTarget
             | JobKind::PaperExplanation

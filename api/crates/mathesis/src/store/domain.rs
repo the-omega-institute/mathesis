@@ -23,6 +23,25 @@ fn bson_value<T: serde::Serialize>(value: &T) -> CoreResult<mongodb::bson::Bson>
 
 #[async_trait]
 impl PersonStore for MongoStore {
+    async fn bind_verified_github(
+        &self,
+        id: &PersonId,
+        github: &mathesis_core::model::GithubIdentity,
+    ) -> CoreResult<()> {
+        let result = self
+            .raw(PEOPLE)
+            .update_one(
+                doc! {"id":id.as_str()},
+                doc! {"$set":{"github":bson_value(github)?}},
+            )
+            .await
+            .map_err(write_error)?;
+        if result.matched_count == 0 {
+            return Err(CoreError::not_found("person", id.as_str()));
+        }
+        Ok(())
+    }
+
     async fn upsert_sign_in(
         &self,
         identity: &VerifiedIdentity,

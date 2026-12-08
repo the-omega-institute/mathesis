@@ -13,6 +13,7 @@ pub const MATERIALS_INDEX_MAX_ENTRIES: usize = 10_000;
 pub enum MaterialsKind {
     Collected,
     Record,
+    Preprint,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

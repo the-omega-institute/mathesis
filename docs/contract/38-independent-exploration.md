@@ -1,0 +1,79 @@
+# §38. Independent exploration and preprints
+
+Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding.
+
+- `/projects` creates a private, standalone research question from one sentence.
+  It neither allocates a Submission nor invokes TeX intake, review, publication,
+  public target admission or proof credit. Question revisions retain their text,
+  editor and server time. Existing submission research obligations keep their
+  `/submissions/{id}/research` contract and meaning.
+- A project owner manages viewer/contributor/editor access. All members read the
+  shared resource history and exploration results. Contributors revise their own
+  resources; editors revise shared resources and the question. Membership grants
+  no manuscript/referee access, execution authority or publication authority.
+  Only the owner authorizes external research, stops/resumes it or publishes.
+- A resource revision retains its original contributor and current editor.
+  Text-only edits retain media. GridFS holds bytes; byte-derived passive types
+  may be previewed, while active/unknown formats remain downloads with nosniff.
+  Media understanding is inventory-only. Limits are 30 MiB per file, 500 resource
+  revisions, 100 members and 2 MiB for the project aggregate. Public releases
+  select at most 100 resources and 64 MiB of media. Sharing a project is not
+  permission to copy an external work into a public repository.
+- Request exploration explicitly authorizes the configured processing for an
+  exact project snapshot, with 1–5 model rounds and a 1–60 minute deadline.
+  The current processing marker, owner, input digest, authorization generation,
+  stable request key and server time are durable. The existing rolling daily
+  attempt limit applies to new exploration requests; an exact retry grants no
+  new rounds or time. Execution is operator-funded and never silently selects an
+  author's connected CMA account. Round/time limits are not metered currency or
+  token receipts.
+- Reuse the durable leased queue and CMA carrier. Exploration jobs explicitly
+  name an independent run with `exploration:<run-id>` in the legacy queue subject
+  carrier, dispatch before manuscript loading, preserve uncertain remote handles,
+  and never create a fabricated Submission. A lease fences every provider-state
+  write. The provider workspace/profile is pinned before creation. Saved round
+  receipts and provider history survive continuation; HTTP views omit provider
+  state and credentials. A new question version never relabels an old result.
+- The worker actually queries Crossref metadata and the admitted formalization
+  source index before model work, saving the query, access time, response digest,
+  exact pin and bounded result. Crossref metadata is not opened full text or an
+  authenticated relevance/novelty claim. Search failure and omitted results stay
+  explicit. Model mathematics and reported calculations are suggestions/readings,
+  not an independent computation or Lean receipt. The ordinary verifier and
+  public contribution gates remain authoritative for checked proofs and credit.
+- Each requested round uses prior saved findings with their original question,
+  revision, run and input digest. Stop revokes new work before updating the run;
+  in-flight cancellation/cleanup may finish later. Resume retains the original
+  input, authorization generation, deadline and round budget. Expired/revoked
+  work needs a new explicit request. Saved-but-not-enqueued work is reconciled;
+  exact author retry can recover a saved creation before its project CAS.
+- Preprints are independent public author releases, without editorial acceptance
+  or proof verification. Publishing requires the owner's browser session, a
+  current project revision, ordered author names, explicit rights confirmation,
+  selected exact resource/research-round versions and an offered public license.
+  Private project history, unselected resources and provider state never enter
+  the package. Reference-only contents cannot be copied. Source records remain
+  immutable after publication and retain stable paper/version identity, public
+  time, rights confirmation and a canonical content-manifest SHA-256. This is a
+  record of publication, not an ownership, patent, novelty or correctness ruling.
+  Do not invent a DOI or imply that later hiding a private project recalls public
+  copies or an already granted license.
+- A trusted NyxID GitHub connection may project a numeric GitHub ID and login
+  during verified browser sign-in. Ordinary OIDC names are not a binding.
+  Unavailable connections do not block ordinary sign-in or fabricate an account.
+  A GitHub ID binds to at most one Mathesis identity. Only the owner may select
+  the owner/project editors as repository maintainers; each needs that verified
+  binding. Losing editor access removes the user from the live publisher plan.
+- Paper repositories remain public and platform-managed. Public read/fork or a
+  proposal gives no write, merge, publication or proof authority. Repository
+  access plans are desired state; actual GitHub grants, invitations, protection
+  and commit receipts belong to the existing external publisher. Existing
+  organization administrators retain their authority. Do not call a requested
+  grant applied before provider readback. Keep private research/referee material
+  outside public Git, including branches and history.
+- REST/OpenAPI, web and CLI/MCP project these same Layer 2 operations. The catalog
+  SDK stages all public preprint pages, rechecks exact releases, independently
+  verifies canonical manifests and actual media bytes, and publishes only the
+  selected immutable package through the existing publisher. It executes no
+  uploaded code and neither replaces current paper publication/verification nor
+  creates another GitHub credential store in the server.

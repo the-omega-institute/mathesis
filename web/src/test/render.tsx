@@ -16,6 +16,24 @@ const empty = async () => ({ items: [], next_before: null });
 /** A client whose every call fails unless overridden. */
 export function fakeApi(overrides: Partial<ApiClient> = {}, person?: Person): ApiClient {
   const base: ApiClient = {
+    setPaperRepositoryAccess: vi.fn(notFound),
+    projects: {
+      materials: vi.fn(async () => null),
+      repository: vi.fn(notFound),
+      list: vi.fn(empty),
+      create: vi.fn(notFound),
+      get: vi.fn(notFound),
+      edit: vi.fn(notFound),
+      member: vi.fn(notFound),
+      resource: vi.fn(notFound),
+      media: vi.fn(notFound),
+      start: vi.fn(notFound),
+      runs: vi.fn(empty),
+      control: vi.fn(notFound),
+      publish: vi.fn(notFound),
+      releases: vi.fn(empty),
+      release: vi.fn(notFound),
+    },
     preparedTargets: vi.fn(empty),
     preparedTarget: vi.fn(notFound),
     session: vi.fn(async () =>

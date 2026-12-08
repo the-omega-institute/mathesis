@@ -232,6 +232,53 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["paper-repository-access",id,file] => match read_json(file) {Ok(body)=>print(client.paper_repository_access(id,&body)),Err(e)=>{eprintln!("{e}");ExitCode::FAILURE}},
+        ["projects"] => print(client.projects(None)),
+        ["projects", before] => print(client.projects(Some(before))),
+        ["project", id] => print(client.project(id)),
+        ["project-runs", id] => print(client.project_runs(id, None)),
+        ["project-runs", id, before] => print(client.project_runs(id, Some(before))),
+        ["stop-project-run", id, run] => print(client.project_run_control(id, run, false)),
+        ["resume-project-run", id, run] => print(client.project_run_control(id, run, true)),
+        ["preprints"] => print(client.preprints(None)),
+        ["preprints", before] => print(client.preprints(Some(before))),
+        ["preprint", id] => print(client.preprint(id)),
+        ["new-project", file] => match read_json(file) {
+            Ok(body) => print(client.new_project(&body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        [command, id, file]
+            if [
+                "edit-project",
+                "project-resource",
+                "explore-project",
+                "project-repository",
+            ]
+            .contains(command) =>
+        {
+            match read_json(file) {
+                Ok(body) => print(match *command {
+                    "edit-project" => client.edit_project(id, &body),
+                    "project-resource" => client.project_resource(id, &body),
+                    "project-repository" => client.project_repository(id, &body),
+                    _ => client.explore_project(id, &body),
+                }),
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        ["project-member", id, person, file] => match read_json(file) {
+            Ok(body) => print(client.project_member(id, person, &body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
         ["research", id] => print(client.research(id)),
         ["stop-research", id, key, reason] => print(client.stop_research(id, key, reason)),
         ["research-attempt-status", id, key, attempt] => {
@@ -604,7 +651,21 @@ mod tests {
                 "confirm-manuscript",
                 "account",
                 "paper-research",
-                "formalization-requests"
+                "formalization-requests",
+                "paper-repository-access",
+                "projects",
+                "new-project",
+                "project",
+                "edit-project",
+                "project-resource",
+                "project-member",
+                "project-repository",
+                "explore-project",
+                "project-runs",
+                "stop-project-run",
+                "resume-project-run",
+                "preprints",
+                "preprint",
             ]
         );
         assert!(

@@ -29,7 +29,9 @@ impl ReviewQueue for MongoStore {
         let now = BsonDateTime::now();
         // Recovery must not shorten a continuing proof's saved backoff or
         // reset its retry budget. Other queues retain their existing behavior.
-        let state = if kind == JobKind::AgentAttempt || kind.lane() == JobLane::Collection {
+        let state = if matches!(kind, JobKind::AgentAttempt | JobKind::Exploration)
+            || kind.lane() == JobLane::Collection
+        {
             doc! { "$nin": ["leased", "queued"] }
         } else {
             doc! { "$ne": "leased" }

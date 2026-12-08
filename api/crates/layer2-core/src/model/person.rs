@@ -25,6 +25,8 @@ pub struct Person {
     pub id: PersonId,
     pub display_name: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub github: Option<GithubIdentity>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub email: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub picture: Option<String>,
@@ -36,6 +38,30 @@ pub struct Person {
     pub roles: BTreeSet<Role>,
     pub created_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
+}
+
+/// Observed through the signed-in subject's NyxID GitHub connection, never a
+/// display-name match, manuscript declaration or client-submitted account ID.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GithubIdentity {
+    pub id: u64,
+    pub login: String,
+    pub verified_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AuthorRepositoryAccess {
+    pub generation: u64,
+    pub maintainers: Vec<PersonId>,
+    pub bindings: std::collections::BTreeMap<PersonId, GithubIdentity>,
+    pub history: Vec<GithubIdentity>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RepositoryAccessUpdate {
+    pub revision: u64,
+    pub maintainers: Vec<PersonId>,
 }
 
 impl Person {
@@ -83,5 +109,14 @@ impl Caller {
                 "requires the {role:?} role"
             )))
         }
+    }
+}
+
+impl AuthorRepositoryAccess {
+    pub fn is_empty(&self) -> bool {
+        self.generation == 0
+            && self.maintainers.is_empty()
+            && self.bindings.is_empty()
+            && self.history.is_empty()
     }
 }

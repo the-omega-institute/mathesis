@@ -1,0 +1,317 @@
+//! Independent research, without a manuscript, publication decision or proof claim.
+use super::{BlobRef, Caller};
+use crate::ids::PersonId;
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ProjectRole {
+    Viewer,
+    Contributor,
+    Editor,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ResearchProject {
+    pub id: String,
+    pub owner: PersonId,
+    pub revision: u64,
+    pub title: String,
+    pub seed: String,
+    pub seed_revision: u64,
+    pub seed_history: Vec<ProjectSeedVersion>,
+    pub members: BTreeMap<PersonId, ProjectRole>,
+    pub resources: Vec<ProjectResource>,
+    pub processing_allowed: bool,
+    pub authorization_generation: u64,
+    pub active_run: Option<String>,
+    pub repository_maintainers: Vec<PersonId>,
+    pub repository_bindings: BTreeMap<PersonId, super::GithubIdentity>,
+    pub repository_grant_history: Vec<super::GithubIdentity>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectSeedVersion {
+    pub version: u64,
+    pub title: String,
+    pub seed: String,
+    pub editor: PersonId,
+    pub created_at: DateTime<Utc>,
+}
+impl ResearchProject {
+    pub fn can_read(&self, caller: &Caller) -> bool {
+        self.owner == caller.person || self.members.contains_key(&caller.person)
+    }
+    pub fn can_edit(&self, caller: &Caller) -> bool {
+        self.owner == caller.person
+            || self.members.get(&caller.person) == Some(&ProjectRole::Editor)
+    }
+}
+
+/// A revision is immutable; later revisions retain the original contributor.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectResource {
+    pub id: String,
+    pub version: u32,
+    pub title: String,
+    pub kind: String,
+    pub text: String,
+    pub url: Option<String>,
+    pub rights: ResourceRights,
+    pub media: Option<ProjectMedia>,
+    pub creator: PersonId,
+    pub editor: PersonId,
+    pub created_at: DateTime<Utc>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResourceRights {
+    Owned,
+    Permitted,
+    ReferenceOnly,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProjectMedia {
+    pub filename: String,
+    pub content_type: String,
+    pub blob: BlobRef,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewResearchProject {
+    pub seed: String,
+    #[serde(default)]
+    pub title: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EditResearchProject {
+    pub revision: u64,
+    pub seed: String,
+    pub title: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewProjectResource {
+    pub revision: u64,
+    pub id: Option<String>,
+    pub title: String,
+    pub kind: String,
+    #[serde(default)]
+    pub text: String,
+    pub url: Option<String>,
+    pub rights: ResourceRights,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExplorationSnapshot {
+    pub project_revision: u64,
+    pub seed_revision: u64,
+    pub title: String,
+    pub seed: String,
+    pub resources: Vec<ProjectResource>,
+    pub prior_findings: Vec<PriorExploration>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PriorExploration {
+    pub run: String,
+    pub seed: String,
+    pub seed_revision: u64,
+    pub input_digest: String,
+    pub rounds: Vec<ExplorationRound>,
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExplorationState {
+    Queued,
+    Running,
+    Paused,
+    Stopped,
+    Completed,
+    Failed,
+}
+impl ExplorationState {
+    pub fn active(self) -> bool {
+        matches!(self, Self::Queued | Self::Running | Self::Paused)
+    }
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewExplorationRun {
+    pub revision: u64,
+    pub request_key: String,
+    pub rounds: u32,
+    pub minutes: u32,
+    pub processing_request: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExplorationRun {
+    pub id: String,
+    pub project: String,
+    pub owner: PersonId,
+    pub revision: u64,
+    pub request_key: String,
+    pub processing_request: String,
+    pub authorization_generation: u64,
+    pub input: ExplorationSnapshot,
+    pub input_digest: String,
+    pub max_rounds: u32,
+    pub deadline: DateTime<Utc>,
+    pub state: ExplorationState,
+    pub reason: Option<String>,
+    pub rounds: Vec<ExplorationRound>,
+    pub evidence: Option<ExplorationEvidence>,
+    /// Private provider state, never included in public/project result views.
+    pub progress: serde_json::Value,
+    pub provider_binding: Option<serde_json::Value>,
+    pub provider_history: Vec<serde_json::Value>,
+    pub created_at: DateTime<Utc>,
+    pub updated_at: DateTime<Utc>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExplorationEvidence {
+    pub query: String,
+    pub observed_at: DateTime<Utc>,
+    pub literature: serde_json::Value,
+    pub formalization: serde_json::Value,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExplorationRound {
+    #[serde(default)]
+    pub completed_at: Option<DateTime<Utc>>,
+    pub summary: String,
+    pub assumptions: Vec<String>,
+    pub findings: Vec<String>,
+    pub next_steps: Vec<String>,
+    pub limits: Vec<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ExplorationRunView {
+    pub id: String,
+    pub project: String,
+    pub input_digest: String,
+    pub seed_revision: u64,
+    pub state: ExplorationState,
+    pub reason: Option<String>,
+    pub max_rounds: u32,
+    pub deadline: DateTime<Utc>,
+    pub rounds: Vec<ExplorationRound>,
+    pub evidence: Option<ExplorationEvidence>,
+    pub created_at: DateTime<Utc>,
+}
+impl From<ExplorationRun> for ExplorationRunView {
+    fn from(r: ExplorationRun) -> Self {
+        Self {
+            id: r.id,
+            project: r.project,
+            input_digest: r.input_digest,
+            seed_revision: r.input.seed_revision,
+            state: r.state,
+            reason: r.reason,
+            max_rounds: r.max_rounds,
+            deadline: r.deadline,
+            rounds: r.rounds,
+            evidence: r.evidence,
+            created_at: r.created_at,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewPreprintRelease {
+    pub revision: u64,
+    pub request_key: String,
+    pub authors: Vec<String>,
+    pub abstract_text: String,
+    pub resource_versions: Vec<String>,
+    #[serde(default)]
+    pub research_rounds: Vec<String>,
+    pub rights_confirmed: bool,
+    pub license: String,
+}
+/// The exact public package, independent of editorial admission and immutable.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PreprintRelease {
+    pub id: String,
+    pub paper: String,
+    pub version: u64,
+    pub request_key: String,
+    pub request_digest: String,
+    pub title: String,
+    pub authors: Vec<String>,
+    pub abstract_text: String,
+    pub statement: String,
+    pub resources: Vec<ProjectResource>,
+    pub license: String,
+    pub digest: String,
+    pub published_at: DateTime<Utc>,
+    pub source_revision: u64,
+    pub rights_confirmed_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PublicRepositoryAccess {
+    pub paper: String,
+    pub generation: u64,
+    pub maintainers: Vec<super::GithubIdentity>,
+    pub managed_identities: Vec<super::GithubIdentity>,
+    pub public_access: String,
+    pub maintainer_access: String,
+    pub contribution_policy: String,
+}
+
+impl PreprintRelease {
+    pub fn manifest(&self) -> serde_json::Value {
+        serde_json::json!({"schema":"mathesis.preprint.v1","paper":self.paper,
+            "version":self.version,"title":self.title,"authors":self.authors,
+            "abstract_text":self.abstract_text,"statement":self.statement,
+            "resources":self.resources,"license":self.license,
+            "published_at":self.published_at,"source_revision":self.source_revision,
+            "rights_confirmed_at":self.rights_confirmed_at})
+    }
+    pub fn content_digest(&self) -> String {
+        canonical_research_digest(&self.manifest())
+    }
+}
+
+/// Lexically ordered object keys, preserved array order and serde's JSON scalar
+/// encoding. Independent of serde_json's preserve_order feature unification.
+pub fn canonical_research_digest(value: &serde_json::Value) -> String {
+    fn write(value: &serde_json::Value, bytes: &mut Vec<u8>) {
+        match value {
+            serde_json::Value::Object(map) => {
+                bytes.push(b'{');
+                let mut keys: Vec<_> = map.keys().collect();
+                keys.sort();
+                for (i, key) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        bytes.push(b',');
+                    }
+                    bytes.extend(serde_json::to_vec(key).expect("JSON string"));
+                    bytes.push(b':');
+                    write(&map[key], bytes);
+                }
+                bytes.push(b'}');
+            }
+            serde_json::Value::Array(items) => {
+                bytes.push(b'[');
+                for (i, item) in items.iter().enumerate() {
+                    if i > 0 {
+                        bytes.push(b',');
+                    }
+                    write(item, bytes);
+                }
+                bytes.push(b']');
+            }
+            _ => bytes.extend(serde_json::to_vec(value).expect("JSON value")),
+        }
+    }
+    use sha2::{Digest, Sha256};
+    let mut bytes = Vec::new();
+    write(value, &mut bytes);
+    format!("{:x}", Sha256::digest(bytes))
+}

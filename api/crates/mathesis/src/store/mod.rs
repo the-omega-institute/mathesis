@@ -11,6 +11,7 @@ mod cma;
 mod collected;
 mod collected_problems;
 mod domain;
+mod exploration;
 mod jobs;
 pub(crate) mod knowledge;
 mod maintenance;
@@ -154,6 +155,19 @@ impl MongoStore {
         self.raw(PEOPLE)
             .create_index(unique(doc! { "id": 1 }))
             .await?;
+        self.raw(PEOPLE)
+            .create_index(
+                IndexModel::builder()
+                    .keys(doc! {"github.id":1})
+                    .options(
+                        IndexOptions::builder()
+                            .unique(true)
+                            .partial_filter_expression(doc! {"github.id":{"$type":"long"}})
+                            .build(),
+                    )
+                    .build(),
+            )
+            .await?;
         self.raw(SUBMISSIONS)
             .create_indexes([
                 unique(doc! { "id": 1 }),
@@ -210,6 +224,7 @@ impl MongoStore {
         self.raw("cma_bindings")
             .create_index(unique(doc! { "person": 1 }))
             .await?;
+        exploration::ensure_indexes(self).await?;
         network::ensure_indexes(self).await?;
         solving::ensure_indexes(self).await?;
         Ok(())

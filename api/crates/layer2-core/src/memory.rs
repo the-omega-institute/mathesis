@@ -65,6 +65,9 @@ pub fn display_name(identity: &VerifiedIdentity) -> String {
 
 #[derive(Default)]
 pub struct MemoryStores {
+    pub(crate) projects: Mutex<BTreeMap<String, ResearchProject>>,
+    pub(crate) exploration_runs: Mutex<BTreeMap<String, ExplorationRun>>,
+    pub(crate) preprints: Mutex<BTreeMap<String, PreprintRelease>>,
     materials: Mutex<MaterialsSidecar>,
     shared_requests: Mutex<SharedRequestsSnapshot>,
     paper_targets: Mutex<PaperTargetsSnapshot>,
@@ -96,6 +99,7 @@ pub struct MemoryStores {
 impl MemoryStores {
     pub fn ports(self: &Arc<Self>, clock: Arc<dyn Clock>, reader: Arc<dyn PaperReader>) -> Ports {
         Ports {
+            exploration: self.clone(),
             materials: self.clone(),
             archives: Arc::new(UnavailableArchiveRegistry),
             collected: self.clone(),
@@ -158,6 +162,23 @@ fn sha256_hex(data: &[u8]) -> String {
 
 #[async_trait]
 impl PersonStore for MemoryStores {
+    async fn bind_verified_github(&self, id: &PersonId, github: &GithubIdentity) -> CoreResult<()> {
+        let mut all = self.people.lock().await;
+        if all
+            .values()
+            .any(|p| &p.id != id && p.github.as_ref().is_some_and(|g| g.id == github.id))
+        {
+            return Err(CoreError::conflict(
+                "GitHub account is already linked to another Mathesis account",
+            ));
+        }
+        let p = all
+            .get_mut(id.as_str())
+            .ok_or_else(|| CoreError::not_found("person", id.as_str()))?;
+        p.github = Some(github.clone());
+        Ok(())
+    }
+
     async fn upsert_sign_in(
         &self,
         identity: &VerifiedIdentity,
@@ -169,6 +190,7 @@ impl PersonStore for MemoryStores {
             .or_insert_with(|| Person {
                 id: identity.subject.clone(),
                 display_name: String::new(),
+                github: None,
                 email: None,
                 picture: None,
                 orcid: None,
@@ -1237,3 +1259,5 @@ impl MaterialsStore for MemoryStores {
         Ok(())
     }
 }
+
+mod exploration;

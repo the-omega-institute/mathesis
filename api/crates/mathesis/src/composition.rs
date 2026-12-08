@@ -56,6 +56,7 @@ impl Composition {
                 let store = MongoStore::connect(uri, database).await?;
                 let shared = Arc::new(store.clone());
                 let ports = Ports {
+                    exploration: shared.clone(),
                     materials: shared.clone(),
                     archives: Arc::new(mathesis_core::ports::UnavailableArchiveRegistry),
                     collected: shared.clone(),
@@ -356,6 +357,7 @@ impl Composition {
                 _ => None,
             };
         let worker = Worker {
+            literature: Arc::new(mathesis_review::exploration::Crossref),
             knowledge: config.knowledge_index.as_ref().zip(mongo.as_ref()).map(
                 |(revision, store)| {
                     Arc::new(crate::knowledge::Knowledge::new(

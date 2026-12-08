@@ -5,6 +5,7 @@ mod collected_problem_intake;
 mod collected_problems;
 mod collected_proofs;
 mod explanations;
+mod exploration;
 mod knowledge;
 mod library_binding;
 mod manuscripts;

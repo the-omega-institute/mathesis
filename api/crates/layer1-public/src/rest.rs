@@ -22,6 +22,7 @@ mod bindings;
 mod cma;
 mod collected;
 mod deposits;
+mod exploration;
 mod feedback;
 mod network;
 mod papers;
@@ -49,6 +50,7 @@ pub(crate) struct Query<T>(pub(crate) T);
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
         .merge(solving::routes())
+        .merge(exploration::routes())
         .merge(shared_requests::routes())
         .merge(papers::routes())
         .merge(prepared_targets::routes())

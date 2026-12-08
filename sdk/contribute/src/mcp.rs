@@ -129,6 +129,22 @@ fn tools() -> Value {
         {"name":"paper-research","description":"Read named public results, original problems, open source questions and shared proof contributions for one exact published paper version. Contains no private review advice.","inputSchema":{"type":"object","properties":{"record":{"type":"string"},"version":{"type":"integer","minimum":1,"maximum":4294967295_u64}},"required":["record"]}},
         {"name":"formalization-requests","description":"Read the canonical shared formalization requests, claimants and linked merged contributions. Claim work in its shared GitHub issue; this operation creates no local execution queue.","inputSchema":{"type":"object","properties":{}}}
     ]).as_array().unwrap().iter().cloned());
+    common.as_array_mut().unwrap().extend(json!([
+        {"name":"paper-repository-access","description":"Submitting author explicitly selects verified, linked co-authors as maintainers of the existing public paper repository. The public permission plan grants no publication, proof credit or access to private reviews.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object","properties":{"revision":{"type":"integer"},"maintainers":{"type":"array","items":{"type":"string"},"maxItems":50}},"required":["revision","maintainers"],"additionalProperties":false}},"required":["id","input"]}},
+        {"name":"projects","description":"List your independent research projects, without manuscript intake.","inputSchema":{"type":"object","properties":{"before":{"type":"string"}}}},
+        {"name":"new-project","description":"Save a private question from one sentence. Does not start paid/AI work, review or publication.","inputSchema":{"type":"object","properties":{"seed":{"type":"string","minLength":1,"maxLength":20000},"title":{"type":"string","maxLength":500}},"required":["seed"],"additionalProperties":false}},
+        {"name":"project","description":"Read an authorized project's question, resource revisions and access settings; no private manuscript reviews.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"edit-project","description":"Revise an authorized project's question against its current revision. Existing exploration inputs stay pinned.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"project-resource","description":"Add or revise attributed private research material. Contributors may change only their own resources; editors may change all.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"project-member","description":"Owner-only project access. Does not grant GitHub, review, publication or billing authority.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"person":{"type":"string"},"input":{"type":"object"}},"required":["id","person","input"]}},
+        {"name":"project-repository","description":"Owner requests repository maintainers drawn from the owner/editors and verified NyxID GitHub connections. Desired access is not a GitHub receipt.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"explore-project","description":"Owner explicitly requests 1–5 platform-funded AI rounds with a 1–60 minute deadline, current processing_request and stable request_key. Includes bibliographic and formalization searches; media remains inventory-only. No proof/admission claim.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object","properties":{"revision":{"type":"integer"},"request_key":{"type":"string"},"rounds":{"type":"integer","minimum":1,"maximum":5},"minutes":{"type":"integer","minimum":1,"maximum":60},"processing_request":{"const":"ai-review-request-2026-10-29"}},"required":["revision","request_key","rounds","minutes","processing_request"],"additionalProperties":false}},"required":["id","input"]}},
+        {"name":"project-runs","description":"Read saved search evidence and exploration rounds, with no provider credentials or private transport state.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"before":{"type":"string"}},"required":["id"]}},
+        {"name":"stop-project-run","description":"Owner revokes new exploration work. In-flight cancellation may finish later; saved evidence is retained.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
+        {"name":"resume-project-run","description":"Resume a paused exploration under its original input, deadline and round limit; grants no fresh budget.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
+        {"name":"preprints","description":"Read immutable author-published preprints. Publication does not establish acceptance, ownership or proof verification; a new release requires the owner's browser rights confirmation.","inputSchema":{"type":"object","properties":{"before":{"type":"string"}}}},
+        {"name":"preprint","description":"Read one exact public preprint version, license, selected resources, public timestamp and content fingerprint.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}
+    ]).as_array().unwrap().iter().cloned());
     common
 }
 
@@ -205,6 +221,19 @@ fn call(client: &Client, name: &str, args: &Value) -> Result<Value, String> {
         "revoke-binding" => client.revoke_binding(required("id")?,required("key")?,required("reason")?),
         "contribute-binding" => client.contribute_binding(required("id")?,required("key")?,&args["contribution"]),
         "challenge-binding" => client.challenge_binding(required("id")?,required("key")?,&args["challenge"]),
+        "projects"=>client.projects(args["before"].as_str()),
+        "new-project"=>client.new_project(args),
+        "project"=>client.project(required("id")?),
+        "edit-project"=>client.edit_project(required("id")?,&args["input"]),
+        "project-resource"=>client.project_resource(required("id")?,&args["input"]),
+        "project-member"=>client.project_member(required("id")?,required("person")?,&args["input"]),
+        "project-repository"=>client.project_repository(required("id")?,&args["input"]),
+        "explore-project"=>client.explore_project(required("id")?,&args["input"]),
+        "project-runs"=>client.project_runs(required("id")?,args["before"].as_str()),
+        "stop-project-run"=>client.project_run_control(required("id")?,required("run")?,false),
+        "resume-project-run"=>client.project_run_control(required("id")?,required("run")?,true),
+        "preprints"=>client.preprints(args["before"].as_str()),
+        "preprint"=>client.preprint(required("id")?),
         "research" => client.research(required("id")?),
         "adopt-research" => client.adopt_research(required("id")?, &args["obligation"]),
         "stop-research" => client.stop_research(required("id")?, required("key")?, required("reason")?),

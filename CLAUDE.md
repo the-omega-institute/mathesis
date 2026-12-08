@@ -455,6 +455,8 @@ one row here.
 | §36 | Paper-owned proof targets | [`docs/contract/36-paper-target-contributions.md`](docs/contract/36-paper-target-contributions.md) | paper target registry/admission, original paper proof evidence, catalog discovery and global contribution credit |
 | §37 | Mathesis source preparations | [`docs/contract/37-prepared-paper-targets.md`](docs/contract/37-prepared-paper-targets.md) | prepared target feed, snapshot, importer and read-only routes |
 
+| §38 | Independent exploration and preprints | [`docs/contract/38-independent-exploration.md`](docs/contract/38-independent-exploration.md) | standalone projects/runs/releases, exploration worker, NyxID GitHub binding, preprint SDK and web pages |
+
 <!-- chrono-instructions:begin -->
 本文件由登记规则生成。请修改登记源后重新生成，不要单独编辑本文件。生成成功不代表规则已被遵守或检查已执行。
 

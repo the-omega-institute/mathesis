@@ -208,6 +208,7 @@ async fn knowledge_archive_upload_rejects_changed_or_oversized_bytes() {
 
 fn submission(id: &str, submitter: &str, status: SubmissionStatus) -> Submission {
     Submission {
+        repository_access: Default::default(),
         removed_from_work_at: None,
         intake: None,
         manuscript: None,
@@ -589,6 +590,7 @@ async fn paper_flow_against_mongo() {
     };
     let shared = Arc::new(db.store.clone());
     let ports = Ports {
+        exploration: shared.clone(),
         materials: Arc::new(db.store.clone()),
         archives: Arc::new(mathesis_core::ports::UnavailableArchiveRegistry),
         collected: Arc::new(db.store.clone()),

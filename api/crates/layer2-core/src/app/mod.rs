@@ -192,3 +192,8 @@ pub use collected_problems::{
     CollectedProblemReceipt, PublicCuratedProblem, PublicCuratedTarget, PublicTargetState,
 };
 pub use collected_proofs::CollectedProofView;
+
+mod exploration;
+pub use exploration::{exploration_authorized, exploration_job_id, passive_media_type};
+
+mod repository_access;

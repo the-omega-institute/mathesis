@@ -13,7 +13,7 @@ fn html(s: &str) -> String {
 fn link(url: &str, label: &str) -> String {
     format!("<a href=\"{}\">{}</a>", html(url), html(label))
 }
-fn page(title: &str, body: &str) -> String {
+pub(crate) fn page(title: &str, body: &str) -> String {
     format!(
         "<!doctype html>\n<html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>{}</title><style>body{{font:18px/1.6 system-ui,sans-serif;max-width:70rem;margin:auto;padding:2rem;color:#182b3a;background:#fafbf9}}a{{color:#185a82}}table{{border-collapse:collapse;width:100%}}td,th{{text-align:left;border-bottom:1px solid #cdd7dc;padding:.6rem}}li{{margin-bottom:1rem}}small{{color:#465e6e}}@media(max-width:600px){{body{{padding:1rem;font-size:16px}}}}</style><main>{body}</main></html>\n",
         html(title)

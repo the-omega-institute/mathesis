@@ -34,6 +34,7 @@ pub fn run_cli<I: Iterator<Item = String>>(mut args: I) -> Result<()> {
     let mut site = "https://mathesis-omega-research.apps.chrono-ai.fun".to_owned();
     let mut mapping = None;
     let mut materials = None;
+    let mut preprints_root = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--api-base" => api = Some(parse_arg(&mut args, "--api-base")?),
@@ -44,12 +45,21 @@ pub fn run_cli<I: Iterator<Item = String>>(mut args: I) -> Result<()> {
             "--organization" => organization = Some(parse_arg(&mut args, "--organization")?),
             "--display-name" => display_name = parse_arg(&mut args, "--display-name")?,
             "--site-base" => site = parse_arg(&mut args, "--site-base")?,
+            "--preprints" => {
+                preprints_root = Some(PathBuf::from(parse_arg(&mut args, "--preprints")?))
+            }
             "--materials" => materials = Some(PathBuf::from(parse_arg(&mut args, "--materials")?)),
             "--mapping" => mapping = Some(PathBuf::from(parse_arg(&mut args, "--mapping")?)),
             _ => return Err(msg(format!("unknown argument {arg}"))),
         }
     }
     match command.as_str() {
+        "preprints" => {
+            let base = api.ok_or_else(|| msg("preprints needs --api-base"))?;
+            let out = output.ok_or_else(|| msg("preprints needs --output"))?;
+            preprints::snapshot(&base, &out)
+        }
+
         "snapshot" => {
             let base = api.ok_or_else(|| msg("snapshot needs --api-base"))?;
             let out = output.ok_or_else(|| msg("snapshot needs --output"))?;
@@ -72,14 +82,17 @@ pub fn run_cli<I: Iterator<Item = String>>(mut args: I) -> Result<()> {
             let root = snapshot_root.ok_or_else(|| msg("render needs --snapshot"))?;
             let out = output.ok_or_else(|| msg("render needs --output"))?;
             let organization = organization.ok_or_else(|| msg("render needs --organization"))?;
-            render_with_materials(
+            render_with_sources(
                 &root,
                 &out,
                 &organization,
                 &display_name,
                 &site,
                 mapping.as_deref(),
-                materials.as_deref(),
+                SupplementalSources {
+                    materials: materials.as_deref(),
+                    preprints: preprints_root.as_deref(),
+                },
             )
         }
         "check" => {

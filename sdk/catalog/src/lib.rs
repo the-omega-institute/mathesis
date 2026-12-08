@@ -12,6 +12,7 @@ use std::io::{self, Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use tar::Archive;
+pub mod preprints;
 pub mod source_reading;
 
 pub const GENERATOR_VERSION: &str = "0.1.0";
@@ -334,9 +335,9 @@ pub use model::{LeanSource, MscStats, Node, Stats, Work};
 pub(crate) use model::{descriptor_hash, descriptor_url, make_nodes, mapping_file, paper_work};
 #[cfg(test)]
 pub(crate) use model::{repository_name, valid_repo_name};
+pub use render::{SupplementalSources, render, render_with_materials, render_with_sources};
 #[cfg(test)]
 pub(crate) use render::{citation, collect_files};
-pub use render::{render, render_with_materials};
 pub(crate) use snapshot::atomic_replace_dir;
 pub(crate) use snapshot::safe_component;
 pub(crate) use snapshot::work_dir_name;
