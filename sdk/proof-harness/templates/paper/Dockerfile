@@ -30,11 +30,15 @@ PY
 # Compile the requested modules and the imports Lake needs for them. Copy
 # their Lean artifacts into a fresh runtime based on the admitted toolchain.
 FROM sources AS compiled
-RUN --network=none set -eu; \
+RUN --network=none --mount=type=bind,target=/tmp/input set -eu; \
+    for seed in /tmp/input/release-cache/*; do \
+      [ -f "$seed/outputs.jsonl" ] || continue; \
+      lake cache unstage "$seed" "${seed##*/}" || echo "Release cache unavailable for ${seed##*/}"; \
+    done; \
     set --; \
     while IFS= read -r module; do set -- "$@" "+$module"; done < library-module.txt; \
     test "$#" -gt 0; \
-    lake build "$@"
+    LAKE_RESTORE_ARTIFACTS=1 lake build "$@"
 
 FROM sources AS prepared
 RUN --network=none --mount=from=compiled,source=/opt/lean-workspace/.lake/packages,target=/tmp/compiled,ro python3 - <<'PY'
