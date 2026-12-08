@@ -908,7 +908,7 @@ async fn empty_retries_do_not_hide_useful_findings_and_context_omissions_are_exp
         p = w.app.research_project(&owner, &p.id).await.unwrap();
         let empty = w
             .app
-            .start_exploration(&owner, &p.id, request(&p, &format!("empty-{n}")))
+            .start_exploration(&owner, &p.id, request(&p, &format!("empty-retry-{n}")))
             .await
             .unwrap();
         w.app
