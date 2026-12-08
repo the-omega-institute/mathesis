@@ -18,14 +18,6 @@ TAG = re.compile(r"lean-modules-([a-f0-9]{40})")
 SHA256 = re.compile(r"[a-f0-9]{64}")
 
 
-def read_json(path, optional=False):
-    response = subprocess.run(["gh", "api", f"{API}/{path}"], capture_output=True, timeout=60)
-    if optional and response.returncode and b"(HTTP 404)" in response.stderr:
-        return None
-    response.check_returncode()
-    return json.loads(response.stdout)
-
-
 def download(tag, name, size, digest, path):
     if (not re.fullmatch(r"lean-modules-[a-f0-9]{40}(?:-part-[0-9]+)?", tag)
             or not re.fullmatch(r"[A-Za-z0-9_.-]+", name)
@@ -44,56 +36,26 @@ def download(tag, name, size, digest, path):
 
 
 def latest_index(directory):
-    # Several products publish in this repository. Only the compiler's completed
-    # index is a cache. Follow protected dev in first-parent order, so a late
-    # historical publication cannot displace a newer compiler Release.
-    branch = read_json("branches/dev")
-    tip = branch["commit"]["sha"]
-    if not branch["protected"] or not re.fullmatch("[a-f0-9]{40}", tip):
-        raise ValueError("missing protected compiler publication branch")
-    refs = subprocess.check_output(
-        ["git", "ls-remote", "--refs", REPO, "refs/tags/lean-modules-*"], text=True, timeout=60)
-    sources = set()
-    for line in refs.splitlines():
-        sha, ref = line.split()
-        match = TAG.fullmatch(ref.removeprefix("refs/tags/"))
-        if match and sha == match[1]:
-            sources.add(sha)
-    subprocess.run(["git", "init", "--bare", "--quiet", directory], check=True)
-    depth = 128
-    while sources:
-        subprocess.run(["git", "-C", directory, "fetch", "--quiet", "--filter=tree:0",
-                        "--no-tags", f"--depth={depth}", REPO, tip], check=True, timeout=90)
-        history = subprocess.check_output(
-            ["git", "-C", directory, "rev-list", "--first-parent", tip], text=True).splitlines()
-        for sha in history:
-            if sha not in sources:
+    # The Release list is newest first. Other products share the repository.
+    page = 1
+    while True:
+        releases = json.loads(subprocess.check_output(
+            ["gh", "api", f"{API}/releases?per_page=20&page={page}"], timeout=60))
+        for release in releases:
+            tag = release["tag_name"]
+            if not TAG.fullmatch(tag) or release["draft"] or release["prerelease"]:
                 continue
-            sources.remove(sha)
-            tag = f"lean-modules-{sha}"
-            release = read_json(f"releases/tags/{tag}", optional=True)
-            if not release or release["draft"] or release["prerelease"] or release["tag_name"] != tag:
-                continue
-            assets = {asset["name"]: asset for asset in release["assets"] if asset["state"] == "uploaded"}
-            index = assets.get("index.json")
-            if index is None:
-                continue
-            # Older verified publications carry the same promotion as a receipt.
-            receipt = json.dumps({"index_digest": index["digest"], "version": tag},
-                                 separators=(",", ":")).encode()
-            promoted = assets.get("published.json", {}).get("digest") == "sha256:" + hashlib.sha256(receipt).hexdigest()
-            if index["label"] == "verified-compiler-index" or promoted:
+            index = next((asset for asset in release["assets"] if asset["name"] == "index.json"
+                          and asset["state"] == "uploaded"), None)
+            if index:
                 path = directory / "index.json"
                 download(tag, "index.json", index["size"], index["digest"].removeprefix("sha256:"), path)
                 data = json.loads(path.read_bytes())
-                if (data["schema"], data["kind"], data["source"], data["version"]) != (
-                        "lean-module-shards-v1", "compiler", sha, tag):
-                    raise ValueError("published index differs from its Release")
-                return data
-        shallow = directory / "shallow"
-        if not shallow.is_file() or history[-1] not in shallow.read_text().splitlines():
+                if data.get("schema") == "lean-module-shards-v1" and data.get("kind") == "compiler":
+                    return data
+        if len(releases) < 20:
             break
-        depth *= 2
+        page += 1
     return None
 
 

@@ -79,27 +79,23 @@ class ReleaseCacheTests(unittest.TestCase):
 
 
 class PublicReleaseTests(unittest.TestCase):
-    def test_first_completed_compiler_index_in_source_order(self):
-        old, new, parallel = (char * 40 for char in "abc")
-        refs = "".join(f"{sha}\trefs/tags/lean-modules-{sha}\n" for sha in (old, new, parallel))
-        # A report or a concurrently staged compiler release can be newer.
-        refs += f"{new}\trefs/tags/lean-modules-{new}-report\n"
-        tag = "lean-modules-" + old
-        published = dict(schema="lean-module-shards-v1", kind="compiler", source=old, version=tag)
-        published_asset = dict(name="index.json", state="uploaded", label="verified-compiler-index",
-                               digest="sha256:" + "e" * 64, size=100)
-        def metadata(path, optional=False):
-            if path == "branches/dev":
-                return {"protected": True, "commit": {"sha": new}}
-            if path.endswith(new):
-                return dict(tag_name="lean-modules-" + new, draft=False, prerelease=False, assets=[])
-            self.assertEqual(path, "releases/tags/" + tag)
-            return dict(tag_name=tag, draft=False, prerelease=False, assets=[published_asset])
-        with TemporaryDirectory() as temp, patch.object(cache, "read_json", side_effect=metadata), \
-             patch.object(cache.subprocess, "check_output", side_effect=[refs, f"{new}\n{old}\n"]), \
-             patch.object(cache.subprocess, "run"), \
-             patch.object(cache, "download", side_effect=lambda *args: args[-1].write_text(json.dumps(published))):
-            self.assertEqual(cache.latest_index(Path(temp)), published)
+    def test_release_order_skips_other_products_drafts_and_unfinished_indexes(self):
+        tag = "lean-modules-" + "a" * 40
+        asset = dict(name="index.json", state="uploaded", digest="sha256:" + "e" * 64, size=100)
+        published = dict(tag_name=tag, draft=False, prerelease=False, assets=[asset])
+        first = [dict(published, tag_name="truth-release-newer"), dict(published, draft=True),
+                 dict(published, prerelease=True), dict(published, tag_name=tag + "-report"),
+                 dict(published, assets=[])] * 4
+        other = dict(published, tag_name="lean-modules-" + "b" * 40)
+        data = dict(schema="lean-module-shards-v1", kind="compiler", version=tag)
+        with TemporaryDirectory() as temp, patch.object(
+                cache.subprocess, "check_output", side_effect=[json.dumps(first), json.dumps([published, other])]
+        ) as listing, patch.object(
+                cache, "download", side_effect=lambda *args: args[-1].write_text(json.dumps(data))
+        ) as fetch:
+            self.assertEqual(cache.latest_index(Path(temp)), data)
+            self.assertEqual(listing.call_count, 2)
+            self.assertEqual(fetch.call_args.args[0], tag)
 
     def test_asset_digest_is_verified_before_use(self):
         with TemporaryDirectory() as temp, patch.object(cache, "urlopen", return_value=io.BytesIO(b"cache")):
