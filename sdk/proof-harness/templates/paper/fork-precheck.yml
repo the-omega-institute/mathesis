@@ -60,6 +60,8 @@
           echo "upstream_marker=$marker" >> "$GITHUB_OUTPUT"
       - name: Prepare the pinned offline environment
         if: steps.base.outputs.proof == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           image="$RUNNER_TEMP/proof-image"
@@ -67,6 +69,7 @@
           if [ -d "$image/mathlib/environment" ]; then baseline="$image/mathlib"; fi
           docker build -f checker/sdk/proof-harness/templates/Dockerfile -t mathesis-proof-environment "$baseline"
           if [ "$baseline" != "$image" ]; then
+            python3 checker/sdk/proof-harness/templates/paper/release_cache.py "$image"
             docker build -f checker/sdk/proof-harness/templates/paper/Dockerfile -t mathesis-proof-environment "$image"
           fi
           bash checker/sdk/proof-harness/templates/configure-sandbox.sh

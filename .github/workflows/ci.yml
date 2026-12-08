@@ -208,6 +208,8 @@ jobs:
           done
       - name: Check generated publication selection
         run: jq -ne -L sdk/proof-harness/templates/paper -f sdk/proof-harness/tests/publication.jq
+      - name: Test paper Release cache staging
+        run: python3 -B -m unittest discover -s sdk/proof-harness/tests -p test_release_cache.py
       - name: Test every SDK package
         run: |
           set -euo pipefail
