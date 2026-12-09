@@ -26,9 +26,10 @@
             push|workflow_dispatch) evidence_step='Extract target statements for maintenance validation' ;;
             *) exit 1 ;;
           esac
+          # A completed run can reach this workflow before GitHub finishes indexing
+          # its steps. Skip only when the original job or a required step was skipped.
           produced=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/$ORIGIN_ATTEMPT/jobs?per_page=100" |
-            jq -r --arg step "$evidence_step" 'any(.jobs[];
-              .name == "Paper contribution checks" and .conclusion == "success" and
-              any(.steps[]; .name == $step and .conclusion == "success") and
-              any(.steps[]; .name == "Preserve actual inputs and receipts" and .conclusion == "success"))')
+            jq -r --arg step "$evidence_step" '
+              __RECEIPT_FILTER__
+              needs_receipt_publisher($step)')
           echo "produced=$produced" >> "$GITHUB_OUTPUT"

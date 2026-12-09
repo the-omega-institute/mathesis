@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod base_image;
 pub mod fork;
 pub mod install;
 pub(crate) mod policy;
@@ -169,6 +170,8 @@ pub struct ContributionReceipt {
     pub receipt: Receipt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<KernelCheck>,
+    #[serde(skip)]
+    pub failure_log: Option<Vec<u8>>,
 }
 
 impl Outcome {
@@ -926,7 +929,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         &shard.environment,
         &shard.environment_files,
     )?;
-    let (receipt, comparison) =
+    let (receipt, comparison, failure_log) =
         crate::verify_project(&shard.verification, &shard.environment, checker).await;
     Ok(ContributionReceipt {
         schema: SCHEMA.into(),
@@ -938,6 +941,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         upstream_revision: shard.upstream.as_ref().map(|u| u.revision.clone()),
         receipt,
         comparison,
+        failure_log,
     })
 }
 
@@ -1317,7 +1321,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         toolchain: environment.label(),
         solution: "import Target\ntheorem wishpool_solution : wishpool_target_prop := by intro n; exact Nat.add_zero n\n".into(),
     };
-    let (receipt, comparison) = crate::verify_project(&request, &environment, &checker).await;
+    let (receipt, comparison, _) = crate::verify_project(&request, &environment, &checker).await;
     if receipt.verdict != Verdict::Proved
         || !crate::proof_receipt_matches(&request, &environment, &receipt, comparison.as_ref())
     {
@@ -1327,7 +1331,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         ));
     }
     request.solution = "import Target\ntheorem wishpool_solution : True := by trivial\n".into();
-    let (receipt, comparison) = crate::verify_project(&request, &environment, &checker).await;
+    let (receipt, comparison, _) = crate::verify_project(&request, &environment, &checker).await;
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
         || !receipt
@@ -1339,6 +1343,32 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             receipt.reason
         ));
     }
+    request.modules.insert(
+        "WarningDependency".into(),
+        "example (unused_dependency_hypothesis : Nat) : True := by trivial\n".repeat(100),
+    );
+    request.solution = "import Target\nimport WarningDependency\ntheorem wishpool_solution : wishpool_target_prop := by\n  exact missing_fixture_proof\n".into();
+    let (receipt, comparison, log) = crate::verify_project(&request, &environment, &checker).await;
+    let log = String::from_utf8_lossy(log.as_deref().unwrap_or_default());
+    if receipt.verdict != Verdict::Rejected
+        || comparison.is_some()
+        || !receipt.reason.contains("exit status: 1")
+        || !receipt.reason.contains("solution build")
+        || !receipt.reason.contains("First Lean error:")
+        || !receipt.reason.contains("Solution.lean:4:")
+        || !receipt.reason.contains("missing_fixture_proof")
+        || log
+            .find("missing_fixture_proof")
+            .is_none_or(|offset| offset <= 16_000)
+        || !log.contains("warning: WarningDependency.lean:")
+    {
+        return Err(format!(
+            "paper sandbox diagnostic fixture failed: {}",
+            receipt.reason
+        ));
+    }
+    println!("Paper sandbox retained a source-located Lean error after dependency warnings.");
+    request.modules.clear();
     if !environment.libraries.is_empty() {
         let fixture: Value = json(include_str!("../../../infra/verifier/library-proof.json"))?;
         let field = |key: &str| {
@@ -1358,7 +1388,8 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         request.solution = direct
             .replace(&format!("import {module}"), "import FixtureHelper")
             .replace(field("declaration")?, "paper_helper");
-        let (receipt, comparison) = crate::verify_project(&request, &environment, &checker).await;
+        let (receipt, comparison, _) =
+            crate::verify_project(&request, &environment, &checker).await;
         let library_used = receipt.library_use.as_ref().is_some_and(|evidence| {
             evidence.declarations.iter().any(|declaration| {
                 declaration.library == "trureturing"

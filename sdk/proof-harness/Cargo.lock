@@ -494,6 +494,7 @@ version = "0.1.0"
 dependencies = [
  "chrono",
  "mathesis-verifier",
+ "rustix",
  "serde",
  "serde_json",
  "sha2",

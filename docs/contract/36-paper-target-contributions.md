@@ -155,6 +155,13 @@ both profiles.
 
 A paper admits its target over the registered Lean and Mathlib environment. A new proof uses Mathlib by default. To enable the official `the-omega-institute/trureturing` dependency for that submission, put `-- trureturing-ref: dev` on the first line of `Solution.lean`. The value can also name an official branch, tag or full commit. A solution and its helpers can import modules provided by that revision and the packages in its Lake lock. The checker builds the imported modules and their dependency closure.
 
+The paper and fork builds use the newest trureturing Release with a published compiler index. They fetch the Release shards for the requested modules and their
+published imports. The runner stages portable Lake outputs in a temporary cache.
+The offline build resolves them against the selected source, options and actual
+imports. A missing cache or changed input falls back to compilation. To seed a
+local paper image, run `python3 sdk/proof-harness/templates/paper/release_cache.py
+<image-context>` before its Docker build (Python 3 and authenticated gh).
+
 The fork precheck records the mode for the topic base and the resolved SHA when enabled. Formal verification reads that original run and attempt. It checks the same mode and verifies its selected revision against the official repository. The one-shard plan stores `upstream_mode`, the environment file digests and, when enabled, the selected `upstream.revision`, package revisions and build modules. The original contribution receipt records that SHA in `upstream_revision`. A disabled proof performs zero trureturing lookups, uses the Mathlib image and omits the SHA. The compiler's `receipt.library_use` reports imported packages with their own URL and revision and identifies referenced declarations. A later enabled submission resolves its ref again. To reconstruct a run with its original package selections, pass its archived `plan.json` as the last argument of `paper-history-plan`.
 
 ## Verification and publication
@@ -183,9 +190,23 @@ projects the paper evidence and applies its existing contribution policy.
 Shared-library export is optional.
 
 The generated paper workflow restores exact foundation caches only on
-default-branch `push` and `workflow_dispatch` runs. Pull-request runs build the pinned
-foundation afresh, which adds execution cost. Only default-branch pushes save
-foundation caches.
+default-branch `push` and `workflow_dispatch` runs. Only default-branch pushes
+save foundation caches. For a fresh workspace the paper proof and fork precheck
+use the shared Linux amd64 Mathlib foundation if the checker pins an image
+digest for the exact Dockerfile, toolchain and Lake configuration and lock.
+A missing pin or unreadable image uses the same local foundation build.
+The runner reports the foundation digest or cold build, elapsed seconds and
+runner network ingress measured during this step. Trureturing preparation and
+offline verification follow their existing path.
+
+The Mathesis `Publish paper proof base` workflow takes the merged `develop` commit
+with successful push CI, builds the native `paper-base-context` with an empty
+Docker build cache, and exercises offline proof acceptance and rejection.
+It publishes to `ghcr.io/the-omega-institute/mathesis-paper-base` and records the
+manifest digest, exact input hashes, runner time and ingress and compressed layer
+bytes in its run artifact. The reviewed `sdk/proof-harness/paper-base-images.json`
+lock pins entries from the artifact's `paper-base-image.json`. Downstream
+`paper-init` installations select the Mathesis commit containing the reviewed lock.
 
 Every source path denotes a manuscript **member** of the exact published
 ZIP edition, including preparing rows. `source_sha256` is the archive hash;
