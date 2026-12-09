@@ -288,7 +288,7 @@ jobs:
     runs-on: ubuntu-24.04
     # A run whose Lean base inputs have no published image yet compiles the
     # prepared library itself; every later run reuses the published base.
-    timeout-minutes: 240
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: read

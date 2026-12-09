@@ -35,7 +35,7 @@ jobs:
       contents: read
       packages: write
     runs-on: ubuntu-24.04
-    timeout-minutes: 45
+    timeout-minutes: 360
     env:
       PACKAGE: ghcr.io/the-omega-institute/mathesis-paper-base
       HARNESS: sdk/proof-harness

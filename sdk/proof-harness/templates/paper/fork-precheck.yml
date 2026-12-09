@@ -4,7 +4,7 @@
       contents: read
     if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.event.repository.fork && github.ref_type == 'branch' && !github.event.deleted
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 360
     steps:
       - name: Read the fork commit and current upstream base
         id: base
