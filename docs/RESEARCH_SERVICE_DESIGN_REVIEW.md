@@ -1,5 +1,124 @@
 # 研究服务设计审阅记录
 
+## 当前聚合：2026-12-09，三席设计审阅已完成
+
+caller 在文档实施工作席终态之后派发了三位新的隔离 reviewer，三席均返回
+`approve`，没有 blocking findings。按实际 review truth table，结果为
+`done with advisory surfaced`；它只批准本轮有源码依据的设计交付，不批准持久
+workspace runtime、生产隔离、DOI 或 L4H 端到端链路。下节中的 pending 表是实施
+工作席交付时的阶段记录，保留当时事实，以本节实际聚合为准。
+
+| 审阅席 | 实际完成载体 / flight | 结论与范围 | opaque 原结果/诊断引用 |
+|---|---|---|---|
+| architecture | isolated-token-subagent `/root/workspace_sshx_review_architecture` | approve；单一权威、版本/权限、capture-before-cleanup、普通 review 兼容 | `agent:///root/workspace_sshx_review_architecture/final` |
+| quality | codex-cli fallback `6b195a26e7e2b7b832c95358` | approve；老师/own-AI 行为、重试/并发/撤权、公开/DOI/credit 边界 | `/Users/lexa/.sshx/6b195a26e7e2b7b832c95358/attempt-1/result.json`；`worker.stdout.log` 仅诊断 |
+| tests | codex-cli `6b1959984d8a2d8cccaa718a` | approve；实际文档检查、源码 pin、D1–D7 可证伪性与未执行 runtime 的标注 | `/Users/lexa/.sshx/6b1959984d8a2d8cccaa718a/attempt-1/result.json`；`worker.stdout.log` 仅诊断 |
+
+三席审查的是文档实施终态的 SHA-256：plan
+`29998c20fa6f41d59540fbeb41f6be412db1f29e9a40cc499ac3c407dc7195b5`，status
+`beee33133c6ce7508ee186f0a38b4e957f025d97b7954d4af7a6692b7503ba1b`，review
+`854d9db8594af1d5802490029c0a1daac5ca1ba24992e4716bc0f49d6ff6d37d`。
+审查后 caller 只追加本次真实结论，并将三份文档的 review 状态从 pending 更新为
+已完成；上述摘要不冒充包含这次记录更新的最终文件摘要。
+
+独立 tests 席实际重跑 `git diff --check`、候选摘要与文件集合、本地链接/anchor、
+历史需求保全检查：42 个 local link occurrences、4 个 anchored links、24 条原始
+plan R/C 行与 5 条 grouped status 行不变，需求清单文件逐字节不变；历史正文保留。
+其初次 whole-file-suffix 检查假设过严，改为比较保留标题后的原正文后通过；这是
+checker 假设修正，不是候选内容失败。它另外实际打开了 bounded pinned 官方源码。
+这些检查都没有执行未来 runtime 场景。
+
+非阻塞建议保留为后续 D2/D4 的实施输入：历史抽查用固定边界用例或记录随机种子；
+租户隔离除不同 provider principals，还要覆盖**不同 Mathesis owner/project 共用
+同一个平台执行 principal**，在分别绑定的 live/restored 环境中验证项目成员及
+agent/path 绑定，防止 provider 自身的 ACL 掩盖 Mathesis 漏检。这些建议细化已定
+不变量，没有建立当前存在泄漏或需要新增权限系统的事实。
+
+本轮使用实际本地 `sshx/SKILL.md`，SHA-256 为
+`95cd70530808f96bb2e9ba248db068e465824cc0f7f98d458820dba3079675b9`。
+派发前已完成非变更的 Codex CLI/Oracle capability check，并机械随机分配席位。
+quality 原分配为 oracle `6b19599866ae6629df71a5ff`，runner 终态为
+`NOT_COMPLETE / BROKER_ERROR`，固定 retry allowance 为 0；保留原分配记录，按
+同角色规则回退至未试过且可用的 codex-cli，没有伪造 Oracle 审阅结论。thinking
+的真实 Oracle 结果仍是上文表中的独立调用。未声称跨模型多样性、sterile priors
+或统计独立；caller 只消费 compact conclusions，没有打开诊断日志正文。
+
+方向 gate 为 `continue`：目标/授权未改变，兼容提议已落实，剩余是 caller 的真实
+审阅记录与已授权 PR 保存。完整 harness 没有肯定声明需要本 skill 终止审计的
+宿主持续目标机制，termination gate 因而不适用；不据此推断宿主机制不存在。
+后续运行实现仍按 D1–D7 交付，不因三席 approve 而自动公开、注册 DOI、授予权限
+或部署。Git 提交/远端分支与 PR 是此次文档保存的实际证据，不预填未来运行回执。
+
+## 本轮实施阶段快照：2026-12-09，当时 review 尚待执行
+
+本轮对象为 Mathesis #261 / Catalog #213 的私有持续 workspace **设计增量**，见
+[实施设计 §13–§19](RESEARCH_SERVICE_PLAN.md#workspace-delta) 与
+[当前交付状态](RESEARCH_WORKSPACE_DELIVERY_STATUS.md)。该增量明确覆盖旧文中的
+adapter 未知、公开默认待定和新增项目 proof-engine 建议；下方 2026-12-04 的
+三席 approve 与 2026-12-08 的代码状态均不构成本轮新 review 或 runtime 验收。
+原 R01–R12/C01–C12 与历史 review 事实保持原样。
+
+本轮 GoalArtifact 的 S1–S4 分别要求 tool-pinned 平台事实、统一权威/版本/恢复模型、
+Rust 候选判断和最小实施/可证伪验收；不同于历史 S1–S6。Goal 与 caller 汇总的
+tool evidence 位于 `/private/tmp/mathesis-workspace-logic-20261209/goal.json` 和
+`/private/tmp/mathesis-workspace-logic-20261209/evidence.md`，本工作席已读取。
+不将这些临时文件承诺为永久记录；可实施结论、pin、限制与验收保存在上述三份文档中。
+
+### 已收到的实际 thinking 结果
+
+以下为 caller 在派发时提供的 terminal compact outcomes，作为本轮获准设计输入；
+本工作席没有打开 worker diagnostic log、同轮 peer 输出或完整 transcript。
+
+| 席位 | caller 提供的 flight / task | 实际结论 |
+|---|---|---|
+| teleology | `6b1950b236bdb03bcae13a4c` | revise |
+| parsimony | `6b1950b20275a928fd37b448` | revise |
+| natural-ownership | `6b1950b2745b92bd0d5f787b` | revise |
+| worth | `6b1950b2f1e871bdbfa2991a` | propose |
+| fidelity | 真实 oracle `6b1950ac58d3b159b892f17d`；`broker-task:d38c2cc5-e8f7-4f6f-8c86-433d1a9f986b`；观测模型 `chatgpt-6-pro` | revise |
+| proportional-containment | isolated `/root/workspace_sshx_containment` | revise |
+
+caller 已按兼容提议收敛为这次文档增量并批准一个委派 implementation assignment，
+不是让工作席重新召集 thinking。当前实施 flight 为 `6b195548086edd3e9c4299e1`，
+仅更新既有 plan/status/review，有限 allowance 为一次文档 assignment、最多两次
+因缺少授权工作/检查产生的 terminal handoff；不扩张目标或 host 权限。
+
+这些记录证明有实际分席和上述 caller 报告的结果，**不声称跨模型多样性或 sterile
+priors**；单个 oracle model 字段也不能证明席位间模型不同。Codex 是
+repo-prior-exposed，oracle 是 external-prior-exposed（账户先验未知/不可控），
+isolated agent 的调用者/仓库先验并非无先验。原 opaque diagnostic pointers
+继续只作指针，不读取、摘要或用于新一轮独立判决。
+
+### 本轮实施证据与尚待审阅的差额
+
+新设计采用私有上下文贡献、Mongo/GridFS 文件/分页历史、run/snapshot/context 分离、
+原命令键与 CAS/lease/授权代际、CMA capture-before-cleanup、同 repo 版本/DOI lineage
+及 Mathesis preparation→L4H proof/credit 的边界。源码事实与官方资料 pin 在 plan §14，
+最小序列 D1–D7 在 §19；它们要求的 runtime 检查全部标为未执行。
+Casbin/Mongo 适配未证实、summerst 身份/Chrono 采用未确认、公开 preprint archive
+eligibility/consent 与结果回流缺口均显式保留；不因库/adapter 存在声称运行正确。
+
+文档实施的本地检查范围是：相对链接/明确 anchors、历史 R/C 行字节不变、
+仅三份既有文档发生变更及 `git diff --check`。实际命令结果由该 implementation
+envelope 返回给 caller；本记录不预填未来 review verdict，不将文档检查替代 CI、
+Mongo、CMA 文件恢复/租户隔离、普通 review cleanup 回归、Zenodo 或 L4H 验收。
+
+| 新 review 席 | 当前状态 | 有界检查重点 / GoalArtifact |
+|---|---|---|
+| architecture | **pending，尚未派发/完成本轮 review** | S2/S3：单一权威、Layer2/provider/lease 边界、capture-before-cleanup 与旧 review 兼容，是否重复现有 Catalog/CMA/L4H 能力 |
+| quality | **pending，尚未派发/完成本轮 review** | S1/S2/S4：一句话/own-AI 权限、重复/并发/撤权、真实恢复范围、私有选择公开、archive eligibility 与 credit 归属是否一致 |
+| tests | **pending，尚未派发/完成本轮 review** | S1–S4：源码 pin/工具失败/候选判断、D1–D7 可证伪性、文档链接/历史行检查与未执行 runtime 验收是否准确 |
+
+caller 才能记录三位新 reviewer 的真实 flights、原 verdict/envelope 与聚合；当前没有
+本轮 approve、review truth-table exit 或 GoalArtifact 已满足声明。完整 prompt-level
+transcript 的外部指针为 `/private/tmp/mathesis-workspace-logic-20261209/transcript.json`，
+本工作席未打开。新 review、授权 PR 保存/冲突整合及必要的后续 gate 都仍归 caller；
+本次没有 Git commit/push、外部服务执行/发布/DOI/grant 或部署。
+
+## 历史轮：2026-12-04 及 2026-12-08 状态提示
+
+以下原始记录只适用于其注明的设计与源码基线。
+
 > 2026-12-08 交付状态：本文保留历史需求／设计基线；本分支后续已接入当前 `develop` 并完成代码实现。当前能力、验证范围和限制以[交付与整合说明](RESEARCH_WORKSPACE_DELIVERY_STATUS.md)为准。
 
 2026-12-04。交付对象是 [研究服务实施设计](RESEARCH_SERVICE_PLAN.md) 及五份关联
