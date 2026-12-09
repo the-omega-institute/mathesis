@@ -1,1 +1,16 @@
-[]
+[
+  {
+    "inputs": {
+      "platform": "linux/amd64",
+      "dockerfile_sha256": "4bade57d7ad150300bc31e7ed2235845a0f1a4a54d44cb0456f4e6a3a62cb9b3",
+      "lean_toolchain": "leanprover/lean4:v4.35.0",
+      "mathlib_revision": "56a005855ea17e0b0958f73ec801ae140b0a1679",
+      "environment_files": {
+        "lake-manifest.json": "1bb9bfa56d042f2064d7a53a80f643e9cb1c9104bc1447a26153c267179922ed",
+        "lakefile.toml": "955328a13ab3502ad02eae34a5944807286d2cf003a6ae4b4930823759a7f39b",
+        "lean-toolchain": "ca5f1f601d34c49079e38d7e7041eb0f2a9c227fbc1df0f404820069a052330c"
+      }
+    },
+    "image": "ghcr.io/the-omega-institute/mathesis-paper-base@sha256:6ed797ec72d2bd8dc6297be63e6650cd9ab75d03eb1fc94896fdb2eb9ebda360"
+  }
+]
