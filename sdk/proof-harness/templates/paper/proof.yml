@@ -110,18 +110,7 @@ jobs:
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          image="$RUNNER_TEMP/proof-image"
-          baseline="$image"
-          if [ -d "$image/mathlib/environment" ]; then baseline="$image/mathlib"; fi
-          docker build -f checker/sdk/proof-harness/templates/Dockerfile \
-            -t mathesis-proof-environment "$baseline"
-          if [ "$baseline" != "$image" ]; then
-            python3 checker/sdk/proof-harness/templates/paper/release_cache.py "$image"
-            docker build -f checker/sdk/proof-harness/templates/paper/Dockerfile \
-              -t mathesis-proof-environment "$image"
-          fi
+        run: bash checker/sdk/proof-harness/templates/paper/prepare-environment.sh checker/sdk/proof-harness "$RUNNER_TEMP/proof-image"
       - name: Save trusted foundations only from the protected default branch
         if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         run: docker save -o "$RUNNER_TEMP/proof-environment.tar" mathesis-proof-environment

@@ -836,7 +836,7 @@ fn prepare_and_reinstall_preserve_authored_bytes() {
         .unwrap();
     assert!(
         fresh.contains("if: steps.cache.outputs.cache-hit != 'true'")
-            && fresh.contains("docker build"),
+            && fresh.contains("prepare-environment.sh"),
         "a skipped restore must retain the fresh pinned foundation build"
     );
     let workspace = prepare(repo, "add-zero").unwrap();

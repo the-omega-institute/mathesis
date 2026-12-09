@@ -171,6 +171,14 @@ async fn run() -> Result<()> {
             let plan = paper::plan_with_precheck(Path::new(repo), &read(event)?, revision, Some(upstream))?;
             write(output, &plan)?;
         },
+        ["paper-base-context", output] => {
+            println!("{}", serde_json::to_string(&paper::base_image::context(Path::new(output))?).map_err(|e| e.to_string())?);
+        }
+        ["paper-base-image", context] => {
+            if let Some(image) = paper::base_image::select(Path::new(context))? {
+                println!("{image}");
+            }
+        }
         ["paper-foundation", repo, revision, output, input] => {
             paper::contribution_foundation(Path::new(repo), revision, Path::new(output), &read(input)?)?;
         },

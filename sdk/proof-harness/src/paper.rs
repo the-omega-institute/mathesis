@@ -9,6 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub mod base_image;
 pub mod fork;
 pub mod install;
 pub(crate) mod policy;
