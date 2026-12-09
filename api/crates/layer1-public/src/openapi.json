@@ -6645,6 +6645,512 @@
           }
         ]
       }
+    },
+    "/api/v1/preprints/{id}/archive": {
+      "get": {
+        "summary": "Read exact permanent-archive consent and independently verified citation, or null",
+        "operationId": "getPreprintArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreprintArchiveInput"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No eligible release or no private parent access"
+          },
+          "409": {
+            "description": "Package, retry key or release changed"
+          }
+        }
+      },
+      "post": {
+        "summary": "Owner cookie session authorizes the inspected exact public manuscript for permanent archiving; exact retry retains consent time",
+        "operationId": "confirmPreprintArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintArchiveInput"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No eligible release or no private parent access"
+          },
+          "409": {
+            "description": "Package, retry key or release changed"
+          }
+        },
+        "security": [
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPreprintArchive"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/preprints/{id}/archive/prepare": {
+      "post": {
+        "summary": "Inspect exact public manuscript package under the existing parent ACL; bearer may prepare but cannot authorize",
+        "operationId": "preparePreprintArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintArchivePreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No eligible release or no private parent access"
+          },
+          "409": {
+            "description": "Package, retry key or release changed"
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          },
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreprintArchiveSelection"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/preprints/{id}/preparation": {
+      "get": {
+        "summary": "Exact frozen preparation state; eligibility is independently mutable",
+        "operationId": "getPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PreprintPreparationState"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Owner cookie explicitly selects complete original source and its context",
+        "operationId": "postPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintPreparationState"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectPreprintPreparation"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Owner cookie withdraws/restores eligibility; original bytes stay frozen",
+        "operationId": "putPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintPreparationState"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPreprintPreparationEligibility"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/preparation/source": {
+      "get": {
+        "summary": "Original frozen selected ZIP, retained after eligibility withdrawal",
+        "operationId": "getPreprintsIdPreparationSource",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/external-progress": {
+      "get": {
+        "summary": "Original release external receiver-public-report progress; no kernel receipt/admission/credit",
+        "operationId": "getPreprintsIdExternal-Progress",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/external-progress": {
+      "get": {
+        "summary": "Original release external receiver-public-report progress; no kernel receipt/admission/credit",
+        "operationId": "getProjectsIdExternal-Progress",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/release-candidates": {
+      "get": {
+        "summary": "Inspect authorized exact resource/artifact/file versions before owner-cookie release",
+        "operationId": "getProjectsIdRelease-Candidates",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/staff/lean4human-results/quarantine": {
+      "get": {
+        "summary": "Staff inspects uncertain exact native reports; never proof admission",
+        "operationId": "getStaffLean4Human-ResultsQuarantine",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/staff/lean4human-deliveries": {
+      "post": {
+        "summary": "Staff cookie admits an exact saved producer/machine/delivery/baseline binding",
+        "operationId": "postStaffLean4Human-Deliveries",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "producer",
+                  "origin",
+                  "receiver"
+                ],
+                "properties": {
+                  "producer": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "origin": {
+                    "type": "object"
+                  },
+                  "receiver": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -6653,6 +7159,12 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "NyxID access JWT"
+      },
+      "ownerCookieSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "wp_session",
+        "description": "Opaque HttpOnly browser session. Unsafe requests also require the configured public Origin."
       }
     },
     "schemas": {
@@ -14438,7 +14950,8 @@
                 "type": "string",
                 "enum": [
                   "collected",
-                  "record"
+                  "record",
+                  "preprint"
                 ]
               },
               "url": {
@@ -14471,8 +14984,12 @@
               },
               "prior_credit": {
                 "type": "string"
+              },
+              "preprint": {
+                "$ref": "#/components/schemas/PreprintSourceBinding"
               }
-            }
+            },
+            "description": "For kind preprint require source.preprint, no PDF reading, exact release/selection/member/author/repository bindings and current eligibility. Reject preprint field for all other kinds."
           },
           "target": {
             "type": "object",
@@ -15346,7 +15863,8 @@
               "note",
               "formalization",
               "experiment",
-              "media"
+              "media",
+              "manuscript"
             ]
           },
           "text": {
@@ -15413,7 +15931,8 @@
               "note",
               "formalization",
               "experiment",
-              "media"
+              "media",
+              "manuscript"
             ]
           },
           "text": {
@@ -15450,6 +15969,9 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/PublishedWorkspaceVersion"
           }
         },
         "required": [
@@ -15772,6 +16294,14 @@
               "CC-BY-4.0",
               "CC0-1.0"
             ]
+          },
+          "workspace_artifacts": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PublishWorkspaceVersion"
+            },
+            "description": "Exact committed versions selected alongside existing resources. Only the owner cookie session may finalize. No private context/parent/provider history is copied."
           }
         },
         "required": [
@@ -16023,6 +16553,757 @@
           },
           "source_digest": {
             "type": "string"
+          }
+        }
+      },
+      "PreprintArchiveFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 67108864
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        },
+        "required": [
+          "url",
+          "sha256",
+          "bytes",
+          "license"
+        ]
+      },
+      "PreprintArchiveSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "manuscript_resources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "manuscript_resources"
+        ]
+      },
+      "PreprintArchivePackage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mathesis.preprint-archive-input.v1"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "manuscript"
+            ]
+          },
+          "release": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "paper": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "paper",
+              "version",
+              "sha256"
+            ]
+          },
+          "manuscript": {
+            "$ref": "#/components/schemas/PreprintArchiveFile"
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "resource": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "file": {
+                  "$ref": "#/components/schemas/PreprintArchiveFile"
+                }
+              },
+              "required": [
+                "resource",
+                "version",
+                "file"
+              ]
+            }
+          }
+        },
+        "required": [
+          "schema",
+          "kind",
+          "release",
+          "manuscript",
+          "media"
+        ]
+      },
+      "PreprintArchivePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "package": {
+            "$ref": "#/components/schemas/PreprintArchivePackage"
+          },
+          "package_sha256": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PreprintArchiveSelection"
+          },
+          "title": {
+            "type": "string"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "package",
+          "package_sha256",
+          "selection",
+          "title",
+          "authors"
+        ]
+      },
+      "PreprintArchiveInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mathesis.preprint-archive-input.v1"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "manuscript"
+            ]
+          },
+          "release": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "paper": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "paper",
+              "version",
+              "sha256"
+            ]
+          },
+          "manuscript": {
+            "$ref": "#/components/schemas/PreprintArchiveFile"
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "resource": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "file": {
+                  "$ref": "#/components/schemas/PreprintArchiveFile"
+                }
+              },
+              "required": [
+                "resource",
+                "version",
+                "file"
+              ]
+            }
+          },
+          "consent": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "marker": {
+                "type": "string",
+                "enum": [
+                  "preprint-permanent-archive-2026-12-09"
+                ]
+              },
+              "time": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "release_sha256": {
+                "type": "string"
+              },
+              "package_sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "marker",
+              "time",
+              "release_sha256",
+              "package_sha256"
+            ]
+          },
+          "doi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "concept_doi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "schema",
+          "kind",
+          "release",
+          "manuscript",
+          "media",
+          "consent",
+          "doi",
+          "concept_doi"
+        ]
+      },
+      "ConfirmPreprintArchive": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PreprintArchiveSelection"
+          },
+          "release_sha256": {
+            "type": "string"
+          },
+          "package_sha256": {
+            "type": "string"
+          },
+          "marker": {
+            "type": "string",
+            "enum": [
+              "preprint-permanent-archive-2026-12-09"
+            ]
+          },
+          "self_contained": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "rights_confirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        },
+        "required": [
+          "request_key",
+          "selection",
+          "release_sha256",
+          "package_sha256",
+          "marker",
+          "self_contained",
+          "rights_confirmed",
+          "license"
+        ]
+      },
+      "PublishedWorkspaceVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "path",
+          "actor",
+          "agent_owner",
+          "project_revision",
+          "workspace_revision"
+        ],
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent_owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workspace_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PublishWorkspaceVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "title",
+          "kind",
+          "file_version",
+          "file_sha256",
+          "rights"
+        ],
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "literature",
+              "note",
+              "formalization",
+              "experiment",
+              "media",
+              "manuscript"
+            ]
+          },
+          "file_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "file_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          }
+        }
+      },
+      "PreprintContextAnchor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PreprintPreparationSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "marker",
+          "time",
+          "release_sha256",
+          "package_sha256"
+        ],
+        "properties": {
+          "marker": {
+            "type": "string",
+            "const": "preprint-source-preparation-2026-12-09"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "release_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintPreparationFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "sha256",
+          "bytes",
+          "license"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 33554432
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        }
+      },
+      "PreprintPreparationMedia": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource",
+          "version",
+          "file"
+        ],
+        "properties": {
+          "resource": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "file": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          }
+        }
+      },
+      "PreprintPreparationRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "paper",
+          "version",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "paper": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintPreparationInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "kind",
+          "release",
+          "source",
+          "manuscript",
+          "media",
+          "context",
+          "selection"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "mathesis.preprint-preparation-input.v1"
+          },
+          "kind": {
+            "type": "string",
+            "const": "manuscript"
+          },
+          "release": {
+            "$ref": "#/components/schemas/PreprintPreparationRelease"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          },
+          "manuscript": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PreprintPreparationMedia"
+            }
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "main_result",
+              "argument",
+              "boundary_cases",
+              "references"
+            ],
+            "properties": {
+              "question": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "main_result": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "argument": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "boundary_cases": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "references": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              }
+            }
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PreprintPreparationSelection"
+          }
+        }
+      },
+      "PreprintPreparationState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "input",
+          "eligible"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "mathesis.preprint-preparation-state.v1"
+          },
+          "input": {
+            "$ref": "#/components/schemas/PreprintPreparationInput"
+          },
+          "eligible": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SelectPreprintPreparation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_key",
+          "release_sha256",
+          "marker",
+          "context",
+          "self_contained",
+          "rights_confirmed",
+          "license"
+        ],
+        "properties": {
+          "request_key": {
+            "type": "string"
+          },
+          "release_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "marker": {
+            "type": "string",
+            "const": "preprint-source-preparation-2026-12-09"
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "main_result",
+              "argument",
+              "boundary_cases",
+              "references"
+            ],
+            "properties": {
+              "question": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "main_result": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "argument": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "boundary_cases": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "references": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              }
+            }
+          },
+          "self_contained": {
+            "type": "boolean",
+            "const": true
+          },
+          "rights_confirmed": {
+            "type": "boolean",
+            "const": true
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        }
+      },
+      "SetPreprintPreparationEligibility": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eligible",
+          "package_sha256"
+        ],
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintSourceBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "release",
+          "preparation"
+        ],
+        "properties": {
+          "release": {
+            "type": "object",
+            "description": "Exact public release manifest fields plus id,digest; excludes schema and request bookkeeping."
+          },
+          "preparation": {
+            "$ref": "#/components/schemas/PreprintPreparationInput"
           }
         }
       }

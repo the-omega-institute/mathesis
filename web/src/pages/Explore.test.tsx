@@ -202,6 +202,96 @@ it('public preprints remain distinct from editorial acceptance and never fetch p
   expect(screen.queryByText('Public paper repository')).not.toBeInTheDocument();
 });
 
+it('owner inspects the exact public package and must explicitly confirm permanent deposit rights', async () => {
+  const api = fakeApi({}, author);
+  const manuscript = { ...resource, kind: 'manuscript', title: 'Complete manuscript', media: null };
+  const release: PreprintRelease = {
+    id: 'release-1',
+    paper: project.id,
+    version: 1,
+    title: 'Graph coloring',
+    authors: ['First Author', 'Second Author'],
+    abstract_text: 'A complete argument.',
+    statement: project.seed,
+    resources: [manuscript],
+    license: 'CC-BY-4.0',
+    digest: 'a'.repeat(64),
+    published_at: project.created_at,
+    source_revision: 2,
+  };
+  const preview = {
+    package: {
+      schema: 'mathesis.preprint-archive-input.v1' as const,
+      kind: 'manuscript' as const,
+      release: { id: release.id, paper: release.paper, version: 1, sha256: release.digest },
+      manuscript: {
+        url: '/api/v1/preprints/release-1/source.md',
+        bytes: 250,
+        sha256: 'b'.repeat(64),
+        license: release.license,
+      },
+      media: [],
+    },
+    package_sha256: 'c'.repeat(64),
+    selection: { manuscript_resources: [`${manuscript.id}@${manuscript.version}`] },
+    title: release.title,
+    authors: release.authors,
+  };
+  api.projects.release = vi.fn(async () => release);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.prepareArchive = vi.fn(async () => preview);
+  api.projects.confirmArchive = vi.fn(async () => ({
+    ...preview.package,
+    consent: {
+      marker: 'preprint-permanent-archive-2026-12-09',
+      time: project.created_at,
+      release_sha256: release.digest,
+      package_sha256: preview.package_sha256,
+    },
+    doi: null,
+    concept_doi: null,
+  }));
+  const user = userEvent.setup();
+  renderWithApp(<PreprintsPage id={release.id} />, api);
+  await user.click(await screen.findByText('Authorize permanent archiving'));
+  await user.click(screen.getByRole('checkbox', { name: /Complete manuscript/ }));
+  await user.click(screen.getByRole('button', { name: 'Inspect exact archive package' }));
+  expect(await screen.findByText(`Package SHA-256: ${preview.package_sha256}`)).toBeVisible();
+  expect(api.projects.prepareArchive).toHaveBeenCalledWith(release.id, preview.selection);
+  expect(screen.getByText(/Original contributor/)).toHaveTextContent(manuscript.creator);
+  const confirm = screen.getByRole('button', { name: 'Confirm permanent public archive' });
+  expect(confirm).toBeDisabled();
+  expect(api.projects.confirmArchive).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByRole('checkbox', {
+      name: 'I confirm that the selected manuscript is self-contained.',
+    }),
+  );
+  expect(confirm).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: /I own or have permission/ }));
+  await user.click(confirm);
+  await waitFor(() =>
+    expect(api.projects.confirmArchive).toHaveBeenCalledWith(
+      release.id,
+      expect.objectContaining({
+        selection: preview.selection,
+        marker: 'preprint-permanent-archive-2026-12-09',
+        release_sha256: release.digest,
+        package_sha256: preview.package_sha256,
+        self_contained: true,
+        rights_confirmed: true,
+        license: release.license,
+      }),
+    ),
+  );
+  expect(
+    await screen.findByText(
+      'Archive DOI pending. Authorization does not mean that a deposit has completed.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText('Verified version DOI')).not.toBeInTheDocument();
+});
+
 it('saves a one sentence project privately without requesting external execution', async () => {
   const user = userEvent.setup();
   const api = fakeApi({}, author);
@@ -343,4 +433,128 @@ it('shows partial capture and its gap without claiming that a checkpoint was sav
   expect(await screen.findByText('Selected output capture did not complete.')).toBeInTheDocument();
   expect(screen.getByText(/Workspace execution: partial/)).toBeInTheDocument();
   expect(screen.queryByText(/Saved checkpoint/)).not.toBeInTheDocument();
+});
+
+it('selects exact workspace file pins and keeps notes distinct from a manuscript', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.workspaceHistory = vi.fn(async () => ({
+    items: [
+      {
+        id: 'artifact-exact',
+        project: project.id,
+        text: 'A saved note',
+        context: { kind: 'project' as const },
+        file: {
+          path: 'draft/source.md',
+          version: 3,
+          blob: { id: 'private-blob', bytes: 350, sha256: 'd'.repeat(64) },
+          creator: 'original-author',
+          rights: 'permitted' as const,
+        },
+        url: null,
+        actor: 'actual-editor',
+        agent_owner: 'teacher',
+        created_at: project.created_at,
+      },
+    ],
+    next_before: null,
+  }));
+  api.projects.publish = vi.fn().mockRejectedValue(new Error('Fixture stops before publication'));
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  await user.click(await screen.findByText('Publish a preprint'));
+  await user.click(await screen.findByRole('checkbox', { name: /draft\/source.md · v3/ }));
+  expect(screen.getByLabelText('Publication type artifact-exact')).toHaveValue('note');
+  expect(screen.getByText(/Creator: original-author · Editor: actual-editor/)).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Publication type artifact-exact'), 'manuscript');
+  await user.type(
+    screen.getByLabelText('Authors (one name per line, in order)'),
+    'Original Author',
+  );
+  await user.type(screen.getByLabelText('Abstract'), 'An exact source version.');
+  await user.click(screen.getByRole('checkbox', { name: /I am authorized by the listed authors/ }));
+  await user.click(screen.getByRole('button', { name: 'Publish this version publicly' }));
+  await waitFor(() =>
+    expect(api.projects.publish).toHaveBeenCalledWith(
+      project.id,
+      expect.objectContaining({
+        workspace_artifacts: [
+          {
+            artifact: 'artifact-exact',
+            title: 'draft/source.md',
+            kind: 'manuscript',
+            file_version: 3,
+            file_sha256: 'd'.repeat(64),
+            rights: 'permitted',
+          },
+        ],
+      }),
+    ),
+  );
+});
+
+it('shows withdrawn preparation downloads and labels external proof reports without local credit', async () => {
+  const api = fakeApi();
+  const release: PreprintRelease = {
+    id: 'release-1',
+    paper: project.id,
+    version: 1,
+    title: project.title,
+    authors: ['Original Author'],
+    abstract_text: 'Exact source',
+    statement: project.seed,
+    resources: [],
+    license: 'CC-BY-4.0',
+    digest: 'a'.repeat(64),
+    published_at: project.created_at,
+    source_revision: 2,
+  };
+  api.projects.release = vi.fn(async () => release);
+  api.projects.preparation = vi.fn().mockResolvedValue({
+    schema: 'mathesis.preprint-preparation-state.v1',
+    eligible: false,
+    input: {
+      source: { url: '/api/v1/preprints/release-1/preparation/source' },
+      selection: { package_sha256: 'frozen-package' },
+    },
+  });
+  api.projects.preprintProgress = vi.fn().mockResolvedValue([
+    {
+      observation_sha256: 'observation-1',
+      last_read_state: 'unavailable_or_mismatched',
+      last_checked_at: 1000,
+      observation: {
+        origin: { work: 'release-1', version: 1 },
+        reported_status: 'proved',
+        evidence_kind: 'receiver_public_report',
+        kernel_receipt: null,
+        mathesis_proof_admission: false,
+        mathesis_credit: false,
+        receiver: { repository_url: 'https://github.com/lean4human/original' },
+        proofs: [
+          {
+            proofSha: 'proof-commit',
+            proofUrl: 'https://github.com/lean4human/original/commit/proof-commit',
+            verdict: 'proved',
+            runUrl: null,
+            pullRequestUrl: null,
+            author: { githubId: '1234', login: 'OriginalSolver' },
+          },
+        ],
+      },
+    },
+  ]);
+  renderWithApp(<PreprintsPage id={release.id} />, api);
+  expect(await screen.findByText(/Source preparation withdrawn/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Download frozen original source ZIP' })).toHaveAttribute(
+    'href',
+    '/api/v1/preprints/release-1/preparation/source',
+  );
+  expect(await screen.findByText(/Receiver public report: proved/)).toBeVisible();
+  expect(
+    screen.getByText(/No archived kernel receipt, Mathesis proof admission or Mathesis credit/),
+  ).toBeVisible();
+  expect(screen.getByText(/OriginalSolver/)).toBeVisible();
+  expect(api.projects.get).not.toHaveBeenCalled();
 });

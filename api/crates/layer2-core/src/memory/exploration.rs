@@ -21,6 +21,65 @@ impl ExplorationStore for MemoryStores {
         Ok(())
     }
 
+    async fn preprint_preparation(
+        &self,
+        release: &str,
+    ) -> CoreResult<Option<PreprintPreparationRecord>> {
+        Ok(self
+            .preprint_preparations
+            .lock()
+            .await
+            .get(release)
+            .cloned())
+    }
+    async fn save_preprint_preparation(
+        &self,
+        record: &PreprintPreparationRecord,
+        expected: u64,
+    ) -> CoreResult<()> {
+        let mut all = self.preprint_preparations.lock().await;
+        if record.revision != expected + 1
+            || all.get(&record.id).map_or(0, |r| r.revision) != expected
+        {
+            return Err(CoreError::conflict("preparation changed"));
+        }
+        if let Some(old) = all.get(&record.id)
+            && (old.state.input != record.state.input
+                || old.source != record.source
+                || old.request_digest != record.request_digest
+                || old.authorized_by != record.authorized_by)
+        {
+            return Err(CoreError::conflict("preparation input is immutable"));
+        }
+        all.insert(record.id.clone(), record.clone());
+        Ok(())
+    }
+
+    async fn preprint_archives(&self, paper: &str) -> CoreResult<PreprintArchives> {
+        Ok(self
+            .preprint_archives
+            .lock()
+            .await
+            .get(paper)
+            .cloned()
+            .unwrap_or_else(|| PreprintArchives::empty(paper)))
+    }
+    async fn save_preprint_archives(
+        &self,
+        state: &PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()> {
+        let mut all = self.preprint_archives.lock().await;
+        if all.get(&state.id).map_or(0, |s| s.revision) != expected {
+            return Err(CoreError::StaleRevision {
+                kind: "preprint archives",
+                id: state.id.clone(),
+            });
+        }
+        all.insert(state.id.clone(), state.clone());
+        Ok(())
+    }
+
     async fn workspace(&self, project: &str) -> CoreResult<WorkspaceHistory> {
         Ok(self
             .workspaces

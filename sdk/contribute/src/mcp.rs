@@ -151,6 +151,12 @@ fn tools() -> Value {
         {"name":"stop-project-run","description":"Owner revokes new exploration work. In-flight cancellation may finish later; saved evidence is retained.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
         {"name":"resume-project-run","description":"Resume a paused exploration under its original input, deadline and round limit; grants no fresh budget.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
         {"name":"preprints","description":"Read immutable author-published preprints. Publication does not establish acceptance, ownership or proof verification; a new release requires the owner's browser rights confirmation.","inputSchema":{"type":"object","properties":{"before":{"type":"string"}}}},
+        {"name":"preprint-release-candidates","description":"Inspect exact private resource/artifact/file versions for one existing release flow. Build workspace_artifacts with artifact,title,explicit kind,file_version,file_sha256,rights. Manuscript is an explicit complete-source classification. Final release/selection requires the owner's browser cookie and explicit rights; bearer AI cannot finalize.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"before":{"type":"string"}},"required":["id"]}},
+        {"name":"preprint-preparation","description":"Read exact frozen source-first preparation and current eligible flag. Selection is independent of archive consent and is not proof admission. Source ZIP URL preserves originals after withdrawal.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"preprint-progress","description":"Read original-version external Lean4Human progress with native response bytes and actual proof/run/PR/author links. Receiver public reports have no Mathesis kernel receipt, proof admission or credit.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"project-progress","description":"Read authorized project's original public-release external progress, retaining old version ownership.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"preprint-archive","description":"Read the exact author-consented permanent archive descriptor and independently verified version/concept DOI, or null when absent. Public release and processing rights do not imply archive consent.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"prepare-preprint-archive","description":"Inspect a public release archive package under existing project read access. Supply manuscript_resources as exact resource@version pins of public manuscript text. This does not authorize permanent archiving; only the owner in a browser cookie session can confirm it.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object","properties":{"manuscript_resources":{"type":"array","items":{"type":"string"}}},"required":["manuscript_resources"],"additionalProperties":false}},"required":["id","input"]}},
         {"name":"preprint","description":"Read one exact public preprint version, license, selected resources, public timestamp and content fingerprint.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}
     ]).as_array().unwrap().iter().cloned());
     common
@@ -249,6 +255,12 @@ fn call(client: &Client, name: &str, args: &Value) -> Result<Value, String> {
         "stop-project-run"=>client.project_run_control(required("id")?,required("run")?,false),
         "resume-project-run"=>client.project_run_control(required("id")?,required("run")?,true),
         "preprints"=>client.preprints(args["before"].as_str()),
+        "preprint-release-candidates"=>client.preprint_release_candidates(required("id")?,args["before"].as_str()),
+        "preprint-preparation"=>client.preprint_preparation(required("id")?),
+        "preprint-progress"=>client.preprint_external_progress(required("id")?),
+        "project-progress"=>client.project_external_progress(required("id")?),
+        "preprint-archive"=>client.preprint_archive(required("id")?),
+        "prepare-preprint-archive"=>client.prepare_preprint_archive(required("id")?,&args["input"]),
         "preprint"=>client.preprint(required("id")?),
         "research" => client.research(required("id")?),
         "adopt-research" => client.adopt_research(required("id")?, &args["obligation"]),
@@ -363,4 +375,20 @@ pub fn serve(client: &Client) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod preprint_archive_tests {
+    #[test]
+    fn machine_tools_offer_inspection_without_an_author_confirmation_operation() {
+        let tools = super::tools();
+        let rows = tools.as_array().unwrap();
+        assert!(rows.iter().any(|t| t["name"] == "preprint-archive"));
+        assert!(rows.iter().any(|t| t["name"] == "prepare-preprint-archive"));
+        assert!(!rows.iter().any(|t| {
+            t["name"]
+                .as_str()
+                .is_some_and(|n| n.contains("confirm") && n.contains("archive"))
+        }));
+    }
 }

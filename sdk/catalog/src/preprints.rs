@@ -3,6 +3,140 @@ use super::*;
 use crate::render::write_text;
 use mathesis_core::model::{PreprintRelease, PublicRepositoryAccess};
 
+/// Typed read of the independent archive contract. The public release is immutable;
+/// this descriptor is additive and absent until the owner's permanent-deposit consent.
+pub fn archive_input(
+    api_base: &str,
+    release_id: &str,
+) -> Result<Option<mathesis_core::model::PreprintArchiveInput>> {
+    if !identifier(release_id) {
+        return Err(msg("invalid preprint release identity"));
+    }
+    let client = http_client()?;
+    let value = get_json(
+        &client,
+        &format!("{}/preprints/{release_id}/archive", api_root(api_base)),
+    )?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    let descriptor: mathesis_core::model::PreprintArchiveInput = serde_json::from_value(value)?;
+    if descriptor.package.release.id != release_id
+        || descriptor.consent.package_sha256 != descriptor.package.digest()
+    {
+        return Err(msg(
+            "preprint archive descriptor does not bind the requested release/package",
+        ));
+    }
+    Ok(Some(descriptor))
+}
+
+/// Exact typed state; mutable eligibility never enters the immutable Git snapshot.
+pub fn preparation_input(
+    api_base: &str,
+    release: &PreprintRelease,
+) -> Result<Option<mathesis_core::model::PreprintPreparationState>> {
+    let client = http_client()?;
+    let Some(bytes) = request_optional_bytes(
+        &client,
+        &format!(
+            "{}/preprints/{}/preparation",
+            api_root(api_base),
+            release.id
+        ),
+        true,
+    )?
+    else {
+        return Ok(None);
+    };
+    let state: Option<mathesis_core::model::PreprintPreparationState> =
+        serde_json::from_slice(&bytes)?;
+    if let Some(state) = &state {
+        if state.schema != mathesis_core::model::PREPRINT_PREPARATION_STATE {
+            return Err(msg("unexpected preparation state schema"));
+        }
+        state
+            .input
+            .validate(release)
+            .map_err(|e| msg(e.to_string()))?;
+    }
+    Ok(state)
+}
+/// Read only the exact bounded ZIP inventory. No extract/stream/permissions APIs.
+pub fn preparation_members(
+    input: &mathesis_core::model::PreprintPreparationInput,
+    bytes: &[u8],
+) -> Result<BTreeMap<String, Vec<u8>>> {
+    if bytes.len() > 32 * 1024 * 1024 || !bytes.starts_with(b"PK") {
+        return Err(msg("source archive exceeds ZIP bound"));
+    }
+    let footer = bytes
+        .windows(4)
+        .enumerate()
+        .rev()
+        .find_map(|(i, b)| {
+            if b != b"PK\x05\x06" || i + 22 > bytes.len() {
+                return None;
+            }
+            let n = u16::from_le_bytes([bytes[i + 20], bytes[i + 21]]) as usize;
+            (i + 22 + n == bytes.len()).then_some(i)
+        })
+        .ok_or_else(|| msg("complete ZIP footer missing"))?;
+    let original_count = u16::from_le_bytes([bytes[footer + 10], bytes[footer + 11]]) as usize;
+    let mut archive = zip::ZipArchive::new(Cursor::new(bytes)).map_err(|e| msg(e.to_string()))?;
+    if archive.len() > 16 || archive.len() != original_count {
+        return Err(msg("source package exceeds 16 members"));
+    }
+    let mut out = BTreeMap::new();
+    let mut total = 0;
+    for i in 0..archive.len() {
+        let mut entry = archive.by_index(i).map_err(|e| msg(e.to_string()))?;
+        let name = std::str::from_utf8(entry.name_raw())
+            .map_err(|_| msg("non-UTF8 member path"))?
+            .to_owned();
+        // Join local and central headers before writing any member to the stage.
+        let start =
+            usize::try_from(entry.header_start()).map_err(|_| msg("ZIP header overflow"))?;
+        let header = bytes
+            .get(start..start + 30)
+            .ok_or_else(|| msg("missing local ZIP header"))?;
+        if &header[..4] != b"PK\x03\x04" {
+            return Err(msg("invalid local ZIP header"));
+        }
+        let size = u16::from_le_bytes([header[26], header[27]]) as usize;
+        if bytes.get(start + 30..start + 30 + size) != Some(name.as_bytes()) {
+            return Err(msg("local/central source member names differ"));
+        }
+
+        let kind = entry.unix_mode().unwrap_or(0) & 0o170000;
+        if entry.is_dir() || ![0, 0o100000].contains(&kind) || out.contains_key(&name) {
+            return Err(msg("duplicate, directory or special source member"));
+        }
+        let mut data = vec![];
+        entry
+            .by_ref()
+            .take(2 * 1024 * 1024 + 1)
+            .read_to_end(&mut data)?;
+        total += data.len();
+        if total > 2 * 1024 * 1024
+            || data.is_empty()
+            || data.contains(&0)
+            || data.starts_with(b"%PDF-")
+            || data.starts_with(b"PK")
+            || std::str::from_utf8(&data).is_err()
+        {
+            return Err(msg(
+                "complete source package contains unsupported/binary/oversized members",
+            ));
+        }
+        out.insert(name, data);
+    }
+    input
+        .validate_members(bytes, &out)
+        .map_err(|e| msg(e.to_string()))?;
+    Ok(out)
+}
+
 fn identifier(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -130,6 +264,60 @@ pub fn snapshot(api_base: &str, output: &Path) -> Result<()> {
                 }
             }
             fs::write(dir.join("preprint.md"), text)?;
+            if let Some(state) = preparation_input(api_base, release)? {
+                // Retain original selected bytes even after eligibility withdrawal.
+                let archive = request_optional_bytes_cap(
+                    &client,
+                    &format!("{site}{}", state.input.source.url),
+                    false,
+                    32 * 1024 * 1024,
+                )?
+                .ok_or_else(|| msg("source archive missing"))?;
+                let members = preparation_members(&state.input, &archive)?;
+                for (path, bytes) in &members {
+                    let url = if path == "source.md" {
+                        state.input.manuscript.url.clone()
+                    } else {
+                        state
+                            .input
+                            .media
+                            .iter()
+                            .find(|m| *path == format!("media/{}-{}", m.resource, m.version))
+                            .ok_or_else(|| msg("unselected source member"))?
+                            .file
+                            .url
+                            .clone()
+                    };
+                    if request_optional_bytes_cap(
+                        &client,
+                        &format!("{site}{url}"),
+                        false,
+                        2 * 1024 * 1024,
+                    )?
+                    .as_deref()
+                        != Some(bytes)
+                    {
+                        return Err(msg("original public source member changed"));
+                    }
+                    let target = dir.join("manuscript").join(path);
+                    fs::create_dir_all(
+                        target
+                            .parent()
+                            .ok_or_else(|| msg("source parent missing"))?,
+                    )?;
+                    fs::write(target, bytes)?;
+                }
+                let live = preparation_input(api_base, release)?
+                    .ok_or_else(|| msg("source selection disappeared"))?;
+                if live.input != state.input {
+                    return Err(msg("immutable source selection changed"));
+                }
+                write_json(
+                    &dir.join("preparation.json"),
+                    &json!({"release":mathesis_core::model::preprint_public_release(release),"preparation":state.input}),
+                )?;
+                fs::write(dir.join("source.archive"), archive)?;
+            }
             readme.push_str(&format!(
                 "- [v{}: {}](preprints/v{}/preprint.md) · [{}]({site}/preprints/{}) · {}\n",
                 release.version,
@@ -303,6 +491,37 @@ mod tests {
     const FIRST: &str = "00000000-0000-4000-8000-000000000002";
     const SECOND: &str = "00000000-0000-4000-8000-000000000003";
     const MEDIA: &str = "00000000-0000-4000-8000-000000000004";
+    #[test]
+    fn typed_archive_reads_null_and_rejects_unknown_or_cross_release_packages() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../api/crates/layer2-core/src/app/tests/fixtures/preprint-archive-input.json"
+        ))
+        .unwrap();
+        let id = fixture["input"]["release"]["id"].as_str().unwrap();
+        for mode in ["valid", "absent", "cross-release", "digest", "unknown"] {
+            let mut value = fixture["input"].clone();
+            match mode {
+                "absent" => value = Value::Null,
+                "cross-release" => value["release"]["id"] = json!(FIRST),
+                "digest" => value["consent"]["package_sha256"] = json!("0".repeat(64)),
+                "unknown" => value["private"] = json!(true),
+                _ => {}
+            }
+            let path = format!("/api/v1/preprints/{id}/archive");
+            let (base, stop, server) = mock_server(move |p| {
+                assert_eq!(p, path);
+                (200, serde_json::to_vec(&value).unwrap())
+            });
+            let result = archive_input(&base, id);
+            match mode {
+                "valid" => assert!(result.unwrap().is_some()),
+                "absent" => assert!(result.unwrap().is_none()),
+                _ => assert!(result.is_err()),
+            }
+            stop.send(()).unwrap();
+            server.join().unwrap();
+        }
+    }
     fn release(id: &str, version: u64) -> PreprintRelease {
         let mut r:PreprintRelease=serde_json::from_value(json!({"id":id,"paper":PAPER,"version":version,"request_key":format!("release-{version}"),"request_digest":"request-digest","title":"A public question","authors":["A. Author"],"abstract_text":"Exploration","statement":"Can this happen?","resources":[{"id":MEDIA,"version":1,"title":"Figure","kind":"media","text":"Author-selected description","url":null,"rights":"owned","media":{"filename":"figure.bin","content_type":"application/octet-stream","blob":{"id":"private-blob-id","bytes":7,"sha256":sha256(b"FIGURE!")}},"creator":"owner","editor":"owner","created_at":"2026-12-08T00:00:00Z"}],"license":"CC-BY-4.0","digest":"","published_at":"2026-12-08T00:00:00Z","source_revision":version,"rights_confirmed_at":"2026-12-08T00:00:00Z"})).unwrap();
         r.digest = r.content_digest();
@@ -410,6 +629,99 @@ mod tests {
             assert!(!stage.exists());
             stop.send(()).unwrap();
             join.join().unwrap();
+        }
+    }
+    #[test]
+    fn native_fixture_stages_original_zip_selection_and_members_in_same_paper_repository() {
+        use base64::Engine;
+        let fixture: Value = serde_json::from_slice(include_bytes!(
+            "../../../api/fixtures/preprint-preparation-input.json"
+        ))
+        .unwrap();
+        for eligible in [true, false] {
+            let root = temp(if eligible {
+                "native-source-eligible"
+            } else {
+                "native-source-withdrawn"
+            });
+            let data = fixture.clone();
+            let (base, stop, server) = mock_server(move |path| {
+                let body = |v: Value| (200, serde_json::to_vec(&v).unwrap());
+                let id = data["release"]["id"].as_str().unwrap();
+                let mut release = data["release"].clone();
+                release["request_key"] = json!("native-fixture-release");
+                release["request_digest"] = json!("native-fixture-request");
+                if path.starts_with("/api/v1/preprints?") {
+                    return body(json!({"items":[release],"next_before":null}));
+                }
+                if path == format!("/api/v1/preprints/{id}") {
+                    return body(release);
+                }
+                if path.ends_with("/repository") {
+                    return body(
+                        json!({"paper":data["release"]["paper"],"generation":1,"maintainers":[],"managed_identities":[],"public_access":"read_and_fork","maintainer_access":"push_via_protected_branch","contribution_policy":"No proof credit"}),
+                    );
+                }
+                if path.ends_with("/preparation") {
+                    let mut state = data["state"].clone();
+                    state["eligible"] = json!(eligible);
+                    return body(state);
+                }
+                if path.ends_with("/preparation/source") {
+                    return (
+                        200,
+                        base64::engine::general_purpose::STANDARD
+                            .decode(data["archive_base64"].as_str().unwrap())
+                            .unwrap(),
+                    );
+                }
+                if path.ends_with("/source.md") {
+                    return (
+                        200,
+                        data["manuscript"].as_str().unwrap().as_bytes().to_vec(),
+                    );
+                }
+                if path.ends_with("/file") {
+                    return (200, data["media"].as_str().unwrap().as_bytes().to_vec());
+                }
+                panic!("unexpected source read {path}");
+            });
+            let stage = root.join("snapshot");
+            snapshot(&base, &stage).unwrap();
+            stop.send(()).unwrap();
+            server.join().unwrap();
+            let repo = format!("paper-{}", fixture["release"]["paper"].as_str().unwrap());
+            let dir = stage.join(&repo).join("preprints/v1");
+            let binding: mathesis_core::model::PreprintSourceBinding =
+                serde_json::from_slice(&fs::read(dir.join("preparation.json")).unwrap()).unwrap();
+            binding.validate().unwrap();
+            assert_eq!(
+                serde_json::to_value(binding).unwrap(),
+                json!({"release":fixture["release"],"preparation":fixture["input"]})
+            );
+            let archive = fs::read(dir.join("source.archive")).unwrap();
+            assert_eq!(
+                archive,
+                base64::engine::general_purpose::STANDARD
+                    .decode(fixture["archive_base64"].as_str().unwrap())
+                    .unwrap()
+            );
+            let input = serde_json::from_value(fixture["input"].clone()).unwrap();
+            let members = preparation_members(&input, &archive).unwrap();
+            for (path, bytes) in members {
+                assert_eq!(fs::read(dir.join("manuscript").join(path)).unwrap(), bytes);
+            }
+            let inventory: Value = serde_json::from_slice(
+                &fs::read(stage.join(repo).join(".mathesis/preprints.json")).unwrap(),
+            )
+            .unwrap();
+            assert!(inventory["files"]["preprints/v1/preparation.json"].is_string());
+            assert!(inventory["files"]["preprints/v1/source.archive"].is_string());
+            assert_eq!(
+                fs::read(dir.join("manuscript/source.md")).unwrap(),
+                fixture["manuscript"].as_str().unwrap().as_bytes()
+            );
+            fs::remove_dir_all(root).unwrap();
         }
     }
 }

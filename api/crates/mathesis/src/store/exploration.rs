@@ -13,8 +13,10 @@ use mongodb::{
     options::IndexOptions,
 };
 
+const PREPARATIONS: &str = "preprint_preparations";
 const PROJECTS: &str = "research_projects";
 const RUNS: &str = "exploration_runs";
+const ARCHIVES: &str = "preprint_archives";
 const WORKSPACES: &str = "research_workspaces";
 const RELEASES: &str = "preprint_releases";
 pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
@@ -27,6 +29,9 @@ pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
     let plain = |keys: Document| IndexModel::builder().keys(keys).build();
     s.raw("research_workspace_environments")
         .create_index(unique(doc! {"owner":1,"sandbox":1}))
+        .await?;
+    s.raw(PREPARATIONS)
+        .create_index(unique(doc! {"id":1}))
         .await?;
     s.raw(WORKSPACES)
         .create_index(unique(doc! {"id":1}))
@@ -54,6 +59,9 @@ pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
             plain(doc! {"project":1,"id":-1}),
             plain(doc! {"state":1,"id":-1}),
         ])
+        .await?;
+    s.raw(ARCHIVES)
+        .create_indexes([unique(doc! {"id":1})])
         .await?;
     s.raw(RELEASES)
         .create_indexes([
@@ -160,6 +168,99 @@ impl ExplorationStore for MongoStore {
         ))
     }
 
+    async fn preprint_preparation(
+        &self,
+        release: &str,
+    ) -> CoreResult<Option<PreprintPreparationRecord>> {
+        self.exploration_one(PREPARATIONS, doc! {"id":release})
+            .await
+    }
+    async fn save_preprint_preparation(
+        &self,
+        r: &PreprintPreparationRecord,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if r.revision != expected + 1 {
+            return Err(mathesis_core::CoreError::conflict(
+                "preparation revision differs",
+            ));
+        }
+        if let Some(old) = self.preprint_preparation(&r.id).await? {
+            if old.revision != expected
+                || old.state.input != r.state.input
+                || old.source != r.source
+                || old.request_digest != r.request_digest
+                || old.authorized_by != r.authorized_by
+            {
+                return Err(mathesis_core::CoreError::conflict(
+                    "preparation input is immutable",
+                ));
+            }
+        } else if expected != 0 {
+            return Err(mathesis_core::CoreError::conflict("preparation missing"));
+        }
+        if expected == 0 {
+            self.insert(PREPARATIONS, r).await
+        } else {
+            self.replace_revision(PREPARATIONS, "preprint preparation", &r.id, r, expected)
+                .await
+        }
+    }
+
+    async fn preprint_archives(&self, paper: &str) -> CoreResult<PreprintArchives> {
+        Ok(self
+            .exploration_one(ARCHIVES, doc! {"id":paper})
+            .await?
+            .unwrap_or_else(|| PreprintArchives::empty(paper)))
+    }
+    async fn save_preprint_archives(
+        &self,
+        state: &PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if serde_json::to_vec(state)
+            .map_err(|_| mathesis_core::CoreError::invalid("invalid preprint archive sidecar"))?
+            .len()
+            > 8 * 1024 * 1024
+        {
+            return Err(mathesis_core::CoreError::invalid(
+                "preprint archive sidecars exceed 8 MiB",
+            ));
+        }
+        if expected == 0 {
+            match self.insert(ARCHIVES, state).await {
+                Ok(()) => Ok(()),
+                Err(_) if self.preprint_archives(&state.id).await?.revision > 0 => {
+                    Err(mathesis_core::CoreError::StaleRevision {
+                        kind: "preprint archives",
+                        id: state.id.clone(),
+                    })
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            self.replace_revision(ARCHIVES, "preprint archives", &state.id, state, expected)
+                .await
+        }
+    }
+
+    async fn workspace_revision(&self, project: &str) -> CoreResult<u64> {
+        let Some(header) = self
+            .raw(WORKSPACES)
+            .find_one(doc! {"id":project})
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(0);
+        };
+        header
+            .get_i64("revision")
+            .ok()
+            .and_then(|r| u64::try_from(r).ok())
+            .ok_or_else(|| {
+                mathesis_core::CoreError::Unavailable("invalid workspace revision".into())
+            })
+    }
     async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
         Ok(self.workspace_refs(project, "artifacts").await?.len())
     }

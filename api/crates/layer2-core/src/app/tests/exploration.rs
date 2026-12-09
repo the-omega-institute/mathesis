@@ -44,6 +44,7 @@ fn result() -> ExplorationRound {
 }
 fn publication(p: &ResearchProject) -> NewPreprintRelease {
     NewPreprintRelease {
+        workspace_artifacts: vec![],
         revision: p.revision,
         request_key: "release-request-1".into(),
         authors: vec!["A. Author".into()],
@@ -719,6 +720,7 @@ async fn publication_enforces_total_selection_and_media_limits_before_storage() 
     // their bytes: the aggregate public package must still reject 90 MiB.
     for n in 0..3 {
         p.resources.push(ProjectResource {
+            workspace: None,
             id: format!("media-{n}"),
             version: 1,
             title: "Media".into(),

@@ -160,6 +160,7 @@ async fn main() -> anyhow::Result<()> {
             composition.app.clone(),
             shutdown_rx.clone(),
             config.archive_index_url.clone(),
+            config.preprint_archive_index_url.clone(),
             config.materials_index_url.clone(),
         )));
         background.push(tokio::spawn(review::shared_requests::run(
@@ -179,6 +180,13 @@ async fn main() -> anyhow::Result<()> {
         }
         if let Some(url) = config.prepared_targets_index_url.clone() {
             background.push(tokio::spawn(review::prepared_targets::run(
+                composition.app.clone(),
+                shutdown_rx.clone(),
+                url,
+            )));
+        }
+        if let Some(url) = config.lean4human_results_index_url.clone() {
+            background.push(tokio::spawn(review::lean4human_results::run(
                 composition.app.clone(),
                 shutdown_rx.clone(),
                 url,

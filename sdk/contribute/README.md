@@ -227,6 +227,15 @@ GitHub applied a grant. Public preprint release requires the owner's browser
 rights/license confirmation; machine bearer credentials do not publish releases.
 See [OpenAPI](../../api/crates/layer1-public/src/openapi.json) for exact bodies.
 
+`preprint-archive <release-id>` reads the separate permanent-archive descriptor,
+or null when the owner has not authorized it. `prepare-preprint-archive
+<release-id> selection.json` inspects a package under the existing project read
+ACL; the JSON contains `manuscript_resources: ["<resource>@<version>"]` for public
+manuscript text. The MCP exposes the same two operations. Bearer clients cannot
+finalize archive consent. The owner uses the browser to inspect authors, selected
+versions/rights/licenses, exact files and digests, then explicitly authorize the
+permanent package. A public preprint, archive authorization and verified version
+DOI are separate states; missing DOI remains pending.
 ## Private workspace contributions
 
 Use a stable `request_key` in `new-project` JSON for retry-safe private creation.
@@ -266,3 +275,28 @@ A checkpoint preserves selected files, not hidden conversation or process memory
 Provider refusal or replaced credential authority retains the original operation
 and private snapshot. Ordinary project exploration and existing submissions keep
 their original carrier and cleanup behavior.
+
+
+`preprint-release-candidates <project-id> [before]` inspects the original committed
+workspace/file versions alongside existing resources. A teacher's AI can draft the
+ordinary `/projects/{id}/releases` JSON with `workspace_artifacts` entries:
+
+```json
+{"artifact":"<immutable artifact UUID>","title":"Complete manuscript","kind":"manuscript","file_version":2,"file_sha256":"<original SHA-256>","rights":"permitted"}
+```
+
+Choose `kind` explicitly; a note is not automatically a manuscript. File rights
+must match the stored original. Text/link entries use null file pins and explicit
+rights. The owner finalizes the selected release in the browser, with ordered
+authors, public license and rights confirmation; a bearer or registered agent has
+no finalization authority. Private save/history reads do not publish or start a model.
+
+`preprint-preparation <release-id>` reads the exact source-first package and current
+eligibility, independently of permanent-archive consent. The returned ZIP URL keeps
+original selected source available after eligibility withdrawal. The owner's browser
+selects five exact original context passages for the existing source-first harness;
+mechanical ranges are not a completeness or proof audit. `preprint-progress
+<release-id>` and `project-progress <project-id>` read original-version external
+Lean4Human progress. Native proof/run/PR/author links are receiver public reports;
+these reads create no Mathesis proof, admission, points or model work. Matching MCP
+tools expose the same reads.

@@ -117,3 +117,9 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   whole-manuscript review, never a synthetic proved theorem. Authors may select
   Methodology in Details before final source-bound submission. The ordinary
   archive and search include every article type unless explicitly filtered.
+
+- Preprint readers distinguish the public author release, permanent archive consent
+  and independently verified DOI. The owner can inspect exact public source/media,
+  author order, resource versions/credit/rights/licenses and immutable digests before
+  explicitly authorizing the permanent package in a cookie session. CLI/MCP/bearer
+  preparation never confirms consent; missing/unverified DOI remains pending.

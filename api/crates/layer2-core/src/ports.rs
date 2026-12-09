@@ -154,6 +154,14 @@ pub struct ReadPaper {
 /// Reads LaTeX sources (a `.tex`, `.zip` or `.tar.gz`).
 #[async_trait]
 pub trait PaperReader: Send + Sync {
+    /// Deterministic bounded source ZIP creation. No filesystem or ZIP I/O in Core.
+    fn source_zip(
+        &self,
+        _members: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        Err("source ZIP creation unavailable".into())
+    }
+
     /// Complete bounded UTF-8 source members, preserving their raw archive paths.
     /// This does not apply intake's legacy filename/path normalization.
     fn complete_text_members(
@@ -428,6 +436,13 @@ pub trait GrantStore: Send + Sync {
 /// Everything Layer 2 needs, bundled for composition.
 #[async_trait]
 pub trait MaterialsStore: Send + Sync {
+    async fn load_lean4human_results(&self) -> CoreResult<crate::model::Lean4HumanResults>;
+    async fn replace_lean4human_results(
+        &self,
+        state: &crate::model::Lean4HumanResults,
+        expected: u64,
+    ) -> CoreResult<()>;
+
     async fn source_reading(
         &self,
         key: &str,
@@ -687,6 +702,14 @@ pub trait CollectedProblemStore: Send + Sync {
 /// Reads a public published record and checks its archived file bytes against this version.
 #[async_trait]
 pub trait ArchiveRegistry: Send + Sync {
+    async fn verify_preprint(
+        &self,
+        _: &crate::model::PreprintArchiveVerification,
+    ) -> CoreResult<crate::model::ArchiveCitation> {
+        Err(crate::CoreError::Unavailable(
+            "preprint archive verification is unavailable".into(),
+        ))
+    }
     async fn verify(
         &self,
         doi: &str,
@@ -721,6 +744,25 @@ pub trait ExplorationStore: Send + Sync {
         round: usize,
         environment: &crate::model::WorkspaceEnvironment,
     ) -> CoreResult<()>;
+    async fn preprint_preparation(
+        &self,
+        release: &str,
+    ) -> CoreResult<Option<crate::model::PreprintPreparationRecord>>;
+    async fn save_preprint_preparation(
+        &self,
+        record: &crate::model::PreprintPreparationRecord,
+        expected: u64,
+    ) -> CoreResult<()>;
+
+    async fn preprint_archives(&self, paper: &str) -> CoreResult<crate::model::PreprintArchives>;
+    async fn save_preprint_archives(
+        &self,
+        state: &crate::model::PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn workspace_revision(&self, project: &str) -> CoreResult<u64> {
+        Ok(self.workspace(project).await?.revision)
+    }
     async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
         Ok(self.workspace(project).await?.artifacts.len())
     }

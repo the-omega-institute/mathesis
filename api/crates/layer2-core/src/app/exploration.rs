@@ -255,8 +255,15 @@ impl App {
             return Err(CoreError::forbidden("contributor access required"));
         }
         text(&input.title, 500, "resource title")?;
-        if !["literature", "note", "formalization", "experiment", "media"]
-            .contains(&input.kind.as_str())
+        if ![
+            "literature",
+            "note",
+            "manuscript",
+            "formalization",
+            "experiment",
+            "media",
+        ]
+        .contains(&input.kind.as_str())
         {
             return Err(CoreError::invalid("unknown resource kind"));
         }
@@ -296,6 +303,7 @@ impl App {
             ));
         }
         p.resources.push(ProjectResource {
+            workspace: None,
             id: prior
                 .as_ref()
                 .map(|r| r.id.clone())
@@ -920,6 +928,7 @@ impl App {
             .resource_versions
             .len()
             .saturating_add(input.research_rounds.len())
+            .saturating_add(input.workspace_artifacts.len())
             > 100
         {
             return Err(CoreError::invalid(
@@ -945,6 +954,117 @@ impl App {
                 ));
             }
             resources.push(r.clone());
+        }
+        let workspace_revision = if input.workspace_artifacts.is_empty() {
+            None
+        } else {
+            Some(self.ports.exploration.workspace_revision(id).await?)
+        };
+        let mut selected_artifacts = BTreeSet::new();
+        let mut selected_paths = BTreeSet::new();
+        for selection in &input.workspace_artifacts {
+            if !selected_artifacts.insert(&selection.artifact) {
+                return Err(CoreError::invalid("duplicate workspace artifact"));
+            }
+            text(&selection.title, 500, "selected artifact title")?;
+            if ![
+                "note",
+                "manuscript",
+                "literature",
+                "formalization",
+                "experiment",
+                "media",
+            ]
+            .contains(&selection.kind.as_str())
+            {
+                return Err(CoreError::invalid(
+                    "classify the selected workspace artifact explicitly",
+                ));
+            }
+            let a = self
+                .ports
+                .exploration
+                .workspace_artifact(id, &selection.artifact)
+                .await?
+                .filter(|a| a.project == id)
+                .ok_or_else(|| {
+                    CoreError::invalid("selected artifact is not committed in this project")
+                })?;
+            let mut body = a.text.clone();
+            let (version, rights, creator, media, path) = if let Some(f) = &a.file {
+                if selection.file_version != Some(f.version)
+                    || selection.file_sha256.as_deref() != Some(&f.blob.sha256)
+                    || selection.rights != f.rights
+                    || !selected_paths.insert(f.path.clone())
+                {
+                    return Err(CoreError::conflict(
+                        "selected file version, hash, rights or unique path differs",
+                    ));
+                }
+                let bytes = self.ports.blobs.get(&f.blob.id).await?.ok_or_else(|| {
+                    CoreError::Unavailable("selected workspace file missing".into())
+                })?;
+                if bytes.len() as u64 != f.blob.bytes || archive_sha256(&bytes) != f.blob.sha256 {
+                    return Err(CoreError::Unavailable(
+                        "selected workspace file checksum differs".into(),
+                    ));
+                }
+                if selection.kind == "manuscript" {
+                    body = String::from_utf8(bytes).map_err(|_| CoreError::invalid("manuscript file must be complete UTF-8 text; binary/PDF source preparation is unsupported"))?;
+                }
+                (
+                    f.version,
+                    f.rights,
+                    f.creator.clone(),
+                    Some(ProjectMedia {
+                        filename: f.path.rsplit('/').next().unwrap_or("file").into(),
+                        content_type: "application/octet-stream".into(),
+                        blob: f.blob.clone(),
+                    }),
+                    Some(f.path.clone()),
+                )
+            } else {
+                if selection.file_version.is_some() || selection.file_sha256.is_some() {
+                    return Err(CoreError::invalid("text artifact has no file version"));
+                }
+                (1, selection.rights, a.actor.clone(), None, None)
+            };
+            if rights == ResourceRights::ReferenceOnly {
+                return Err(CoreError::invalid(
+                    "reference-only workspace material cannot be copied into a release",
+                ));
+            }
+            resources.push(ProjectResource {
+                workspace: Some(PublishedWorkspaceVersion {
+                    project_revision: p.revision,
+                    workspace_revision: workspace_revision.unwrap_or(0),
+                    artifact: a.id.clone(),
+                    path,
+                    actor: a.actor.clone(),
+                    agent_owner: a.agent_owner,
+                }),
+                id: a.id,
+                version,
+                title: selection.title.clone(),
+                kind: selection.kind.clone(),
+                text: body,
+                url: a.url,
+                rights,
+                media,
+                creator,
+                editor: a.actor,
+                created_at: a.created_at,
+            });
+        }
+        if resources
+            .iter()
+            .filter(|r| r.workspace.is_some() && r.kind == "manuscript")
+            .count()
+            > 1
+        {
+            return Err(CoreError::invalid(
+                "select one complete workspace manuscript; supporting files keep their own classification",
+            ));
         }
         let media_bytes = resources
             .iter()
@@ -1002,6 +1122,7 @@ impl App {
                 body.push_str("\n```\n");
             }
             resources.push(ProjectResource {
+                workspace: None,
                 id: format!("research-{}", run.id),
                 version: number as u32,
                 title: format!("Research round {number}"),
@@ -1014,6 +1135,13 @@ impl App {
                 editor: caller.person.clone(),
                 created_at: round.completed_at.unwrap_or(run.created_at),
             });
+        }
+        if let Some(expected) = workspace_revision
+            && self.ports.exploration.workspace_revision(id).await? != expected
+        {
+            return Err(CoreError::conflict(
+                "workspace changed during exact public selection; inspect and retry",
+            ));
         }
         let mut latest_version = 0;
         let mut before = None;
@@ -1048,7 +1176,7 @@ impl App {
             license: input.license,
             digest: String::new(),
             published_at: now,
-            source_revision: p.revision,
+            source_revision: workspace_revision.unwrap_or(p.revision),
             rights_confirmed_at: now,
         };
         if serde_json::to_vec(&r)
@@ -1099,6 +1227,13 @@ impl App {
             .get(&media.blob.id)
             .await?
             .ok_or_else(|| CoreError::not_found("public media", resource))?;
+        if bytes.len() as u64 != media.blob.bytes
+            || format!("{:x}", Sha256::digest(&bytes)) != media.blob.sha256
+        {
+            return Err(CoreError::conflict(
+                "public preprint media bytes differ from the frozen release",
+            ));
+        }
         Ok((media, bytes))
     }
 }

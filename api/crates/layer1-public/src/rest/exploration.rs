@@ -38,6 +38,14 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/projects/{id}/runs", get(runs).post(start))
         .route("/projects/{id}/runs/{run}/control", post(control))
         .route("/projects/{id}/releases", post(publish))
+        .route("/projects/{id}/release-candidates", get(release_candidates))
+        .route("/projects/{id}/external-progress", get(project_progress))
+        .route("/preprints/{id}/external-progress", get(preprint_progress))
+        .route(
+            "/staff/lean4human-results/quarantine",
+            get(result_quarantine),
+        )
+        .route("/staff/lean4human-deliveries", post(admit_delivery))
         .route("/preprints", get(releases))
         .route("/preprints/{id}", get(release))
         .route("/preprints/{id}/materials", get(release_materials))
@@ -47,6 +55,21 @@ pub(super) fn routes() -> Router<Arc<App>> {
             get(public_media),
         )
         .route("/preprints/{id}/source.md", get(source))
+        .route(
+            "/preprints/{id}/archive",
+            get(archive).post(confirm_archive),
+        )
+        .route("/preprints/{id}/archive/prepare", post(prepare_archive))
+        .route(
+            "/preprints/{id}/preparation",
+            get(preparation)
+                .post(select_preparation)
+                .put(set_preparation),
+        )
+        .route(
+            "/preprints/{id}/preparation/source",
+            get(preparation_source),
+        )
 }
 #[derive(Default, Deserialize)]
 struct Page {
@@ -250,22 +273,7 @@ async fn release(State(app): AppState, Path(id): Path<String>) -> ApiResult<impl
 }
 async fn source(State(app): AppState, Path(id): Path<String>) -> ApiResult<impl IntoResponse> {
     let r = app.preprint_release(&id).await?;
-    let mut text = format!(
-        "# {}\n\n{}\n\nPreprint v{} · {} · {}\n\n## Abstract\n\n{}\n\n## Research statement\n\n{}\n",
-        r.title,
-        r.authors.join(", "),
-        r.version,
-        r.published_at,
-        r.license,
-        r.abstract_text,
-        r.statement
-    );
-    for a in &r.resources {
-        text.push_str(&format!("\n## {}\n\n{}\n", a.title, a.text));
-        if let Some(url) = &a.url {
-            text.push_str(&format!("\nSource: {url}\n"));
-        }
-    }
+    let text = r.source_markdown();
     Ok((
         [
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
@@ -327,6 +335,116 @@ async fn public_paper_access(
 ) -> ApiResult<impl IntoResponse> {
     Ok(Json(
         app.paper_repository_access(&mathesis_core::ids::RecordId(record))
+            .await?,
+    ))
+}
+
+async fn archive(State(app): AppState, Path(id): Path<String>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.preprint_archive(&id).await?))
+}
+async fn prepare_archive(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Path(id): Path<String>,
+    Body(input): Body<PreprintArchiveSelection>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.prepare_preprint_archive(&c, &id, input).await?))
+}
+async fn confirm_archive(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    RequestAuthentication(auth): RequestAuthentication,
+    Path(id): Path<String>,
+    Body(input): Body<ConfirmPreprintArchive>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.confirm_preprint_archive(&c, auth, &id, input).await?,
+    ))
+}
+
+async fn preparation(State(app): AppState, Path(id): Path<String>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.preprint_preparation(&id).await?))
+}
+async fn select_preparation(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    RequestAuthentication(auth): RequestAuthentication,
+    Path(id): Path<String>,
+    Body(input): Body<SelectPreprintPreparation>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.select_preprint_preparation(&c, auth, &id, input)
+            .await?,
+    ))
+}
+async fn set_preparation(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    RequestAuthentication(auth): RequestAuthentication,
+    Path(id): Path<String>,
+    Body(input): Body<SetPreprintPreparationEligibility>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.set_preprint_preparation_eligibility(&c, auth, &id, input)
+            .await?,
+    ))
+}
+async fn preparation_source(
+    State(app): AppState,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok((
+        [
+            (header::CONTENT_TYPE, "application/zip"),
+            (
+                header::CONTENT_DISPOSITION,
+                "attachment; filename=source.archive",
+            ),
+            (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
+        ],
+        app.preprint_preparation_source(&id).await?,
+    ))
+}
+
+async fn project_progress(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.project_external_progress(&c, &id).await?))
+}
+async fn preprint_progress(
+    State(app): AppState,
+    Path(id): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.preprint_external_progress(&id).await?))
+}
+async fn result_quarantine(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.lean4human_result_quarantine(&c).await?))
+}
+async fn admit_delivery(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    RequestAuthentication(auth): RequestAuthentication,
+    Body(input): Body<Lean4HumanDeliveryBinding>,
+) -> ApiResult<impl IntoResponse> {
+    app.admit_lean4human_delivery(&c, auth, input).await?;
+    Ok(Json(
+        serde_json::json!({"admitted":true,"proof_admission":false,"credit":false}),
+    ))
+}
+
+async fn release_candidates(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Path(id): Path<String>,
+    Query(q): Query<Page>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.preprint_release_candidates(&c, &id, q.limit, q.before)
             .await?,
     ))
 }

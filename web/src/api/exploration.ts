@@ -4,6 +4,8 @@ import type { PageParams, RequestOptions } from './client';
 export type ProjectRole = 'viewer' | 'contributor' | 'editor';
 export type ResourceRights = 'owned' | 'permitted' | 'reference_only';
 export interface ProjectResource {
+  workspace?: { artifact: string; path: string | null; actor: string; agent_owner: string | null };
+
   id: string;
   version: number;
   title: string;
@@ -105,13 +107,101 @@ export interface StartExploration {
   minutes: number;
   processing_request: string;
 }
+export interface PublishWorkspaceVersion {
+  artifact: string;
+  title: string;
+  kind: string;
+  file_version: number | null;
+  file_sha256: string | null;
+  rights: ResourceRights;
+}
+export interface PreprintPreparationState {
+  schema: 'mathesis.preprint-preparation-state.v1';
+  eligible: boolean;
+  input: {
+    schema: 'mathesis.preprint-preparation-input.v1';
+    kind: 'manuscript';
+    release: { id: string; paper: string; version: number; sha256: string };
+    source: ArchiveFile;
+    manuscript: ArchiveFile;
+    media: { resource: string; version: number; file: ArchiveFile }[];
+    context: Record<string, { start: number; end: number }>;
+    selection: { marker: string; time: string; release_sha256: string; package_sha256: string };
+  };
+}
+export interface ExternalProgress {
+  proof_reports?: {
+    proof: ExternalProgress['observation']['proofs'][number];
+    observation_sha256: string;
+  }[];
+  observation_sha256: string;
+  last_read_state: string;
+  last_checked_at: number;
+  observation: {
+    origin: { work: string; version: number };
+    reported_status: string;
+    evidence_kind: 'receiver_public_report';
+    kernel_receipt: null;
+    mathesis_proof_admission: false;
+    mathesis_credit: false;
+    receiver: { repository_url: string };
+    proofs: {
+      proofSha: string;
+      proofUrl: string;
+      verdict: string;
+      runUrl: string | null;
+      pullRequestUrl: string | null;
+      author: { githubId: string; login: string } | null;
+    }[];
+  };
+}
 export interface PublishPreprint {
   revision: number;
   request_key: string;
   authors: string[];
   abstract_text: string;
   resource_versions: string[];
+  workspace_artifacts?: PublishWorkspaceVersion[];
   research_rounds?: string[];
+  rights_confirmed: boolean;
+  license: string;
+}
+export const PREPRINT_ARCHIVE_CONSENT = 'preprint-permanent-archive-2026-12-09';
+export interface ArchiveFile {
+  url: string;
+  sha256: string;
+  bytes: number;
+  license: string;
+}
+export interface PreprintArchivePackage {
+  schema: 'mathesis.preprint-archive-input.v1';
+  kind: 'manuscript';
+  release: { id: string; paper: string; version: number; sha256: string };
+  manuscript: ArchiveFile;
+  media: { resource: string; version: number; file: ArchiveFile }[];
+}
+export interface ArchiveSelection {
+  manuscript_resources: string[];
+}
+export interface ArchivePreview {
+  package: PreprintArchivePackage;
+  package_sha256: string;
+  selection: ArchiveSelection;
+  title: string;
+  authors: string[];
+}
+export interface PreprintArchive extends PreprintArchivePackage {
+  consent: { marker: string; time: string; release_sha256: string; package_sha256: string };
+  doi: string | null;
+  concept_doi: string | null;
+}
+export interface ConfirmArchive {
+  request_key: string;
+  selection: ArchiveSelection;
+  release_sha256: string;
+  package_sha256: string;
+  marker: string;
+  self_contained: boolean;
   rights_confirmed: boolean;
   license: string;
 }
@@ -157,6 +247,29 @@ export interface WorkspaceSnapshot {
   created_at: string;
 }
 export interface ResearchApi {
+  preparation(id: string, options?: RequestOptions): Promise<PreprintPreparationState | null>;
+  selectPreparation(
+    id: string,
+    input: {
+      request_key: string;
+      release_sha256: string;
+      marker: string;
+      context: Record<string, { start: number; end: number }>;
+      self_contained: boolean;
+      rights_confirmed: boolean;
+      license: string;
+    },
+  ): Promise<PreprintPreparationState>;
+  setPreparation(
+    id: string,
+    input: { eligible: boolean; package_sha256: string },
+  ): Promise<PreprintPreparationState>;
+  preprintProgress(id: string, options?: RequestOptions): Promise<ExternalProgress[]>;
+  projectProgress(id: string, options?: RequestOptions): Promise<ExternalProgress[]>;
+
+  archive(id: string, options?: RequestOptions): Promise<PreprintArchive | null>;
+  prepareArchive(id: string, selection: ArchiveSelection): Promise<ArchivePreview>;
+  confirmArchive(id: string, input: ConfirmArchive): Promise<PreprintArchive>;
   workspaceHistory(
     id: string,
     query?: PageParams,
@@ -231,6 +344,21 @@ export function researchApi(request: Request, api: (path: string) => string): Re
     return params.size ? `?${params}` : '';
   };
   return {
+    preparation: (id, o) =>
+      request('GET', api(`/preprints/${encodeURIComponent(id)}/preparation`), undefined, o),
+    selectPreparation: (id, input) =>
+      request('POST', api(`/preprints/${encodeURIComponent(id)}/preparation`), input),
+    setPreparation: (id, input) =>
+      request('PUT', api(`/preprints/${encodeURIComponent(id)}/preparation`), input),
+    preprintProgress: (id, o) =>
+      request('GET', api(`/preprints/${encodeURIComponent(id)}/external-progress`), undefined, o),
+    projectProgress: (id, o) => request('GET', path(id, '/external-progress'), undefined, o),
+    archive: (id, o) =>
+      request('GET', api(`/preprints/${encodeURIComponent(id)}/archive`), undefined, o),
+    prepareArchive: (id, selection) =>
+      request('POST', api(`/preprints/${encodeURIComponent(id)}/archive/prepare`), selection),
+    confirmArchive: (id, input) =>
+      request('POST', api(`/preprints/${encodeURIComponent(id)}/archive`), input),
     workspaceHistory: (id, q = {}, o) =>
       request('GET', path(id, `/workspace/artifacts${query({ ...q })}`), undefined, o),
     contribute: (id, input) => request('POST', path(id, '/workspace/artifacts'), input),

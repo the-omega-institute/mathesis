@@ -82,6 +82,12 @@ impl MongoStore {
                     self.read_prepared_targets_document(document.clone())
                         .await?;
                 }
+                if collection == "paper_materials"
+                    && document.get_str("_id") == Ok("lean4human-results")
+                {
+                    use mathesis_core::ports::MaterialsStore;
+                    self.load_lean4human_results().await?;
+                }
                 references(&Bson::Document(document), &mut referenced);
             }
         }

@@ -56,6 +56,8 @@ impl ResearchProject {
 /// A revision is immutable; later revisions retain the original contributor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectResource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PublishedWorkspaceVersion>,
     pub id: String,
     pub version: u32,
     pub title: String,
@@ -247,10 +249,35 @@ pub struct NewPreprintRelease {
     pub authors: Vec<String>,
     pub abstract_text: String,
     pub resource_versions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_artifacts: Vec<PublishWorkspaceVersion>,
     #[serde(default)]
     pub research_rounds: Vec<String>,
     pub rights_confirmed: bool,
     pub license: String,
+}
+/// An immutable artifact is selected explicitly; file pins must match its stored bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishWorkspaceVersion {
+    pub artifact: String,
+    pub title: String,
+    pub kind: String,
+    pub file_version: Option<u32>,
+    pub file_sha256: Option<String>,
+    /// Text/link artifacts have no file-level rights; the owner must classify those rights.
+    pub rights: ResourceRights,
+}
+/// Only selected public provenance, never private context, parents or request/provider state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishedWorkspaceVersion {
+    pub project_revision: u64,
+    pub workspace_revision: u64,
+    pub artifact: String,
+    pub path: Option<String>,
+    pub actor: PersonId,
+    pub agent_owner: Option<PersonId>,
 }
 /// The exact public package, independent of editorial admission and immutable.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -284,6 +311,34 @@ pub struct PublicRepositoryAccess {
 }
 
 impl PreprintRelease {
+    pub fn source_markdown(&self) -> String {
+        let manuscripts: Vec<_> = self
+            .resources
+            .iter()
+            .filter(|r| r.kind == "manuscript" && r.workspace.is_some())
+            .collect();
+        if let [manuscript] = manuscripts.as_slice() {
+            return manuscript.text.clone();
+        }
+
+        let mut text = format!(
+            "# {}\n\n{}\n\nPreprint v{} · {} · {}\n\n## Abstract\n\n{}\n\n## Research statement\n\n{}\n",
+            self.title,
+            self.authors.join(", "),
+            self.version,
+            self.published_at,
+            self.license,
+            self.abstract_text,
+            self.statement
+        );
+        for a in &self.resources {
+            text.push_str(&format!("\n## {}\n\n{}\n", a.title, a.text));
+            if let Some(url) = &a.url {
+                text.push_str(&format!("\nSource: {url}\n"));
+            }
+        }
+        text
+    }
     pub fn manifest(&self) -> serde_json::Value {
         serde_json::json!({"schema":"mathesis.preprint.v1","paper":self.paper,
             "version":self.version,"title":self.title,"authors":self.authors,

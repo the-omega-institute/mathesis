@@ -227,3 +227,65 @@ aggregate 或私有父节点。混有私有资料的衍生成果默认不随公�
 上一轮 `e199fb1` 的多媒体编辑、资源版本与成员权限可复用。其资源工作区仍然
 依赖 submission，导出 ZIP 与用户填写 repo URL 不是上述一体化服务的完成态。
 迁移时保留原有稿件/报告/记录的历史与权限，通过 project 关联，不自动公开旧资料。
+
+## Permanent preprint archive contract (D5)
+
+Public author releases and permanent archive authorization are separate. Existing
+`mathesis.preprint.v1` manifests, `content_digest`, timestamps, source revisions,
+source.md generation and original contributor facts are unchanged. No private
+workspace, project membership, repository access or processing permission grants
+archive consent. Author manuscript classification is not editorial or mathematical
+validation. Accepted papers retain their existing consent and archive gates.
+
+An owner first includes nonempty `kind: manuscript` text resources in a public
+release. `POST /api/v1/preprints/{id}/archive/prepare`, with
+`{"manuscript_resources":["<resource-uuid>@<version>"]}`, inspects that release
+under the existing project read ACL. It returns the exact package, author order,
+selection and package digest. Bearer clients may prepare/read; the author must
+use a cookie session to `POST /api/v1/preprints/{id}/archive` with a stable
+`request_key`, returned `selection`, `release_sha256`, `package_sha256`, exact
+`marker: preprint-permanent-archive-2026-12-09`, `self_contained: true`,
+`rights_confirmed: true`, and the release `license`. The browser presents all
+selected resource versions/credit, rights, file downloads and digests before this
+one-way authorization. It does not confirm automatically.
+
+A revision-fenced, separate Mongo `preprint_archives` aggregate saves exact
+request, author, server consent time and descriptor. Unique paper identity and CAS
+serialize concurrent consent/citation updates and concept lineage. Exact retries
+return the saved consent without changing its timestamp/digests; changed requests
+or reused keys conflict. The bounded sidecar has an 8 MiB metadata budget; source
+and media remain in their existing immutable release/GridFS storage. No release
+is rewritten. Only owned/permitted resources with a uniform CC-BY-4.0 or CC0-1.0
+license qualify; notes without an explicit manuscript selection, references,
+missing/changed media and source plus media above 64 MiB are ineligible.
+
+Anonymous `GET /api/v1/preprints/{id}/archive` returns `null` until authorized,
+or if current bytes are ineligible, and 404 for an unknown release. Its exact
+wire is Catalog e715f8d3's `mathesis.preprint-archive-input.v1`: `kind: manuscript`,
+`release: {id,paper,version,sha256}`, `manuscript: {url,sha256,bytes,license}`,
+`media: [{resource,version,file:{url,sha256,bytes,license}}]`,
+`consent: {marker,time,release_sha256,package_sha256}`, and nullable `doi` and
+`concept_doi`. The package hash uses sorted compact JSON of
+`{schema,kind,release,manuscript,media}` only. Original source.md/resource routes
+stay stable. Catalog owns packaging/publication through its existing producer;
+Core has no GitHub/Zenodo write credentials or mutation path.
+
+The optional HTTPS `WISHPOOL_PREPRINT_ARCHIVE_INDEX_URL` independently consumes
+`mathesis.preprint-archive-index.v1`, never the accepted/collected
+`WISHPOOL_ARCHIVE_INDEX_URL`. The existing reconciler, bounded HTTP reader and
+`ArchiveRegistry` port handle readback. Core rejoins release/paper/version/hash,
+package and consent, reconstructs producer metadata and every file identity,
+then checks the exact public Zenodo record, DOI/concept identity, published state,
+ordered creators, title, description, dates, license, producer keys and every
+file name/length/hash, including `release.json` and `mathesis-archive.json`.
+Only verified citations enter the set-once sidecar; a second concept or changed
+version citation conflicts. Unconfigured, absent or failed readback stays pending.
+The CLI/MCP expose `preprint-archive` and `prepare-preprint-archive`; author consent
+remains the browser action. The catalog SDK exposes typed `preprints::archive_input`.
+
+This slice does not complete CMA runtime recovery, proposition/result consumption,
+Lean4Human delivery or deployment. Live acceptance requires deployment of this
+API/worker, Catalog's admitted Core/SDK pin and independent feature switch/index,
+existing publisher credentials, a real author-confirmed public manuscript, and
+actual registry/index/Core readback. Fixtures/local checks register no DOI and
+establish no proof or credit authority.

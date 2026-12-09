@@ -736,6 +736,200 @@ async fn real_mongo_restart_preserves_partial_capture_claim_and_exact_replacemen
 }
 
 #[tokio::test]
+async fn real_mongo_captured_original_source_survives_restart_and_owner_selected_preparation() {
+    let Ok(uri) = std::env::var("WISHPOOL_TEST_MONGODB_URI") else {
+        eprintln!("WISHPOOL_TEST_MONGODB_URI not set; skipping Mongo capture/publication join");
+        return;
+    };
+    let db = format!(
+        "wishpool_test_workspace_{}",
+        mathesis_core::ids::new_uuid().replace('-', "")
+    );
+    let first = crate::store::MongoStore::connect(&uri, &db).await.unwrap();
+    let (mut w, provider) = world().await;
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/preprint-preparation-input.json"
+    ))
+    .unwrap();
+    let source = fixture["manuscript"].as_str().unwrap();
+    let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    ports.exploration = Arc::new(first.clone());
+    ports.blobs = Arc::new(first.clone());
+    w.worker.app = App::new(ports, Policy::default(), BTreeSet::new());
+    let (project, id) = start(&w, &w.author, "capture-publication", source.as_bytes(), 1).await;
+    let job = w.jobs.claim().await.unwrap().unwrap();
+    assert!(!w.worker.exploration_job(&job).await.unwrap());
+    w.jobs.complete(&job).await.unwrap();
+    let saved = run(&w, &id).await;
+    assert_eq!(saved.state, ExplorationState::Completed);
+    assert!(saved.workspace_history[0].checkpoint.is_some());
+    assert!(saved.workspace_history[0].retired);
+    assert_eq!(provider.state.lock().await.turns.len(), 1);
+
+    let reopened = crate::store::MongoStore::connect(&uri, &db).await.unwrap();
+    let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    ports.exploration = Arc::new(reopened.clone());
+    ports.blobs = Arc::new(reopened.clone());
+    w.worker.app = App::new(ports, Policy::default(), BTreeSet::new());
+    let project = w
+        .worker
+        .app
+        .research_project(&w.author, &project.id)
+        .await
+        .unwrap();
+    let history = reopened.workspace(&project.id).await.unwrap();
+    let captured = history
+        .artifacts
+        .iter()
+        .find(|a| {
+            a.provenance.as_ref().is_some_and(|p| p.run == id)
+                && a.file.as_ref().is_some_and(|f| f.path == "notes/input.txt")
+        })
+        .unwrap();
+    let generated = history
+        .artifacts
+        .iter()
+        .find(|a| {
+            a.file
+                .as_ref()
+                .is_some_and(|f| f.path == "notes/result.txt")
+        })
+        .unwrap();
+    let file = captured.file.as_ref().unwrap();
+    assert_eq!(file.creator, w.author.person);
+    assert_eq!(file.rights, ResourceRights::Owned);
+    assert_eq!(
+        generated.file.as_ref().unwrap().rights,
+        ResourceRights::ReferenceOnly
+    );
+    let selection = |a: &WorkspaceArtifact| {
+        let f = a.file.as_ref().unwrap();
+        PublishWorkspaceVersion {
+            artifact: a.id.clone(),
+            title: "Complete original source".into(),
+            kind: "manuscript".into(),
+            file_version: Some(f.version),
+            file_sha256: Some(f.blob.sha256.clone()),
+            rights: f.rights,
+        }
+    };
+    let mut input = NewPreprintRelease {
+        revision: project.revision,
+        request_key: "publish-captured-original".into(),
+        authors: vec!["Original Author".into()],
+        abstract_text: "Exact restored source, selected after capture.".into(),
+        resource_versions: vec![],
+        workspace_artifacts: vec![selection(captured)],
+        research_rounds: vec![],
+        rights_confirmed: true,
+        license: "CC-BY-4.0".into(),
+    };
+    let app = &w.worker.app;
+    assert!(
+        app.publish_preprint(
+            &w.author,
+            AuthenticationMethod::Bearer,
+            &project.id,
+            input.clone()
+        )
+        .await
+        .is_err()
+    );
+    input.workspace_artifacts = vec![selection(generated)];
+    assert!(
+        app.publish_preprint(
+            &w.author,
+            AuthenticationMethod::CookieSession,
+            &project.id,
+            input.clone()
+        )
+        .await
+        .is_err()
+    );
+    input.workspace_artifacts = vec![selection(captured)];
+    let release = app
+        .publish_preprint(
+            &w.author,
+            AuthenticationMethod::CookieSession,
+            &project.id,
+            input.clone(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        app.publish_preprint(
+            &w.author,
+            AuthenticationMethod::CookieSession,
+            &project.id,
+            input
+        )
+        .await
+        .unwrap()
+        .digest,
+        release.digest
+    );
+    assert_eq!(release.resources.len(), 1);
+    assert_eq!(release.resources[0].editor, captured.actor);
+    assert_eq!(release.source_markdown().as_bytes(), source.as_bytes());
+    assert_eq!(
+        app.preprint_media(&release.id, &captured.id, file.version)
+            .await
+            .unwrap()
+            .1,
+        source.as_bytes()
+    );
+    assert!(
+        app.preprint_preparation(&release.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(app.preprint_archive(&release.id).await.unwrap().is_none());
+    let prepared = app
+        .select_preprint_preparation(
+            &w.author,
+            AuthenticationMethod::CookieSession,
+            &release.id,
+            SelectPreprintPreparation {
+                request_key: "prepare-captured-original".into(),
+                release_sha256: release.digest.clone(),
+                marker: PREPRINT_PREPARATION_MARKER.into(),
+                context: serde_json::from_value(fixture["input"]["context"].clone()).unwrap(),
+                self_contained: true,
+                rights_confirmed: true,
+                license: release.license.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let archive = app.preprint_preparation_source(&release.id).await.unwrap();
+    let members = mathesis_latex::source_members::read(&archive)
+        .unwrap()
+        .members;
+    prepared.input.validate_members(&archive, &members).unwrap();
+    assert_eq!(members["source.md"], source.as_bytes());
+    assert_eq!(members.len(), 2);
+    assert!(app.preprint_archive(&release.id).await.unwrap().is_none());
+    assert!(
+        app.preprint_external_progress(&release.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(w.jobs.claim().await.unwrap().is_none());
+    assert_eq!(provider.state.lock().await.turns.len(), 1);
+    reopened.shutdown().await;
+    first.shutdown().await;
+    mongodb::Client::with_uri_str(&uri)
+        .await
+        .unwrap()
+        .database(&db)
+        .drop()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn confirmed_environment_loss_retains_prior_checkpoint_for_the_next_authorized_round() {
     let (w, p) = world().await;
     let (_, id) = start(&w, &w.author, "lost-environment", b"durable-before-loss", 3).await;

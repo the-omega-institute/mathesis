@@ -18,6 +18,14 @@ export function fakeApi(overrides: Partial<ApiClient> = {}, person?: Person): Ap
   const base: ApiClient = {
     setPaperRepositoryAccess: vi.fn(notFound),
     projects: {
+      preparation: vi.fn(async () => null),
+      selectPreparation: vi.fn(notFound),
+      setPreparation: vi.fn(notFound),
+      preprintProgress: vi.fn(async () => []),
+      projectProgress: vi.fn(async () => []),
+      archive: vi.fn(async () => null),
+      prepareArchive: vi.fn(notFound),
+      confirmArchive: vi.fn(notFound),
       workspaceHistory: vi.fn(empty),
       workspaceSnapshots: vi.fn(empty),
       contribute: vi.fn(notFound),

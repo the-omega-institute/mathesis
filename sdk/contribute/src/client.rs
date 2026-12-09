@@ -669,6 +669,33 @@ impl Client {
                 .unwrap_or_default()
         ))
     }
+    pub fn preprint_preparation(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}/preparation", segment(id)))
+    }
+    pub fn preprint_external_progress(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}/external-progress", segment(id)))
+    }
+    pub fn project_external_progress(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/projects/{}/external-progress", segment(id)))
+    }
+    pub fn preprint_release_candidates(&self, id: &str, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/release-candidates?limit=25{}",
+            segment(id),
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn preprint_archive(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}/archive", segment(id)))
+    }
+    pub fn prepare_preprint_archive(&self, id: &str, input: &Value) -> ApiResult<Value> {
+        self.post(
+            &format!("/preprints/{}/archive/prepare", segment(id)),
+            input,
+        )
+    }
     pub fn preprint(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/preprints/{}", segment(id)))
     }

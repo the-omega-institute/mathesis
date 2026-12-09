@@ -272,8 +272,23 @@ fn main() -> ExitCode {
         ["project-runs", id, before] => print(client.project_runs(id, Some(before))),
         ["stop-project-run", id, run] => print(client.project_run_control(id, run, false)),
         ["resume-project-run", id, run] => print(client.project_run_control(id, run, true)),
+        ["preprint-preparation", id] => print(client.preprint_preparation(id)),
+        ["preprint-progress", id] => print(client.preprint_external_progress(id)),
+        ["project-progress", id] => print(client.project_external_progress(id)),
+        ["preprint-release-candidates", id] => print(client.preprint_release_candidates(id, None)),
+        ["preprint-release-candidates", id, before] => {
+            print(client.preprint_release_candidates(id, Some(before)))
+        }
         ["preprints"] => print(client.preprints(None)),
         ["preprints", before] => print(client.preprints(Some(before))),
+        ["preprint-archive", id] => print(client.preprint_archive(id)),
+        ["prepare-preprint-archive", id, file] => match read_json(file) {
+            Ok(body) => print(client.prepare_preprint_archive(id, &body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
         ["preprint", id] => print(client.preprint(id)),
         ["new-project", file] => match read_json(file) {
             Ok(body) => print(client.new_project(&body)),
@@ -705,6 +720,12 @@ mod tests {
                 "stop-project-run",
                 "resume-project-run",
                 "preprints",
+                "preprint-release-candidates",
+                "preprint-preparation",
+                "preprint-progress",
+                "project-progress",
+                "preprint-archive",
+                "prepare-preprint-archive",
                 "preprint",
             ]
         );

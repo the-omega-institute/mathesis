@@ -66,9 +66,12 @@ pub fn display_name(identity: &VerifiedIdentity) -> String {
 #[derive(Default)]
 pub struct MemoryStores {
     pub(crate) workspace_environments: Mutex<BTreeMap<String, serde_json::Value>>,
+    lean4human_results: Mutex<Lean4HumanResults>,
+    pub(crate) preprint_preparations: Mutex<BTreeMap<String, PreprintPreparationRecord>>,
     pub(crate) workspaces: Mutex<BTreeMap<String, WorkspaceHistory>>,
     pub(crate) projects: Mutex<BTreeMap<String, ResearchProject>>,
     pub(crate) exploration_runs: Mutex<BTreeMap<String, ExplorationRun>>,
+    pub(crate) preprint_archives: Mutex<BTreeMap<String, PreprintArchives>>,
     pub(crate) preprints: Mutex<BTreeMap<String, PreprintRelease>>,
     materials: Mutex<MaterialsSidecar>,
     shared_requests: Mutex<SharedRequestsSnapshot>,
@@ -1129,6 +1132,23 @@ impl CollectedProblemStore for MemoryStores {
 
 #[async_trait]
 impl MaterialsStore for MemoryStores {
+    async fn load_lean4human_results(&self) -> CoreResult<Lean4HumanResults> {
+        Ok(self.lean4human_results.lock().await.clone())
+    }
+    async fn replace_lean4human_results(
+        &self,
+        state: &Lean4HumanResults,
+        expected: u64,
+    ) -> CoreResult<()> {
+        let mut saved = self.lean4human_results.lock().await;
+        if saved.revision != expected || state.revision != expected + 1 {
+            return Err(CoreError::conflict("external result state changed"));
+        }
+        saved.validate_successor(state)?;
+        *saved = state.clone();
+        Ok(())
+    }
+
     async fn source_reading(&self, key: &str) -> CoreResult<Option<SourceReadingCache>> {
         Ok(self.source_readings.lock().await.get(key).cloned())
     }

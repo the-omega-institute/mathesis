@@ -24,4 +24,5 @@ time = { version = "0.3", features = ["formatting", "parsing"] }
 zip = { version = "2", default-features = false, features = ["deflate"] }
 
 [dev-dependencies]
-serde_yaml = "0.9"
+base64 = "0.22"
+saphyr = { version = "0.4", default-features = false }

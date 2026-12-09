@@ -1,5 +1,114 @@
 # Research services delivery and integration
 
+## Third terminal: combined Core validation, 2026-12-10
+
+The same staged source now combines `7ff9102` (D1/D2, D3 runtime and develop
+`7c4d354`, including #275) with publication/source/results parent `6643f29`.
+All seven conflicts are resolved without dropping either feature set. The merge
+is intentionally **uncommitted and undeployed**. This section supersedes the
+remaining-work statements of the earlier terminal records below; their original
+evidence remains historical.
+
+The combined Rust implementation retains private actor/key/body idempotence,
+Mongo/GridFS artifact/file/snapshot history, the production fresh-CMA
+restore/readback/capture-before-cleanup lane and its original owner/run/round/
+authorization/lease/credential fences, and the old report-only cleanup behavior.
+The same source also retains exact owner-selected workspace artifacts in the
+original preprint release/repository flow, independent permanent-archive consent
+and verified DOI sidecars, complete original source preparation, the unified
+prepared-target branch, and bounded independently source-joined receiver public
+reports, quarantine and immutable history. Legacy requests, digests, releases
+and source identities retain their existing contracts. No second proof queue,
+acceptance, kernel receipt or local proof credit was introduced.
+
+A new real-Mongo regression joins the two sides directly: the leased worker
+captures an original manuscript before cleanup, a reopened store retains its
+file creator/rights/version and run provenance, and owner-cookie publication
+selects those exact captured bytes. It rejects bearer publication and publication
+of newly generated reference-only output. Whole-source ZIP preparation preserves
+the selected source and does not imply archive consent, DOI, external proof
+progress or another model turn. The existing real-Mongo tests independently
+exercise interrupted capture/restart/replacement restoration and the source/
+prepared-target/native-result joins, quarantine, withdrawal and late attribution.
+Provider activity in these tests is a stateful protocol fixture, not live CMA.
+
+The registration inventory was repaired for the three D3 runtime files omitted
+by the earlier source-publication inventory. It now exactly covers **1,194 tracked
+paths**, with no duplicates, missing/extra paths, invalid project/test edge
+references or incorrect symlink targets. Existing owners and test dependencies
+are preserved. The native committed-candidate command still requires the caller's
+subsequent compatible clean commit and is not claimed for this staged merge.
+The independently maintained proof-harness/template tree is byte-identical to
+develop `7c4d354`; only its existing validation commands were run.
+
+| Gate on this combined source | Actual result |
+| --- | --- |
+| API format; `cargo clippy --locked --all-targets --all-features -- -D warnings` | Passed after a fresh source rebuild |
+| API `cargo test --locked --workspace -- --test-threads=2`, real MongoDB 8.0.26/GridFS and `/Library/TeX/texbin` | **809 passed, 0 failed, 8 existing ignores**: binary 269, Core 323/1 ignored, LaTeX 36, public 34, review 123/1 ignored, verifier 24/6 ignored |
+| API `cargo deny check` | Passed under unchanged policy; existing duplicate-version warnings |
+| Every `sdk/*` package and standalone `sdk/catalog/projection`: format, `clippy --locked --workspace --all-targets -- -D warnings`, `test --locked --workspace` | Passed: Catalog **58/1 ignored**, Contributor **6**, Operations **28**, proof-harness workspace **84/2 ignored** including fork-gate, projection **1** |
+| Existing proof-harness publication-selection jq and Release-cache tests | Passed; **6** cache tests; no harness/template edits |
+| Web install, format, lint, types, full tests, production/showcase builds, high-severity audit | Passed: **784 tests, 1 existing live integration skip**; nine moderate audit findings, no high-severity failure |
+| Pinned Catalog `666663232d1dc30c9bfe185cd1a6166137304a5e` native source tests against current Core/SDK | **7 passed**, including the retained `native_preprint_bridge.rs` test; actual library test filters selected nonzero tests |
+| Same pin's native receiver-result tests | **10 passed**, including byte tampering, origin/environment/target mismatch, pagination, late attribution and no fabricated credit |
+| Staged gitleaks scan; OpenAPI JSON/local schema references; whitespace | Passed without new ignores; all 119 paths and 196 schemas parsed, no unresolved local schema reference |
+| Kubeconform 0.6.7, checksum-verified download, strict validation | **11 valid resources, 0 invalid, 0 errors, 0 skipped**, across nine files |
+
+All SDK lockfiles resolve unchanged under `--locked`; the Catalog/Operations
+Core `base64` dependency closure fixes the reported #261 locked-build failure.
+The repaired Catalog/Contributor serde 1.0.230, URL 2.5.9 and pin-project-lite
+0.2.19 versions, Contributor Rustls/root support and Catalog's dev-only Saphyr
+remain intact. Unrelated package versions and ZIP 2.6.1 remain unchanged. No
+shared CI, lint, lock, runner, ignore or audit policy was weakened.
+
+The native checks used a disposable export of the exact admitted Catalog commit,
+the original fixture bytes and current Core/SDK path dependencies, with
+`MATHESIS_CATALOG_CONTROL_REVISION` set to that exact exported revision. The
+source fixture SHA-256 is
+`68acd1b1ec570035b78dec5618d24d3b0bdb3e1f490de64cf5bb45b4181a98a3`;
+the decoded original receiver-result fixture SHA-256 is
+`cf85981b20319e10b6d86bf53ffeb606b1184b0b3ce7a5b5e2341adfa8741ebf`.
+The read-only Catalog checkout and its production Core source pin were not edited.
+
+An initial API test build linked stale shared-cache review artifacts despite the
+newer methods existing on disk. Refreshing API source timestamps forced the
+actual rebuild; both the complete tests and final strict Clippy pass above
+consumed current source. Validation used only the requested API and SDK shared
+targets, debug information disabled, incremental compilation disabled, two build
+jobs and two test threads. Measured system free memory was about 43–44 percent.
+No unrelated process or shared cache was stopped or deleted.
+
+After preserving this evidence and the reusable source fixtures/tests, cleanup
+removed **393,863,168 allocated bytes** from this turn's disposable Catalog export,
+checksum-verified validation executable and web production/showcase output. No
+live process retained those paths. One newly created disposable test database left
+after the suite was dropped (Mongo-reported total storage/index size 647,168 bytes,
+reported separately from filesystem reclamation); all pre-existing databases and
+both requested shared Cargo caches were retained. No disposable export, rendering
+or additional worktree remains from this turn.
+
+Live prerequisites remain concrete. The personal CMA probe previously received
+409 `cma_sandbox_account_slot_occupied`; original reservation
+`7945180e-ce8c-4b03-abf8-2a2975e81301` has been `creation_in_progress` since
+`2026-11-19T14:22:20.526Z`. Its owner GET at `2026-12-09T15:31:30Z` returned
+403 `browser_signature_banned` / Cloudflare 1010. The caller already posted this
+exact evidence to existing open [CMA #3805](https://github.com/ChronoAIProject/cma/issues/3805#issuecomment-7559033453).
+This is a principal-scoped limitation; production operator credentials were not
+tested and no platform-wide outage is inferred. No new environment, recovery
+mutation or real CMA research turn occurred here. The earlier personal
+Lean4Human pilot remains 401 `invalid_identity` with existing issue #600;
+no duplicate pilot, identity change or upstream contact occurred.
+
+The caller still owns the compatible combined commit, final Catalog source pin,
+committed-candidate registration, final independent review, PR integration and
+image/deployment gates. Docker/browser attachment and prepared live Lean/CMA
+acceptance were unavailable here. Real GitHub publication/grants, permanent
+archive/DOI operations and external proof delivery/readback require their actual
+authority and exact author consent; none was performed or represented by fixture
+success. No commit, push, PR merge, deployment, upstream/Lean4Human/proof-harness/
+template edit or agent spawning occurred. Prior sshx logs/results and the caller
+transcript were not opened.
+
 
 ## Second terminal runtime implementation, 2026-12-09
 
@@ -431,3 +540,68 @@ publishing workflow, real user grant or deployment was executed for this change.
 The [sshx design review](RESEARCH_SERVICE_DESIGN_REVIEW.md) remains historical
 and covers its recorded design baseline. This engineering continuation does not
 claim a new sshx runtime review.
+
+## 2026-12-10 Core/SDK source-publication integration
+
+The uncommitted integration of D1/D2 commit `c5c2587` preserves D5 commit `3dda44f`
+and SDK repair `7d5fc07`. All eight source conflicts retain both features. This
+continuation implements the file-to-release bridge in the existing owner-cookie
+release flow: exact committed artifacts/file pins, explicit manuscript vs note
+classification, original creator/editor/agent ownership and rights, selected bytes,
+and no private contexts, parents or unselected history. Workspace-only projects
+retain their actual zero project revision and positive committed workspace revision.
+
+Core now serves `mathesis.preprint-preparation-state.v1` and the frozen original
+source ZIP; author-selected context and source eligibility are separate from
+permanent-archive consent. Withdrawal preserves the immutable selected downloads.
+The existing SDK paper repository snapshot retains the original preparation and
+all members. `PreparedSourceKind::Preprint` has a strict original release/preparation
+binding with current live source gates; record/collected gates and old manifests,
+request/release digests and archive/DOI behavior keep their representation. See
+§37 and §38 for exact fields, routes and the complete-source/unsupported-source limits.
+
+The separate optional `WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL` worker replays native
+public response evidence, rejoins retained original preparation/source/target/
+environment and explicit producer/machine/delivery/baseline admission, quarantines
+unknown/mismatched reports, and stores revision-fenced GridFS history. Public and
+private original-release views display actual external progress and proof/run/PR/
+author links. Duplicate observations and proof commits do not duplicate records;
+late attribution keeps its actual observation reference. These are receiver public
+reports with null kernel receipt and no Mathesis proof admission or credit.
+
+Local acceptance uses real MongoDB 8/GridFS and TeX, exact Catalog commit
+`666663232d1dc30c9bfe185cd1a6166137304a5e` fixtures, the pinned native source/result
+tests, and a direct current-Core → current-SDK → pinned-native source snapshot test.
+The latter's reusable fixture is in `sdk/catalog/tests/fixtures/`; the Catalog
+worktree and its production SDK pin are unchanged. Engineering registration includes
+all new D1/D2/D5/D6 paths with their existing owners and test dependencies.
+
+This is local integrated Core/SDK delivery. The independent CMA runtime handoff
+remains in its original tree for caller integration. Production source-pin alignment,
+independent review, clean committed-candidate registration, image CI, deployment
+and real authorized GitHub/Zenodo/Lean4Human readback remain caller-owned. The local
+Docker/browser attachment and prepared live Lean/CMA environments were unavailable;
+no production publication, DOI, grant, proof admission or deployment is claimed.
+
+The final merged local checks passed: API fmt/strict all-target/all-feature Clippy,
+797 tests with real Mongo/GridFS and TeX enabled (eight existing environment-gated
+ignores), and cargo-deny under the unchanged policy. SDK tests passed 58/1 ignored
+for Catalog, 6 for Contributor, 28 for Operations and 1 for the bundled projection,
+with their format/strict Clippy gates. Web passed format/lint/typecheck, 782 tests
+with one existing opt-in live-discussion integration skip, production/showcase builds
+and the high-severity audit threshold (nine moderate findings). Native pinned source
+and result tests passed 6 and 10; the direct current-Core/SDK native-consumer bridge
+passed 1. Kubeconform validated 11 resources with zero errors. The exact working
+registration inventory contains 1,191 paths; the native committed-candidate check
+requires the caller's subsequent clean commit and is not claimed for this intentionally
+uncommitted merge. Docker images, browser attachment and live remote operations
+remain outside these local results.
+
+The staged secret scan passes without a new ignore. The fixed native result JSON
+is base64-wrapped for test transport and decoded byte-for-byte before validation;
+its deterministic idempotency UUID, all public response bytes and all hashes are
+unchanged. The post-encoding pure replay and real Mongo bridge tests also pass.
+Cleanup removed 393,871,360 allocated bytes of disposable native-source exports,
+validation tooling and web build output, plus two owned databases left by failed
+fixture iterations. The specified shared API/SDK caches and useful dependencies
+were retained. Source and required reusable acceptance fixtures remain staged.
