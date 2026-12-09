@@ -1,0 +1,118 @@
+name: C6F8 frozen challenge measurement
+on:
+  push:
+    branches: [integration/268-c6f8-frozen-challenge]
+    paths: [.github/workflows/c6f8-frozen-challenge.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  export:
+    name: Export original C6F8 target
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Export the frozen Challenge independently of the proof
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          benchmark="$RUNNER_TEMP/frozen-challenge"
+          mkdir -m 0777 "$benchmark"
+          cp sdk/proof-harness/experiments/c6f8/{Challenge.lean,roots.txt} "$benchmark/"
+          gh api -H "Accept: application/vnd.github.raw+json" \
+            "repos/lean4human/L4H-20261208-142407-C6F8-DDMOGOneCycleFourAttachmentVerticesMinimumLength/contents/lean/targets/proposition/Target.lean?ref=48f100f6ef42e385982381b5c036b6f936ad3113" > "$benchmark/Target.lean"
+          (cd "$benchmark" && echo 'b5578f4aecbbacdc0c3fedd1618f337983c5f9980538eb58ee85e5661f0e7f45  Target.lean' | sha256sum -c -)
+          docker run --rm --network=none --read-only --cap-drop=ALL --security-opt=no-new-privileges \
+            --pids-limit=128 --memory=5g --cpus=2 --mount "type=bind,source=$benchmark,target=/benchmark" \
+            --env TMPDIR=/benchmark --entrypoint /bin/bash ghcr.io/the-omega-institute/mathesis-paper-base@sha256:6ed797ec72d2bd8dc6297be63e6650cd9ab75d03eb1fc94896fdb2eb9ebda360 -ceu '
+              export LEAN_PATH=/benchmark LEAN_NUM_THREADS=2
+              for dep in /opt/lean-workspace/.lake/packages/*/.lake/build/lib/lean; do LEAN_PATH="$LEAN_PATH:$dep"; done
+              cd /benchmark
+              bin=/opt/verifier/.elan/toolchains/leanprover--lean4---v4.35.0/bin
+              time "$bin/lean" -j2 -o Target.olean Target.lean
+              time "$bin/lean" -j2 -o Challenge.olean Challenge.lean
+              mapfile -t roots < roots.txt
+              time "$bin/leanexport" Challenge -- "${roots[@]}" > challenge.ndjson
+              sha256sum challenge.ndjson
+              echo "0d875a4b192e76a043c8910c5156fe7be2bf4e5cba7e4d09890031eb596b2b0e  challenge.ndjson" | sha256sum -c -
+              wc -c challenge.ndjson
+            '
+      - name: Preserve the measured input for the replay
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: c6f8-frozen-challenge-input
+          path: ${{ runner.temp }}/frozen-challenge/challenge.ndjson
+          retention-days: 1
+  replay:
+    needs: export
+    name: Replay C6F8 with the frozen challenge
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    env:
+      SOURCE_REPO: lean4human/L4H-20261208-142407-C6F8-DDMOGOneCycleFourAttachmentVerticesMinimumLength
+      SOURCE_RUN: '48367088867'
+      PLAN_SHA256: 01911c8c84336ee5f01a4413025470b92f294f1ef54c1107746c0bdd201b3114
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Build the checker
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc &
+          cleanup_pid=$!
+          checker_status=0
+          cargo build --locked --release --manifest-path sdk/proof-harness/Cargo.toml || checker_status=$?
+          wait "$cleanup_pid"
+          exit "$checker_status"
+      - name: Load the original frozen plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$SOURCE_RUN" --repo "$SOURCE_REPO" --name paper-proof-2-1 --dir "$RUNNER_TEMP/replay"
+          plan="$RUNNER_TEMP/replay/plan.json"
+          printf '%s  %s\n' "$PLAN_SHA256" "$plan" | sha256sum --check -
+          jq -c '{identity, target_digest: .shards[0].target.target_digest, upstream: .shards[0].upstream.revision}' "$plan"
+          sdk/proof-harness/target/release/mathesis-proof-harness paper-foundation \
+            . "$(jq -er .identity.base "$plan")" "$RUNNER_TEMP/proof-image" "$plan"
+      - name: Prepare the pinned offline environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="$RUNNER_TEMP/proof-image"
+          bash sdk/proof-harness/templates/paper/prepare-environment.sh sdk/proof-harness "$image"
+      - name: Configure the disposable runner for Comparator namespaces
+        run: bash sdk/proof-harness/templates/configure-sandbox.sh
+      - name: Load the independently measured frozen challenge
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: c6f8-frozen-challenge-input
+          path: ${{ runner.temp }}/frozen-challenge
+      - name: Replay the original proof in the offline sandbox
+        run: |
+          mkdir -m 0777 "$RUNNER_TEMP/proof-output"
+          docker run --rm --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined \
+            --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+            --mount "type=bind,source=$RUNNER_TEMP/frozen-challenge/challenge.ndjson,target=/benchmark/challenge.ndjson,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/replay/plan.json,target=/input/plan.json,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/proof-output,target=/scratch" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/sdk/proof-harness/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
+            --env TMPDIR=/scratch mathesis-proof-environment \
+            paper-verify /input/plan.json /opt/lean-workspace /scratch/receipt.json
+      - name: Preserve replay evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: c6f8-challenge-replay
+          retention-days: 7
+          path: |
+            ${{ runner.temp }}/replay/plan.json
+            ${{ runner.temp }}/proof-output/receipt.json
+            ${{ runner.temp }}/proof-output/kernel.log

@@ -319,6 +319,17 @@ pub(crate) async fn check_project(
         serde_json::to_vec(&configuration).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    // Measurement branch for issue #268. Both values describe the independently
+    // exported, fixed C6F8 challenge. The proof and both kernels still run in Lake.
+    let cached_challenge = Path::new("/benchmark/challenge.ndjson");
+    let contents = std::fs::read_to_string(cached_challenge).map_err(|e| e.to_string())?;
+    if request.target_digest != "b5578f4aecbbacdc0c3fedd1618f337983c5f9980538eb58ee85e5661f0e7f45"
+        || verdict != Verdict::Proved
+        || digest(&contents) != "0d875a4b192e76a043c8910c5156fe7be2bf4e5cba7e4d09890031eb596b2b0e"
+    {
+        return Err("C6F8 measurement inputs differ".into());
+    }
+    drop(contents);
     // Flush the pinned Lake's stdout phase markers while the pipe is open.
     let mut command = if Path::new("/usr/bin/stdbuf").is_file() {
         let mut line_buffered = tokio::process::Command::new("/usr/bin/stdbuf");
@@ -338,6 +349,8 @@ pub(crate) async fn check_project(
         .env("LEAN_SYSROOT", &sysroot)
         .env("TMPDIR", temporary.path())
         .args(["comparator", "--config", "comparator.json"])
+        .arg("--challenge-from-export")
+        .arg(cached_challenge)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .kill_on_drop(true);
