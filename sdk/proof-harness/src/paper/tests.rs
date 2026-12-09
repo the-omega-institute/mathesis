@@ -561,6 +561,7 @@ fn result(plan: &Plan, verdict: Verdict) -> ContributionReceipt {
         kind: shard.target.kind.clone(),
         source: shard.target.source.clone(),
         input_digest: shard.input_digest.clone(),
+        failure_log: None,
         receipt: Receipt {
             verdict,
             reason: "Synthetic transport fixture".into(),

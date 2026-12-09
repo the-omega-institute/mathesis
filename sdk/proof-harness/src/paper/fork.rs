@@ -76,7 +76,7 @@ pub async fn verify(input: &Input, checker: &Checker) -> Result<()> {
         &input.environment,
         &input.environment_files,
     )?;
-    let (receipt, comparison) =
+    let (receipt, comparison, _) =
         crate::verify_project(&input.verification, &input.environment, checker).await;
     if !crate::proof_receipt_matches(
         &input.verification,
