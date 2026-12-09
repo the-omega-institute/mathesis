@@ -33,6 +33,7 @@ jobs:
               for dep in /opt/lean-workspace/.lake/packages/*/.lake/build/lib/lean; do LEAN_PATH="$LEAN_PATH:$dep"; done
               cd /benchmark
               bin=/opt/verifier/.elan/toolchains/leanprover--lean4---v4.35.0/bin
+              export PATH="$bin:/usr/local/bin:/usr/bin:/bin"
               time "$bin/lean" -j2 -o Target.olean Target.lean
               time "$bin/lean" -j2 -o Challenge.olean Challenge.lean
               mapfile -t roots < roots.txt
