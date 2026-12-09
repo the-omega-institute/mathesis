@@ -1,4 +1,4 @@
-use mathesis_proof_harness::{ContributionReceipt, Plan, Result, paper};
+use mathesis_proof_harness::{ContributionReceipt, Plan, Result, kernel::KernelCheck, paper};
 use std::{path::Path, time::Duration};
 
 fn read<T: serde::de::DeserializeOwned>(path: &str) -> Result<T> {
@@ -16,12 +16,26 @@ fn write<T: serde::Serialize>(path: &str, value: &T) -> Result<()> {
     .map_err(|e| e.to_string())
 }
 
+fn write_kernel_log(
+    output: &str,
+    comparison: Option<&KernelCheck>,
+    failure_log: Option<&[u8]>,
+) -> Result<()> {
+    if let Some(log) = comparison
+        .map(|check| check.report.as_bytes())
+        .or(failure_log)
+    {
+        std::fs::write(Path::new(output).with_file_name("kernel.log"), log)
+            .map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
 fn proof_check_failure(error: &str, reason: &str) -> String {
     if reason.trim().is_empty() {
         return error.into();
     }
-    // Keep the final Lean error even when dependency output is long. Prefix
-    // every untrusted line so it cannot become a GitHub workflow command.
+    // Prefix each untrusted line so it cannot become a GitHub workflow command.
     let tail: String = reason.chars().rev().take(6000).collect();
     let tail: String = tail.chars().rev().collect();
     let feedback = tail
@@ -112,11 +126,8 @@ async fn run() -> Result<()> {
             let checker = mathesis_verifier::Checker { workspace: workspace.into(),
                 scratch: std::env::temp_dir(), timeout: Duration::from_secs(1200) };
             let receipt = mathesis_proof_harness::verify(&plan, &checker).await?;
-            if let Some(check)=&receipt.comparison {
-                let path=Path::new(output).parent().ok_or("missing receipt directory")?.join("kernel.log");
-                std::fs::write(path,&check.report).map_err(|e|e.to_string())?;
-            }
             write(output, &receipt)?;
+            write_kernel_log(output, receipt.comparison.as_ref(), receipt.failure_log.as_deref())?;
             mathesis_proof_harness::aggregate(&plan, std::slice::from_ref(&receipt))
                 .map_err(|error| proof_check_failure(&error, &receipt.receipt.reason))?;
         }
@@ -171,6 +182,14 @@ async fn run() -> Result<()> {
             let plan = paper::plan_with_precheck(Path::new(repo), &read(event)?, revision, Some(upstream))?;
             write(output, &plan)?;
         },
+        ["paper-base-context", output] => {
+            println!("{}", serde_json::to_string(&paper::base_image::context(Path::new(output))?).map_err(|e| e.to_string())?);
+        }
+        ["paper-base-image", context] => {
+            if let Some(image) = paper::base_image::select(Path::new(context))? {
+                println!("{image}");
+            }
+        }
         ["paper-foundation", repo, revision, output, input] => {
             paper::contribution_foundation(Path::new(repo), revision, Path::new(output), &read(input)?)?;
         },
@@ -191,11 +210,8 @@ async fn run() -> Result<()> {
             let checker = mathesis_verifier::Checker { workspace: workspace.into(),
                 scratch: std::env::temp_dir(), timeout: Duration::from_secs(1200) };
             let receipt = paper::verify(&plan, &checker).await?;
-            if let Some(check) = &receipt.comparison {
-                let path = Path::new(output).with_file_name("kernel.log");
-                std::fs::write(path, &check.report).map_err(|e| e.to_string())?;
-            }
             write(output, &receipt)?;
+            write_kernel_log(output, receipt.comparison.as_ref(), receipt.failure_log.as_deref())?;
             paper::aggregate(&plan, &receipt)
                 .map_err(|error| proof_check_failure(&error, &receipt.receipt.reason))?;
         },

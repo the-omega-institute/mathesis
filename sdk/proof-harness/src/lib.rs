@@ -117,6 +117,8 @@ pub struct ContributionReceipt {
     pub receipt: Receipt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<kernel::KernelCheck>,
+    #[serde(skip)]
+    pub failure_log: Option<Vec<u8>>,
 }
 
 fn sha(s: &str) -> bool {
@@ -580,7 +582,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         return Err("prepared environment differs from the admitted target environment".into());
     }
     check_environment_files(&checker.workspace, &shard.environment_files)?;
-    let (receipt, comparison) =
+    let (receipt, comparison, failure_log) =
         verify_project(&shard.verification, &shard.environment, checker).await;
     Ok(ContributionReceipt {
         schema: SCHEMA.into(),
@@ -590,6 +592,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         input_digest: shard.input_digest.clone(),
         receipt,
         comparison,
+        failure_log,
     })
 }
 
@@ -597,9 +600,9 @@ async fn verify_project(
     verification: &Request,
     environment: &Environment,
     checker: &Checker,
-) -> (Receipt, Option<kernel::KernelCheck>) {
+) -> (Receipt, Option<kernel::KernelCheck>, Option<Vec<u8>>) {
     let start = std::time::Instant::now();
-    let (receipt, comparison) = match kernel::check_project(
+    match kernel::check_project(
         verification,
         environment,
         &checker.workspace,
@@ -607,11 +610,11 @@ async fn verify_project(
     )
     .await
     {
-        Ok(comparison) => (checker.verify(verification).await, Some(comparison)),
-        Err(reason) => (
+        Ok(comparison) => (checker.verify(verification).await, Some(comparison), None),
+        Err(failure) => (
             Receipt {
                 verdict: Verdict::Rejected,
-                reason,
+                reason: failure.reason,
                 target_digest: verification.target_digest.clone(),
                 solution_digest: solution_digest(&verification.solution, &verification.modules),
                 toolchain: environment.label(),
@@ -622,9 +625,9 @@ async fn verify_project(
                 library_use: None,
             },
             None,
+            failure.report,
         ),
-    };
-    (receipt, comparison)
+    }
 }
 
 pub fn aggregate(plan: &Plan, receipts: &[ContributionReceipt]) -> Result<()> {

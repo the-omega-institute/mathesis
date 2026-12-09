@@ -1,4 +1,5 @@
 include "publication";
+include "receipt";
 
 def selected:
   initial_publication(.current; .previous; .repo; .commit; .event; "checker");
@@ -30,4 +31,17 @@ check("first preparing target"; true) |
 ($registered | .current.targets.topic.state = "ready" | check("ready target"; false)) |
 ($registered | .previous.targets.topic = .current.targets.topic | check("existing registration"; false)) |
 ($registered | .repo.template_repository = null | check("unknown template"; false)) |
-true
+# GitHub may finalize the run and job before indexing the actual step outcomes.
+"Extract target statements for maintenance validation" as $step |
+{jobs:[{name:"Paper contribution checks",conclusion:"success",steps:[
+  {name:$step,conclusion:"success"},{name:"Preserve actual inputs and receipts",conclusion:"success"}
+]}]} as $complete |
+def verify_receipt($expected):
+  if needs_receipt_publisher($step) == $expected then true else error("receipt selection: " + tostring) end;
+($complete | verify_receipt(true)) |
+({jobs:[]} | verify_receipt(true)) |
+($complete | .jobs[0].steps = [] | verify_receipt(true)) |
+($complete | .jobs[0].steps[0].conclusion = null | verify_receipt(true)) |
+($complete | .jobs[0].conclusion = "skipped" | verify_receipt(false)) |
+($complete | .jobs[0].steps[0].conclusion = "skipped" | verify_receipt(false)) |
+($complete | .jobs[0].steps[1].conclusion = "skipped" | verify_receipt(false))

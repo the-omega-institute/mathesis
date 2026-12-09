@@ -137,7 +137,12 @@ fn gated_publisher(revision: &str) -> String {
         .expect("the paper publisher contains its steps");
     format!(
         "{publisher}{STEPS}{}{}",
-        include_str!("../../templates/paper/fork-publish-step.yml"),
+        include_str!("../../templates/paper/fork-publish-step.yml").replace(
+            "__RECEIPT_FILTER__",
+            &include_str!("../../templates/paper/receipt.jq")
+                .trim_end()
+                .replace('\n', "\n              "),
+        ),
         steps.replace("      - ", GUARDED_STEP)
     )
     .replace("__HARNESS_REVISION__", revision)

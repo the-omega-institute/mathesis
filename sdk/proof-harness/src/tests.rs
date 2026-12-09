@@ -92,6 +92,7 @@ fn receipt(plan: &Plan) -> ContributionReceipt {
         target: shard.id.clone(),
         request: shard.request,
         input_digest: shard.input_digest.clone(),
+        failure_log: None,
         receipt: Receipt {
             verdict: Verdict::Proved,
             reason: "fixture only".into(),

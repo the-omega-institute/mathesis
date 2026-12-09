@@ -94,7 +94,7 @@ jobs:
           checker/sdk/proof-harness/target/release/mathesis-proof-harness paper-foundation \
             contribution "$revision" "$RUNNER_TEMP/proof-image" "${proof_input[@]}"
           key=$(sha256sum "$RUNNER_TEMP/proof-image"/environment/* checker/sdk/proof-harness/templates/Dockerfile \
-            checker/sdk/proof-harness/templates/paper/Dockerfile | sha256sum | cut -d' ' -f1)
+            checker/sdk/proof-harness/templates/paper/{Dockerfile,release_cache.py} | sha256sum | cut -d' ' -f1)
           echo "key=paper-proof-foundation-linux-amd64-$key" >> "$GITHUB_OUTPUT"
       - name: Restore only an exact trusted foundation cache
         id: cache
@@ -108,17 +108,9 @@ jobs:
         run: docker load -i "$RUNNER_TEMP/proof-environment.tar"
       - name: Prepare the pinned offline environment
         if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          image="$RUNNER_TEMP/proof-image"
-          baseline="$image"
-          if [ -d "$image/mathlib/environment" ]; then baseline="$image/mathlib"; fi
-          docker build -f checker/sdk/proof-harness/templates/Dockerfile \
-            -t mathesis-proof-environment "$baseline"
-          if [ "$baseline" != "$image" ]; then
-            docker build -f checker/sdk/proof-harness/templates/paper/Dockerfile \
-              -t mathesis-proof-environment "$image"
-          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash checker/sdk/proof-harness/templates/paper/prepare-environment.sh checker/sdk/proof-harness "$RUNNER_TEMP/proof-image"
       - name: Save trusted foundations only from the protected default branch
         if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         run: docker save -o "$RUNNER_TEMP/proof-environment.tar" mathesis-proof-environment
