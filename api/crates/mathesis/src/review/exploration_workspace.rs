@@ -337,8 +337,13 @@ impl CaptureStore for WorkspaceTransfer<'_> {
 
 fn capture_error(error: mathesis_core::CoreError) -> ReviewError {
     match error {
-        mathesis_core::CoreError::StaleRevision{..}=>ReviewError::PersistenceFence,
-        mathesis_core::CoreError::Conflict(ref reason) if !reason.contains("quota")=>ReviewError::PersistenceFence,
-        _=>ReviewError::Output("Selected file persistence did not complete within its storage limits; prior checkpoint retained".into()),
+        // An uncertain storage write must retain the original capture and agent
+        // for lease recovery, rather than settle as partial and clean them up.
+        mathesis_core::CoreError::StaleRevision { .. }
+        | mathesis_core::CoreError::Unavailable(_) => ReviewError::PersistenceFence,
+        mathesis_core::CoreError::Conflict(ref reason) if !reason.contains("quota") => {
+            ReviewError::PersistenceFence
+        }
+        _ => ReviewError::Output("Selected file persistence did not complete within its storage limits; prior checkpoint retained".into()),
     }
 }

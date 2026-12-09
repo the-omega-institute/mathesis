@@ -735,6 +735,379 @@ async fn real_mongo_restart_preserves_partial_capture_claim_and_exact_replacemen
         .unwrap();
 }
 
+async fn reject_changed_append_candidates(
+    store: &crate::store::MongoStore,
+    project: &str,
+    collection: &str,
+    original: &mongodb::bson::Document,
+) {
+    let artifact = collection == "research_workspace_artifacts";
+    let original: Value = if artifact {
+        json!(crate::store::from_document::<WorkspaceArtifact>(original.clone()).unwrap())
+    } else {
+        json!(crate::store::from_document::<WorkspaceSnapshot>(original.clone()).unwrap())
+    };
+    for field in [
+        "project",
+        "actor",
+        "request_digest",
+        "provenance",
+        "rights",
+        "blob",
+        "version",
+    ] {
+        let mut changed = original.clone();
+        match field {
+            "provenance" => changed["provenance"]["authorization_generation"] = json!(999),
+            "rights" | "blob" | "version" => {
+                let f = if artifact {
+                    &mut changed["file"]
+                } else {
+                    &mut changed["files"][0]
+                };
+                match field {
+                    "rights" => f["rights"] = json!(ResourceRights::ReferenceOnly),
+                    "blob" => f["blob"]["id"] = json!("foreign-gridfs-identity"),
+                    _ => f["version"] = json!(999),
+                }
+            }
+            _ => changed[field] = json!("foreign-candidate"),
+        }
+        let mut h = store.workspace(project).await.unwrap();
+        let expected = h.revision;
+        h.revision += 1;
+        if artifact {
+            h.artifacts.push(serde_json::from_value(changed).unwrap());
+        } else {
+            h.snapshots.push(serde_json::from_value(changed).unwrap());
+        }
+        assert!(
+            matches!(
+                store.save_workspace(&h, expected).await,
+                Err(mathesis_core::CoreError::Conflict(_))
+            ),
+            "accepted changed {field}"
+        );
+    }
+}
+
+async fn mongo_append_recovery(
+    collection: &'static str,
+    point: crate::store::append_fault::Point,
+    pause: bool,
+    competing_commit: bool,
+    restore_next: bool,
+) {
+    use crate::store::append_fault::{FAULT, Fault, Point};
+    use mathesis_core::ports::BlobStore;
+    use mongodb::bson::doc;
+
+    let Ok(uri) = std::env::var("WISHPOOL_TEST_MONGODB_URI") else {
+        eprintln!("WISHPOOL_TEST_MONGODB_URI not set; skipping Mongo append recovery");
+        return;
+    };
+    let db = format!(
+        "wishpool_test_append_{}",
+        mathesis_core::ids::new_uuid().replace('-', "")
+    );
+    let first = crate::store::MongoStore::connect(&uri, &db).await.unwrap();
+    let (mut w, provider) = world().await;
+    let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    ports.exploration = Arc::new(first.clone());
+    ports.blobs = Arc::new(first.clone());
+    ports.queue = Arc::new(first.clone());
+    w.worker.app = App::new(ports, Policy::default(), BTreeSet::new());
+    w.worker.jobs = Arc::new(first.clone());
+    let (project, id) = start(
+        &w,
+        &w.author,
+        "append-recovery",
+        b"selected\0\xff",
+        if restore_next { 2 } else { 1 },
+    )
+    .await;
+    let job = first.claim().await.unwrap().unwrap();
+    let fault = Fault::new(collection, point, pause);
+    {
+        let work = FAULT.scope(fault.clone(), w.worker.exploration_job(&job));
+        tokio::pin!(work);
+        if pause {
+            tokio::select! {
+                _=fault.entered.notified()=>{},
+                result=&mut work=>panic!("missing metadata interruption: {result:?}"),
+                _=tokio::time::sleep(Duration::from_secs(20))=>panic!("append boundary timed out"),
+            }
+            if competing_commit {
+                // Another matching writer commits while the original holder is
+                // paused. Its later CAS loss must not delete the shared metadata.
+                let candidate = first
+                    .raw(collection)
+                    .find_one(doc! {"provenance.run":&id})
+                    .await
+                    .unwrap()
+                    .unwrap();
+                let mut h = first.workspace(&project.id).await.unwrap();
+                let expected = h.revision;
+                h.revision += 1;
+                if collection == "research_workspace_artifacts" {
+                    h.artifacts
+                        .push(crate::store::from_document(candidate).unwrap());
+                } else {
+                    h.snapshots
+                        .push(crate::store::from_document(candidate).unwrap());
+                }
+                first.save_workspace(&h, expected).await.unwrap();
+                fault.resume.notify_one();
+                assert!(!work.await.unwrap());
+            }
+            // Drop the worker future exactly after the real insert, before CAS.
+        } else {
+            let result = work.await;
+            assert_eq!(result.is_err(), point == Point::BeforeHeader);
+        }
+    }
+    assert!(fault.fired.load(Ordering::SeqCst));
+    let original = first
+        .raw(collection)
+        .find_one(doc! {"provenance.run":&id})
+        .await
+        .unwrap()
+        .unwrap();
+    let candidate_id = original.get_str("id").unwrap();
+    let persisted = first.run(&id).await.unwrap().unwrap();
+    let runtime = persisted
+        .workspace_runtime
+        .as_ref()
+        .or_else(|| persisted.workspace_history.last())
+        .unwrap()
+        .clone();
+    assert_eq!(runtime.captured.len(), 2);
+    let checkpoint_pending = (pause && !competing_commit) || point == Point::BeforeHeader;
+    if checkpoint_pending {
+        assert!(runtime.checkpoint.is_none());
+        let h = first.workspace(&project.id).await.unwrap();
+        assert!(!h.artifacts.iter().any(|a| a.id == candidate_id));
+        assert!(!h.snapshots.iter().any(|s| s.id == candidate_id));
+        assert!(provider.state.lock().await.deleted.is_empty());
+        assert!(provider.state.lock().await.retired.is_empty());
+        reject_changed_append_candidates(&first, &project.id, collection, &original).await;
+    }
+    // Expire only this test's lease. The next holder claims the existing Mongo
+    // job; there is no new request, queue identity, run, round or paid turn.
+    first
+        .raw("review_jobs")
+        .update_one(
+            doc! {"lease":&job.lease},
+            doc! {"$set":{"lease_until":mongodb::bson::DateTime::from_millis(0)}},
+        )
+        .await
+        .unwrap();
+    let reopened = crate::store::MongoStore::connect(&uri, &db).await.unwrap();
+    let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    ports.exploration = Arc::new(reopened.clone());
+    ports.blobs = Arc::new(reopened.clone());
+    ports.queue = Arc::new(reopened.clone());
+    w.worker.app = App::new(ports, Policy::default(), BTreeSet::new());
+    w.worker.jobs = Arc::new(reopened.clone());
+    let replacement = reopened.claim().await.unwrap().unwrap();
+    assert_eq!(replacement.submission, job.submission);
+    assert_ne!(replacement.lease, job.lease);
+    let calls = provider.state.lock().await.calls.len();
+    let stale = w.worker.exploration_job(&job).await;
+    if checkpoint_pending {
+        assert!(stale.is_err());
+    } else {
+        assert!(!stale.unwrap()); // already settled; no execution or file access
+    }
+    assert_eq!(provider.state.lock().await.calls.len(), calls);
+    assert_eq!(
+        w.worker.exploration_job(&replacement).await.unwrap(),
+        restore_next
+    );
+    if !restore_next {
+        reopened.complete(&replacement).await.unwrap();
+        assert!(reopened.claim().await.unwrap().is_none());
+    }
+    let saved = run(&w, &id).await;
+    if !restore_next {
+        assert_eq!(saved.state, ExplorationState::Completed);
+    }
+    assert_eq!(saved.rounds.len(), 1);
+    assert_eq!(
+        saved.authorization_generation,
+        persisted.authorization_generation
+    );
+    assert_eq!(saved.workspace_history.len(), 1);
+    let complete = &saved.workspace_history[0];
+    assert_eq!(complete.environment, runtime.environment);
+    assert_eq!(complete.source_snapshot, runtime.source_snapshot);
+    assert_eq!(complete.source_digest, runtime.source_digest);
+    assert!(complete.retired);
+    let checkpoint = complete.checkpoint.as_ref().unwrap();
+    let h = reopened.workspace(&project.id).await.unwrap();
+    assert_eq!(h.snapshots.len(), 2); // original source + exactly one complete output
+    assert_eq!(h.artifacts.len(), 3); // original source + two selected capture files
+    let s = h.snapshots.iter().find(|s| &s.id == checkpoint).unwrap();
+    assert_eq!(json!(s.files), json!(runtime.captured));
+    assert_eq!(s.parent.as_ref(), Some(&runtime.source_snapshot));
+    assert_eq!(s.actor, w.worker.reviewer.person);
+    assert_eq!(s.provenance.as_ref().unwrap().run, id);
+    assert_eq!(s.provenance.as_ref().unwrap().round, 0);
+    assert_eq!(
+        s.provenance.as_ref().unwrap().authorization_generation,
+        saved.authorization_generation
+    );
+    for file in &runtime.captured {
+        let a = h
+            .artifacts
+            .iter()
+            .find(|a| {
+                a.provenance.as_ref().is_some_and(|p| p.run == id)
+                    && a.file.as_ref().is_some_and(|f| f.path == file.path)
+            })
+            .unwrap();
+        let f = a.file.as_ref().unwrap();
+        assert_eq!(
+            serde_json::to_value(f).unwrap(),
+            serde_json::to_value(file).unwrap()
+        );
+        assert_eq!(a.actor, s.actor);
+        assert_eq!(a.provenance, s.provenance);
+        let expected = if f.path == "notes/input.txt" {
+            b"selected\0\xff".as_slice()
+        } else {
+            b"captured:selected\0\xff".as_slice()
+        };
+        assert_eq!(reopened.get(&f.blob.id).await.unwrap().unwrap(), expected);
+        assert_eq!(
+            w.worker
+                .app
+                .workspace_file(&w.author, &project.id, &a.id)
+                .await
+                .unwrap()
+                .1,
+            expected
+        );
+    }
+    // The original raw candidate (including its first timestamp) was adopted,
+    // not reconstructed or overwritten after reopening.
+    assert_eq!(
+        reopened
+            .raw(collection)
+            .find_one(doc! {"id":candidate_id})
+            .await
+            .unwrap()
+            .unwrap(),
+        original
+    );
+    assert_eq!(
+        reopened
+            .raw(collection)
+            .count_documents(doc! {"id":candidate_id})
+            .await
+            .unwrap(),
+        1
+    );
+    let snapshots = w
+        .worker
+        .app
+        .workspace_snapshots(&w.author, &project.id, None, None)
+        .await
+        .unwrap();
+    assert!(snapshots.items.iter().any(|s| &s.id == checkpoint));
+    let remote = provider.state.lock().await;
+    assert_eq!(remote.creates.len(), 1);
+    assert_eq!(remote.turns.len(), 1);
+    assert_eq!(remote.deleted.len(), 1);
+    assert_eq!(remote.retired.len(), 1);
+    drop(remote);
+    if restore_next {
+        // Recovery above completed and cleaned up with only the original turn.
+        // Now exercise the already-authorized second round of that same run,
+        // restoring the recovered checkpoint through the ordinary worker path.
+        tokio::time::sleep(Duration::from_millis(1100)).await;
+        let next = reopened.claim().await.unwrap().unwrap();
+        assert_eq!(next.submission, job.submission);
+        assert!(!w.worker.exploration_job(&next).await.unwrap());
+        reopened.complete(&next).await.unwrap();
+        let continued = run(&w, &id).await;
+        assert_eq!(continued.state, ExplorationState::Completed);
+        let restored = &continued.workspace_history[1];
+        assert_eq!(&restored.source_snapshot, checkpoint);
+        assert_eq!(restored.source_digest, s.digest);
+        assert!(restored.restored);
+        assert!(restored.retired);
+        let env = restored.environment.as_ref().unwrap();
+        let remote = provider.state.lock().await;
+        for f in &s.files {
+            let bytes = reopened.get(&f.blob.id).await.unwrap().unwrap();
+            assert_eq!(
+                remote
+                    .files
+                    .get(&(n(&env.agent), format!("{}/{}", restored.root, f.path))),
+                Some(&bytes)
+            );
+        }
+        assert_eq!(remote.turns.len(), 2); // original, explicitly admitted round budget
+        assert_eq!(remote.retired.len(), 2);
+    }
+    reopened.shutdown().await;
+    first.shutdown().await;
+    mongodb::Client::with_uri_str(&uri)
+        .await
+        .unwrap()
+        .database(&db)
+        .drop()
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn real_mongo_metadata_append_interruption_recovers_original_capture() {
+    use crate::store::append_fault::Point;
+    for collection in [
+        "research_workspace_artifacts",
+        "research_workspace_snapshots",
+    ] {
+        mongo_append_recovery(collection, Point::Candidate, true, false, false).await;
+    }
+}
+
+#[tokio::test]
+async fn real_mongo_uncertain_workspace_append_acknowledgements_recover() {
+    use crate::store::append_fault::Point;
+    for collection in [
+        "research_workspace_artifacts",
+        "research_workspace_snapshots",
+    ] {
+        for point in [Point::Candidate, Point::BeforeHeader, Point::AfterHeader] {
+            mongo_append_recovery(collection, point, false, false, false).await;
+        }
+    }
+}
+
+#[tokio::test]
+async fn real_mongo_adopted_workspace_candidate_survives_losing_header_writer() {
+    use crate::store::append_fault::Point;
+    for collection in [
+        "research_workspace_artifacts",
+        "research_workspace_snapshots",
+    ] {
+        mongo_append_recovery(collection, Point::Candidate, true, true, false).await;
+    }
+}
+
+#[tokio::test]
+async fn real_mongo_recovered_checkpoint_restores_next_original_run_round() {
+    use crate::store::append_fault::Point;
+    for collection in [
+        "research_workspace_artifacts",
+        "research_workspace_snapshots",
+    ] {
+        mongo_append_recovery(collection, Point::Candidate, true, false, true).await;
+    }
+}
+
 #[tokio::test]
 async fn real_mongo_captured_original_source_survives_restart_and_owner_selected_preparation() {
     let Ok(uri) = std::env::var("WISHPOOL_TEST_MONGODB_URI") else {

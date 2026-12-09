@@ -19,6 +19,7 @@ const RUNS: &str = "exploration_runs";
 const ARCHIVES: &str = "preprint_archives";
 const WORKSPACES: &str = "research_workspaces";
 const RELEASES: &str = "preprint_releases";
+
 pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
     let unique = |keys: Document| {
         IndexModel::builder()
@@ -73,6 +74,52 @@ pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
     Ok(())
 }
 impl MongoStore {
+    async fn workspace_candidate<T: serde::Serialize + serde::de::DeserializeOwned>(
+        &self,
+        collection: &str,
+        candidate: &T,
+    ) -> CoreResult<()> {
+        let mut proposed = super::to_document(candidate)?;
+        let id = proposed.get_str("id").map_err(|_| {
+            mathesis_core::CoreError::Unavailable("workspace candidate identity missing".into())
+        })?;
+        let result = self.insert(collection, candidate).await;
+        #[cfg(test)]
+        let result = match result {
+            Ok(()) => append_fault::hit(collection, append_fault::Point::Candidate).await,
+            error => error,
+        };
+        let Err(error) = result else {
+            return Ok(());
+        };
+        // A duplicate or an uncertain acknowledgement can be the original append.
+        // Read by globally unique identity, then compare the entire stored payload:
+        // project, actor, rights, bytes, provenance and version are not inferred from
+        // an id or request digest alone. Never overwrite or delete a candidate.
+        let Some(mut saved) = self
+            .raw(collection)
+            .find_one(doc! {"id":id})
+            .await
+            .map_err(unavailable)?
+        else {
+            return Err(error);
+        };
+        let _: T = from_document(saved.clone())?;
+        saved.remove("_id");
+        // Runtime replay regenerates the server timestamp. The first insert owns
+        // that timestamp; committing references retains it byte-for-byte.
+        if let Some(created_at) = saved.get("created_at") {
+            proposed.insert("created_at", created_at.clone());
+        }
+        if saved == proposed {
+            Ok(())
+        } else {
+            Err(mathesis_core::CoreError::conflict(
+                "workspace candidate identity binds different metadata",
+            ))
+        }
+    }
+
     async fn workspace_refs(&self, project: &str, field: &str) -> CoreResult<Vec<String>> {
         let Some(h) = self
             .raw(WORKSPACES)
@@ -399,26 +446,39 @@ impl ExplorationStore for MongoStore {
         crate::store::exploration::check_workspace_append(&old, history)?;
         // Persist immutable candidate first. Only the header CAS makes it visible.
         // One new metadata document per append avoids quadratic full-history copies.
-        let (collection, id) = if let Some(a) = history.artifacts.get(old.artifacts.len()) {
-            self.insert("research_workspace_artifacts", a).await?;
-            ("research_workspace_artifacts", a.id.clone())
+        let collection = if let Some(a) = history.artifacts.get(old.artifacts.len()) {
+            self.workspace_candidate("research_workspace_artifacts", a)
+                .await?;
+            "research_workspace_artifacts"
         } else {
             let a = &history.snapshots[old.snapshots.len()];
-            self.insert("research_workspace_snapshots", a).await?;
-            ("research_workspace_snapshots", a.id.clone())
+            self.workspace_candidate("research_workspace_snapshots", a)
+                .await?;
+            "research_workspace_snapshots"
         };
+        #[cfg(not(test))]
+        let _ = collection;
         let artifact_ids: Vec<_> = history.artifacts.iter().map(|a| a.id.as_str()).collect();
         let snapshot_ids: Vec<_> = history.snapshots.iter().map(|a| a.id.as_str()).collect();
         let header = doc! {"id":&history.id,"revision":history.revision as i64,"storage_format":"references-v1","artifacts":artifact_ids,"snapshots":snapshot_ids};
-        let result = if expected == 0 {
+        #[cfg(test)]
+        let before = append_fault::hit(collection, append_fault::Point::BeforeHeader).await;
+        #[cfg(not(test))]
+        let before: CoreResult<()> = Ok(());
+        let result = if let Err(error) = before {
+            Err(error)
+        } else if expected == 0 {
             self.raw(WORKSPACES)
-                .insert_one(header)
+                .insert_one(header.clone())
                 .await
                 .map(|_| ())
                 .map_err(super::write_error)
         } else {
             self.raw(WORKSPACES)
-                .replace_one(doc! {"id":&history.id,"revision":expected as i64}, header)
+                .replace_one(
+                    doc! {"id":&history.id,"revision":expected as i64},
+                    header.clone(),
+                )
                 .await
                 .map_err(super::write_error)
                 .and_then(|r| {
@@ -431,10 +491,25 @@ impl ExplorationStore for MongoStore {
                     }
                 })
         };
-        if matches!(result, Err(mathesis_core::CoreError::Conflict(_))) {
-            let _ = self.raw(collection).delete_one(doc! {"id":id}).await;
+        #[cfg(test)]
+        let result = match result {
+            Ok(()) => append_fault::hit(collection, append_fault::Point::AfterHeader).await,
+            error => error,
+        };
+        if matches!(result, Err(mathesis_core::CoreError::Unavailable(_)))
+            && let Some(mut committed) = self
+                .raw(WORKSPACES)
+                .find_one(doc! {"id":&history.id})
+                .await
+                .map_err(unavailable)?
+        {
+            committed.remove("_id");
+            if committed == header {
+                return Ok(());
+            }
         }
-        // Unknown writes retain candidates; committed files and old versions are never deleted.
+        // Even a known CAS loss cannot safely reclaim metadata: another holder
+        // may have adopted it, or may still commit it. Uncommitted ids stay hidden.
         result
     }
     async fn run_count(
@@ -526,4 +601,59 @@ impl ExplorationStore for MongoStore {
 
 fn check_workspace_append(old: &WorkspaceHistory, new: &WorkspaceHistory) -> CoreResult<()> {
     mathesis_core::model::validate_workspace_append(old, new)
+}
+
+/// Task-scoped faults at the actual Mongo append boundaries; absent in production.
+#[cfg(test)]
+pub(crate) mod append_fault {
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Point {
+        Candidate,
+        BeforeHeader,
+        AfterHeader,
+    }
+    pub(crate) struct Fault {
+        pub(crate) collection: &'static str,
+        pub(crate) point: Point,
+        pub(crate) pause: bool,
+        pub(crate) fired: AtomicBool,
+        pub(crate) entered: tokio::sync::Notify,
+        pub(crate) resume: tokio::sync::Notify,
+    }
+    impl Fault {
+        pub(crate) fn new(collection: &'static str, point: Point, pause: bool) -> Arc<Self> {
+            Arc::new(Self {
+                collection,
+                point,
+                pause,
+                fired: AtomicBool::new(false),
+                entered: tokio::sync::Notify::new(),
+                resume: tokio::sync::Notify::new(),
+            })
+        }
+    }
+    tokio::task_local! {
+        pub(crate) static FAULT: Arc<Fault>;
+    }
+    pub(super) async fn hit(collection: &str, point: Point) -> mathesis_core::CoreResult<()> {
+        let fault = FAULT.try_with(Arc::clone).ok().filter(|f| {
+            f.collection == collection && f.point == point && !f.fired.swap(true, Ordering::SeqCst)
+        });
+        if let Some(fault) = fault {
+            fault.entered.notify_one();
+            if fault.pause {
+                fault.resume.notified().await;
+                return Ok(());
+            }
+            return Err(mathesis_core::CoreError::Unavailable(
+                "injected lost Mongo append acknowledgement".into(),
+            ));
+        }
+        Ok(())
+    }
 }

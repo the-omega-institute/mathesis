@@ -1,5 +1,62 @@
 # Research services delivery and integration
 
+## ARCH-1: bounded Mongo workspace append recovery, 2026-12-10
+
+This repair starts from clean HEAD `3f1457ce5c15532e40dda3f70da43b449ee877ae`
+and is staged, uncommitted work for the single admitted ARCH-1 assignment. It
+changes the existing Mongo append/recovery path, its capture error mapping and
+runtime regressions. No requirement, authority, queue, public interface, schema,
+hash algorithm or provider configuration changes. The caller owns the mandatory
+fresh independent review triplet and subsequent integration gates.
+
+Both artifact and snapshot appends can adopt a matching immutable candidate after
+an interrupted insert or uncertain acknowledgement, then perform the original
+revision-fenced header commit. Matching compares the complete serialized metadata,
+including project, actor, rights, file/blob identity, versions and run provenance.
+Replay regenerates `created_at`; the first inserted timestamp is retained without
+rewriting the stored candidate. Different metadata remains a conflict. Uncertain
+header writes are reconciled against the exact requested header. CAS losers never
+delete candidate metadata, because another writer may already have adopted it.
+Readers still expose only committed header references, and stale revisions still
+conflict. Storage unavailability retains the original capture/agent for lease
+recovery instead of settling as partial and cleaning up its environment.
+
+Four added runtime tests cover twelve cases across the actual
+`research_workspace_artifacts` and `research_workspace_snapshots` append paths:
+interruption after metadata insertion, lost insert acknowledgement, header failure
+before commit, lost acknowledgement after commit, a competing matching commit and
+restore in the next already-authorized round of the original run. They use actual
+Core-generated identities/serialization, MongoDB 8.0.26, GridFS and Mongo job leases.
+Each recovery produces exactly one complete checkpoint before any further turn,
+retains exact metadata/bytes/provenance/actor/rights, refuses changed candidates and
+expired leases, and performs ordinary cleanup. The restore cases then consume the
+same run's existing two-round budget. Faults are injected at the real store command
+and acknowledgement boundaries; CMA remains a stateful local protocol fixture.
+
+| Check on this repair | Actual result |
+| --- | --- |
+| API format; locked strict all-target/all-feature Clippy, two build jobs, debug info off and incremental compilation off | Passed |
+| Locked API workspace tests, real Mongo/GridFS and `/Library/TeX/texbin`, two test threads | **820 passed, 0 failed, 8 existing ignores**: binary 280, Core 323/1 ignored, LaTeX 36, public 34, review 123/1 ignored, verifier 24/6 ignored |
+| Existing workspace/runtime/source/ACL and committed-history/orphan-invisibility regressions | Passed within the full API suite; the existing orphan-invisibility test is unchanged |
+| API `cargo deny check` | Passed under the unchanged policy; existing duplicate-version warnings |
+| Exact file inventory, ownership/test edges, symlink targets and layer rules | **1,196 paths**, no additions, omissions or duplicates; no inventory edit needed |
+| Staged secret scan and whitespace | Passed without new ignores |
+
+The changed files are `api/crates/mathesis/src/store/exploration.rs`, the test-only
+fault-module re-export in `api/crates/mathesis/src/store/mod.rs`,
+`api/crates/mathesis/src/review/exploration_workspace.rs`,
+`api/crates/mathesis/src/review/referee/tests/workspace_runtime.rs` and this record.
+Shared Core/model/SDK contracts, native auth, Catalog and its fixed pin, web,
+upstream/Lean4Human, proof harness/templates, source/result fixtures and shared CI
+remain unchanged. SDK/web/full harness and unchanged manifest gates were not rerun.
+Image and real Lean checks remain caller-owned; no live provider, research,
+publication, DOI, receiver or deployment operation was performed.
+
+Cleanup removed one owned database left by a failed test iteration, reclaiming
+**1,097,728 bytes** of reported Mongo storage; successful cases dropped their own
+databases and temporary work automatically. No owned append-test database remains.
+The shared API/SDK caches, active work and dependencies were retained.
+
 ## Fourth terminal: bounded NyxID caller adapter, 2026-12-10
 
 Starting branch `codex/research-workspaces` and HEAD

@@ -12,6 +12,8 @@ mod collected;
 mod collected_problems;
 mod domain;
 mod exploration;
+#[cfg(test)]
+pub(crate) use exploration::append_fault;
 mod jobs;
 pub(crate) mod knowledge;
 mod maintenance;
