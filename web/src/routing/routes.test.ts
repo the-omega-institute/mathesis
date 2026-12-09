@@ -12,6 +12,8 @@ const ROUTES: Route[] = [
   { kind: 'papers', q: 'Ada Example' },
   { kind: 'submission', id: 'sub-1', staff: true },
   { kind: 'formalizations' },
+  { kind: 'formalizations', view: 'graph' },
+  { kind: 'formalizations', view: 'list', source: 'requests' },
   { kind: 'formalizations', msc: '81', focus: 'module:Quantum/Base' },
   { kind: 'learn_lean' },
   { kind: 'formalizations', view: 'list', q: 'gaps' },

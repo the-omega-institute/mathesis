@@ -210,19 +210,104 @@ The machine-readable research-service contract is
 NyxID's parser resolves them against the **venue origin**. This spec covers the
 research-service operations listed in it, not every staff/admin operation.
 
-An operator connects the venue origin in NyxID, associates this OpenAPI URL,
-and enables the existing caller access-token forwarding mode. Mathesis verifies
-NyxID access tokens using its existing JWKS/audience rules and evaluates the
-caller in Layer 2. Never register a shared owner's personal token as a general
-multi-user credential: that would collapse callers into one person. Plain
-identity headers are not accepted as authentication.
+Direct clients retain existing NyxID user/service-account Bearer verification;
+browser clients retain PKCE and their opaque cookie session. The native proxy
+connection instead uses NyxID's published signed identity and short-lived service
+delegation. Full caller access-token forwarding is not a prerequisite. The
+attempt to forward it through the new organization connection returned NyxID
+403 `This destination cannot receive the caller's access token`; that is a
+platform refusal, not an authenticated Mathesis account. Keep forwarding off.
+Plain identity headers and shared owner credentials cannot authenticate a caller.
 
-NyxID only forwards an actual request bearer in this mode. API-key-only and
-session-only MCP calls do not synthesize a bearer; such deployments need their
-existing supported delegation integration before private Mathesis operations
-can work. This change does not silently trust injected headers or provision
-new upstream access. A spec being discoverable is not proof of authentication
-working: validate identity with `/api/v1/me` before using private resources.
+The binary's optional adapter consumes these actual v0.79.0 wire contracts:
+
+| Input | Validation and use |
+| --- | --- |
+| `X-NyxID-Identity-Token` | RS256 and known `kid` under the existing provider discovery/JWKS; exact issuer, scalar audience equal to the Mathesis public origin, pinned `nyx_service_id`, subject/JTI, `iat`/`exp` and at most 60 seconds lifetime; an access-token kind is refused |
+| `X-NyxID-Delegation-Token` | Same issuer/JWKS; provider audience, identical original subject, `token_type: access`, `delegated: true`, `delegation_origin: service`, exact configured slug in `act.sub`, exact `scope: account:read`, at most 300 seconds lifetime; service-account, relay, forward-only and sender-bound kinds are refused |
+| Live provider reads | Request-local delegation calls only `GET /api/v1/keys/{pinned service id}` and `GET /api/v1/users/me` at the configured NyxID API origin. Require the active exact organization connection, caller access, endpoint/audience, no credential/node/catalog override, forwarding off, expected identity/delegation mode and a matching active person account |
+
+Both tokens must remain unexpired after readback. Duplicate/incomplete/malformed
+proxy headers and mixed Authorization/proxy credentials fail closed, including
+when a browser cookie accompanies them. Provider 400/401/403/404 refuse
+authentication; throttling, outages, redirects and oversized/invalid responses
+produce temporary unavailability. Calls use no redirects and bounded responses.
+Tokens and provider responses are neither logged nor stored/refreshed. Successful
+proxy calls retain Bearer provenance: author-cookie publication, permanent-archive
+consent, source/target confirmations and other cookie-only commands stay denied.
+Layer 2 continues to decide every Mathesis role, membership and private-resource
+permission; NyxID roles and permission strings grant no Mathesis roles.
+
+The adapter is off by default. After independent review, the caller owns setting
+these **non-secret pins**, configuring the existing native connection and doing
+deployed read/write acceptance; this terminal did none of those operations:
+
+```text
+WISHPOOL_NYXID_PROXY_SERVICE_ID=a418f605-2b0d-45e5-b474-051e6952fc4d
+WISHPOOL_NYXID_PROXY_SERVICE_SLUG=mathesis
+WISHPOOL_NYXID_PROXY_ORGANIZATION_ID=58116a9d-3426-4b90-9e25-2154e34788e9
+```
+
+All three pins must be supplied together with NyxID auth and the exact HTTPS
+`WISHPOOL_PUBLIC_URL` origin. The provider uses the existing
+`CHRONO_NYXID_BASE_URL` and discovery configuration. Public discovery read on
+2026-12-10 at `https://api.nyxid.ai/.well-known/openid-configuration` reported
+issuer `https://nyx-api.chrono-ai.fun`, with JWKS, token, userinfo and introspection
+endpoints at `https://api.nyxid.ai`. An issuer alias does not select the adapter's
+API destination. Use a provider API origin that answers those read routes directly;
+redirects do not forward the delegation elsewhere.
+
+For that exact native service, the supported candidate configuration is
+`identity_propagation_mode: jwt` (or `both`),
+`identity_jwt_audience: https://mathesis-omega-research.apps.chrono-ai.fun`,
+`inject_delegation_token: true`, `delegation_token_scope: account:read`,
+`forward_access_token: false`, `auth_method: none`, no stored shared credential
+and no node binding. The service must be active when the caller later tests it.
+This is an unapplied configuration prerequisite, not a provider policy change or
+an instruction to relax its forwarding safeguards. The public propositions service
+`9b56a161-12a8-4b06-bcc2-3a4a1dff7a65` is not this private connection.
+
+The original signed subject becomes the existing Mathesis account; neither the
+organization connection owner nor an asserted name substitutes for it. Existing
+Mathesis registered-agent ownership remains a Layer 2 provenance lookup and confers
+no owner access. These published tokens do **not** attest the originating API-key
+id, original human session, distinct agent/persona or agent-owner relationship.
+In particular, NyxID's proxy delegation signer omits `sa` for service accounts;
+its live user-account path cannot validate that account kind. The adapter refuses
+that path rather than mapping a service account to its owner. Existing direct
+service-account Bearer behavior is unchanged. Native service-account/agent support
+with those additional semantics remains a concrete provider capability gap.
+
+Live readback checks current account/connection/membership authority, and the
+tokens expire within their published windows. Service-origin delegation does not
+retain the original key/session revocation handle; this is not immediate
+originating-key/session revocation or a method/body-bound request proof. No such
+guarantee is claimed. NyxID's separate resource-request proof surface is restricted
+to admitted NyxBot GET/HEAD reads and cannot supply this assignment's writes or
+general agent authentication.
+
+Authoritative published source is
+[NyxID v0.79.0, `976a8c1`](https://github.com/ChronoAIProject/NyxID/tree/976a8c137b713be16973e4b78268e1a634361b83):
+[`MCP_DELEGATION_FLOW.md`](https://github.com/ChronoAIProject/NyxID/blob/976a8c137b713be16973e4b78268e1a634361b83/docs/MCP_DELEGATION_FLOW.md),
+[`identity_service.rs`](https://github.com/ChronoAIProject/NyxID/blob/976a8c137b713be16973e4b78268e1a634361b83/backend/src/services/identity_service.rs),
+[`jwt.rs`](https://github.com/ChronoAIProject/NyxID/blob/976a8c137b713be16973e4b78268e1a634361b83/backend/src/crypto/jwt.rs),
+[`auth.rs`](https://github.com/ChronoAIProject/NyxID/blob/976a8c137b713be16973e4b78268e1a634361b83/backend/src/mw/auth.rs),
+[`keys.rs`](https://github.com/ChronoAIProject/NyxID/blob/976a8c137b713be16973e4b78268e1a634361b83/backend/src/handlers/keys.rs)
+and [`users.rs`](https://github.com/ChronoAIProject/NyxID/blob/976a8c137b713be16973e4b78268e1a634361b83/backend/src/handlers/users.rs).
+Those inspected authentication/delegation files are unchanged on main
+`da9b64f44200438fdd24899d83d44d327c019745`. The release was published on
+2026-12-07. No mature Rust downstream JWT-validator SDK was found in either
+published tree: `nyxid-crypto` handles sealed credential envelopes, and the
+OAuth SDK packages are TypeScript. Mathesis reuses its existing Rust JWT/JWKS
+verifier. The independent downstream pattern in
+[Lean4Human `4775b72` personal auth](https://github.com/the-omega-institute/lean4human/blob/4775b724d7d67f3995d40f36b3df332a0917ff24/api/src/auth/personal.rs)
+is development-source evidence, not an imported SDK or live Mathesis receipt.
+
+Local acceptance uses genuine locally signed RS256 HTTP/JWKS fixtures with the
+published field names, plus existing direct-token, browser/CSRF and domain tests.
+It establishes Mathesis behavior under that contract. A discoverable spec and
+public provider metadata do not establish that the native connection is configured
+or that its original-owner private operations work on the deployed application.
 
 For a connected service, use the installed and signed-in NyxID CLI:
 
@@ -240,7 +325,7 @@ bearer is passed on the command line. A nonzero proxy exit fails the tool; no
 private response is fabricated. Direct mode remains available with
 `WISHPOOL_URL` and optional `WISHPOOL_TOKEN`; anonymous access works for public
 research discovery. Production service registration and live NyxID MCP
-identity forwarding are separate operational checks, not completed by a local
+signed caller integration are separate operational checks, not completed by a local
 unit test.
 
 ## Further foundation work

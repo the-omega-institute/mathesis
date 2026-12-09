@@ -20,6 +20,7 @@ pub enum PreparedTargetStatus {
 pub enum PreparedSourceKind {
     Collected,
     Record,
+    Preprint,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -47,6 +48,12 @@ pub struct PreparedTargetRepository {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct PreparedTargetSource {
+    #[serde(
+        default,
+        deserialize_with = "deserialize_preprint_binding",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub preprint: Option<super::PreprintSourceBinding>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reading: Option<PreparedTargetSourceReading>,
     pub kind: PreparedSourceKind,
@@ -58,6 +65,13 @@ pub struct PreparedTargetSource {
     pub locator: String,
     pub authors: Vec<String>,
     pub prior_credit: String,
+}
+
+fn deserialize_preprint_binding<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<Option<super::PreprintSourceBinding>, D::Error> {
+    // Absence uses the field default; an explicit null is not a valid binding.
+    super::PreprintSourceBinding::deserialize(d).map(Some)
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -428,6 +442,46 @@ impl PreparedPaperTarget {
         let s = &self.source;
         let t = &self.target;
         let p = &self.provenance;
+        if s.kind == PreparedSourceKind::Preprint {
+            let b = s
+                .preprint
+                .as_ref()
+                .ok_or_else(|| CoreError::invalid("preprint binding is required"))?;
+            b.validate()?;
+            let p = &b.preparation;
+            let prefix = format!("preprints/v{}/manuscript/", p.release.version);
+            let relative = s
+                .path
+                .strip_prefix(&prefix)
+                .ok_or_else(|| CoreError::invalid("preprint member/version differs"))?;
+            let descriptor = if relative == "source.md" {
+                Some(&p.manuscript)
+            } else {
+                p.media
+                    .iter()
+                    .find(|m| relative == format!("media/{}-{}", m.resource, m.version))
+                    .map(|m| &m.file)
+            }
+            .ok_or_else(|| CoreError::invalid("unselected preprint member"))?;
+            if s.reading.is_some()
+                || self.work != p.release.id
+                || u64::from(self.version) != p.release.version
+                || self.archive_sha256 != p.source.sha256
+                || serde_json::to_value(&s.authors).expect("authors") != b.release["authors"]
+                || s.sha256 != descriptor.sha256
+                || s.bytes != descriptor.bytes
+                || r.origin != format!("mathesis-papers/paper-{}", p.release.paper)
+                || !r.current.starts_with("mathesis-papers/")
+            {
+                return Err(CoreError::invalid(
+                    "prepared preprint source/release/resource/author binding differs",
+                ));
+            }
+        } else if s.preprint.is_some() {
+            return Err(CoreError::invalid(
+                "preprint binding on another source kind",
+            ));
+        }
         let valid = r.id > 0
             && r.id <= i64::MAX as u64
             && repository(&r.origin)
@@ -519,6 +573,17 @@ impl PreparedPaperTarget {
             })
             .collect::<Vec<_>>()
             .join("/");
+        if s.kind == PreparedSourceKind::Preprint
+            && s.url
+                != format!(
+                    "https://github.com/{}{source_tail}{expected_path}",
+                    r.current
+                )
+        {
+            return Err(CoreError::invalid(
+                "preprint source URL differs from current repository pin",
+            ));
+        }
         if ![&r.origin, &r.current]
             .iter()
             .any(|repo| s.url == format!("https://github.com/{repo}{source_tail}{expected_path}"))

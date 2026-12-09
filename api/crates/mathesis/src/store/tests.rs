@@ -208,6 +208,7 @@ async fn knowledge_archive_upload_rejects_changed_or_oversized_bytes() {
 
 fn submission(id: &str, submitter: &str, status: SubmissionStatus) -> Submission {
     Submission {
+        repository_access: Default::default(),
         removed_from_work_at: None,
         intake: None,
         manuscript: None,
@@ -589,6 +590,7 @@ async fn paper_flow_against_mongo() {
     };
     let shared = Arc::new(db.store.clone());
     let ports = Ports {
+        exploration: shared.clone(),
         materials: Arc::new(db.store.clone()),
         archives: Arc::new(mathesis_core::ports::UnavailableArchiveRegistry),
         collected: Arc::new(db.store.clone()),
@@ -4251,3 +4253,554 @@ async fn request_discussion_survives_mongo_restart_snapshot_refresh_and_concurre
     );
     db.drop().await;
 }
+
+struct PreprintReadbackFixture;
+#[async_trait::async_trait]
+impl ArchiveRegistry for PreprintReadbackFixture {
+    async fn verify(
+        &self,
+        _: &str,
+        _: &BlobRef,
+        _: &BlobRef,
+    ) -> mathesis_core::CoreResult<ArchiveCitation> {
+        unreachable!("independent preprints do not use accepted-paper verification")
+    }
+    async fn verify_preprint(
+        &self,
+        p: &PreprintArchiveVerification,
+    ) -> mathesis_core::CoreResult<ArchiveCitation> {
+        assert!(
+            p.files.contains_key("release.json") && p.files.contains_key("mathesis-archive.json")
+        );
+        Ok(ArchiveCitation {
+            doi: p.doi.clone(),
+            concept_doi: Some(p.concept_doi.clone()),
+        })
+    }
+}
+
+#[tokio::test]
+async fn exploration_mongo_round_trip_cas_membership_unique_identity_and_immutable_releases() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let memory = Arc::new(mathesis_core::memory::MemoryStores::default());
+    let mut ports = memory.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    let shared = Arc::new(db.store.clone());
+    ports.people = shared.clone();
+    ports.exploration = shared.clone();
+    ports.blobs = shared;
+    ports.archives = Arc::new(PreprintReadbackFixture);
+    let app = App::new(ports, Policy::default(), BTreeSet::new());
+    let identity = |name: &str| VerifiedIdentity {
+        subject: name.into(),
+        name: None,
+        email: None,
+        picture: None,
+    };
+    let owner = app.caller(&identity("owner")).await.unwrap();
+    let member = app.caller(&identity("member")).await.unwrap();
+    let github = GithubIdentity {
+        id: 123,
+        login: "verified-author".into(),
+        verified_at: Utc::now(),
+    };
+    app.bind_verified_github(&identity("owner"), github.clone())
+        .await
+        .unwrap();
+    assert!(
+        app.bind_verified_github(&identity("member"), github)
+            .await
+            .is_err()
+    );
+    let p = app
+        .new_research_project(
+            &owner,
+            NewResearchProject {
+                request_key: None,
+                seed: "Can every connected graph have two colors?".into(),
+                title: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+    let mut p = app
+        .set_project_member(
+            &owner,
+            &p.id,
+            p.revision,
+            member.person.clone(),
+            Some(ProjectRole::Contributor),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        app.research_projects(&member, None, None)
+            .await
+            .unwrap()
+            .items[0]
+            .id,
+        p.id
+    );
+    assert!(matches!(
+        ExplorationStore::replace_project(&db.store, &p, p.revision - 1).await,
+        Err(CoreError::StaleRevision { .. })
+    ));
+    p = app
+        .add_project_media(
+            &owner,
+            &p.id,
+            NewProjectResource {
+                revision: p.revision,
+                id: None,
+                title: "Source figure".into(),
+                kind: "manuscript".into(),
+                text: "Synthetic figure".into(),
+                url: None,
+                rights: ResourceRights::Owned,
+            },
+            "figure.png".into(),
+            b"\x89PNG\r\n\x1a\nsynthetic".to_vec(),
+        )
+        .await
+        .unwrap();
+    let run = app
+        .start_exploration(
+            &owner,
+            &p.id,
+            NewExplorationRun {
+                revision: p.revision,
+                request_key: "mongo-run".into(),
+                rounds: 1,
+                minutes: 15,
+                processing_request: "ai-review-request-2026-10-29".into(),
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        ExplorationStore::run_count(
+            &db.store,
+            &owner.person,
+            Utc::now() - chrono::Duration::minutes(1)
+        )
+        .await
+        .unwrap(),
+        1
+    );
+    let mut duplicate = ExplorationStore::run(&db.store, &run.id)
+        .await
+        .unwrap()
+        .unwrap();
+    duplicate.id = uuid_like();
+    assert!(
+        ExplorationStore::insert_run(&db.store, &duplicate)
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        ExplorationStore::pending_runs(&db.store, 10, None)
+            .await
+            .unwrap()
+            .items
+            .len(),
+        1
+    );
+    p = app.research_project(&owner, &p.id).await.unwrap();
+    let release = app
+        .publish_preprint(
+            &owner,
+            AuthenticationMethod::CookieSession,
+            &p.id,
+            NewPreprintRelease {
+                workspace_artifacts: vec![],
+                revision: p.revision,
+                request_key: "mongo-release".into(),
+                authors: vec!["A. Author".into()],
+                abstract_text: "Synthetic research fixture".into(),
+                resource_versions: vec![format!("{}@1", p.resources[0].id)],
+                research_rounds: vec![],
+                rights_confirmed: true,
+                license: "CC-BY-4.0".into(),
+            },
+        )
+        .await
+        .unwrap();
+    let frozen_json = serde_json::to_vec(&release).unwrap();
+    assert!(app.preprint_archive(&release.id).await.unwrap().is_none());
+    let preview = app
+        .prepare_preprint_archive(
+            &owner,
+            &release.id,
+            PreprintArchiveSelection {
+                manuscript_resources: vec![format!("{}@1", release.resources[0].id)],
+            },
+        )
+        .await
+        .unwrap();
+    let consent = ConfirmPreprintArchive {
+        request_key: "mongo-archive".into(),
+        selection: preview.selection.clone(),
+        release_sha256: release.digest.clone(),
+        package_sha256: preview.package_sha256.clone(),
+        marker: PREPRINT_ARCHIVE_CONSENT.into(),
+        self_contained: true,
+        rights_confirmed: true,
+        license: release.license.clone(),
+    };
+    assert!(
+        app.confirm_preprint_archive(
+            &owner,
+            AuthenticationMethod::Bearer,
+            &release.id,
+            consent.clone()
+        )
+        .await
+        .is_err()
+    );
+    assert!(
+        app.confirm_preprint_archive(
+            &member,
+            AuthenticationMethod::CookieSession,
+            &release.id,
+            consent.clone()
+        )
+        .await
+        .is_err()
+    );
+    let (first, retry) = tokio::join!(
+        app.confirm_preprint_archive(
+            &owner,
+            AuthenticationMethod::CookieSession,
+            &release.id,
+            consent.clone()
+        ),
+        app.confirm_preprint_archive(
+            &owner,
+            AuthenticationMethod::CookieSession,
+            &release.id,
+            consent.clone()
+        )
+    );
+    let authorized = first.unwrap();
+    assert_eq!(authorized, retry.unwrap());
+    let mut changed = consent.clone();
+    changed.rights_confirmed = false;
+    assert!(
+        app.confirm_preprint_archive(
+            &owner,
+            AuthenticationMethod::CookieSession,
+            &release.id,
+            changed
+        )
+        .await
+        .is_err()
+    );
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    let saved = ExplorationStore::preprint_archives(&reopened, &release.paper)
+        .await
+        .unwrap();
+    assert_eq!(saved.revision, 1);
+    assert_eq!(saved.entries[&release.id].descriptor, authorized);
+    assert_eq!(saved.entries[&release.id].request, consent);
+    assert_eq!(saved.entries[&release.id].authorized_by, owner.person);
+    assert!(matches!(
+        ExplorationStore::save_preprint_archives(&reopened, &saved, 0).await,
+        Err(CoreError::StaleRevision { .. })
+    ));
+    assert_eq!(
+        frozen_json,
+        serde_json::to_vec(
+            &ExplorationStore::release(&reopened, &release.id)
+                .await
+                .unwrap()
+                .unwrap()
+        )
+        .unwrap()
+    );
+    let entry = PreprintArchiveIndexEntry {
+        kind: "preprint".into(),
+        id: release.id.clone(),
+        paper: release.paper.clone(),
+        version: release.version,
+        release_sha256: release.digest.clone(),
+        package_sha256: authorized.consent.package_sha256.clone(),
+        doi: "10.5281/zenodo.123".into(),
+        concept_doi: "10.5281/zenodo.122".into(),
+    };
+    let (a, b) = tokio::join!(
+        app.discover_preprint_archive(&entry),
+        app.discover_preprint_archive(&entry)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    let cited = ExplorationStore::preprint_archives(&reopened, &release.paper)
+        .await
+        .unwrap();
+    assert_eq!(cited.revision, 2);
+    assert_eq!(cited.concept_doi.as_deref(), Some("10.5281/zenodo.122"));
+    assert_eq!(
+        cited.entries[&release.id].descriptor.doi.as_deref(),
+        Some("10.5281/zenodo.123")
+    );
+    assert_eq!(
+        cited.entries[&release.id].descriptor.consent,
+        authorized.consent
+    );
+    let mut replacement = entry.clone();
+    replacement.doi = "10.5281/zenodo.124".into();
+    assert!(app.discover_preprint_archive(&replacement).await.is_err());
+    let second = app
+        .publish_preprint(
+            &owner,
+            AuthenticationMethod::CookieSession,
+            &p.id,
+            NewPreprintRelease {
+                workspace_artifacts: vec![],
+                revision: p.revision,
+                request_key: "mongo-release-2".into(),
+                authors: release.authors.clone(),
+                abstract_text: release.abstract_text.clone(),
+                resource_versions: vec![format!("{}@1", p.resources[0].id)],
+                research_rounds: vec![],
+                rights_confirmed: true,
+                license: release.license.clone(),
+            },
+        )
+        .await
+        .unwrap();
+    let second_preview = app
+        .prepare_preprint_archive(&owner, &second.id, preview.selection.clone())
+        .await
+        .unwrap();
+    let mut second_consent = consent.clone();
+    second_consent.request_key = "mongo-archive-2".into();
+    second_consent.release_sha256 = second.digest.clone();
+    second_consent.package_sha256 = second_preview.package_sha256;
+    app.confirm_preprint_archive(
+        &owner,
+        AuthenticationMethod::CookieSession,
+        &second.id,
+        second_consent.clone(),
+    )
+    .await
+    .unwrap();
+    let mut next = entry.clone();
+    next.id = second.id.clone();
+    next.version = second.version;
+    next.release_sha256 = second.digest.clone();
+    next.package_sha256 = second_consent.package_sha256;
+    next.doi = "10.5281/zenodo.126".into();
+    next.concept_doi = "10.5281/zenodo.121".into();
+    assert!(app.discover_preprint_archive(&next).await.is_err());
+    next.concept_doi = entry.concept_doi.clone();
+    assert!(app.discover_preprint_archive(&next).await.unwrap());
+    let final_state = ExplorationStore::preprint_archives(&reopened, &release.paper)
+        .await
+        .unwrap();
+    assert_eq!(final_state.entries.len(), 2);
+    assert_eq!(final_state.concept_doi, cited.concept_doi);
+    assert_eq!(
+        frozen_json,
+        serde_json::to_vec(
+            &ExplorationStore::release(&reopened, &release.id)
+                .await
+                .unwrap()
+                .unwrap()
+        )
+        .unwrap()
+    );
+    let frozen = ExplorationStore::release(&reopened, &release.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(frozen.digest, frozen.content_digest());
+    assert_eq!(frozen.resources.len(), 1);
+    let blob = &frozen.resources[0].media.as_ref().unwrap().blob;
+    assert_eq!(
+        BlobStore::get(&reopened, &blob.id).await.unwrap().unwrap(),
+        b"\x89PNG\r\n\x1a\nsynthetic"
+    );
+    let mut duplicate = frozen.clone();
+    duplicate.id = uuid_like();
+    duplicate.request_key = "another-key".into();
+    assert!(
+        ExplorationStore::insert_release(&reopened, &duplicate)
+            .await
+            .is_err()
+    );
+    app.set_project_member(&owner, &p.id, p.revision, member.person.clone(), None)
+        .await
+        .unwrap();
+    assert!(
+        app.research_projects(&member, None, None)
+            .await
+            .unwrap()
+            .items
+            .is_empty()
+    );
+    assert!(app.research_project(&member, &p.id).await.is_err());
+    assert_eq!(
+        ExplorationStore::release(&reopened, &release.id)
+            .await
+            .unwrap()
+            .unwrap()
+            .digest,
+        release.digest
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
+async fn workspace_mongo_persistent_bytes_fencing_and_immutable_history() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let stores = Arc::new(mathesis_core::memory::MemoryStores::default());
+    let mut ports = stores.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    ports.exploration = Arc::new(db.store.clone());
+    ports.blobs = Arc::new(db.store.clone());
+    let app = App::new(ports, Policy::default(), BTreeSet::new());
+    let person = app
+        .sign_in(&VerifiedIdentity {
+            subject: PersonId("persistent-workspace-owner".into()),
+            name: Some("Workspace owner".into()),
+            email: None,
+            picture: None,
+        })
+        .await
+        .unwrap();
+    let caller = Caller::from_person(&person);
+    let input = NewResearchProject {
+        request_key: Some("persistent-project-0001".into()),
+        seed: "A non-sensitive workspace test question".into(),
+        title: String::new(),
+    };
+    let p = app
+        .new_research_project(&caller, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        app.new_research_project(&caller, input).await.unwrap().id,
+        p.id
+    );
+    let command = WorkspaceContribution {
+        request_key: "persistent-file-0001".into(),
+        text: "Original file".into(),
+        context: WorkspaceContext::Project,
+        file: Some(WorkspaceFileInput {
+            path: "notes/fixture.bin".into(),
+            base_version: 0,
+            content_base64: STANDARD.encode(b"persist exact binary\0\xff"),
+            rights: ResourceRights::Owned,
+        }),
+        url: None,
+    };
+    let a = app
+        .contribute_workspace(&caller, &p.id, command.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        app.contribute_workspace(&caller, &p.id, command)
+            .await
+            .unwrap()
+            .id,
+        a.id
+    );
+    let store2 = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    let h = ExplorationStore::workspace(&store2, &p.id).await.unwrap();
+    assert_eq!(h.artifacts.len(), 1);
+    assert_eq!(h.artifacts[0].actor, caller.person);
+    let file = h.artifacts[0].file.as_ref().unwrap();
+    assert_eq!(
+        BlobStore::get(&store2, &file.blob.id)
+            .await
+            .unwrap()
+            .unwrap(),
+        b"persist exact binary\0\xff"
+    );
+    let mut next = h.clone();
+    next.revision += 1;
+    let mut entry = a.clone();
+    entry.id = "second-fixture-entry".into();
+    entry.request_key = "persistent-file-0002".into();
+    entry.file = None;
+    next.artifacts.push(entry);
+    ExplorationStore::save_workspace(&store2, &next, h.revision)
+        .await
+        .unwrap();
+    assert!(
+        ExplorationStore::save_workspace(&db.store, &next, h.revision)
+            .await
+            .is_err()
+    );
+    let mut rewrite = next.clone();
+    rewrite.revision += 1;
+    rewrite.artifacts[0].text = "forbidden rewrite".into();
+    assert!(
+        ExplorationStore::save_workspace(&store2, &rewrite, next.revision)
+            .await
+            .is_err()
+    );
+    let mut orphan = a.clone();
+    orphan.id = "zz-uncommitted-candidate".into();
+    db.store
+        .insert("research_workspace_artifacts", &orphan)
+        .await
+        .unwrap();
+    let first_page = ExplorationStore::workspace_artifacts(&store2, &p.id, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(first_page.items.len(), 1);
+    assert_ne!(first_page.items[0].id, orphan.id);
+    let second_page =
+        ExplorationStore::workspace_artifacts(&store2, &p.id, 1, first_page.next_before)
+            .await
+            .unwrap();
+    assert_eq!(second_page.items.len(), 1);
+    assert_ne!(first_page.items[0].id, second_page.items[0].id);
+    assert!(
+        ExplorationStore::workspace_artifact(&store2, &p.id, &orphan.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    db.store
+        .raw("research_workspace_artifacts")
+        .delete_one(doc! {"id":&orphan.id})
+        .await
+        .unwrap();
+    let header = db
+        .store
+        .raw("research_workspaces")
+        .find_one(doc! {"id":&p.id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(header.get_str("storage_format").unwrap(), "references-v1");
+    assert!(header.to_string().len() < 2048);
+    // Neither file bytes nor prose history is copied into the project/header.
+    assert!(!header.to_string().contains("Original file"));
+    assert_eq!(
+        db.store
+            .raw("research_workspace_artifacts")
+            .count_documents(doc! {"project":&p.id})
+            .await
+            .unwrap(),
+        2
+    );
+    store2.shutdown().await;
+    db.drop().await;
+}
+
+mod preprint_preparation;

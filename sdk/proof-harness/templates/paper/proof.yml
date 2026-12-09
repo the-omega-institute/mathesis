@@ -22,10 +22,8 @@ jobs:
     name: Paper contribution checks
     if: github.event_name == 'pull_request_target' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 360
     steps:
-      - name: Free disposable runner space for the pinned Mathlib cache
-        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
       - name: Attach the contribution gate to the actual PR head
         if: github.event_name == 'pull_request_target'
         id: headcheck
@@ -54,23 +52,32 @@ jobs:
         with:
           toolchain: 1.95.0
       - name: Build the trusted checker
-        run: cargo build --locked --release --manifest-path checker/sdk/proof-harness/Cargo.toml
+        run: |
+          # The checker uses Cargo and its own target directory. Reclaim the
+          # unrelated toolchains concurrently and join both before building Lean.
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc &
+          cleanup_pid=$!
+          build_status=0
+          cargo build --locked --release --manifest-path checker/sdk/proof-harness/Cargo.toml || build_status=$?
+          wait "$cleanup_pid"
+          exit "$build_status"
       - name: Read candidate Git objects and select the target
         id: plan
         if: github.event_name == 'pull_request_target'
         env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           git -C contribution -c credential.helper= -c 'credential.helper=!gh auth git-credential' \
-            fetch --no-tags --filter=blob:none origin "refs/pull/$PR_NUMBER/head"
+            fetch --no-tags --filter=blob:none origin "$HEAD_SHA"
           test "$(git -C contribution rev-parse FETCH_HEAD)" = "$HEAD_SHA"
           checker_revision=$(git -C checker rev-parse HEAD)
           test "$checker_revision" = __HARNESS_REVISION__
+          upstream=()
+          if [ "${FORK_PROOF_ADMITTED:-}" = true ]; then upstream+=("$FORK_UPSTREAM_BINDING"); fi
           checker/sdk/proof-harness/target/release/mathesis-proof-harness paper-plan \
-            contribution "$GITHUB_EVENT_PATH" "$checker_revision" "$RUNNER_TEMP/plan.json"
+            contribution "$GITHUB_EVENT_PATH" "$checker_revision" "$RUNNER_TEMP/plan.json" "${upstream[@]}"
           echo "maintenance=$(jq -r .maintenance "$RUNNER_TEMP/plan.json")" >> "$GITHUB_OUTPUT"
       - name: Extract the pinned foundation from Git data
         id: environment
@@ -82,10 +89,12 @@ jobs:
           set -euo pipefail
           revision="$BASE_SHA"
           if [ "$MAINTENANCE" = true ]; then revision="$HEAD_SHA"; fi
+          proof_input=()
+          if [ "$MAINTENANCE" = false ]; then proof_input+=("$RUNNER_TEMP/plan.json"); fi
           checker/sdk/proof-harness/target/release/mathesis-proof-harness paper-foundation \
-            contribution "$revision" "$RUNNER_TEMP/proof-image"
+            contribution "$revision" "$RUNNER_TEMP/proof-image" "${proof_input[@]}"
           key=$(sha256sum "$RUNNER_TEMP/proof-image"/environment/* checker/sdk/proof-harness/templates/Dockerfile \
-            checker/sdk/proof-harness/templates/paper/Dockerfile | sha256sum | cut -d' ' -f1)
+            checker/sdk/proof-harness/templates/paper/{Dockerfile,release_cache.py} | sha256sum | cut -d' ' -f1)
           echo "key=paper-proof-foundation-linux-amd64-$key" >> "$GITHUB_OUTPUT"
       - name: Restore only an exact trusted foundation cache
         id: cache
@@ -99,17 +108,9 @@ jobs:
         run: docker load -i "$RUNNER_TEMP/proof-environment.tar"
       - name: Prepare the pinned offline environment
         if: steps.cache.outputs.cache-hit != 'true'
-        run: |
-          set -euo pipefail
-          image="$RUNNER_TEMP/proof-image"
-          baseline="$image"
-          if [ -d "$image/mathlib/environment" ]; then baseline="$image/mathlib"; fi
-          docker build -f checker/sdk/proof-harness/templates/Dockerfile \
-            -t mathesis-proof-environment "$baseline"
-          if [ "$baseline" != "$image" ]; then
-            docker build -f checker/sdk/proof-harness/templates/paper/Dockerfile \
-              -t mathesis-proof-environment "$image"
-          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash checker/sdk/proof-harness/templates/paper/prepare-environment.sh checker/sdk/proof-harness "$RUNNER_TEMP/proof-image"
       - name: Save trusted foundations only from the protected default branch
         if: github.event_name == 'push' && steps.cache.outputs.cache-hit != 'true'
         run: docker save -o "$RUNNER_TEMP/proof-environment.tar" mathesis-proof-environment

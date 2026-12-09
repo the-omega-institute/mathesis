@@ -11,6 +11,51 @@ pub struct CmaTokens {
 }
 #[async_trait]
 impl TokenSource for CmaTokens {
+    async fn namespace(&self) -> ReviewResult<String> {
+        use sha2::{Digest, Sha256};
+        if let (Some(hosted), Some(account)) = (&self.hosted, &self.account) {
+            let generation = hosted
+                .donations
+                .tokens
+                .generation(account)
+                .await
+                .map_err(|_| {
+                    ReviewError::Transport("operator credential generation unavailable".into())
+                })?
+                .ok_or_else(|| {
+                    ReviewError::Output(
+                        "operator delegation needs a current generation; renew owner authorization"
+                            .into(),
+                    )
+                })?;
+            return Ok(format!("delegated:{}:{}", account.as_str(), generation));
+        }
+        Ok(format!(
+            "mounted:{:x}",
+            Sha256::digest(self.token().await?.trim().as_bytes())
+        ))
+    }
+    async fn token_in_namespace(&self, expected: &str) -> ReviewResult<String> {
+        if self.namespace().await? != expected {
+            return Err(ReviewError::Transport(
+                "original operator delegation required".into(),
+            ));
+        }
+        let token = if let (Some(hosted), Some(account)) = (&self.hosted, &self.account) {
+            hosted.access_token(account).await.map_err(|_| {
+                ReviewError::Transport("original operator delegation unavailable".into())
+            })?
+        } else {
+            self.token().await?
+        };
+        if self.namespace().await? != expected {
+            return Err(ReviewError::Transport(
+                "operator authority changed during refresh".into(),
+            ));
+        }
+        Ok(token)
+    }
+
     async fn token(&self) -> ReviewResult<String> {
         if let (Some(hosted), Some(account)) = (&self.hosted, &self.account) {
             match hosted.access_token(account).await {

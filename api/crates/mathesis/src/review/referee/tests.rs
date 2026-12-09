@@ -594,6 +594,7 @@ impl World {
             .await
             .unwrap();
         let worker = Worker {
+            literature: Arc::new(mathesis_review::exploration::Crossref),
             knowledge: Some(Arc::new(LocalKnowledge::new())),
             review_concurrency: 2,
             collection_concurrency: 1,
@@ -6376,3 +6377,8 @@ async fn methodology_submissions_receive_non_binding_instructions_in_the_initial
     assert!(!prompts.is_empty());
     assert!(prompts[0].contains(referee_prompts::METHODOLOGY_PAPER));
 }
+
+mod exploration_lifecycle;
+
+#[path = "tests/workspace_runtime.rs"]
+mod workspace_runtime;

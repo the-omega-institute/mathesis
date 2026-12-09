@@ -4,6 +4,8 @@ import { normaliseDoi } from '../lib/links';
 
 export type Route =
   | { kind: 'home' }
+  | { kind: 'explore'; id?: string }
+  | { kind: 'preprints'; id?: string }
   | { kind: 'subjects' }
   | { kind: 'subject'; msc: string }
   | { kind: 'research_graph'; focus?: string; q?: string; before?: string }
@@ -26,7 +28,8 @@ export type Route =
       focus?: string;
       q?: string;
       before?: string;
-      view?: 'list';
+      view?: 'list' | 'graph';
+      source?: 'requests';
       request?: number;
       target?: string;
       prepared?: string;
@@ -85,6 +88,8 @@ export function parseRoute(pathname: string, search = ''): Route {
   const segments = path.slice(1).split('/').map(decodeSegment);
   if (segments.some((s) => s === null)) return notFound;
   const [first, second] = segments as string[];
+  if (segments.length <= 2 && (first === 'explore' || first === 'preprints'))
+    return { kind: first, ...(second ? { id: second } : {}) };
   if (first === 'papers' && second === 'doi' && segments.length >= 4) {
     const doi = segments.slice(2).join('/');
     if (!/^10\.\d{4,9}\/[^\s]+$/.test(doi)) return notFound;
@@ -167,7 +172,11 @@ export function parseRoute(pathname: string, search = ''): Route {
           ...(params.get('focus') ? { focus: params.get('focus')! } : {}),
           ...(params.get('q') ? { q: params.get('q')! } : {}),
           ...(params.get('before') ? { before: params.get('before')! } : {}),
-          ...(params.get('view') === 'list' || selectedTarget ? { view: 'list' as const } : {}),
+          ...(params.get('view') === 'graph' ? { view: 'graph' as const } : {}),
+          ...(params.get('view') === 'list' || selectedRequest || selectedTarget
+            ? { view: 'list' as const }
+            : {}),
+          ...(params.get('source') === 'requests' ? { source: 'requests' as const } : {}),
           ...(selectedRequest ? { request } : {}),
           ...(selectedTarget ? { target } : {}),
           ...(prepared && prepared.length <= 320 ? { prepared, view: 'list' as const } : {}),
@@ -275,6 +284,9 @@ const seg = encodeURIComponent;
 
 export function routePath(route: Route): string {
   switch (route.kind) {
+    case 'explore':
+    case 'preprints':
+      return `/${route.kind}${route.id ? `/${seg(route.id)}` : ''}`;
     case 'subjects':
       return '/subjects';
     case 'subject':
@@ -341,6 +353,7 @@ export function routePath(route: Route): string {
       if (route.q) params.set('q', route.q);
       if (route.before) params.set('before', route.before);
       if (route.view) params.set('view', route.view);
+      if (route.source) params.set('source', route.source);
       if (route.request) params.set('request', String(route.request));
       else if (route.target) params.set('target', route.target);
       if (route.prepared) params.set('prepared', route.prepared);

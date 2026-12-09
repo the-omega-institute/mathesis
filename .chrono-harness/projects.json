@@ -299,6 +299,22 @@
       "language": "rust",
       "tests_for": "sdk-proof-harness",
       "actions": {
+        "release-cache": {
+          "operation": "test.paper-release-cache",
+          "tool": "python3",
+          "argv": ["-B", "-m", "unittest", "discover", "-s", "sdk/proof-harness/tests", "-p", "test_release_cache.py"]
+        },
+        "publication-selection": {
+          "operation": "test.publication-selection",
+          "tool": "jq",
+          "argv": [
+            "-ne",
+            "-L",
+            "sdk/proof-harness/templates/paper",
+            "-f",
+            "sdk/proof-harness/tests/publication.jq"
+          ]
+        },
         "execute": {
           "operation": "test.sdk-proof-harness",
           "tool": "rustup",

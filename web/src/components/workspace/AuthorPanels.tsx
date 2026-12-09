@@ -627,3 +627,79 @@ export function ImprovementTargetDetails({ item }: { item: ImprovementTarget }) 
   const text = targetDetailsText(item);
   return text ? <Markdown text={text} texDelimiters /> : null;
 }
+
+/** Repository rights follow verified account links, independently of proof credit. */
+export function PaperRepositoryAccess({
+  submission: s,
+  onChange,
+}: {
+  submission: Submission;
+  onChange: OnChange;
+}) {
+  const api = useApi();
+  const { person, signIn } = useSession();
+  const m = useMutation(onChange);
+  const [selected, setSelected] = useState<string[]>(s.repository_access?.maintainers ?? []);
+  if (person?.id !== s.submitter) return null;
+  const eligible = [
+    ...new Set([s.submitter, ...s.authors.flatMap((a) => (a.person ? [a.person] : []))]),
+  ];
+  return (
+    <details className="setting">
+      <summary>{t('Public repository permissions')}</summary>
+      <p>
+        {t(
+          'Choose which linked authors may maintain this paper’s platform-managed public repository. Public readers may read, fork and propose changes; proposals grant no write or merge rights. Existing branch rules and organization administrator authority still apply. Saving publishes only this GitHub permission plan; it does not publish private manuscript or review content.',
+        )}
+      </p>
+      <p>
+        {person.github
+          ? `${t('Verified GitHub account')}: @${person.github.login}`
+          : t(
+              'Connect GitHub in NyxID, then sign in again to verify the account used for repository access.',
+            )}
+      </p>
+      <p>
+        <a href="https://nyx.chrono-ai.fun" target="_blank" rel="noopener noreferrer">
+          {t('Open NyxID')}
+        </a>{' '}
+        ·{' '}
+        <button type="button" className="text-button" onClick={() => signIn()}>
+          {t('Refresh GitHub connection')}
+        </button>
+      </p>
+      <form
+        onSubmit={(e) => {
+          e.preventDefault();
+          m.run(() => api.setPaperRepositoryAccess(s.id, s.revision, selected));
+        }}
+      >
+        {eligible.map((id) => (
+          <label className="checkbox" key={id}>
+            <input
+              type="checkbox"
+              checked={selected.includes(id)}
+              onChange={(e) =>
+                setSelected(e.target.checked ? [...selected, id] : selected.filter((v) => v !== id))
+              }
+            />
+            <span>
+              {id === s.submitter
+                ? t('Submitting author')
+                : (s.authors.find((a) => a.person === id)?.name ?? id)}
+            </span>
+          </label>
+        ))}
+        <p className="hint">
+          {t(
+            'The publisher applies and checks the actual GitHub grants and invitations. Revocation also cancels pending invitations; source versions, reviews and proof credit keep their existing rules.',
+          )}
+        </p>
+        <InlineError error={m.error} />
+        <button className="button" disabled={m.busy}>
+          {t('Save repository access')}
+        </button>
+      </form>
+    </details>
+  );
+}

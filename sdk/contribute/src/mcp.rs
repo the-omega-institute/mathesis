@@ -129,6 +129,36 @@ fn tools() -> Value {
         {"name":"paper-research","description":"Read named public results, original problems, open source questions and shared proof contributions for one exact published paper version. Contains no private review advice.","inputSchema":{"type":"object","properties":{"record":{"type":"string"},"version":{"type":"integer","minimum":1,"maximum":4294967295_u64}},"required":["record"]}},
         {"name":"formalization-requests","description":"Read the canonical shared formalization requests, claimants and linked merged contributions. Claim work in its shared GitHub issue; this operation creates no local execution queue.","inputSchema":{"type":"object","properties":{}}}
     ]).as_array().unwrap().iter().cloned());
+    common.as_array_mut().unwrap().extend(json!([
+        {"name":"paper-repository-access","description":"Submitting author explicitly selects verified, linked co-authors as maintainers of the existing public paper repository. The public permission plan grants no publication, proof credit or access to private reviews.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object","properties":{"revision":{"type":"integer"},"maintainers":{"type":"array","items":{"type":"string"},"maxItems":50}},"required":["revision","maintainers"],"additionalProperties":false}},"required":["id","input"]}},
+        {"name":"projects","description":"List your independent research projects, without manuscript intake.","inputSchema":{"type":"object","properties":{"before":{"type":"string"}}}},
+        {"name":"new-project","description":"Save a private question from one sentence. Does not start paid/AI work, review or publication.","inputSchema":{"type":"object","properties":{"request_key":{"type":"string","description":"Stable actor-scoped creation key, 8–100 letters/digits/hyphens/underscores; exact body retries only."},"seed":{"type":"string","minLength":1,"maxLength":20000},"title":{"type":"string","maxLength":500}},"required":["seed"],"additionalProperties":false}},
+        {"name":"project","description":"Read an authorized project's question, resource revisions and access settings; no private manuscript reviews.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"workspace-history","description":"Page original private contributions and file versions. ACL is checked on every request.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"before":{"type":"string"}},"required":["id"]}},
+        {"name":"workspace-artifact","description":"Read one exact private workspace artifact, preserving its contributor and context.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"artifact":{"type":"string"}},"required":["id","artifact"]}},
+        {"name":"workspace-file","description":"Read exact checksum-verified private file bytes as base64; same project ACL as artifact history.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"artifact":{"type":"string"}},"required":["id","artifact"]}},
+        {"name":"workspace-context","description":"Read a bounded selection with explicit omissions; old originals remain in history.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"workspace-snapshots","description":"Page committed exact selected file manifests. A snapshot is not a full sandbox backup.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"before":{"type":"string"}},"required":["id"]}},
+        {"name":"workspace-contribute","description":"Append privately: request_key, text and context are sufficient. Optional file has path/base_version/content_base64/rights. Same actor/key/body retries return the original artifact; changed input conflicts. Saves never authorize execution/publication.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"workspace-commit","description":"Editor commits an exact selected snapshot using request_key, project_revision, artifacts and parent. No external publication.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"workspace-run","description":"Owner explicitly authorizes bounded execution of an exact committed snapshot. Fresh isolated provisioning, restore and capture use the same domain command as the web/API. Follow the run workspace status for waiting/running/captured/partial/failed; at most 1 MiB per file and 16 MiB total.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"edit-project","description":"Revise an authorized project's question against its current revision. Existing exploration inputs stay pinned.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"project-resource","description":"Add or revise attributed private research material. Contributors may change only their own resources; editors may change all.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"project-member","description":"Owner-only project access. Does not grant GitHub, review, publication or billing authority.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"person":{"type":"string"},"input":{"type":"object"}},"required":["id","person","input"]}},
+        {"name":"project-repository","description":"Owner requests repository maintainers drawn from the owner/editors and verified NyxID GitHub connections. Desired access is not a GitHub receipt.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object"}},"required":["id","input"]}},
+        {"name":"explore-project","description":"Owner explicitly requests 1–5 platform-funded AI rounds with a 1–60 minute deadline, current processing_request and stable request_key. Includes bibliographic and formalization searches; media remains inventory-only. No proof/admission claim.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object","properties":{"revision":{"type":"integer"},"request_key":{"type":"string"},"rounds":{"type":"integer","minimum":1,"maximum":5},"minutes":{"type":"integer","minimum":1,"maximum":60},"processing_request":{"const":"ai-review-request-2026-10-29"}},"required":["revision","request_key","rounds","minutes","processing_request"],"additionalProperties":false}},"required":["id","input"]}},
+        {"name":"project-runs","description":"Read saved search evidence and exploration rounds, with no provider credentials or private transport state.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"before":{"type":"string"}},"required":["id"]}},
+        {"name":"stop-project-run","description":"Owner revokes new exploration work. In-flight cancellation may finish later; saved evidence is retained.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
+        {"name":"resume-project-run","description":"Resume a paused exploration under its original input, deadline and round limit; grants no fresh budget.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
+        {"name":"preprints","description":"Read immutable author-published preprints. Publication does not establish acceptance, ownership or proof verification; a new release requires the owner's browser rights confirmation.","inputSchema":{"type":"object","properties":{"before":{"type":"string"}}}},
+        {"name":"preprint-release-candidates","description":"Inspect exact private resource/artifact/file versions for one existing release flow. Build workspace_artifacts with artifact,title,explicit kind,file_version,file_sha256,rights. Manuscript is an explicit complete-source classification. Final release/selection requires the owner's browser cookie and explicit rights; bearer AI cannot finalize.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"before":{"type":"string"}},"required":["id"]}},
+        {"name":"preprint-preparation","description":"Read exact frozen source-first preparation and current eligible flag. Selection is independent of archive consent and is not proof admission. Source ZIP URL preserves originals after withdrawal.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"preprint-progress","description":"Read original-version external Lean4Human progress with native response bytes and actual proof/run/PR/author links. Receiver public reports have no Mathesis kernel receipt, proof admission or credit.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"project-progress","description":"Read authorized project's original public-release external progress, retaining old version ownership.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"preprint-archive","description":"Read the exact author-consented permanent archive descriptor and independently verified version/concept DOI, or null when absent. Public release and processing rights do not imply archive consent.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"prepare-preprint-archive","description":"Inspect a public release archive package under existing project read access. Supply manuscript_resources as exact resource@version pins of public manuscript text. This does not authorize permanent archiving; only the owner in a browser cookie session can confirm it.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object","properties":{"manuscript_resources":{"type":"array","items":{"type":"string"}}},"required":["manuscript_resources"],"additionalProperties":false}},"required":["id","input"]}},
+        {"name":"preprint","description":"Read one exact public preprint version, license, selected resources, public timestamp and content fingerprint.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}
+    ]).as_array().unwrap().iter().cloned());
     common
 }
 
@@ -205,6 +235,33 @@ fn call(client: &Client, name: &str, args: &Value) -> Result<Value, String> {
         "revoke-binding" => client.revoke_binding(required("id")?,required("key")?,required("reason")?),
         "contribute-binding" => client.contribute_binding(required("id")?,required("key")?,&args["contribution"]),
         "challenge-binding" => client.challenge_binding(required("id")?,required("key")?,&args["challenge"]),
+        "projects"=>client.projects(args["before"].as_str()),
+        "new-project"=>client.new_project(args),
+        "project"=>client.project(required("id")?),
+        "workspace-history"=>client.workspace_history(required("id")?,args["before"].as_str()),
+        "workspace-artifact"=>client.workspace_artifact(required("id")?,required("artifact")?),
+        "workspace-file"=>client.workspace_file(required("id")?,required("artifact")?),
+        "workspace-context"=>client.workspace_context(required("id")?),
+        "workspace-snapshots"=>client.workspace_snapshots(required("id")?,args["before"].as_str()),
+        "workspace-contribute"=>client.workspace_command(required("id")?,"artifacts",&args["input"]),
+        "workspace-commit"=>client.workspace_command(required("id")?,"snapshots",&args["input"]),
+        "workspace-run"=>client.workspace_command(required("id")?,"runs",&args["input"]),
+        "edit-project"=>client.edit_project(required("id")?,&args["input"]),
+        "project-resource"=>client.project_resource(required("id")?,&args["input"]),
+        "project-member"=>client.project_member(required("id")?,required("person")?,&args["input"]),
+        "project-repository"=>client.project_repository(required("id")?,&args["input"]),
+        "explore-project"=>client.explore_project(required("id")?,&args["input"]),
+        "project-runs"=>client.project_runs(required("id")?,args["before"].as_str()),
+        "stop-project-run"=>client.project_run_control(required("id")?,required("run")?,false),
+        "resume-project-run"=>client.project_run_control(required("id")?,required("run")?,true),
+        "preprints"=>client.preprints(args["before"].as_str()),
+        "preprint-release-candidates"=>client.preprint_release_candidates(required("id")?,args["before"].as_str()),
+        "preprint-preparation"=>client.preprint_preparation(required("id")?),
+        "preprint-progress"=>client.preprint_external_progress(required("id")?),
+        "project-progress"=>client.project_external_progress(required("id")?),
+        "preprint-archive"=>client.preprint_archive(required("id")?),
+        "prepare-preprint-archive"=>client.prepare_preprint_archive(required("id")?,&args["input"]),
+        "preprint"=>client.preprint(required("id")?),
         "research" => client.research(required("id")?),
         "adopt-research" => client.adopt_research(required("id")?, &args["obligation"]),
         "stop-research" => client.stop_research(required("id")?, required("key")?, required("reason")?),
@@ -318,4 +375,20 @@ pub fn serve(client: &Client) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod preprint_archive_tests {
+    #[test]
+    fn machine_tools_offer_inspection_without_an_author_confirmation_operation() {
+        let tools = super::tools();
+        let rows = tools.as_array().unwrap();
+        assert!(rows.iter().any(|t| t["name"] == "preprint-archive"));
+        assert!(rows.iter().any(|t| t["name"] == "prepare-preprint-archive"));
+        assert!(!rows.iter().any(|t| {
+            t["name"]
+                .as_str()
+                .is_some_and(|n| n.contains("confirm") && n.contains("archive"))
+        }));
+    }
 }

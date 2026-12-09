@@ -5,6 +5,7 @@ mod collected_problem_intake;
 mod collected_problems;
 mod collected_proofs;
 mod explanations;
+mod exploration;
 mod knowledge;
 mod library_binding;
 mod manuscripts;
@@ -12,12 +13,14 @@ mod materials;
 mod paper_research;
 mod preparation;
 mod prepared_targets;
+mod preprint_archive;
 mod problem_library;
 mod removal;
 mod research;
 mod research_graph;
 mod shared_requests;
 mod source_readings;
+mod workspace;
 
 use chrono::Datelike;
 

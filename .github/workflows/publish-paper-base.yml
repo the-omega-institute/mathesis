@@ -1,0 +1,117 @@
+name: Publish paper proof base
+
+on: workflow_dispatch
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: publish-paper-base
+  cancel-in-progress: false
+
+jobs:
+  gate:
+    name: Require merged source and successful push CI
+    if: github.repository == 'the-omega-institute/mathesis' && github.ref == 'refs/heads/develop'
+    runs-on: ubuntu-24.04
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq -e --arg sha "$GITHUB_SHA" 'any(.[]; .base.ref == "develop" and
+              .merged_at != null and .merge_commit_sha == $sha)' >/dev/null
+          gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=develop&event=push&head_sha=$GITHUB_SHA&per_page=1" |
+            jq -e --arg sha "$GITHUB_SHA" '.workflow_runs[0] |
+              .head_sha == $sha and .head_branch == "develop" and .event == "push" and
+              .status == "completed" and .conclusion == "success"' >/dev/null
+  publish:
+    name: Cold build, verify and publish Linux amd64
+    needs: gate
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      PACKAGE: ghcr.io/the-omega-institute/mathesis-paper-base
+      HARNESS: sdk/proof-harness
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Make room for the pinned Mathlib workspace
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+      - name: Prepare the exact paper Mathlib profile
+        run: |
+          set -euo pipefail
+          cargo build --locked --release --manifest-path "$HARNESS/Cargo.toml" --package mathesis-proof-harness
+          "$HARNESS/target/release/mathesis-proof-harness" paper-base-context "$RUNNER_TEMP/base" > "$RUNNER_TEMP/inputs.json"
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f
+      - name: Build the foundation with an empty cache
+        run: |
+          set -euo pipefail
+          interface=$(ip -o route show default | awk 'NR == 1 { print $5 }')
+          rx_counter="/sys/class/net/$interface/statistics/rx_bytes"
+          rx_start=$(cat "$rx_counter")
+          started=$SECONDS
+          docker buildx build --load --pull --no-cache --platform linux/amd64 \
+            --provenance=false --sbom=false --progress plain \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$GITHUB_SHA" \
+            --label "org.mathesis.paper-base.inputs=$(sha256sum "$RUNNER_TEMP/inputs.json" | cut -d' ' -f1)" \
+            -f "$HARNESS/templates/Dockerfile" -t "$PACKAGE:$GITHUB_SHA" "$RUNNER_TEMP/base"
+          seconds=$((SECONDS - started))
+          ingress=$(( $(cat "$rx_counter") - rx_start ))
+          mkdir "$RUNNER_TEMP/receipt"
+          jq -n --argjson seconds "$seconds" --argjson ingress "$ingress" \
+            '{seconds: $seconds, runner_ingress_bytes: $ingress}' > "$RUNNER_TEMP/receipt/cold-build.json"
+          printf 'Cold Mathlib foundation build took %s seconds with %s runner ingress bytes.\n' \
+            "$seconds" "$ingress" >> "$GITHUB_STEP_SUMMARY"
+      - name: Configure the proof sandbox on the disposable runner
+        run: bash "$HARNESS/templates/configure-sandbox.sh"
+      - name: Exercise the offline proof checker
+        run: |
+          set -euo pipefail
+          mkdir -m 0777 "$RUNNER_TEMP/scratch"
+          docker run --rm --platform linux/amd64 --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined \
+            --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+            --mount "type=bind,source=$RUNNER_TEMP/scratch,target=/scratch" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/$HARNESS/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
+            --env TMPDIR=/scratch "$PACKAGE:$GITHUB_SHA" paper-self-test /opt/lean-workspace
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+      - name: Publish and verify the immutable manifest
+        run: |
+          set -euo pipefail
+          tag="$PACKAGE:$GITHUB_SHA"
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$tag")" = linux/amd64
+          docker push --platform linux/amd64 "$tag" | tee "$RUNNER_TEMP/push.log"
+          digest=$(awk '$2 == "digest:" { print $3 }' "$RUNNER_TEMP/push.log")
+          [[ "$digest" =~ ^sha256:[a-f0-9]{64}$ ]]
+          image="$PACKAGE@$digest"
+          docker buildx imagetools inspect --raw "$image" > "$RUNNER_TEMP/manifest.json"
+          test "sha256:$(sha256sum "$RUNNER_TEMP/manifest.json" | cut -d' ' -f1)" = "$digest"
+          layer_bytes=$(jq -er '[.layers[].size] | add' "$RUNNER_TEMP/manifest.json")
+          jq -n --slurpfile inputs "$RUNNER_TEMP/inputs.json" --arg image "$image" \
+            '{inputs: $inputs[0], image: $image}' > "$RUNNER_TEMP/receipt/paper-base-image.json"
+          jq -n --arg source "$GITHUB_SHA" --arg run "$GITHUB_RUN_ID" --arg attempt "$GITHUB_RUN_ATTEMPT" \
+            --argjson layer_bytes "$layer_bytes" \
+            '{source_commit: $source, workflow_run: $run, workflow_attempt: $attempt, compressed_layer_bytes: $layer_bytes}' \
+            > "$RUNNER_TEMP/receipt/publication.json"
+          printf 'Published %s with %s compressed layer bytes.\n' "$image" "$layer_bytes" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: mathesis-paper-base-${{ github.sha }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/receipt/
+          if-no-files-found: error
+          retention-days: 90

@@ -1,6 +1,7 @@
 //! Read-only feedback for a fork commit, before a contribution PR exists.
 use super::{
-    Environment, Request, Result, Tree, check_environment_files, read_registry, submission_shard,
+    Environment, Request, Result, Tree, UpstreamMode, check_workspace_files, file_digests, install,
+    proof_foundation, read_registry, select_upstream, submission_shard, upstream,
 };
 use mathesis_verifier::Checker;
 use serde::{Deserialize, Serialize};
@@ -9,6 +10,9 @@ use std::{collections::BTreeMap, path::Path};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
+    upstream_mode: UpstreamMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) upstream: Option<upstream::Selection>,
     verification: Request,
     environment: Environment,
     environment_files: BTreeMap<String, String>,
@@ -31,7 +35,7 @@ pub fn input(
     }
     let ancestor = crate::merge_base(repo, base_revision, head_revision)?;
     let original = Tree::read(repo, &ancestor)?;
-    let shard = submission_shard(
+    let mut shard = submission_shard(
         &base,
         base_revision,
         &original,
@@ -40,20 +44,39 @@ pub fn input(
         registry,
         false,
     )?;
+    select_upstream(&mut shard, None, upstream::resolve)?;
     Ok(Input {
+        upstream_mode: shard.upstream_mode.ok_or("missing fork upstream mode")?,
+        upstream: shard.upstream,
         verification: shard.verification,
         environment: shard.environment,
         environment_files: shard.environment_files,
     })
 }
 
+impl Input {
+    pub(super) fn foundation(&self) -> Result<install::Foundation> {
+        let foundation = proof_foundation(
+            &self.verification,
+            &self.environment,
+            Some(self.upstream_mode),
+            self.upstream.as_ref(),
+        )?;
+        if file_digests(&foundation.files) != self.environment_files {
+            return Err("fork proof environment differs from the selected foundation".into());
+        }
+        Ok(foundation)
+    }
+}
+
 pub async fn verify(input: &Input, checker: &Checker) -> Result<()> {
-    check_environment_files(
+    input.foundation()?;
+    check_workspace_files(
         &checker.workspace,
         &input.environment,
         &input.environment_files,
     )?;
-    let (receipt, comparison) =
+    let (receipt, comparison, _) =
         crate::verify_project(&input.verification, &input.environment, checker).await;
     if !crate::proof_receipt_matches(
         &input.verification,

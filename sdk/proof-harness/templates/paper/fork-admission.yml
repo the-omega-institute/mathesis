@@ -19,6 +19,48 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  initial:
+    name: Inspect publication registry
+    if: >-
+      github.event_name == 'push' && !github.event.repository.fork && !github.event.deleted &&
+      github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    outputs:
+      preparation: ${{ steps.registry.outputs.preparation }}
+    steps:
+      - id: registry
+        name: Identify a generated publication awaiting source review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+          CREATED: ${{ github.event.created }}
+        run: |
+          set -euo pipefail
+          # All reads are bound to the event's commits. An unavailable or ambiguous
+          # input retains the full verification job.
+          registry() {
+            gh api "repos/$GITHUB_REPOSITORY/contents/lean/targets.json?ref=$1" -H 'Accept: application/vnd.github.raw+json'
+          }
+          if ! registry "$GITHUB_SHA" > "$RUNNER_TEMP/current.json" ||
+             ! jq -e '.targets == {} or ([.targets[].state] == ["preparing"])' "$RUNNER_TEMP/current.json" >/dev/null; then
+            exit 0
+          fi
+          if ! gh api "repos/$GITHUB_REPOSITORY" > "$RUNNER_TEMP/repository.json" ||
+             ! gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA?per_page=100" > "$RUNNER_TEMP/commit.json"; then
+            exit 0
+          fi
+          echo null > "$RUNNER_TEMP/previous.json"
+          if [[ "$CREATED" != true ]] && ! registry "$BEFORE" > "$RUNNER_TEMP/previous.json"; then
+            exit 0
+          fi
+          preparation=$(jq -nr --slurpfile current "$RUNNER_TEMP/current.json" --slurpfile previous "$RUNNER_TEMP/previous.json" \
+            --slurpfile repo "$RUNNER_TEMP/repository.json" --slurpfile commit "$RUNNER_TEMP/commit.json" \
+            --slurpfile event "$GITHUB_EVENT_PATH" '
+              __PUBLICATION_FILTER__
+              initial_publication($current[0]; $previous[0]; $repo[0]; $commit[0]; $event[0]; "__HARNESS_REVISION__")') || exit 0
+          echo "preparation=$preparation" >> "$GITHUB_OUTPUT"
   admission:
     name: Fork proof admission
     if: >-
@@ -31,6 +73,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       admitted: ${{ steps.gate.outputs.admitted }}
+      upstream_binding: ${{ steps.gate.outputs.upstream_binding }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -57,12 +100,13 @@ jobs:
           ADMITTED: ${{ steps.gate.outputs.admitted }}
           DETAIL: ${{ steps.gate.outputs.detail }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          UPSTREAM_BINDING: ${{ steps.gate.outputs.upstream_binding }}
           CHECK_BINDING: paper-proof:${{ github.event.pull_request.number }}:${{ github.event.pull_request.base.sha }}:${{ github.event.pull_request.head.sha }}:${{ github.run_id }}:${{ github.run_attempt }}
         run: |
           set -euo pipefail
           conclusion=action_required
           if [ "$ADMITTED" = true ]; then conclusion=success; fi
-          jq -n --arg head "$HEAD_SHA" --arg binding "$CHECK_BINDING" --arg conclusion "$conclusion" \
+          jq -n --arg head "$HEAD_SHA" --arg binding "${CHECK_BINDING}${UPSTREAM_BINDING:+:$UPSTREAM_BINDING}" --arg conclusion "$conclusion" \
             --arg detail "${DETAIL:-The fork precheck could not be read. Open the admission run for the error.}" \
             --arg url "https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             '{name:"Fork proof precheck",external_id:$binding,head_sha:$head,status:"completed",conclusion:$conclusion,details_url:$url,output:{title:"Fork proof admission",summary:$detail}}' | \
@@ -70,9 +114,12 @@ jobs:
           test "$ADMITTED" = true
   check:
     name: Paper contribution checks
-    needs: admission
+    needs: [initial, admission]
+    env:
+      FORK_PROOF_ADMITTED: ${{ needs.admission.outputs.admitted }}
+      FORK_UPSTREAM_BINDING: ${{ needs.admission.outputs.upstream_binding }}
     if: >-
-      !cancelled() &&
+      !cancelled() && !(needs.initial.result == 'success' && needs.initial.outputs.preparation == 'true') &&
       ((github.event_name == 'pull_request_target' && !github.event.pull_request.draft &&
       ((github.event.pull_request.head.repo.id == github.event.pull_request.base.repo.id && github.event.action != 'edited') ||
       (needs.admission.result == 'success' && needs.admission.outputs.admitted == 'true'))) ||

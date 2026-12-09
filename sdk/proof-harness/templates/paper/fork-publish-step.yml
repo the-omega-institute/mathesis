@@ -1,12 +1,35 @@
       - name: Select a run that produced paper evidence
         id: origin
-        if: github.event_name == 'workflow_run'
+        if: github.event_name != 'workflow_dispatch'
         env:
           GH_TOKEN: ${{ github.token }}
           ORIGIN_RUN: ${{ github.event.workflow_run.id }}
           ORIGIN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          ORIGIN_EVENT: ${{ github.event.workflow_run.event }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           set -euo pipefail
-          produced=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/$ORIGIN_ATTEMPT/jobs?per_page=100" \
-            --jq 'any(.jobs[]; .name == "Paper contribution checks" and .conclusion == "success" and any(.steps[]; .name == "Preserve actual inputs and receipts" and .conclusion == "success"))')
+          if [[ "$GITHUB_EVENT_NAME" == pull_request_target ]]; then
+            # A short, complete file list can rule out a merged proof. Delegate
+            # large or incomplete lists to the publisher's usual pagination.
+            produced=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" |
+              jq -r 'if type == "array" and length > 0 and length < 100 and
+                        all(.[]; (.filename | type) == "string")
+                     then any(.[]; (.filename | startswith("lean/proofs/")) or
+                                   ((.previous_filename // "") | startswith("lean/proofs/")))
+                     else true end')
+            echo "produced=$produced" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          case "$ORIGIN_EVENT" in
+            pull_request_target) evidence_step='Check the exact proof in the offline sandbox' ;;
+            push|workflow_dispatch) evidence_step='Extract target statements for maintenance validation' ;;
+            *) exit 1 ;;
+          esac
+          # A completed run can reach this workflow before GitHub finishes indexing
+          # its steps. Skip only when the original job or a required step was skipped.
+          produced=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$ORIGIN_RUN/attempts/$ORIGIN_ATTEMPT/jobs?per_page=100" |
+            jq -r --arg step "$evidence_step" '
+              __RECEIPT_FILTER__
+              needs_receipt_publisher($step)')
           echo "produced=$produced" >> "$GITHUB_OUTPUT"

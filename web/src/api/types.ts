@@ -344,6 +344,7 @@ export type SendFeedback = {
 
 export type Role = 'editor' | 'endorser' | 'reviewer' | 'admin';
 export type Person = {
+  github?: { id: number; login: string; verified_at: string };
   id: string;
   display_name: string;
   email?: string;
@@ -506,6 +507,12 @@ export type SubmissionStatus =
 export type AnalysisVisibility = 'undecided' | 'public' | 'private';
 
 export type Submission = {
+  repository_access?: {
+    generation: number;
+    maintainers: string[];
+    bindings: Record<string, { id: number; login: string; verified_at: string }>;
+    history: { id: number; login: string; verified_at: string }[];
+  };
   removed_from_work_at?: string;
   intake?: { confirmed_request: string | null };
   purpose?: 'publication' | 'review_only';

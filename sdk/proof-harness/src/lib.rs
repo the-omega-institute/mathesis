@@ -8,6 +8,17 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 pub type Result<T> = std::result::Result<T, String>;
+const CI_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(6 * 60 * 60);
+
+/// Checker used in the disposable proof CI job.
+pub fn ci_checker(workspace: &Path) -> Checker {
+    Checker {
+        workspace: workspace.to_owned(),
+        scratch: std::env::temp_dir(),
+        timeout: CI_TIMEOUT,
+    }
+}
+
 const CAP: usize = 12 * 1024 * 1024;
 pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
@@ -117,6 +128,8 @@ pub struct ContributionReceipt {
     pub receipt: Receipt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub comparison: Option<kernel::KernelCheck>,
+    #[serde(skip)]
+    pub failure_log: Option<Vec<u8>>,
 }
 
 fn sha(s: &str) -> bool {
@@ -580,7 +593,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         return Err("prepared environment differs from the admitted target environment".into());
     }
     check_environment_files(&checker.workspace, &shard.environment_files)?;
-    let (receipt, comparison) =
+    let (receipt, comparison, failure_log) =
         verify_project(&shard.verification, &shard.environment, checker).await;
     Ok(ContributionReceipt {
         schema: SCHEMA.into(),
@@ -590,6 +603,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         input_digest: shard.input_digest.clone(),
         receipt,
         comparison,
+        failure_log,
     })
 }
 
@@ -597,21 +611,26 @@ async fn verify_project(
     verification: &Request,
     environment: &Environment,
     checker: &Checker,
-) -> (Receipt, Option<kernel::KernelCheck>) {
+) -> (Receipt, Option<kernel::KernelCheck>, Option<Vec<u8>>) {
     let start = std::time::Instant::now();
-    let (receipt, comparison) = match kernel::check_project(
+    match kernel::check_project(
         verification,
         environment,
         &checker.workspace,
         &checker.scratch,
+        checker.timeout.min(CI_TIMEOUT),
     )
     .await
     {
-        Ok(comparison) => (checker.verify(verification).await, Some(comparison)),
-        Err(reason) => (
+        Ok(comparison) => (
+            checker.verify_with_limit(verification, CI_TIMEOUT).await,
+            Some(comparison),
+            None,
+        ),
+        Err(failure) => (
             Receipt {
                 verdict: Verdict::Rejected,
-                reason,
+                reason: failure.reason,
                 target_digest: verification.target_digest.clone(),
                 solution_digest: solution_digest(&verification.solution, &verification.modules),
                 toolchain: environment.label(),
@@ -622,9 +641,9 @@ async fn verify_project(
                 library_use: None,
             },
             None,
+            failure.report,
         ),
-    };
-    (receipt, comparison)
+    }
 }
 
 pub fn aggregate(plan: &Plan, receipts: &[ContributionReceipt]) -> Result<()> {
@@ -866,11 +885,10 @@ async fn elaborate_project(
                 .arg(input.with_extension("olean"))
                 .arg(input)
                 .kill_on_drop(true);
-            let output =
-                tokio::time::timeout(std::time::Duration::from_secs(300), command.output())
-                    .await
-                    .map_err(|_| "target elaboration deadline exceeded")?
-                    .map_err(|e| e.to_string())?;
+            let output = tokio::time::timeout(CI_TIMEOUT, command.output())
+                .await
+                .map_err(|_| "target elaboration deadline exceeded")?
+                .map_err(|e| e.to_string())?;
             if !output.status.success() {
                 let mut log = output.stdout;
                 log.extend(output.stderr);
@@ -921,11 +939,7 @@ async fn elaborate_project(
 /// problem identity or contribution record. A missing compiler is a failure.
 pub async fn self_test(workspace: &Path) -> Result<()> {
     mathesis_verifier::workspace_ready(workspace)?;
-    let checker = Checker {
-        workspace: workspace.into(),
-        scratch: std::env::temp_dir(),
-        timeout: std::time::Duration::from_secs(1200),
-    };
+    let checker = ci_checker(workspace);
     let environment = Environment::read(workspace)?;
     let statements = tempfile::tempdir_in(&checker.scratch).map_err(|e| e.to_string())?;
     let locks: BTreeMap<String, String> = ENVIRONMENT_FILES
@@ -1013,7 +1027,9 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             continue;
         }
         checked?;
-        let receipt = checker.verify(&shard.verification).await;
+        let receipt = checker
+            .verify_with_limit(&shard.verification, CI_TIMEOUT)
+            .await;
         if receipt.verdict != expected {
             return Err(format!(
                 "real Lean sandbox self-check failed: {}",

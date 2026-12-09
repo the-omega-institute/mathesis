@@ -206,6 +206,10 @@ jobs:
             [ -f "$package/Cargo.toml" ] || continue
             (cd "$package" && cargo clippy --locked --workspace --all-targets -- -D warnings)
           done
+      - name: Check generated publication selection
+        run: jq -ne -L sdk/proof-harness/templates/paper -f sdk/proof-harness/tests/publication.jq
+      - name: Test paper Release cache staging
+        run: python3 -B -m unittest discover -s sdk/proof-harness/tests -p test_release_cache.py
       - name: Test every SDK package
         run: |
           set -euo pipefail
@@ -284,7 +288,7 @@ jobs:
     runs-on: ubuntu-24.04
     # A run whose Lean base inputs have no published image yet compiles the
     # prepared library itself; every later run reuses the published base.
-    timeout-minutes: 240
+    timeout-minutes: 360
     permissions:
       contents: read
       packages: read

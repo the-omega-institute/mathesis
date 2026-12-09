@@ -46,6 +46,9 @@ export function HomePage() {
             )}
           </p>
           <p className="home-primary-action">
+            <Link className="button home-submit" to={{ kind: 'explore' }}>
+              {t('Explore a question')}
+            </Link>{' '}
             <Link className="button home-submit" to={{ kind: 'submit' }}>
               {t('Submit a paper')}
             </Link>

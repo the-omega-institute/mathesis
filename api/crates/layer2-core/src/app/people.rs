@@ -7,6 +7,29 @@ use crate::{
 };
 
 impl App {
+    /// Authentication-composition only; no interface accepts a claimed GitHub ID.
+    pub async fn bind_verified_github(
+        &self,
+        identity: &VerifiedIdentity,
+        github: crate::model::GithubIdentity,
+    ) -> CoreResult<()> {
+        if github.id == 0
+            || github.id > i64::MAX as u64
+            || github.login.is_empty()
+            || github.login.len() > 100
+            || !github
+                .login
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-[]".contains(&b))
+        {
+            return Err(CoreError::invalid("invalid verified GitHub identity"));
+        }
+        self.ports
+            .people
+            .bind_verified_github(&identity.subject, &github)
+            .await
+    }
+
     /// Record a completed sign-in and return the person.
     pub async fn sign_in(&self, identity: &VerifiedIdentity) -> CoreResult<Person> {
         let now = self.ports.clock.now();

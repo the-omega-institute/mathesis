@@ -31,3 +31,13 @@ Zenodo key `source.archive`, including single-file TeX or PDF intake. Historical
 ZIP source keys remain supported. File selection requires one matching source
 candidate, and the downloaded length and SHA-256 must match the accepted source
 blob exactly; the neutral archive name establishes no format or proof claim.
+
+Independent preprints use a separate `mathesis.preprint-archive-input.v1` descriptor
+and `preprint-permanent-archive-2026-12-09` owner-cookie consent; they do not pass
+or relax the accepted-paper gate above. The optional HTTPS
+`WISHPOOL_PREPRINT_ARCHIVE_INDEX_URL` reads Catalog's separate
+`mathesis.preprint-archive-index.v1`. The same read-only registry verification port
+independently checks exact metadata, concept/version and all files including both
+manifests. Per-paper CAS preserves a single concept lineage and set-once citations;
+no accepted-record identity, archive index schema or publication/credit authority
+changes. See `docs/EXPLORATION_AND_PREPRINT.md`.

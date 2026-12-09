@@ -253,10 +253,25 @@ async fn callback(
                 return Err(error);
             }
         }
+        let github = if let Some(token) = delegated.as_ref().map(|d| d.access_token.as_str()) {
+            client.connected_github(token).await
+        } else {
+            None
+        };
         if let Some(request) = &attempt.donation {
             record_donation(&state, request, &identity, delegated).await?;
         }
-        establish_session(&state, &identity).await
+        let cookie = establish_session(&state, &identity).await?;
+        if let Some(github) = github
+            && state
+                .app
+                .bind_verified_github(&identity, github)
+                .await
+                .is_err()
+        {
+            tracing::warn!("optional GitHub identity binding was not saved");
+        }
+        Ok(cookie)
     }
     .await;
     match result {

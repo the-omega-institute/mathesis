@@ -13,6 +13,8 @@ mod bindings;
 mod collected_explanations;
 mod error_reports;
 mod explanations;
+mod exploration;
+mod exploration_workspace;
 mod feedback;
 mod knowledge;
 mod knowledge_mapping;
@@ -50,6 +52,7 @@ pub use mathesis_core::ports::{JobLease, LeasedJob};
 /// The stored form of a job kind: `compile` or `stage:<stage>`.
 pub fn kind_key(kind: JobKind) -> String {
     match kind {
+        JobKind::Exploration => "exploration".into(),
         JobKind::CollectedFormalization => "collected_formalization".into(),
         JobKind::CollectedExplanation => "collected_explanation".into(),
         JobKind::CollectedProblemTarget => "collected_problem_target".into(),
@@ -76,6 +79,9 @@ pub fn kind_key(kind: JobKind) -> String {
 }
 
 pub fn parse_kind_key(key: &str) -> Option<JobKind> {
+    if key == "exploration" {
+        return Some(JobKind::Exploration);
+    }
     if key == "collected_formalization" {
         return Some(JobKind::CollectedFormalization);
     }
@@ -406,3 +412,5 @@ mod defer_tests {
 }
 
 mod computation;
+
+pub(crate) mod lean4human_results;

@@ -48,6 +48,8 @@ theorem wishpool_solution : wishpool_target_prop := by
   sorry
 ```
 
+Proofs use Mathlib by default. To enable trureturing for your proof, put `-- trureturing-ref: dev` on the first line of `Solution.lean`. You can replace `dev` with an official branch, tag or full commit. Import the modules you need from that revision of trureturing or its locked dependencies in your solution or helpers. The fork precheck fixes the commit for formal verification. The run's `plan.json` and `proof-output/receipt.json` record the upstream revision and any packages and declarations used by your proof.
+
 For a disproof, declare `wishpool_disproof : ¬ wishpool_target_prop` instead.
 Helpers belong under `lean/proofs/TARGET_ID/Modules/`; a helper at
 `Modules/Helpers/Bounds.lean` is imported as `Helpers.Bounds`. Submit one target

@@ -197,3 +197,106 @@ For both source libraries together, use `propositions-export` and
 identities and distinguishes `formalize`, `solve` and `reference` tasks. It returns
 `propositions` rather than `targets`. Closed/refuted problems keep their source
 history as reference records; similarity never merges original identities.
+
+## Independent exploration and preprints
+
+`new-project` saves one sentence privately. It does not start external AI work.
+Use the returned project revision and a stable request key for explicit execution:
+
+```sh
+mathesis-contribute new-project question.json
+mathesis-contribute project <project-id>
+mathesis-contribute explore-project <project-id> run.json
+mathesis-contribute project-runs <project-id>
+mathesis-contribute stop-project-run <project-id> <run-id>
+mathesis-contribute resume-project-run <project-id> <run-id>
+mathesis-contribute preprints
+mathesis-contribute preprint <release-id>
+```
+
+`question.json`: `{"seed":"Can every finite connected graph be two-colored?"}`.
+`run.json` includes `revision`, `request_key`, `rounds` (1–5), `minutes` (1–60)
+and `processing_request: "ai-review-request-2026-10-29"`. The owner authorizes
+platform-funded work; media remains inventory-only. Round/time bounds are not
+actual token or currency receipts. Continuation preserves previous result provenance.
+
+`edit-project`, `project-resource`, `project-member`, `project-repository` and
+`paper-repository-access` project the same API inputs and owner/member rules.
+The same names are MCP tools. A desired repository plan does not establish that
+GitHub applied a grant. Public preprint release requires the owner's browser
+rights/license confirmation; machine bearer credentials do not publish releases.
+See [OpenAPI](../../api/crates/layer1-public/src/openapi.json) for exact bodies.
+
+`preprint-archive <release-id>` reads the separate permanent-archive descriptor,
+or null when the owner has not authorized it. `prepare-preprint-archive
+<release-id> selection.json` inspects a package under the existing project read
+ACL; the JSON contains `manuscript_resources: ["<resource>@<version>"]` for public
+manuscript text. The MCP exposes the same two operations. Bearer clients cannot
+finalize archive consent. The owner uses the browser to inspect authors, selected
+versions/rights/licenses, exact files and digests, then explicitly authorize the
+permanent package. A public preprint, archive authorization and verified version
+DOI are separate states; missing DOI remains pending.
+## Private workspace contributions
+
+Use a stable `request_key` in `new-project` JSON for retry-safe private creation.
+A collaborator or your own AI can append one sentence using its existing NyxID
+identity and project membership, without authorizing execution or publication:
+
+```json
+{"request_key":"compactness-note-0001","text":"This step needs compactness.","context":{"kind":"question","version":1}}
+```
+
+```sh
+mathesis-contribute workspace-contribute PROJECT note.json
+mathesis-contribute workspace-history PROJECT
+mathesis-contribute workspace-artifact PROJECT ARTIFACT
+mathesis-contribute workspace-file PROJECT ARTIFACT
+mathesis-contribute workspace-context PROJECT
+mathesis-contribute workspace-snapshots PROJECT
+mathesis-contribute workspace-commit PROJECT snapshot.json
+mathesis-contribute workspace-run PROJECT execution.json
+```
+
+The same names are MCP tools. `workspace-file` returns checksum-verified bytes as
+`content_base64`; history records preserve the caller, exact context and file
+versions. Optional file input is `file: {path, base_version, content_base64,
+rights}`. Use `base_version: 0` only for a new path; refresh/merge a conflicting
+file instead of replacing its base version automatically. A snapshot command is
+`{request_key, project_revision, artifacts: [exact ids], parent: null | snapshot}`.
+Reuse the exact actor/key/body after a lost response. Public release remains the
+owner's separate browser confirmation. A workspace run takes `{snapshot, exploration: {request_key, revision, rounds,
+minutes, processing_request}}` through the same owner-only domain command as the
+web and API. It provisions a fresh CMA environment, restores the exact selected
+snapshot before research input, and captures selected bytes before cleanup.
+Execution transfers are limited to 100 files, 1 MiB per file and 16 MiB total;
+private storage retains its larger quotas. Follow `run.workspace` for actual
+waiting, running, captured, partial or failed status and checkpoint/gap details.
+A checkpoint preserves selected files, not hidden conversation or process memory.
+Provider refusal or replaced credential authority retains the original operation
+and private snapshot. Ordinary project exploration and existing submissions keep
+their original carrier and cleanup behavior.
+
+
+`preprint-release-candidates <project-id> [before]` inspects the original committed
+workspace/file versions alongside existing resources. A teacher's AI can draft the
+ordinary `/projects/{id}/releases` JSON with `workspace_artifacts` entries:
+
+```json
+{"artifact":"<immutable artifact UUID>","title":"Complete manuscript","kind":"manuscript","file_version":2,"file_sha256":"<original SHA-256>","rights":"permitted"}
+```
+
+Choose `kind` explicitly; a note is not automatically a manuscript. File rights
+must match the stored original. Text/link entries use null file pins and explicit
+rights. The owner finalizes the selected release in the browser, with ordered
+authors, public license and rights confirmation; a bearer or registered agent has
+no finalization authority. Private save/history reads do not publish or start a model.
+
+`preprint-preparation <release-id>` reads the exact source-first package and current
+eligibility, independently of permanent-archive consent. The returned ZIP URL keeps
+original selected source available after eligibility withdrawal. The owner's browser
+selects five exact original context passages for the existing source-first harness;
+mechanical ranges are not a completeness or proof audit. `preprint-progress
+<release-id>` and `project-progress <project-id>` read original-version external
+Lean4Human progress. Native proof/run/PR/author links are receiver public reports;
+these reads create no Mathesis proof, admission, points or model work. Matching MCP
+tools expose the same reads.

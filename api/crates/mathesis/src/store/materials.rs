@@ -5,9 +5,10 @@ use futures::TryStreamExt;
 use mathesis_core::{
     CoreError, CoreResult,
     model::{
-        BlobRef, MaterialsSidecar, PREPARED_TARGETS_MAX_ENTRIES, PaperTargetsSnapshot,
-        PreparedPaperTarget, PreparedTargetsSnapshot, RequestDiscussionComment,
-        SharedFormalizationRequest, SharedRequestsSnapshot, SourceReadingCache,
+        BlobRef, Lean4HumanResults, MaterialsSidecar, PREPARED_TARGETS_MAX_ENTRIES,
+        PaperTargetsSnapshot, PreparedPaperTarget, PreparedTargetsSnapshot,
+        RequestDiscussionComment, SharedFormalizationRequest, SharedRequestsSnapshot,
+        SourceReadingCache,
     },
     ports::{BlobStore, Listing, MaterialsStore},
 };
@@ -174,6 +175,108 @@ impl MongoStore {
 
 #[async_trait]
 impl MaterialsStore for MongoStore {
+    async fn load_lean4human_results(&self) -> CoreResult<Lean4HumanResults> {
+        let Some(doc) = self
+            .raw(COLLECTION)
+            .find_one(doc! {"_id":"lean4human-results"})
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(Lean4HumanResults::default());
+        };
+        let header: ExternalResultsHeader = from_document(doc)?;
+        if header.storage_format != "lean4human-results-gridfs-json-v1"
+            || header.snapshot.bytes > 128 * 1024 * 1024
+        {
+            return Err(CoreError::Unavailable(
+                "invalid external result header".into(),
+            ));
+        }
+        let bytes = self
+            .get_blob_with_length(&header.snapshot.id, Some(header.snapshot.bytes))
+            .await?
+            .ok_or_else(|| CoreError::Unavailable("external result snapshot missing".into()))?;
+        if bytes.len() as u64 != header.snapshot.bytes
+            || mathesis_core::model::archive_sha256(&bytes) != header.snapshot.sha256
+        {
+            return Err(CoreError::Unavailable(
+                "external result snapshot checksum differs".into(),
+            ));
+        }
+        let state: Lean4HumanResults = serde_json::from_slice(&bytes)
+            .map_err(|_| CoreError::Unavailable("invalid external result snapshot".into()))?;
+        if state.revision != header.revision {
+            return Err(CoreError::Unavailable(
+                "external result revision differs".into(),
+            ));
+        }
+        Ok(state)
+    }
+    async fn replace_lean4human_results(
+        &self,
+        state: &Lean4HumanResults,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if expected >= i64::MAX as u64 || state.revision != expected + 1 {
+            return Err(CoreError::invalid("invalid external result revision"));
+        }
+        let stale = || CoreError::StaleRevision {
+            kind: "external results",
+            id: "lean4human-results".into(),
+        };
+        let current = self.load_lean4human_results().await?;
+        if current.revision != expected {
+            return Err(stale());
+        }
+        current.validate_successor(state)?;
+        let bytes = serde_json::to_vec(state)
+            .map_err(|_| CoreError::invalid("invalid external result snapshot"))?;
+        if bytes.len() > 128 * 1024 * 1024 {
+            return Err(CoreError::invalid(
+                "external result history exceeds 128 MiB",
+            ));
+        }
+        let blob = BlobStore::put(
+            self,
+            &bytes,
+            "application/vnd.mathesis.external-results+json",
+        )
+        .await?;
+        let mut doc = to_document(&ExternalResultsHeader {
+            revision: state.revision,
+            storage_format: "lean4human-results-gridfs-json-v1".into(),
+            snapshot: blob,
+        })?;
+        doc.insert("_id", "lean4human-results");
+        // Retain all prior GridFS snapshots and uncertain writes for offline collection.
+        if expected == 0 {
+            return self
+                .raw(COLLECTION)
+                .insert_one(doc)
+                .await
+                .map(|_| ())
+                .map_err(|e| {
+                    if is_duplicate_key(&e) {
+                        stale()
+                    } else {
+                        unavailable(e)
+                    }
+                });
+        }
+        let result = self
+            .raw(COLLECTION)
+            .replace_one(
+                doc! {"_id":"lean4human-results","revision":expected as i64},
+                doc,
+            )
+            .await
+            .map_err(unavailable)?;
+        if result.matched_count != 1 {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     async fn source_reading(&self, key: &str) -> CoreResult<Option<SourceReadingCache>> {
         self.raw(COLLECTION)
             .find_one(doc! {"_id":format!("source-reading:{key}")})
@@ -614,4 +717,11 @@ impl MaterialsStore for MongoStore {
         }
         Ok(())
     }
+}
+
+#[derive(Serialize, Deserialize)]
+struct ExternalResultsHeader {
+    revision: u64,
+    storage_format: String,
+    snapshot: BlobRef,
 }

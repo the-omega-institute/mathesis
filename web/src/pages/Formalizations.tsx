@@ -19,44 +19,58 @@ export function FormalizationsPage({
   focus?: string;
   q?: string;
   before?: string;
-  view?: 'list';
+  view?: 'list' | 'graph';
 }) {
   const { route, navigate } = useRouter();
   const selected =
     route.kind === 'formalizations' && (route.request || route.target || route.prepared);
+  const graph = !selected && (view === 'graph' || (!view && !!(focus || msc)));
+  const requests =
+    route.kind === 'formalizations' &&
+    (route.source === 'requests' || !!route.request || !!route.target);
   useEffect(() => {
     if (route.kind === 'research_graph')
-      navigate({ kind: 'formalizations', focus, q, before }, { replace: true });
+      navigate({ kind: 'formalizations', view: 'graph', focus, q, before }, { replace: true });
   }, [route.kind, navigate, focus, q, before]);
   return (
     <div className="page formalizations-page">
       {!selected ? (
         <header className="page-head formalizations-head">
           <div>
-            <h1>{t(view === 'list' ? 'Contribute a Lean proof' : 'Formalizations')}</h1>
-            {view !== 'list' ? (
-              <>
-                <p className="lede">
-                  {t('Explore checked results and contribute a missing proof.')}
-                </p>
-                <p className="formalization-invitation">
-                  <Link className="button" to={{ kind: 'formalizations', view: 'list' }}>
-                    {t('Contribute a Lean proof')}
-                  </Link>
-                </p>
-              </>
-            ) : null}
+            <h1>{t('Formalizations')}</h1>
+            <p className="lede">
+              {t(
+                graph
+                  ? 'Explore checked results and contribute a missing proof.'
+                  : 'Browse precise statements, their prerequisites and the Lean work still to do.',
+              )}
+            </p>
           </div>
         </header>
       ) : null}
-      <FormalizationNav active={view === 'list' ? 'requests' : 'graph'} />
-      {view === 'list' ? (
+      <FormalizationNav active={graph ? 'graph' : 'requests'} />
+      {!graph ? (
         route.kind === 'formalizations' && route.prepared ? (
           <PreparedTargetDetail identity={route.prepared} />
         ) : (
           <>
-            {!selected ? <PreparedTargets initialQuery={q} /> : null}
-            <SharedRequests initialQuery={q} />
+            {!selected ? (
+              <nav className="formalization-sources" aria-label={t('Target sources')}>
+                <Link
+                  to={{ kind: 'formalizations', view: 'list' }}
+                  aria-current={!requests ? 'page' : undefined}
+                >
+                  {t('Paper targets')}
+                </Link>
+                <Link
+                  to={{ kind: 'formalizations', view: 'list', source: 'requests' }}
+                  aria-current={requests ? 'page' : undefined}
+                >
+                  {t('Shared requests')}
+                </Link>
+              </nav>
+            ) : null}
+            {requests ? <SharedRequests initialQuery={q} /> : <PreparedTargets initialQuery={q} />}
           </>
         )
       ) : (

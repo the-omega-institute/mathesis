@@ -232,6 +232,100 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["paper-repository-access", id, file] => match read_json(file) {
+            Ok(body) => print(client.paper_repository_access(id, &body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        ["workspace-history", id] => print(client.workspace_history(id, None)),
+        ["workspace-history", id, before] => print(client.workspace_history(id, Some(before))),
+        ["workspace-artifact", id, artifact] => print(client.workspace_artifact(id, artifact)),
+        ["workspace-file", id, artifact] => print(client.workspace_file(id, artifact)),
+        ["workspace-context", id] => print(client.workspace_context(id)),
+        ["workspace-snapshots", id] => print(client.workspace_snapshots(id, None)),
+        ["workspace-snapshots", id, before] => print(client.workspace_snapshots(id, Some(before))),
+        [
+            command @ ("workspace-contribute" | "workspace-commit" | "workspace-run"),
+            id,
+            file,
+        ] => match read_json(file) {
+            Ok(body) => print(client.workspace_command(
+                id,
+                match *command {
+                    "workspace-contribute" => "artifacts",
+                    "workspace-commit" => "snapshots",
+                    _ => "runs",
+                },
+                &body,
+            )),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        ["projects"] => print(client.projects(None)),
+        ["projects", before] => print(client.projects(Some(before))),
+        ["project", id] => print(client.project(id)),
+        ["project-runs", id] => print(client.project_runs(id, None)),
+        ["project-runs", id, before] => print(client.project_runs(id, Some(before))),
+        ["stop-project-run", id, run] => print(client.project_run_control(id, run, false)),
+        ["resume-project-run", id, run] => print(client.project_run_control(id, run, true)),
+        ["preprint-preparation", id] => print(client.preprint_preparation(id)),
+        ["preprint-progress", id] => print(client.preprint_external_progress(id)),
+        ["project-progress", id] => print(client.project_external_progress(id)),
+        ["preprint-release-candidates", id] => print(client.preprint_release_candidates(id, None)),
+        ["preprint-release-candidates", id, before] => {
+            print(client.preprint_release_candidates(id, Some(before)))
+        }
+        ["preprints"] => print(client.preprints(None)),
+        ["preprints", before] => print(client.preprints(Some(before))),
+        ["preprint-archive", id] => print(client.preprint_archive(id)),
+        ["prepare-preprint-archive", id, file] => match read_json(file) {
+            Ok(body) => print(client.prepare_preprint_archive(id, &body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        ["preprint", id] => print(client.preprint(id)),
+        ["new-project", file] => match read_json(file) {
+            Ok(body) => print(client.new_project(&body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
+        [command, id, file]
+            if [
+                "edit-project",
+                "project-resource",
+                "explore-project",
+                "project-repository",
+            ]
+            .contains(command) =>
+        {
+            match read_json(file) {
+                Ok(body) => print(match *command {
+                    "edit-project" => client.edit_project(id, &body),
+                    "project-resource" => client.project_resource(id, &body),
+                    "project-repository" => client.project_repository(id, &body),
+                    _ => client.explore_project(id, &body),
+                }),
+                Err(e) => {
+                    eprintln!("{e}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        ["project-member", id, person, file] => match read_json(file) {
+            Ok(body) => print(client.project_member(id, person, &body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
         ["research", id] => print(client.research(id)),
         ["stop-research", id, key, reason] => print(client.stop_research(id, key, reason)),
         ["research-attempt-status", id, key, attempt] => {
@@ -604,7 +698,35 @@ mod tests {
                 "confirm-manuscript",
                 "account",
                 "paper-research",
-                "formalization-requests"
+                "formalization-requests",
+                "paper-repository-access",
+                "projects",
+                "new-project",
+                "project",
+                "workspace-history",
+                "workspace-artifact",
+                "workspace-file",
+                "workspace-context",
+                "workspace-snapshots",
+                "workspace-contribute",
+                "workspace-commit",
+                "workspace-run",
+                "edit-project",
+                "project-resource",
+                "project-member",
+                "project-repository",
+                "explore-project",
+                "project-runs",
+                "stop-project-run",
+                "resume-project-run",
+                "preprints",
+                "preprint-release-candidates",
+                "preprint-preparation",
+                "preprint-progress",
+                "project-progress",
+                "preprint-archive",
+                "prepare-preprint-archive",
+                "preprint",
             ]
         );
         assert!(

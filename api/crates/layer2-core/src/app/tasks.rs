@@ -565,6 +565,7 @@ impl App {
     pub async fn reconcile(&self) -> CoreResult<Reconciliation> {
         self.reconcile_attempts().await?;
         self.reconcile_research().await?;
+        self.reconcile_explorations().await?;
         self.reconcile_bindings().await?;
         self.reconcile_feedback().await?;
         self.refresh_dependency_counts().await?;

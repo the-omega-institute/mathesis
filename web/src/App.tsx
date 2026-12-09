@@ -1,3 +1,4 @@
+import { ExplorePage, ProjectPage, PreprintsPage } from './pages/Explore';
 import { t, useLocale } from './i18n/locale';
 import { ResearchProblemPage } from './pages/ResearchProblems';
 import { FeedbackPage } from './pages/Feedback';
@@ -34,6 +35,10 @@ import { texToText } from './lib/texText';
 
 function titleFor(route: Route): string {
   switch (route.kind) {
+    case 'explore':
+      return 'Explore a question';
+    case 'preprints':
+      return 'Preprints';
     case 'subjects':
       return 'Browse by subject';
     case 'subject':
@@ -104,6 +109,10 @@ function titleFor(route: Route): string {
 
 function Page({ route }: { route: Route }) {
   switch (route.kind) {
+    case 'explore':
+      return route.id ? <ProjectPage key={route.id} id={route.id} /> : <ExplorePage />;
+    case 'preprints':
+      return <PreprintsPage key={route.id ?? 'all'} id={route.id} />;
     case 'subjects':
       return <SubjectsPage />;
     case 'subject':

@@ -18,6 +18,10 @@ use url::Url;
 const JWKS_REFRESH_FLOOR: Duration = Duration::from_secs(60);
 const LEEWAY_SECONDS: u64 = 60;
 
+mod proxy;
+pub use proxy::ProxyConfig;
+pub use proxy::is_proxy_request;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Discovery {
     pub issuer: String,
@@ -28,11 +32,13 @@ pub struct Discovery {
 
 pub struct NyxIdClient {
     http: reqwest::Client,
+    provider_base: Url,
     discovery: Discovery,
     client_id: String,
     client_secret: String,
     redirect_uri: String,
     keys: RwLock<KeyCache>,
+    proxy: Option<proxy::ProxyAuthentication>,
 }
 
 struct KeyCache {
@@ -101,6 +107,7 @@ impl NyxIdClient {
             .await?;
         let client = Self {
             http,
+            provider_base: base_url.clone(),
             discovery,
             client_id,
             client_secret,
@@ -109,6 +116,7 @@ impl NyxIdClient {
                 set: JwkSet { keys: vec![] },
                 fetched_at: None,
             }),
+            proxy: None,
         };
         client
             .refresh_keys()
@@ -363,3 +371,45 @@ impl NyxIdClient {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+impl NyxIdClient {
+    /// A connected GitHub service supplies a provider-verified numeric identity.
+    /// Lack of this optional connection never prevents ordinary NyxID sign-in.
+    pub async fn connected_github(
+        &self,
+        access_token: &str,
+    ) -> Option<mathesis_core::model::GithubIdentity> {
+        let url = reqwest::Url::parse(&self.discovery.issuer)
+            .ok()?
+            .join("/api/v1/proxy/s/api-github/user")
+            .ok()?;
+        let client = reqwest::Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(std::time::Duration::from_secs(5))
+            .build()
+            .ok()?;
+        let mut response = client
+            .get(url)
+            .bearer_auth(access_token)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() || response.content_length().is_some_and(|n| n > 65536) {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        while let Some(chunk) = response.chunk().await.ok()? {
+            if bytes.len() + chunk.len() > 65536 {
+                return None;
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+        let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+        Some(mathesis_core::model::GithubIdentity {
+            id: value["id"].as_u64()?,
+            login: value["login"].as_str()?.to_owned(),
+            verified_at: chrono::Utc::now(),
+        })
+    }
+}

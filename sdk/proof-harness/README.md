@@ -59,6 +59,8 @@ Preparation creates `lean/.proof-work/TARGET_ID/`, links the editable
 `lean/proofs/TARGET_ID/Solution.lean` and helper roots, and prints optional local
 Lean commands. Its README and two standards include a copyable AI task, ordinary
 Git/PR steps, exact source-admission requirements and CI failure/credit behavior.
+An authenticated review API can submit the original proposal and independent audit through its repository publication App. The App opens and merges a maintenance PR from the topic repository. The receipt publisher checks GitHub's original default-branch creation, the subsequent source push and its verified commit to identify the same App by numeric account ID. The human review remains in the source audit.
+
 A new solution contains a pending `sorry`; replace it with a
 complete proof. Reruns preserve authored solutions; rerun after adding helper
 roots. Local Lean checking requires the pinned Lean tooling and dependencies

@@ -12,6 +12,7 @@ use std::io::{self, Cursor, Read};
 use std::path::{Component, Path, PathBuf};
 use std::time::Duration;
 use tar::Archive;
+pub mod preprints;
 pub mod source_reading;
 
 pub const GENERATOR_VERSION: &str = "0.1.0";
@@ -143,6 +144,14 @@ fn request_optional_bytes(
     url: &str,
     allow_missing: bool,
 ) -> Result<Option<Vec<u8>>> {
+    request_optional_bytes_cap(client, url, allow_missing, MAX_DOWNLOAD_BYTES)
+}
+fn request_optional_bytes_cap(
+    client: &Client,
+    url: &str,
+    allow_missing: bool,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>> {
     let mut last = String::new();
     for attempt in 0..4u64 {
         let response = client
@@ -152,13 +161,10 @@ fn request_optional_bytes(
         match response {
             Ok(r) if r.status().is_success() => {
                 let mut out = Vec::new();
-                let mut limited = r.take((MAX_DOWNLOAD_BYTES + 1) as u64);
+                let mut limited = r.take((max_bytes + 1) as u64);
                 limited.read_to_end(&mut out)?;
-                if out.len() > MAX_DOWNLOAD_BYTES {
-                    return Err(msg(format!(
-                        "download exceeds {} bytes: {url}",
-                        MAX_DOWNLOAD_BYTES
-                    )));
+                if out.len() > max_bytes {
+                    return Err(msg(format!("download exceeds {} bytes: {url}", max_bytes)));
                 }
                 return Ok(Some(out));
             }
@@ -334,9 +340,9 @@ pub use model::{LeanSource, MscStats, Node, Stats, Work};
 pub(crate) use model::{descriptor_hash, descriptor_url, make_nodes, mapping_file, paper_work};
 #[cfg(test)]
 pub(crate) use model::{repository_name, valid_repo_name};
+pub use render::{SupplementalSources, render, render_with_materials, render_with_sources};
 #[cfg(test)]
 pub(crate) use render::{citation, collect_files};
-pub use render::{render, render_with_materials};
 pub(crate) use snapshot::atomic_replace_dir;
 pub(crate) use snapshot::safe_component;
 pub(crate) use snapshot::work_dir_name;

@@ -58,7 +58,10 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   Reuse §12's compiler receipt only as corroboration after comparison passes.
   Run candidate Lean in a disposable, unprivileged, offline container
   with no credentials, read-only inputs/root, dropped capabilities, resource
-  bounds and a deadline. A catalog check or skipped job is not proof acceptance.
+  bounds and a deadline. Hosted CI allows up to 360 minutes per job, including
+  environment setup, proof verification and receipt upload. The Comparator,
+  compiler and target elaboration can each use the time available in that job.
+  A catalog check or skipped job is not proof acceptance.
 - Receipts bind the actual PR author from the GitHub event, base/head revisions,
   target, solution/helpers, dependency locks, checker revision and independent
   result. Require every expected receipt and reject absent, stale, mismatched
@@ -66,6 +69,12 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   and shared-library admission are separate events.
 - Maintenance PRs are separate from proof PRs and require maintainer review.
   They elaborate target statements but issue no proof receipt or credit.
+  For a generated paper, the opted-in verifier recognizes the empty template
+  copy, its first frozen-source binding and its first preparing registration
+  by the push commits, registry and changed files. These pushes produce no
+  admission or elaboration receipt. The final maintenance PR and the admitted
+  default-branch revision run their own pinned checks. A changed foundation,
+  ambiguous transition or manual recovery takes the ordinary verification path.
   Protect registry/environment/workflow rules in the intake repository. The
   intake workflow does not replace Mathesis or the shared library's CI.
   A maintainer may dispatch the intake proof workflow on a same-repository PR
