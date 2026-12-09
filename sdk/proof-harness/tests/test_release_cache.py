@@ -57,7 +57,7 @@ class ReleaseCacheTests(unittest.TestCase):
                 entry.size = len(content)
                 bundle.addfile(entry, io.BytesIO(content))
         cache.prepare(self.image)
-        self.latest.assert_called_once()
+        self.assertEqual(self.latest.call_args.args[1], {"D5.Root", "D5.Unpublished"})
         self.assertEqual(self.download.call_count, 1)
         self.assertEqual(self.download.call_args.args[0], "older")
         stage = self.image / "release-cache/trureturing"
@@ -87,15 +87,43 @@ class PublicReleaseTests(unittest.TestCase):
                  dict(published, prerelease=True), dict(published, tag_name=tag + "-report"),
                  dict(published, assets=[])] * 4
         other = dict(published, tag_name="lean-modules-" + "b" * 40)
-        data = dict(schema="lean-module-shards-v1", kind="compiler", version=tag)
+        data = dict(schema="lean-module-shards-v1", kind="compiler", version=tag, targets={"D5.Root": {}})
         with TemporaryDirectory() as temp, patch.object(
                 cache.subprocess, "check_output", side_effect=[json.dumps(first), json.dumps([published, other])]
         ) as listing, patch.object(
                 cache, "download", side_effect=lambda *args: args[-1].write_text(json.dumps(data))
         ) as fetch:
-            self.assertEqual(cache.latest_index(Path(temp)), data)
+            self.assertEqual(cache.latest_index(Path(temp), {"D5.Root"}), data)
             self.assertEqual(listing.call_count, 2)
             self.assertEqual(fetch.call_args.args[0], tag)
+
+    def test_older_complete_index_beats_newer_partial_index(self):
+        root = "D5.Dencil"
+        other_root = "D5.Other"
+        history = [[], [other_root], [root, other_root]]
+        tags = ["lean-modules-" + letter * 40 for letter in "abc"]
+        asset = dict(name="index.json", state="uploaded", digest="sha256:" + "e" * 64, size=100)
+        releases = [dict(tag_name=tag, draft=False, prerelease=False, assets=[asset]) for tag in tags]
+        indexes = {
+            tag: dict(schema="lean-module-shards-v1", kind="compiler", version=tag,
+                      targets=dict.fromkeys(roots))
+            for tag, roots in zip(tags, history)
+        }
+
+        def fetch_index(tag, name, size, digest, path):
+            self.assertEqual((name, size, digest), ("index.json", 100, "e" * 64))
+            path.write_text(json.dumps(indexes[tag]))
+
+        with TemporaryDirectory() as temp, patch.object(
+                cache.subprocess, "check_output", return_value=json.dumps(releases)
+        ) as listing, patch.object(cache, "download", side_effect=fetch_index) as fetch:
+            directory = Path(temp)
+            selected = cache.latest_index(directory, {root, other_root})
+            self.assertEqual(selected, indexes[tags[2]])
+            self.assertEqual([call.args[0] for call in fetch.call_args_list], tags)
+            listing.assert_called_once_with(
+                ["gh", "api", f"{cache.API}/releases?per_page=20&page=1"], timeout=60
+            )
 
     def test_asset_digest_is_verified_before_use(self):
         with TemporaryDirectory() as temp, patch.object(cache, "urlopen", return_value=io.BytesIO(b"cache")):

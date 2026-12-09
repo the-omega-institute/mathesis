@@ -1,4 +1,4 @@
-"""Stage the latest published trureturing compiler shards for Lake's local cache."""
+"""Stage published trureturing compiler shards covering the requested Lake modules."""
 from collections import defaultdict
 import hashlib
 import json
@@ -35,8 +35,10 @@ def download(tag, name, size, digest, path):
             raise ValueError("Release asset differs from its published digest or size")
 
 
-def latest_index(directory):
-    # The Release list is newest first. Other products share the repository.
+def latest_index(directory, roots):
+    # Releases are newest first. Keep the newest index at each coverage level.
+    best = None
+    best_coverage = 0
     page = 1
     while True:
         releases = json.loads(subprocess.check_output(
@@ -52,11 +54,15 @@ def latest_index(directory):
                 download(tag, "index.json", index["size"], index["digest"].removeprefix("sha256:"), path)
                 data = json.loads(path.read_bytes())
                 if data.get("schema") == "lean-module-shards-v1" and data.get("kind") == "compiler":
-                    return data
+                    coverage = len(roots.intersection(data["targets"]))
+                    if coverage == len(roots):
+                        return data
+                    if coverage > best_coverage:
+                        best, best_coverage = data, coverage
         if len(releases) < 20:
             break
         page += 1
-    return None
+    return best
 
 
 def selected_shards(index, roots):
@@ -151,11 +157,11 @@ def prepare(image):
     destination = image / "release-cache"
     with tempfile.TemporaryDirectory(dir=image.parent) as temporary:
         directory = Path(temporary)
-        index = latest_index(directory)
-        if not index or index.get("kind") != "compiler":
-            print("No published trureturing compiler index")
+        roots = set((env / "library-module.txt").read_text().splitlines())
+        index = latest_index(directory, roots)
+        if index is None:
+            print("No published trureturing compiler index covers the requested modules")
             return
-        roots = (env / "library-module.txt").read_text().splitlines()
         staging = directory / "stage"
         staging.mkdir()
         count = 0
