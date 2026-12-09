@@ -1,5 +1,30 @@
 # Research services delivery and integration
 
+## Integration checkpoint, 2026-12-10
+
+The combined implementation below is committed and remotely preserved at
+`766fcbd2202f6e90c293e60238fffcee10d1747e` on Mathesis #261. The native
+committed-candidate registration command passed at that exact commit, including
+checksums for all three published registration tools. Catalog #213 is integrating
+that compatible source pin with its latest source-form and bounded-sender changes.
+Final runtime review, current remote CI and Chrono CD rollout/readback are still
+pending; this checkpoint does not claim deployment.
+
+The earlier Lean4Human authentication limitation is superseded by
+[the existing #600 resolution](https://github.com/the-omega-institute/lean4human/issues/600#issuecomment-7557502001).
+The same Lexa account delivered the original request and idempotency key through
+the existing registered organization connection. An independent read of original
+publication `6b197b8ed6ca220dba87b425` succeeded and returned `awaiting_target`
+without a provisioning error. Its public `Target.lean` at original revision
+`d73fc41bcbebec4242c2c0ef9c0ee88953e2f37c` has 1,337 bytes and the original SHA-256
+`5f65feb4d978ea63aa075cfe5744c1e6bc7d9a4d2a8e0b6a2f488e1d62af9fed`.
+Independent source admission remains pending; this is neither a ready problem nor
+a proof receipt. No duplicate publication was sent. The principal-scoped CMA
+prerequisite below remains unresolved and was reported to CMA #3805.
+
+The terminal records below retain their evidence as of each handoff; this
+checkpoint supersedes their commit, registration and authentication status.
+
 ## Third terminal: combined Core validation, 2026-12-10
 
 The same staged source now combines `7ff9102` (D1/D2, D3 runtime and develop
