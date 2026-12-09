@@ -10,6 +10,7 @@ on:
       - sdk/proof-harness/fork-gate/src/policy.rs
       - sdk/proof-harness/src/lib.rs
       - sdk/proof-harness/src/paper.rs
+      - sdk/proof-harness/src/paper/base_image.rs
       - sdk/proof-harness/src/paper/policy.rs
       - sdk/proof-harness/src/publisher.rs
   push:
