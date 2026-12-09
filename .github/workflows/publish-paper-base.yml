@@ -73,10 +73,11 @@ jobs:
             '{seconds: $seconds, runner_ingress_bytes: $ingress}' > "$RUNNER_TEMP/receipt/cold-build.json"
           printf 'Cold Mathlib foundation build took %s seconds with %s runner ingress bytes.\n' \
             "$seconds" "$ingress" >> "$GITHUB_STEP_SUMMARY"
+      - name: Configure the proof sandbox on the disposable runner
+        run: bash "$HARNESS/templates/configure-sandbox.sh"
       - name: Exercise the offline proof checker
         run: |
           set -euo pipefail
-          source "$HARNESS/templates/configure-sandbox.sh"
           mkdir -m 0777 "$RUNNER_TEMP/scratch"
           docker run --rm --platform linux/amd64 --network=none --read-only --cap-drop=ALL \
             --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined \
