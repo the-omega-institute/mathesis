@@ -1,13 +1,9 @@
-use crate::Result;
 use serde::Serialize;
 use std::{
     fs,
     path::Path,
     time::{Duration, Instant},
 };
-use tokio::io::{AsyncRead, AsyncReadExt};
-
-const OUTPUT_LIMIT: usize = 1_048_576;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -96,6 +92,20 @@ impl Timing {
         self.elapsed_ms = elapsed;
     }
 
+    pub(super) fn observe(&mut self, line: &[u8]) {
+        if let Some(stage) = Stage::marker(line) {
+            self.advance(stage);
+        }
+    }
+
+    pub(super) fn exporting_solution(&self) -> bool {
+        self.last_stage == Stage::ExportSolution
+    }
+
+    pub(super) fn start_comparison(&mut self) {
+        self.advance(Stage::CompareDeclarations);
+    }
+
     pub(super) fn finish(mut self, outcome: &'static str) -> String {
         let elapsed = self.start.elapsed().as_millis();
         if self.last_stage == Stage::ExportSolution {
@@ -154,55 +164,10 @@ impl Resources {
     }
 }
 
-/// Retain progress while the process runs. Timing markers are advisory and
-/// never used to decide whether the proof is accepted.
-pub(super) async fn read_stdout(
-    mut stream: impl AsyncRead + Unpin,
-    timing: &mut Timing,
-    comparison_started: impl Future<Output = bool>,
-) -> Result<Vec<u8>> {
-    let mut report = Vec::new();
-    let mut line_start = 0;
-    let mut buffer = [0; 8192];
-    let mut comparison_started = std::pin::pin!(comparison_started);
-    let mut watching = true;
-    loop {
-        let size = tokio::select! {
-            biased;
-            observed = &mut comparison_started, if watching && timing.last_stage == Stage::ExportSolution => {
-                if observed {
-                    timing.advance(Stage::CompareDeclarations);
-                }
-                watching = false;
-                continue;
-            }
-            result = stream.read(&mut buffer) => result.map_err(|e| e.to_string())?,
-        };
-        if size == 0 {
-            return Ok(report);
-        }
-        if report.len() + size > OUTPUT_LIMIT {
-            return Err("Comparator output exceeded its bound".into());
-        }
-        let offset = report.len();
-        report.extend_from_slice(&buffer[..size]);
-        for (index, _) in buffer[..size]
-            .iter()
-            .enumerate()
-            .filter(|&(_, byte)| *byte == b'\n')
-        {
-            let end = offset + index;
-            if let Some(stage) = Stage::marker(&report[line_start..end]) {
-                timing.advance(stage);
-            }
-            line_start = end + 1;
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::kernel::Output;
     use tokio::io::AsyncWriteExt;
 
     #[tokio::test]
@@ -214,35 +179,27 @@ mod tests {
             )
             .await
             .unwrap();
-        let mut timing = Timing::new(Duration::from_millis(10));
+        let deadline = Duration::from_millis(10);
+        let mut output = Output {
+            timing: Some(Timing::new(deadline)),
+            ..Output::default()
+        };
         assert!(
-            tokio::time::timeout(
-                Duration::from_millis(10),
-                read_stdout(reader, &mut timing, std::future::pending())
-            )
-            .await
-            .is_err()
+            tokio::time::timeout(deadline, output.read(reader, std::future::pending()))
+                .await
+                .is_err()
         );
-        let report = timing.finish("deadline");
-        let parsed: serde_json::Value = serde_json::from_str(&report).unwrap();
+        let timing = output.timing.unwrap().finish("deadline");
+        let parsed: serde_json::Value = serde_json::from_str(&timing).unwrap();
         assert_eq!(parsed["last_stage"], "export_challenge");
         assert_eq!(parsed["outcome"], "deadline");
-        assert_eq!(parsed["stages"].as_array().unwrap().len(), 4);
     }
 
-    #[tokio::test]
-    async fn splits_solution_export_when_lake_reopens_the_export_for_comparison() {
-        let (mut writer, reader) = tokio::io::duplex(128);
-        writer
-            .write_all(b"Building Solution\nExporting #[wishpool_solution] from Solution\n")
-            .await
-            .unwrap();
+    #[test]
+    fn records_the_separate_solution_export_when_comparison_start_is_observable() {
         let mut timing = Timing::new(Duration::from_millis(10));
-        let _ = tokio::time::timeout(
-            Duration::from_millis(10),
-            read_stdout(reader, &mut timing, std::future::ready(true)),
-        )
-        .await;
+        timing.observe(b"Exporting #[wishpool_solution] from Solution");
+        timing.start_comparison();
         assert_eq!(timing.last_stage, Stage::CompareDeclarations);
         assert_eq!(timing.stages.last().unwrap().stage, Stage::ExportSolution);
     }

@@ -8,19 +8,168 @@ use crate::{Result, Shard};
 use mathesis_verifier::{Environment, Request, Verdict, digest, solution_digest};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path, process::Stdio, time::Duration};
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncRead, AsyncReadExt};
 
-async fn read_output(stream: impl tokio::io::AsyncRead + Unpin) -> Result<Vec<u8>> {
-    let mut bytes = vec![];
-    stream
-        .take(1_048_577)
-        .read_to_end(&mut bytes)
-        .await
-        .map_err(|e| e.to_string())?;
-    if bytes.len() > 1_048_576 {
-        return Err("Comparator output exceeded its bound".into());
+const STREAM_LIMIT: usize = 1024 * 1024;
+const LINE_LIMIT: usize = 2048;
+
+#[derive(Default)]
+struct Output {
+    raw: Vec<u8>,
+    truncated: bool,
+    line: Vec<u8>,
+    phase: Option<&'static str>,
+    first_error: Option<String>,
+    timing: Option<timing::Timing>,
+}
+
+impl Output {
+    async fn read(
+        &mut self,
+        mut stream: impl AsyncRead + Unpin,
+        comparison_started: impl Future<Output = bool>,
+    ) -> Result<()> {
+        let mut buffer = [0; 8192];
+        let mut comparison_started = std::pin::pin!(comparison_started);
+        let mut watching = true;
+        loop {
+            let count = tokio::select! {
+                biased;
+                observed = &mut comparison_started,
+                    if watching && self.timing.as_ref().is_some_and(timing::Timing::exporting_solution) => {
+                        if observed {
+                            self.timing.as_mut().unwrap().start_comparison();
+                            self.phase = Some("declaration comparison");
+                        }
+                        watching = false;
+                        continue;
+                    }
+                read = stream.read(&mut buffer) => read.map_err(|e| e.to_string())?,
+            };
+            if count == 0 {
+                break;
+            }
+            self.capture(&buffer[..count]);
+        }
+        self.finish_line();
+        Ok(())
     }
-    Ok(bytes)
+
+    fn capture(&mut self, bytes: &[u8]) {
+        let retained = bytes.len().min(STREAM_LIMIT - self.raw.len());
+        self.raw.extend_from_slice(&bytes[..retained]);
+        self.truncated |= retained < bytes.len();
+        // Keep draining and looking for a diagnostic after the raw artifact fills.
+        for chunk in bytes.split_inclusive(|&byte| byte == b'\n') {
+            let end = chunk.ends_with(b"\n");
+            let chunk = if end {
+                &chunk[..chunk.len() - 1]
+            } else {
+                chunk
+            };
+            self.line
+                .extend_from_slice(&chunk[..chunk.len().min(LINE_LIMIT - self.line.len())]);
+            if end {
+                self.finish_line();
+            }
+        }
+    }
+
+    fn finish_line(&mut self) {
+        if let Some(timing) = &mut self.timing {
+            timing.observe(&self.line);
+        }
+        let line = String::from_utf8_lossy(&self.line);
+        let line = line.trim_end();
+        self.phase = match line {
+            "Resolving dependencies" => Some("dependency resolution"),
+            "Building Challenge" => Some("challenge build"),
+            "Building Solution" => Some("solution build"),
+            "Running nanoda kernel on solution" => Some("NanoDa"),
+            "Running Lean default kernel on solution" => Some("Lean kernel"),
+            _ if line.starts_with("Exporting #[") && line.ends_with(" from Challenge") => {
+                Some("challenge export")
+            }
+            // Declaration comparison follows the solution export without a marker of its own.
+            _ if line.starts_with("Exporting #[") && line.ends_with(" from Solution") => {
+                Some("solution export or declaration comparison")
+            }
+            _ => self.phase,
+        };
+        let lake_error = line.strip_prefix("error: ");
+        if self.first_error.is_none()
+            && let Some((path, location)) = lake_error.unwrap_or(line).split_once(".lean:")
+            && !path.is_empty()
+            && !path.contains(": ")
+            && let Some((line_number, rest)) = location.split_once(':')
+            && let Some((column, message)) = rest.split_once(':')
+            && line_number.parse::<u64>().is_ok()
+            && column.parse::<u64>().is_ok()
+            && (lake_error.is_some()
+                || message.starts_with(" error:")
+                || message.starts_with(" error("))
+        {
+            self.first_error = Some(line.to_owned());
+        }
+        self.line.clear();
+    }
+
+    fn finish_timing(&mut self, outcome: &'static str) -> Option<String> {
+        let timing = self.timing.take()?.finish(outcome);
+        eprintln!("Comparator timing {timing}");
+        Some(timing)
+    }
+
+    fn failed(mut self, mut stderr: Self, cause: &str) -> Failure {
+        self.finish_line();
+        stderr.finish_line();
+        self.finish_timing("failed");
+        let phase = self.phase.unwrap_or("Comparator startup");
+        let mut reason = format!("{cause} (last reported phase: {phase}).");
+        let truncated = self.truncated || stderr.truncated;
+        if let Some(error) = self.first_error.or(stderr.first_error) {
+            reason.push_str(&format!("\nFirst Lean error: {error}"));
+        } else if !truncated {
+            let last_line = if stderr.raw.is_empty() {
+                &self.raw
+            } else {
+                &stderr.raw
+            };
+            let output = String::from_utf8_lossy(last_line);
+            if let Some(line) = output.lines().rev().find(|line| !line.trim().is_empty()) {
+                let excerpt: String = line.chars().take(512).collect();
+                reason.push_str(&format!("\nFinal output: {excerpt}"));
+            }
+        }
+        if truncated {
+            reason.push_str("\nComparator log truncated at 1 MiB per stream.");
+        }
+        self.raw.extend(stderr.raw);
+        Failure {
+            reason,
+            report: Some(self.raw),
+        }
+    }
+}
+
+pub(crate) struct Failure {
+    pub reason: String,
+    pub report: Option<Vec<u8>>,
+}
+
+impl From<String> for Failure {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            report: None,
+        }
+    }
+}
+
+impl From<&str> for Failure {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -58,7 +207,9 @@ impl KernelCheck {
 }
 
 pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<KernelCheck> {
-    check_project(&shard.verification, &shard.environment, workspace, scratch).await
+    check_project(&shard.verification, &shard.environment, workspace, scratch)
+        .await
+        .map_err(|failure| failure.reason)
 }
 
 pub(crate) async fn check_project(
@@ -66,7 +217,7 @@ pub(crate) async fn check_project(
     environment: &Environment,
     workspace: &Path,
     scratch: &Path,
-) -> Result<KernelCheck> {
+) -> std::result::Result<KernelCheck, Failure> {
     if !cfg!(target_os = "linux") {
         return Err("public proof verification requires the Linux Comparator sandbox; local target elaboration remains available".into());
     }
@@ -97,7 +248,7 @@ pub(crate) async fn check_project(
                         .join(format!("{}.olean", module.replace('.', "/")))
                         .is_file()
                 {
-                    return Err(format!("missing prepared dependency: {module}"));
+                    return Err(format!("missing prepared dependency: {module}").into());
                 }
             }
         }
@@ -172,8 +323,7 @@ pub(crate) async fn check_project(
         serde_json::to_vec(&configuration).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    // Lake writes its native phase markers to stdout. Keep them visible
-    // before EOF when the supervisor receives stdout through a pipe.
+    // Flush the pinned Lake's stdout phase markers while the pipe is open.
     let mut command = if Path::new("/usr/bin/stdbuf").is_file() {
         let mut line_buffered = tokio::process::Command::new("/usr/bin/stdbuf");
         line_buffered.arg("-oL").arg(bin.join("lake"));
@@ -199,7 +349,10 @@ pub(crate) async fn check_project(
         command.env("COMPARATOR_BWRAP", binary);
     }
     let deadline = Duration::from_secs(1200);
-    let mut timing = timing::Timing::new(deadline);
+    let mut stdout = Output {
+        timing: Some(timing::Timing::new(deadline)),
+        ..Output::default()
+    };
     #[cfg(target_os = "linux")]
     let watch = export_watch::ExportWatch::new(temporary.path()).ok();
     let comparison_started = async {
@@ -210,51 +363,66 @@ pub(crate) async fn check_project(
         std::future::pending().await
     };
     let mut child = command.spawn().map_err(|e| e.to_string())?;
-    let stdout = child.stdout.take().unwrap();
-    let stderr = child.stderr.take().unwrap();
+    let mut stderr = Output::default();
+    let stdout_pipe = child.stdout.take().unwrap();
+    let stderr_pipe = child.stderr.take().unwrap();
     let task = async {
-        let (mut out, err, status) = tokio::try_join!(
-            timing::read_stdout(stdout, &mut timing, comparison_started),
-            read_output(stderr),
+        let (_, _, status) = tokio::try_join!(
+            stdout.read(stdout_pipe, comparison_started),
+            stderr.read(stderr_pipe, std::future::pending()),
             async { child.wait().await.map_err(|e| e.to_string()) }
         )?;
-        out.extend(err);
-        let report = String::from_utf8(out).map_err(|_| "Comparator output is not UTF-8")?;
-        if !status.success() {
-            return Err(format!(
-                "Comparator did not accept this proof: {}",
-                report.chars().take(16000).collect::<String>()
-            ));
-        }
-        if !report.contains("Your solution is okay!")
-            || !report.contains("nanoda kernel accepts the solution")
-            || !report.contains("Lean default kernel accepts the solution")
-        {
-            return Err(
-                "Comparator returned no complete statement/Lean/NanoDa acceptance evidence".into(),
-            );
-        }
-        Ok(report)
+        Ok::<_, String>(status)
     };
-    let result = tokio::time::timeout(deadline, task).await;
-    let outcome = match &result {
-        Ok(Ok(_)) => "accepted",
-        Ok(Err(_)) => "failed",
-        Err(_) => "deadline",
-    };
-    let timing = timing.finish(outcome);
-    eprintln!("Comparator timing {timing}");
-    let report = match result {
-        Ok(result) => result?,
-        Err(_) => {
-            // Reap the supervisor. Bubblewrap also ties its sandbox to its parent.
-            child.kill().await.map_err(|error| error.to_string())?;
-            return Err(format!(
-                "Comparator deadline exceeded
+    let status = match tokio::time::timeout(deadline, task).await {
+        Ok(Ok(status)) => status,
+        incomplete => {
+            let expired = incomplete.is_err();
+            let timing = expired.then(|| stdout.finish_timing("deadline")).flatten();
+            let cleanup = child.kill().await;
+            let mut cause = match incomplete {
+                Ok(Err(error)) => format!("Could not collect Comparator output: {error}"),
+                _ => "Comparator deadline exceeded".into(),
+            };
+            if let Err(error) = cleanup {
+                cause.push_str(&format!("; could not stop Comparator: {error}"));
+            }
+            let mut failure = stdout.failed(stderr, &cause);
+            if let Some(timing) = timing {
+                failure.reason.push_str(&format!(
+                    "
 Comparator timing {timing}"
-            ));
+                ));
+            }
+            return Err(failure);
         }
     };
+    let cause = if !status.success() {
+        Some(format!("Comparator did not accept this proof ({status})"))
+    } else if stdout.truncated || stderr.truncated {
+        Some("Comparator output exceeded its bound".into())
+    } else {
+        None
+    };
+    if let Some(cause) = cause {
+        return Err(stdout.failed(stderr, &cause));
+    }
+    // Retain the existing stdout-then-stderr byte order for the proof digest.
+    let mut bytes = stdout.raw.clone();
+    bytes.extend_from_slice(&stderr.raw);
+    let Ok(report) = String::from_utf8(bytes) else {
+        return Err(stdout.failed(stderr, "Comparator output is not UTF-8"));
+    };
+    if !report.contains("Your solution is okay!")
+        || !report.contains("nanoda kernel accepts the solution")
+        || !report.contains("Lean default kernel accepts the solution")
+    {
+        return Err(stdout.failed(
+            stderr,
+            "Comparator returned no complete statement/Lean/NanoDa acceptance evidence",
+        ));
+    }
+    stdout.finish_timing("accepted");
     Ok(KernelCheck {
         backend: "lean-lake-comparator.v1".into(),
         sandboxed: true,
@@ -269,4 +437,55 @@ Comparator timing {timing}"
         report_digest: digest(&report),
         report,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preserves_raw_failure_output_beyond_the_summary() {
+        let mut stdout = Output::default();
+        let mut stderr = Output::default();
+        let mut output = b"Building Challenge\nBuilding Solution\n".to_vec();
+        output.extend(b"warning: Dep.lean:9:2: unused variable\n".repeat(1000));
+        output.extend(b"error: Solution.lean:4:2: Unknown identifier\n");
+        output.extend(b"error: Other.lean:3:5: secondary error\n");
+        let error_output = b"error: build failed\n";
+        for chunk in output.chunks(31) {
+            stdout.capture(chunk);
+        }
+        stderr.capture(error_output);
+        let failure = stdout.failed(
+            stderr,
+            "Comparator did not accept this proof (exit status: 1)",
+        );
+        assert!(failure.reason.contains("solution build"));
+        assert!(failure.reason.contains("exit status: 1"));
+        assert!(
+            failure
+                .reason
+                .contains("Solution.lean:4:2: Unknown identifier")
+        );
+        assert!(!failure.reason.contains("secondary error"));
+        assert!(failure.reason.len() < 300);
+        output.extend(error_output);
+        assert_eq!(failure.report.unwrap(), output);
+    }
+
+    #[test]
+    fn scans_for_a_diagnostic_beyond_the_artifact_bound() {
+        let mut stdout = Output::default();
+        let mut stderr = Output::default();
+        let flood = vec![b'x'; STREAM_LIMIT + 19];
+        stdout.capture(&flood);
+        stdout.capture(b"\nBuilding Solution\n");
+        stderr.capture(&flood);
+        stderr.capture(b"\nModules/Proof.lean:12:5: error(lean.unknownIdentifier): unknown name");
+        let failure = stdout.failed(stderr, "Comparator failed");
+        assert!(failure.reason.contains("solution build"));
+        assert!(failure.reason.contains("Modules/Proof.lean:12:5"));
+        assert!(failure.reason.contains("log truncated"));
+        assert_eq!(failure.report.unwrap(), vec![b'x'; 2 * STREAM_LIMIT]);
+    }
 }
