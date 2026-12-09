@@ -340,6 +340,9 @@ pub(crate) async fn check_project(
             format!("{}:/usr/local/bin:/usr/bin:/bin", bin.display()),
         )
         .env("LEAN_SYSROOT", &sysroot)
+        // Lake parses both exports before spawning the kernels. Promptly
+        // reclaim that freed memory under the shared container limit.
+        .env("MIMALLOC_PURGE_DELAY", "0")
         .env("TMPDIR", temporary.path())
         .args(["comparator", "--config", "comparator.json"])
         .stdout(Stdio::piped())
