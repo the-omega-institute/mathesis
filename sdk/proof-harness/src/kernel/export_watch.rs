@@ -11,7 +11,11 @@ impl ExportWatch {
     pub(super) fn new(path: &Path) -> io::Result<Self> {
         let fd = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
         inotify::add_watch(&fd, path, WatchFlags::CREATE | WatchFlags::OPEN)?;
-        Ok(Self(AsyncFd::register(fd, Interest::READABLE)?))
+        // SAFETY: The unique OwnedFd stays open and keeps the same identity
+        // for the lifetime of the registration.
+        let fd = unsafe { AsyncFd::register_with_interest(fd, Interest::READABLE) }
+            .map_err(|failure| failure.into_parts().1)?;
+        Ok(Self(fd))
     }
 
     pub(super) async fn comparison_started(self) -> io::Result<()> {
