@@ -190,9 +190,23 @@ projects the paper evidence and applies its existing contribution policy.
 Shared-library export is optional.
 
 The generated paper workflow restores exact foundation caches only on
-default-branch `push` and `workflow_dispatch` runs. Pull-request runs build the pinned
-foundation afresh, which adds execution cost. Only default-branch pushes save
-foundation caches.
+default-branch `push` and `workflow_dispatch` runs. Only default-branch pushes
+save foundation caches. For a fresh workspace the paper proof and fork precheck
+use the shared Linux amd64 Mathlib foundation if the checker pins an image
+digest for the exact Dockerfile, toolchain and Lake configuration and lock.
+A missing pin or unreadable image uses the same local foundation build.
+The runner reports the foundation digest or cold build, elapsed seconds and
+runner network ingress measured during this step. Trureturing preparation and
+offline verification follow their existing path.
+
+The Mathesis `Publish paper proof base` workflow takes the merged `develop` commit
+with successful push CI, builds the native `paper-base-context` with an empty
+Docker build cache, and exercises offline proof acceptance and rejection.
+It publishes to `ghcr.io/the-omega-institute/mathesis-paper-base` and records the
+manifest digest, exact input hashes, runner time and ingress and compressed layer
+bytes in its run artifact. The reviewed `sdk/proof-harness/paper-base-images.json`
+lock pins entries from the artifact's `paper-base-image.json`. Downstream
+`paper-init` installations select the Mathesis commit containing the reviewed lock.
 
 Every source path denotes a manuscript **member** of the exact published
 ZIP edition, including preparing rows. `source_sha256` is the archive hash;
