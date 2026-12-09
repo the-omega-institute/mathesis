@@ -209,8 +209,15 @@ impl App {
             return Err(CoreError::forbidden("contributor access required"));
         }
         text(&input.title, 500, "resource title")?;
-        if !["literature", "note", "formalization", "experiment", "media"]
-            .contains(&input.kind.as_str())
+        if ![
+            "literature",
+            "note",
+            "manuscript",
+            "formalization",
+            "experiment",
+            "media",
+        ]
+        .contains(&input.kind.as_str())
         {
             return Err(CoreError::invalid("unknown resource kind"));
         }
@@ -995,6 +1002,13 @@ impl App {
             .get(&media.blob.id)
             .await?
             .ok_or_else(|| CoreError::not_found("public media", resource))?;
+        if bytes.len() as u64 != media.blob.bytes
+            || format!("{:x}", Sha256::digest(&bytes)) != media.blob.sha256
+        {
+            return Err(CoreError::conflict(
+                "public preprint media bytes differ from the frozen release",
+            ));
+        }
         Ok((media, bytes))
     }
 }

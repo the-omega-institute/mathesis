@@ -2974,7 +2974,7 @@ async fn independent_project_media_versions_and_public_release_enforce_real_rout
             .0,
         StatusCode::UNAUTHORIZED
     );
-    let metadata=json!({"revision":p["revision"],"id":null,"title":"Uploaded drawing","kind":"media","text":"Author drawing","url":null,"rights":"owned"}).to_string();
+    let metadata=json!({"revision":p["revision"],"id":null,"title":"Uploaded drawing","kind":"manuscript","text":"The complete synthetic manuscript text","url":null,"rights":"owned"}).to_string();
     let bytes = b"<svg onload='untrusted'>drawing</svg>";
     let req = Request::builder()
         .method("POST")
@@ -3069,6 +3069,95 @@ async fn independent_project_media_versions_and_public_release_enforce_real_rout
         .0,
         StatusCode::NOT_FOUND
     );
+    let archive_path = format!("/preprints/{public_id}/archive");
+    let prepare_path = format!("{archive_path}/prepare");
+    assert!(
+        call(&app, "GET", &archive_path, None, None)
+            .await
+            .1
+            .is_null()
+    );
+    let selection = json!({"manuscript_resources":[format!("{resource}@1")]});
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &prepare_path,
+            Some("outsider"),
+            Some(selection.clone())
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, preview, _) = call(
+        &app,
+        "POST",
+        &prepare_path,
+        Some("owner"),
+        Some(selection.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let confirmation = json!({"request_key":"archive-route-test","selection":selection,"release_sha256":release["digest"],"package_sha256":preview["package_sha256"],"marker":"preprint-permanent-archive-2026-12-09","self_contained":true,"rights_confirmed":true,"license":"CC-BY-4.0"});
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            &archive_path,
+            Some("owner"),
+            Some(confirmation.clone())
+        )
+        .await
+        .0,
+        StatusCode::FORBIDDEN
+    );
+    let cookie_request = || {
+        Request::builder()
+            .method("POST")
+            .uri(&archive_path)
+            .header("x-test-subject", "owner")
+            .header("x-test-cookie", "1")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(confirmation.to_string()))
+            .unwrap()
+    };
+    let (status, consented, _) = send(&app, cookie_request()).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(send(&app, cookie_request()).await.1, consented);
+    assert_eq!(
+        call(&app, "GET", &archive_path, None, None).await.1,
+        consented
+    );
+    assert_eq!(consented["schema"], "mathesis.preprint-archive-input.v1");
+    assert_eq!(consented["kind"], "manuscript");
+    assert!(consented["doi"].is_null());
+    assert_eq!(
+        call(&app, "GET", &format!("/preprints/{public_id}"), None, None)
+            .await
+            .1,
+        release
+    );
+    let (_, spec, _) = call(&app, "GET", "/openapi.json", None, None).await;
+    assert!(spec["paths"]["/api/v1/preprints/{id}/archive"]["get"].is_object());
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri(format!("/preprints/{public_id}/source.md"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let source = axum::body::to_bytes(resp.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert_eq!(
+        consented["manuscript"]["sha256"],
+        mathesis_core::model::archive_sha256(&source)
+    );
+    assert_eq!(consented["manuscript"]["bytes"], source.len());
     assert!(release.get("members").is_none());
     assert!(release.get("provider_binding").is_none());
 }

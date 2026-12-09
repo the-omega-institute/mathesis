@@ -248,6 +248,14 @@ fn main() -> ExitCode {
         ["resume-project-run", id, run] => print(client.project_run_control(id, run, true)),
         ["preprints"] => print(client.preprints(None)),
         ["preprints", before] => print(client.preprints(Some(before))),
+        ["preprint-archive", id] => print(client.preprint_archive(id)),
+        ["prepare-preprint-archive", id, file] => match read_json(file) {
+            Ok(body) => print(client.prepare_preprint_archive(id, &body)),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
         ["preprint", id] => print(client.preprint(id)),
         ["new-project", file] => match read_json(file) {
             Ok(body) => print(client.new_project(&body)),
@@ -671,6 +679,8 @@ mod tests {
                 "stop-project-run",
                 "resume-project-run",
                 "preprints",
+                "preprint-archive",
+                "prepare-preprint-archive",
                 "preprint",
             ]
         );

@@ -293,3 +293,11 @@ index and generated hashes, without inflating accepted-paper/proof statistics.
 The existing external publisher holds GitHub credentials, performs CAS writes,
 preserves frozen versions and reconciles Core's numeric GitHub access plans.
 A Core preprint or desired access plan alone is not a GitHub publication receipt.
+
+The library's `preprints::archive_input(api_base, release_id)` returns the typed,
+additive `mathesis.preprint-archive-input.v1` descriptor or `None` when absent.
+It rejects unknown fields and a mismatched release/package digest. This read is
+separate from preprint snapshot identity and performs no publication. Catalog's
+existing archive producer, rather than this generator, packages consented
+manuscripts and supplies `mathesis.preprint-archive-index.v1` for Core's independent
+registry/file readback. See `docs/EXPLORATION_AND_PREPRINT.md` in the source tree.

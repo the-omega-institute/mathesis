@@ -11,8 +11,11 @@ import type {
   ResourceInput,
   ResourceRights,
   PublishPreprint,
+  PreprintRelease,
+  ArchivePreview,
+  PreprintArchive,
 } from '../api/exploration';
-import { projectMediaUrl, preprintMediaUrl } from '../api/exploration';
+import { PREPRINT_ARCHIVE_CONSENT, projectMediaUrl, preprintMediaUrl } from '../api/exploration';
 import { useSession } from '../auth/session';
 import { Markdown } from '../components/Markdown';
 import { DateText, Field, InlineError, Loading, SignInPrompt } from '../components/ui';
@@ -604,11 +607,13 @@ function ResourceForm({
         </Field>
         <Field label="Resource type" htmlFor="resource-kind">
           <select id="resource-kind" value={kind} onChange={(e) => setKind(e.target.value)}>
-            {['note', 'literature', 'formalization', 'experiment', 'media'].map((k) => (
-              <option key={k} value={k}>
-                {t(k)}
-              </option>
-            ))}
+            {['note', 'manuscript', 'literature', 'formalization', 'experiment', 'media'].map(
+              (k) => (
+                <option key={k} value={k}>
+                  {t(k)}
+                </option>
+              ),
+            )}
           </select>
         </Field>
         <Field
@@ -1100,6 +1105,7 @@ export function PreprintsPage({ id }: { id?: string }) {
                   {t('Download this version')}
                 </a>
               </p>
+              <PreprintArchiving release={r} />
               <details>
                 <summary>{t('Cite this version')}</summary>
                 <p>
@@ -1114,6 +1120,220 @@ export function PreprintsPage({ id }: { id?: string }) {
         </>
       )}
     </div>
+  );
+}
+
+function PreprintArchiving({ release }: { release: PreprintRelease }) {
+  const api = useApi();
+  const { person } = useSession();
+  const [descriptor, setDescriptor] = useState<PreprintArchive | null>(null);
+  const [owner, setOwner] = useState(false);
+  const [selected, setSelected] = useState<string[]>([]);
+  const [preview, setPreview] = useState<ArchivePreview | null>(null);
+  const [rights, setRights] = useState(false);
+  const [selfContained, setSelfContained] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<unknown>(null);
+  const key = useRef(requestKey());
+  useEffect(() => {
+    const controller = new AbortController();
+    void api.projects
+      .archive(release.id, { signal: controller.signal })
+      .then(setDescriptor)
+      .catch((e: unknown) => {
+        if (!controller.signal.aborted) setError(e);
+      });
+    if (person)
+      void api.projects
+        .get(release.paper, { signal: controller.signal })
+        .then((p) => {
+          if (!controller.signal.aborted) setOwner(p.owner === person.id);
+        })
+        .catch(() => {});
+    return () => controller.abort();
+  }, [api, release.id, release.paper, person]);
+  async function prepare(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      setPreview(await api.projects.prepareArchive(release.id, { manuscript_resources: selected }));
+      key.current = requestKey();
+      setRights(false);
+      setSelfContained(false);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function confirm(e: FormEvent) {
+    e.preventDefault();
+    if (!preview) return;
+    setBusy(true);
+    setError(null);
+    try {
+      setDescriptor(
+        await api.projects.confirmArchive(release.id, {
+          request_key: key.current,
+          selection: preview.selection,
+          release_sha256: preview.package.release.sha256,
+          package_sha256: preview.package_sha256,
+          marker: PREPRINT_ARCHIVE_CONSENT,
+          self_contained: selfContained,
+          rights_confirmed: rights,
+          license: preview.package.manuscript.license,
+        }),
+      );
+      setPreview(null);
+    } catch (e) {
+      setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  return (
+    <section>
+      <h2>{t('Permanent archive')}</h2>
+      <p>
+        {t(
+          'This public release is separate from a permanent archive deposit. A DOI appears only after the published archive and every file have been independently checked.',
+        )}
+      </p>
+      {descriptor ? (
+        <>
+          <p>
+            {t('Permanent archiving authorized')} ·{' '}
+            <DateText iso={descriptor.consent.time} withTime /> · {descriptor.manuscript.license}
+          </p>
+          {descriptor.doi ? (
+            <p>
+              {t('Verified version DOI')}:{' '}
+              <a href={`https://doi.org/${descriptor.doi}`}>{descriptor.doi}</a>
+              {descriptor.concept_doi ? (
+                <>
+                  {' '}
+                  · {t('All versions')}:{' '}
+                  <a href={`https://doi.org/${descriptor.concept_doi}`}>{descriptor.concept_doi}</a>
+                </>
+              ) : null}
+            </p>
+          ) : (
+            <p>
+              {t('Archive DOI pending. Authorization does not mean that a deposit has completed.')}
+            </p>
+          )}
+          <a href={`/api/v1/preprints/${encodeURIComponent(release.id)}/archive`}>
+            {t('Exact archive descriptor')}
+          </a>
+        </>
+      ) : (
+        <p>{t('Permanent archiving has not been authorized for this release.')}</p>
+      )}
+      {error ? <InlineError error={error} /> : null}
+      {owner && !descriptor ? (
+        <details>
+          <summary>{t('Authorize permanent archiving')}</summary>
+          <p>
+            {t(
+              'Choose the manuscript text already included in this public release. Notes without a self-contained manuscript are ineligible. This author classification does not establish mathematical correctness or editorial acceptance.',
+            )}
+          </p>
+          <form onSubmit={(e) => void prepare(e)}>
+            {release.resources
+              .filter((r) => r.kind === 'manuscript' && r.text.trim())
+              .map((r) => {
+                const pin = `${r.id}@${r.version}`;
+                return (
+                  <label key={pin}>
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(pin)}
+                      onChange={(e) => {
+                        setSelected(
+                          e.target.checked ? [...selected, pin] : selected.filter((s) => s !== pin),
+                        );
+                        setPreview(null);
+                      }}
+                    />
+                    {r.title} · v{r.version}
+                  </label>
+                );
+              })}
+            <button disabled={busy || selected.length === 0}>
+              {t('Inspect exact archive package')}
+            </button>
+          </form>
+          {preview ? (
+            <form onSubmit={(e) => void confirm(e)}>
+              <p>
+                {preview.title} · {preview.authors.join(', ')}
+              </p>
+              <p>
+                {t(
+                  'Author order and every selected public resource remain as shown in this release. All archive files use',
+                )}{' '}
+                {preview.package.manuscript.license}.
+              </p>
+              <ul>
+                {[preview.package.manuscript, ...preview.package.media.map((m) => m.file)].map(
+                  (file) => (
+                    <li key={file.url}>
+                      <a href={file.url}>
+                        {file.url.endsWith('/source.md')
+                          ? 'source.md'
+                          : file.url.split('/').slice(-4, -1).join('/')}
+                      </a>{' '}
+                      · {file.bytes} bytes · {file.license}
+                      <p className="research-digest">SHA-256: {file.sha256}</p>
+                    </li>
+                  ),
+                )}
+              </ul>
+              <p>
+                {t(
+                  'The archive also preserves release.json and mathesis-archive.json with the original release facts, contributors, package and consent.',
+                )}
+              </p>
+              <h3>{t('Included public resources')}</h3>
+              <ul>
+                {release.resources.map((r) => (
+                  <li key={`${r.id}@${r.version}`}>
+                    {r.title} · {r.id}@{r.version} · {r.rights} · {release.license}
+                    <p>
+                      {t('Original contributor')}: {r.creator} · {t('Version editor')}: {r.editor}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+              <p className="research-digest">Release SHA-256: {preview.package.release.sha256}</p>
+              <p className="research-digest">Package SHA-256: {preview.package_sha256}</p>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={selfContained}
+                  onChange={(e) => setSelfContained(e.target.checked)}
+                />
+                {t('I confirm that the selected manuscript is self-contained.')}
+              </label>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={rights}
+                  onChange={(e) => setRights(e.target.checked)}
+                />
+                {t(
+                  'I own or have permission for every selected text and media file under this license, and explicitly authorize this exact package for permanent public archiving. A permanent deposit cannot be recalled by making the project private.',
+                )}
+              </label>
+              <button disabled={busy || !rights || !selfContained}>
+                {t('Confirm permanent public archive')}
+              </button>
+            </form>
+          ) : null}
+        </details>
+      ) : null}
+    </section>
   );
 }
 

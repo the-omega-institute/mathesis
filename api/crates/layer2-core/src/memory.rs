@@ -67,6 +67,7 @@ pub fn display_name(identity: &VerifiedIdentity) -> String {
 pub struct MemoryStores {
     pub(crate) projects: Mutex<BTreeMap<String, ResearchProject>>,
     pub(crate) exploration_runs: Mutex<BTreeMap<String, ExplorationRun>>,
+    pub(crate) preprint_archives: Mutex<BTreeMap<String, PreprintArchives>>,
     pub(crate) preprints: Mutex<BTreeMap<String, PreprintRelease>>,
     materials: Mutex<MaterialsSidecar>,
     shared_requests: Mutex<SharedRequestsSnapshot>,

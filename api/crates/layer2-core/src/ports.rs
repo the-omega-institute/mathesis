@@ -687,6 +687,14 @@ pub trait CollectedProblemStore: Send + Sync {
 /// Reads a public published record and checks its archived file bytes against this version.
 #[async_trait]
 pub trait ArchiveRegistry: Send + Sync {
+    async fn verify_preprint(
+        &self,
+        _: &crate::model::PreprintArchiveVerification,
+    ) -> CoreResult<crate::model::ArchiveCitation> {
+        Err(crate::CoreError::Unavailable(
+            "preprint archive verification is unavailable".into(),
+        ))
+    }
     async fn verify(
         &self,
         doi: &str,
@@ -713,6 +721,12 @@ impl ArchiveRegistry for UnavailableArchiveRegistry {
 /// Independent projects/runs/releases; none requires a Submission record.
 #[async_trait]
 pub trait ExplorationStore: Send + Sync {
+    async fn preprint_archives(&self, paper: &str) -> CoreResult<crate::model::PreprintArchives>;
+    async fn save_preprint_archives(
+        &self,
+        state: &crate::model::PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()>;
     async fn run_count(&self, owner: &PersonId, since: DateTime<Utc>) -> CoreResult<u64>;
     async fn project(&self, id: &str) -> CoreResult<Option<ResearchProject>>;
     async fn insert_project(&self, p: &ResearchProject) -> CoreResult<()>;

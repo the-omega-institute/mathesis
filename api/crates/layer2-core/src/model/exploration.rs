@@ -267,6 +267,25 @@ pub struct PublicRepositoryAccess {
 }
 
 impl PreprintRelease {
+    pub fn source_markdown(&self) -> String {
+        let mut text = format!(
+            "# {}\n\n{}\n\nPreprint v{} · {} · {}\n\n## Abstract\n\n{}\n\n## Research statement\n\n{}\n",
+            self.title,
+            self.authors.join(", "),
+            self.version,
+            self.published_at,
+            self.license,
+            self.abstract_text,
+            self.statement
+        );
+        for a in &self.resources {
+            text.push_str(&format!("\n## {}\n\n{}\n", a.title, a.text));
+            if let Some(url) = &a.url {
+                text.push_str(&format!("\nSource: {url}\n"));
+            }
+        }
+        text
+    }
     pub fn manifest(&self) -> serde_json::Value {
         serde_json::json!({"schema":"mathesis.preprint.v1","paper":self.paper,
             "version":self.version,"title":self.title,"authors":self.authors,

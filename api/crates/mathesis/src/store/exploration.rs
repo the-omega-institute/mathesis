@@ -15,6 +15,7 @@ use mongodb::{
 
 const PROJECTS: &str = "research_projects";
 const RUNS: &str = "exploration_runs";
+const ARCHIVES: &str = "preprint_archives";
 const RELEASES: &str = "preprint_releases";
 pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
     let unique = |keys: Document| {
@@ -39,6 +40,9 @@ pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
             plain(doc! {"project":1,"id":-1}),
             plain(doc! {"state":1,"id":-1}),
         ])
+        .await?;
+    s.raw(ARCHIVES)
+        .create_indexes([unique(doc! {"id":1})])
         .await?;
     s.raw(RELEASES)
         .create_indexes([
@@ -102,6 +106,43 @@ impl MongoStore {
 }
 #[async_trait]
 impl ExplorationStore for MongoStore {
+    async fn preprint_archives(&self, paper: &str) -> CoreResult<PreprintArchives> {
+        Ok(self
+            .exploration_one(ARCHIVES, doc! {"id":paper})
+            .await?
+            .unwrap_or_else(|| PreprintArchives::empty(paper)))
+    }
+    async fn save_preprint_archives(
+        &self,
+        state: &PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if serde_json::to_vec(state)
+            .map_err(|_| mathesis_core::CoreError::invalid("invalid preprint archive sidecar"))?
+            .len()
+            > 8 * 1024 * 1024
+        {
+            return Err(mathesis_core::CoreError::invalid(
+                "preprint archive sidecars exceed 8 MiB",
+            ));
+        }
+        if expected == 0 {
+            match self.insert(ARCHIVES, state).await {
+                Ok(()) => Ok(()),
+                Err(_) if self.preprint_archives(&state.id).await?.revision > 0 => {
+                    Err(mathesis_core::CoreError::StaleRevision {
+                        kind: "preprint archives",
+                        id: state.id.clone(),
+                    })
+                }
+                Err(e) => Err(e),
+            }
+        } else {
+            self.replace_revision(ARCHIVES, "preprint archives", &state.id, state, expected)
+                .await
+        }
+    }
+
     async fn run_count(
         &self,
         owner: &PersonId,

@@ -160,6 +160,7 @@ async fn main() -> anyhow::Result<()> {
             composition.app.clone(),
             shutdown_rx.clone(),
             config.archive_index_url.clone(),
+            config.preprint_archive_index_url.clone(),
             config.materials_index_url.clone(),
         )));
         background.push(tokio::spawn(review::shared_requests::run(

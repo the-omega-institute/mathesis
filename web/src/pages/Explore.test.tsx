@@ -198,3 +198,93 @@ it('public preprints remain distinct from editorial acceptance and never fetch p
   expect(api.getSubmission).not.toHaveBeenCalled();
   expect(screen.queryByText('Public paper repository')).not.toBeInTheDocument();
 });
+
+it('owner inspects the exact public package and must explicitly confirm permanent deposit rights', async () => {
+  const api = fakeApi({}, author);
+  const manuscript = { ...resource, kind: 'manuscript', title: 'Complete manuscript', media: null };
+  const release: PreprintRelease = {
+    id: 'release-1',
+    paper: project.id,
+    version: 1,
+    title: 'Graph coloring',
+    authors: ['First Author', 'Second Author'],
+    abstract_text: 'A complete argument.',
+    statement: project.seed,
+    resources: [manuscript],
+    license: 'CC-BY-4.0',
+    digest: 'a'.repeat(64),
+    published_at: project.created_at,
+    source_revision: 2,
+  };
+  const preview = {
+    package: {
+      schema: 'mathesis.preprint-archive-input.v1' as const,
+      kind: 'manuscript' as const,
+      release: { id: release.id, paper: release.paper, version: 1, sha256: release.digest },
+      manuscript: {
+        url: '/api/v1/preprints/release-1/source.md',
+        bytes: 250,
+        sha256: 'b'.repeat(64),
+        license: release.license,
+      },
+      media: [],
+    },
+    package_sha256: 'c'.repeat(64),
+    selection: { manuscript_resources: [`${manuscript.id}@${manuscript.version}`] },
+    title: release.title,
+    authors: release.authors,
+  };
+  api.projects.release = vi.fn(async () => release);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.prepareArchive = vi.fn(async () => preview);
+  api.projects.confirmArchive = vi.fn(async () => ({
+    ...preview.package,
+    consent: {
+      marker: 'preprint-permanent-archive-2026-12-09',
+      time: project.created_at,
+      release_sha256: release.digest,
+      package_sha256: preview.package_sha256,
+    },
+    doi: null,
+    concept_doi: null,
+  }));
+  const user = userEvent.setup();
+  renderWithApp(<PreprintsPage id={release.id} />, api);
+  await user.click(await screen.findByText('Authorize permanent archiving'));
+  await user.click(screen.getByRole('checkbox', { name: /Complete manuscript/ }));
+  await user.click(screen.getByRole('button', { name: 'Inspect exact archive package' }));
+  expect(await screen.findByText(`Package SHA-256: ${preview.package_sha256}`)).toBeVisible();
+  expect(api.projects.prepareArchive).toHaveBeenCalledWith(release.id, preview.selection);
+  expect(screen.getByText(/Original contributor/)).toHaveTextContent(manuscript.creator);
+  const confirm = screen.getByRole('button', { name: 'Confirm permanent public archive' });
+  expect(confirm).toBeDisabled();
+  expect(api.projects.confirmArchive).not.toHaveBeenCalled();
+  await user.click(
+    screen.getByRole('checkbox', {
+      name: 'I confirm that the selected manuscript is self-contained.',
+    }),
+  );
+  expect(confirm).toBeDisabled();
+  await user.click(screen.getByRole('checkbox', { name: /I own or have permission/ }));
+  await user.click(confirm);
+  await waitFor(() =>
+    expect(api.projects.confirmArchive).toHaveBeenCalledWith(
+      release.id,
+      expect.objectContaining({
+        selection: preview.selection,
+        marker: 'preprint-permanent-archive-2026-12-09',
+        release_sha256: release.digest,
+        package_sha256: preview.package_sha256,
+        self_contained: true,
+        rights_confirmed: true,
+        license: release.license,
+      }),
+    ),
+  );
+  expect(
+    await screen.findByText(
+      'Archive DOI pending. Authorization does not mean that a deposit has completed.',
+    ),
+  ).toBeVisible();
+  expect(screen.queryByText('Verified version DOI')).not.toBeInTheDocument();
+});

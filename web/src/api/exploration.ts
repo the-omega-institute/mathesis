@@ -109,7 +109,49 @@ export interface PublishPreprint {
   rights_confirmed: boolean;
   license: string;
 }
+export const PREPRINT_ARCHIVE_CONSENT = 'preprint-permanent-archive-2026-12-09';
+export interface ArchiveFile {
+  url: string;
+  sha256: string;
+  bytes: number;
+  license: string;
+}
+export interface PreprintArchivePackage {
+  schema: 'mathesis.preprint-archive-input.v1';
+  kind: 'manuscript';
+  release: { id: string; paper: string; version: number; sha256: string };
+  manuscript: ArchiveFile;
+  media: { resource: string; version: number; file: ArchiveFile }[];
+}
+export interface ArchiveSelection {
+  manuscript_resources: string[];
+}
+export interface ArchivePreview {
+  package: PreprintArchivePackage;
+  package_sha256: string;
+  selection: ArchiveSelection;
+  title: string;
+  authors: string[];
+}
+export interface PreprintArchive extends PreprintArchivePackage {
+  consent: { marker: string; time: string; release_sha256: string; package_sha256: string };
+  doi: string | null;
+  concept_doi: string | null;
+}
+export interface ConfirmArchive {
+  request_key: string;
+  selection: ArchiveSelection;
+  release_sha256: string;
+  package_sha256: string;
+  marker: string;
+  self_contained: boolean;
+  rights_confirmed: boolean;
+  license: string;
+}
 export interface ResearchApi {
+  archive(id: string, options?: RequestOptions): Promise<PreprintArchive | null>;
+  prepareArchive(id: string, selection: ArchiveSelection): Promise<ArchivePreview>;
+  confirmArchive(id: string, input: ConfirmArchive): Promise<PreprintArchive>;
   list(query?: PageParams, options?: RequestOptions): Promise<Listing<ResearchProject>>;
   create(input: { seed: string; title?: string }): Promise<ResearchProject>;
   get(id: string, options?: RequestOptions): Promise<ResearchProject>;
@@ -156,6 +198,12 @@ export function researchApi(request: Request, api: (path: string) => string): Re
     return params.size ? `?${params}` : '';
   };
   return {
+    archive: (id, o) =>
+      request('GET', api(`/preprints/${encodeURIComponent(id)}/archive`), undefined, o),
+    prepareArchive: (id, selection) =>
+      request('POST', api(`/preprints/${encodeURIComponent(id)}/archive/prepare`), selection),
+    confirmArchive: (id, input) =>
+      request('POST', api(`/preprints/${encodeURIComponent(id)}/archive`), input),
     list: (q = {}, o) => request('GET', api(`/projects${query({ ...q })}`), undefined, o),
     create: (input) => request('POST', api('/projects'), input),
     get: (id, o) => request('GET', path(id), undefined, o),

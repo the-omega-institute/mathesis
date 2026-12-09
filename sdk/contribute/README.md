@@ -226,3 +226,13 @@ The same names are MCP tools. A desired repository plan does not establish that
 GitHub applied a grant. Public preprint release requires the owner's browser
 rights/license confirmation; machine bearer credentials do not publish releases.
 See [OpenAPI](../../api/crates/layer1-public/src/openapi.json) for exact bodies.
+
+`preprint-archive <release-id>` reads the separate permanent-archive descriptor,
+or null when the owner has not authorized it. `prepare-preprint-archive
+<release-id> selection.json` inspects a package under the existing project read
+ACL; the JSON contains `manuscript_resources: ["<resource>@<version>"]` for public
+manuscript text. The MCP exposes the same two operations. Bearer clients cannot
+finalize archive consent. The owner uses the browser to inspect authors, selected
+versions/rights/licenses, exact files and digests, then explicitly authorize the
+permanent package. A public preprint, archive authorization and verified version
+DOI are separate states; missing DOI remains pending.

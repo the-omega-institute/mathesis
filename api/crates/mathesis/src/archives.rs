@@ -9,6 +9,8 @@ use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::time::Duration;
 
+mod preprints;
+
 pub struct ZenodoArchive;
 
 #[derive(Deserialize)]
@@ -133,6 +135,12 @@ async fn read_bounded(mut response: reqwest::Response, max: usize) -> CoreResult
 
 #[async_trait]
 impl ArchiveRegistry for ZenodoArchive {
+    async fn verify_preprint(
+        &self,
+        expected: &mathesis_core::model::PreprintArchiveVerification,
+    ) -> CoreResult<ArchiveCitation> {
+        preprints::verify(expected).await
+    }
     async fn verify(
         &self,
         doi: &str,

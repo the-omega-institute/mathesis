@@ -2,6 +2,31 @@ use super::*;
 
 #[async_trait]
 impl ExplorationStore for MemoryStores {
+    async fn preprint_archives(&self, paper: &str) -> CoreResult<PreprintArchives> {
+        Ok(self
+            .preprint_archives
+            .lock()
+            .await
+            .get(paper)
+            .cloned()
+            .unwrap_or_else(|| PreprintArchives::empty(paper)))
+    }
+    async fn save_preprint_archives(
+        &self,
+        state: &PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()> {
+        let mut all = self.preprint_archives.lock().await;
+        if all.get(&state.id).map_or(0, |s| s.revision) != expected {
+            return Err(CoreError::StaleRevision {
+                kind: "preprint archives",
+                id: state.id.clone(),
+            });
+        }
+        all.insert(state.id.clone(), state.clone());
+        Ok(())
+    }
+
     async fn run_count(&self, owner: &PersonId, since: DateTime<Utc>) -> CoreResult<u64> {
         Ok(self
             .exploration_runs

@@ -95,6 +95,8 @@ data:
   WISHPOOL_VERIFIER_TIMEOUT_SECS: "1200"
   WISHPOOL_ATTEMPTS_PER_DAY: "20"
   # Optional public JSON index of publisher-verified archive DOIs.
+  # Optional separate Catalog mathesis.preprint-archive-index.v1 HTTPS readback.
+  WISHPOOL_PREPRINT_ARCHIVE_INDEX_URL: ""
   WISHPOOL_ARCHIVE_INDEX_URL: ""
   # Optional anonymous public materials catalog; empty disables discovery.
   WISHPOOL_MATERIALS_INDEX_URL: ""

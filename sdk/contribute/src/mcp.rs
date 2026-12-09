@@ -143,6 +143,8 @@ fn tools() -> Value {
         {"name":"stop-project-run","description":"Owner revokes new exploration work. In-flight cancellation may finish later; saved evidence is retained.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
         {"name":"resume-project-run","description":"Resume a paused exploration under its original input, deadline and round limit; grants no fresh budget.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"run":{"type":"string"}},"required":["id","run"]}},
         {"name":"preprints","description":"Read immutable author-published preprints. Publication does not establish acceptance, ownership or proof verification; a new release requires the owner's browser rights confirmation.","inputSchema":{"type":"object","properties":{"before":{"type":"string"}}}},
+        {"name":"preprint-archive","description":"Read the exact author-consented permanent archive descriptor and independently verified version/concept DOI, or null when absent. Public release and processing rights do not imply archive consent.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}},
+        {"name":"prepare-preprint-archive","description":"Inspect a public release archive package under existing project read access. Supply manuscript_resources as exact resource@version pins of public manuscript text. This does not authorize permanent archiving; only the owner in a browser cookie session can confirm it.","inputSchema":{"type":"object","properties":{"id":{"type":"string"},"input":{"type":"object","properties":{"manuscript_resources":{"type":"array","items":{"type":"string"}}},"required":["manuscript_resources"],"additionalProperties":false}},"required":["id","input"]}},
         {"name":"preprint","description":"Read one exact public preprint version, license, selected resources, public timestamp and content fingerprint.","inputSchema":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}
     ]).as_array().unwrap().iter().cloned());
     common
@@ -233,6 +235,8 @@ fn call(client: &Client, name: &str, args: &Value) -> Result<Value, String> {
         "stop-project-run"=>client.project_run_control(required("id")?,required("run")?,false),
         "resume-project-run"=>client.project_run_control(required("id")?,required("run")?,true),
         "preprints"=>client.preprints(args["before"].as_str()),
+        "preprint-archive"=>client.preprint_archive(required("id")?),
+        "prepare-preprint-archive"=>client.prepare_preprint_archive(required("id")?,&args["input"]),
         "preprint"=>client.preprint(required("id")?),
         "research" => client.research(required("id")?),
         "adopt-research" => client.adopt_research(required("id")?, &args["obligation"]),
@@ -347,4 +351,20 @@ pub fn serve(client: &Client) -> std::io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod preprint_archive_tests {
+    #[test]
+    fn machine_tools_offer_inspection_without_an_author_confirmation_operation() {
+        let tools = super::tools();
+        let rows = tools.as_array().unwrap();
+        assert!(rows.iter().any(|t| t["name"] == "preprint-archive"));
+        assert!(rows.iter().any(|t| t["name"] == "prepare-preprint-archive"));
+        assert!(!rows.iter().any(|t| {
+            t["name"]
+                .as_str()
+                .is_some_and(|n| n.contains("confirm") && n.contains("archive"))
+        }));
+    }
 }

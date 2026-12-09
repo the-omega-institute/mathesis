@@ -628,6 +628,15 @@ impl Client {
                 .unwrap_or_default()
         ))
     }
+    pub fn preprint_archive(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}/archive", segment(id)))
+    }
+    pub fn prepare_preprint_archive(&self, id: &str, input: &Value) -> ApiResult<Value> {
+        self.post(
+            &format!("/preprints/{}/archive/prepare", segment(id)),
+            input,
+        )
+    }
     pub fn preprint(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/preprints/{}", segment(id)))
     }

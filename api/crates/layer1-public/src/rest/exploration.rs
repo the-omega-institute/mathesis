@@ -47,6 +47,11 @@ pub(super) fn routes() -> Router<Arc<App>> {
             get(public_media),
         )
         .route("/preprints/{id}/source.md", get(source))
+        .route(
+            "/preprints/{id}/archive",
+            get(archive).post(confirm_archive),
+        )
+        .route("/preprints/{id}/archive/prepare", post(prepare_archive))
 }
 #[derive(Default, Deserialize)]
 struct Page {
@@ -250,22 +255,7 @@ async fn release(State(app): AppState, Path(id): Path<String>) -> ApiResult<impl
 }
 async fn source(State(app): AppState, Path(id): Path<String>) -> ApiResult<impl IntoResponse> {
     let r = app.preprint_release(&id).await?;
-    let mut text = format!(
-        "# {}\n\n{}\n\nPreprint v{} · {} · {}\n\n## Abstract\n\n{}\n\n## Research statement\n\n{}\n",
-        r.title,
-        r.authors.join(", "),
-        r.version,
-        r.published_at,
-        r.license,
-        r.abstract_text,
-        r.statement
-    );
-    for a in &r.resources {
-        text.push_str(&format!("\n## {}\n\n{}\n", a.title, a.text));
-        if let Some(url) = &a.url {
-            text.push_str(&format!("\nSource: {url}\n"));
-        }
-    }
+    let text = r.source_markdown();
     Ok((
         [
             (header::CONTENT_TYPE, "text/markdown; charset=utf-8"),
@@ -328,5 +318,28 @@ async fn public_paper_access(
     Ok(Json(
         app.paper_repository_access(&mathesis_core::ids::RecordId(record))
             .await?,
+    ))
+}
+
+async fn archive(State(app): AppState, Path(id): Path<String>) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.preprint_archive(&id).await?))
+}
+async fn prepare_archive(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Path(id): Path<String>,
+    Body(input): Body<PreprintArchiveSelection>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.prepare_preprint_archive(&c, &id, input).await?))
+}
+async fn confirm_archive(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    RequestAuthentication(auth): RequestAuthentication,
+    Path(id): Path<String>,
+    Body(input): Body<ConfirmPreprintArchive>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.confirm_preprint_archive(&c, auth, &id, input).await?,
     ))
 }

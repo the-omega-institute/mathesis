@@ -3,6 +3,34 @@ use super::*;
 use crate::render::write_text;
 use mathesis_core::model::{PreprintRelease, PublicRepositoryAccess};
 
+/// Typed read of the independent archive contract. The public release is immutable;
+/// this descriptor is additive and absent until the owner's permanent-deposit consent.
+pub fn archive_input(
+    api_base: &str,
+    release_id: &str,
+) -> Result<Option<mathesis_core::model::PreprintArchiveInput>> {
+    if !identifier(release_id) {
+        return Err(msg("invalid preprint release identity"));
+    }
+    let client = http_client()?;
+    let value = get_json(
+        &client,
+        &format!("{}/preprints/{release_id}/archive", api_root(api_base)),
+    )?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    let descriptor: mathesis_core::model::PreprintArchiveInput = serde_json::from_value(value)?;
+    if descriptor.package.release.id != release_id
+        || descriptor.consent.package_sha256 != descriptor.package.digest()
+    {
+        return Err(msg(
+            "preprint archive descriptor does not bind the requested release/package",
+        ));
+    }
+    Ok(Some(descriptor))
+}
+
 fn identifier(id: &str) -> bool {
     id.len() == 36 && id.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
 }
@@ -303,6 +331,37 @@ mod tests {
     const FIRST: &str = "00000000-0000-4000-8000-000000000002";
     const SECOND: &str = "00000000-0000-4000-8000-000000000003";
     const MEDIA: &str = "00000000-0000-4000-8000-000000000004";
+    #[test]
+    fn typed_archive_reads_null_and_rejects_unknown_or_cross_release_packages() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../api/crates/layer2-core/src/app/tests/fixtures/preprint-archive-input.json"
+        ))
+        .unwrap();
+        let id = fixture["input"]["release"]["id"].as_str().unwrap();
+        for mode in ["valid", "absent", "cross-release", "digest", "unknown"] {
+            let mut value = fixture["input"].clone();
+            match mode {
+                "absent" => value = Value::Null,
+                "cross-release" => value["release"]["id"] = json!(FIRST),
+                "digest" => value["consent"]["package_sha256"] = json!("0".repeat(64)),
+                "unknown" => value["private"] = json!(true),
+                _ => {}
+            }
+            let path = format!("/api/v1/preprints/{id}/archive");
+            let (base, stop, server) = mock_server(move |p| {
+                assert_eq!(p, path);
+                (200, serde_json::to_vec(&value).unwrap())
+            });
+            let result = archive_input(&base, id);
+            match mode {
+                "valid" => assert!(result.unwrap().is_some()),
+                "absent" => assert!(result.unwrap().is_none()),
+                _ => assert!(result.is_err()),
+            }
+            stop.send(()).unwrap();
+            server.join().unwrap();
+        }
+    }
     fn release(id: &str, version: u64) -> PreprintRelease {
         let mut r:PreprintRelease=serde_json::from_value(json!({"id":id,"paper":PAPER,"version":version,"request_key":format!("release-{version}"),"request_digest":"request-digest","title":"A public question","authors":["A. Author"],"abstract_text":"Exploration","statement":"Can this happen?","resources":[{"id":MEDIA,"version":1,"title":"Figure","kind":"media","text":"Author-selected description","url":null,"rights":"owned","media":{"filename":"figure.bin","content_type":"application/octet-stream","blob":{"id":"private-blob-id","bytes":7,"sha256":sha256(b"FIGURE!")}},"creator":"owner","editor":"owner","created_at":"2026-12-08T00:00:00Z"}],"license":"CC-BY-4.0","digest":"","published_at":"2026-12-08T00:00:00Z","source_revision":version,"rights_confirmed_at":"2026-12-08T00:00:00Z"})).unwrap();
         r.digest = r.content_digest();

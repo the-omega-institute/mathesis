@@ -18,6 +18,9 @@ export function fakeApi(overrides: Partial<ApiClient> = {}, person?: Person): Ap
   const base: ApiClient = {
     setPaperRepositoryAccess: vi.fn(notFound),
     projects: {
+      archive: vi.fn(async () => null),
+      prepareArchive: vi.fn(notFound),
+      confirmArchive: vi.fn(notFound),
       materials: vi.fn(async () => null),
       repository: vi.fn(notFound),
       list: vi.fn(empty),
