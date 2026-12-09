@@ -1,5 +1,6 @@
 //! Durable CMA conversations through NyxID. Output remains untrusted.
 mod adapters;
+pub mod files;
 pub mod resources;
 mod transport;
 use crate::{ReviewError, ReviewResult};
@@ -33,6 +34,11 @@ pub trait RunStore: Send + Sync {
     }
     async fn active(&self) -> ReviewResult<bool> {
         Ok(true)
+    }
+    /// Optional selected-file checkpoint. Default callers retain ordinary report cleanup.
+    /// Persistence-fence failure preserves the original agent for its next lease holder.
+    async fn before_cleanup(&self, _client: &Client, _state: &RunState) -> ReviewResult<()> {
+        Ok(())
     }
     async fn load(&self) -> ReviewResult<Option<Value>>;
     async fn save(&self, state: Value) -> ReviewResult<()>;
@@ -124,6 +130,9 @@ impl RunStore for ExecutionStore<'_> {
     }
     async fn active(&self) -> ReviewResult<bool> {
         self.inner.active().await
+    }
+    async fn before_cleanup(&self, client: &Client, state: &RunState) -> ReviewResult<()> {
+        self.inner.before_cleanup(client, state).await
     }
     async fn load(&self) -> ReviewResult<Option<Value>> {
         self.inner.load().await
@@ -407,8 +416,18 @@ impl Client {
             state.failure = Some(error.to_string());
             Self::save(store, &state).await?;
         }
-        // Persist terminal output before cleanup: a crash cannot lose the answer.
+        // Capture is opt-in; ordinary report/referee paths make no file calls.
+        let capture = if state.answer.is_some() && state.failure.is_none() {
+            store.before_cleanup(self, &state).await
+        } else {
+            Ok(())
+        };
+        if matches!(capture, Err(ReviewError::PersistenceFence)) {
+            return Err(ReviewError::PersistenceFence);
+        }
+        // Persist terminal output and capture outcome before cleanup.
         self.cleanup(store, &mut state).await;
+        capture?;
         if let Some(error) = state.failure {
             if let Some(kind) = state.typed_failure {
                 return Err(ReviewError::CmaRefusal(kind));

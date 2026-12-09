@@ -3161,3 +3161,57 @@ async fn independent_project_media_versions_and_public_release_enforce_real_rout
     assert!(release.get("members").is_none());
     assert!(release.get("provider_binding").is_none());
 }
+
+#[tokio::test]
+async fn workspace_routes_bind_retries_file_bytes_and_private_access() {
+    use serde_json::json;
+    let app = router();
+    let command = json!({"seed":"Private fixture question","request_key":"rest-project-0001"});
+    let (s, p, _) = call(
+        &app,
+        "POST",
+        "/projects",
+        Some("owner"),
+        Some(command.clone()),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK);
+    let (_, retry, _) = call(&app, "POST", "/projects", Some("owner"), Some(command)).await;
+    assert_eq!(retry["id"], p["id"]);
+    let id = p["id"].as_str().unwrap();
+    let path = format!("/projects/{id}/workspace/artifacts");
+    let input = json!({"request_key":"rest-artifact-0001","text":"Check this step","context":{"kind":"question","version":1},"file":{"path":"notes/fixture.txt","base_version":0,"content_base64":"Zml4dHVyZQ==","rights":"owned"}});
+    let (s, a, _) = call(&app, "POST", &path, Some("owner"), Some(input.clone())).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(a["actor"], "owner");
+    let (_, retry, _) = call(&app, "POST", &path, Some("owner"), Some(input.clone())).await;
+    assert_eq!(retry["id"], a["id"]);
+    let mut different = input;
+    different["text"] = json!("changed");
+    assert_eq!(
+        call(&app, "POST", &path, Some("owner"), Some(different))
+            .await
+            .0,
+        StatusCode::CONFLICT
+    );
+    let content = format!("{}/{}/content", path, a["id"].as_str().unwrap());
+    assert_eq!(
+        call(&app, "GET", &content, Some("outsider"), None).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (s, bytes, _) = call(&app, "GET", &content, Some("owner"), None).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(bytes["content_base64"], "Zml4dHVyZQ==");
+    assert_eq!(
+        call(
+            &app,
+            "GET",
+            &format!("/projects/{id}/workspace/context"),
+            Some("owner"),
+            None
+        )
+        .await
+        .1["omitted_artifacts"],
+        0
+    );
+}

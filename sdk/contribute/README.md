@@ -236,3 +236,57 @@ finalize archive consent. The owner uses the browser to inspect authors, selecte
 versions/rights/licenses, exact files and digests, then explicitly authorize the
 permanent package. A public preprint, archive authorization and verified version
 DOI are separate states; missing DOI remains pending.
+## Private workspace contributions
+
+Use a stable `request_key` in `new-project` JSON for retry-safe private creation.
+A collaborator or your own AI can append one sentence using its existing NyxID
+identity and project membership, without authorizing execution or publication:
+
+```json
+{"request_key":"compactness-note-0001","text":"This step needs compactness.","context":{"kind":"question","version":1}}
+```
+
+```sh
+mathesis-contribute workspace-contribute PROJECT note.json
+mathesis-contribute workspace-history PROJECT
+mathesis-contribute workspace-artifact PROJECT ARTIFACT
+mathesis-contribute workspace-file PROJECT ARTIFACT
+mathesis-contribute workspace-context PROJECT
+mathesis-contribute workspace-snapshots PROJECT
+mathesis-contribute workspace-commit PROJECT snapshot.json
+```
+
+The same names are MCP tools. `workspace-file` returns checksum-verified bytes as
+`content_base64`; history records preserve the caller, exact context and file
+versions. Optional file input is `file: {path, base_version, content_base64,
+rights}`. Use `base_version: 0` only for a new path; refresh/merge a conflicting
+file instead of replacing its base version automatically. A snapshot command is
+`{request_key, project_revision, artifacts: [exact ids], parent: null | snapshot}`.
+Reuse the exact actor/key/body after a lost response. Public release remains the
+owner's separate browser confirmation. Workspace execution returns an explicit
+isolation prerequisite; stored files are not uploaded into the shared report
+sandbox. Ordinary project exploration and existing submissions remain separate.
+
+`preprint-release-candidates <project-id> [before]` inspects the original committed
+workspace/file versions alongside existing resources. A teacher's AI can draft the
+ordinary `/projects/{id}/releases` JSON with `workspace_artifacts` entries:
+
+```json
+{"artifact":"<immutable artifact UUID>","title":"Complete manuscript","kind":"manuscript","file_version":2,"file_sha256":"<original SHA-256>","rights":"permitted"}
+```
+
+Choose `kind` explicitly; a note is not automatically a manuscript. File rights
+must match the stored original. Text/link entries use null file pins and explicit
+rights. The owner finalizes the selected release in the browser, with ordered
+authors, public license and rights confirmation; a bearer or registered agent has
+no finalization authority. Private save/history reads do not publish or start a model.
+
+`preprint-preparation <release-id>` reads the exact source-first package and current
+eligibility, independently of permanent-archive consent. The returned ZIP URL keeps
+original selected source available after eligibility withdrawal. The owner's browser
+selects five exact original context passages for the existing source-first harness;
+mechanical ranges are not a completeness or proof audit. `preprint-progress
+<release-id>` and `project-progress <project-id>` read original-version external
+Lean4Human progress. Native proof/run/PR/author links are receiver public reports;
+these reads create no Mathesis proof, admission, points or model work. Matching MCP
+tools expose the same reads.

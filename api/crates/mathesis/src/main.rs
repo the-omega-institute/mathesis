@@ -185,6 +185,13 @@ async fn main() -> anyhow::Result<()> {
                 url,
             )));
         }
+        if let Some(url) = config.lean4human_results_index_url.clone() {
+            background.push(tokio::spawn(review::lean4human_results::run(
+                composition.app.clone(),
+                shutdown_rx.clone(),
+                url,
+            )));
+        }
         if let Some(hosted) = composition.hosted {
             background.push(tokio::spawn(hosted.run(shutdown_rx.clone())));
         }

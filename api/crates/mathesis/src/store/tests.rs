@@ -4317,6 +4317,7 @@ async fn exploration_mongo_round_trip_cas_membership_unique_identity_and_immutab
         .new_research_project(
             &owner,
             NewResearchProject {
+                request_key: None,
                 seed: "Can every connected graph have two colors?".into(),
                 title: String::new(),
             },
@@ -4412,6 +4413,7 @@ async fn exploration_mongo_round_trip_cas_membership_unique_identity_and_immutab
             AuthenticationMethod::CookieSession,
             &p.id,
             NewPreprintRelease {
+                workspace_artifacts: vec![],
                 revision: p.revision,
                 request_key: "mongo-release".into(),
                 authors: vec!["A. Author".into()],
@@ -4558,6 +4560,7 @@ async fn exploration_mongo_round_trip_cas_membership_unique_identity_and_immutab
             AuthenticationMethod::CookieSession,
             &p.id,
             NewPreprintRelease {
+                workspace_artifacts: vec![],
                 revision: p.revision,
                 request_key: "mongo-release-2".into(),
                 authors: release.authors.clone(),
@@ -4651,3 +4654,153 @@ async fn exploration_mongo_round_trip_cas_membership_unique_identity_and_immutab
     );
     db.drop().await;
 }
+
+#[tokio::test]
+async fn workspace_mongo_persistent_bytes_fencing_and_immutable_history() {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let stores = Arc::new(mathesis_core::memory::MemoryStores::default());
+    let mut ports = stores.ports(Arc::new(SystemClock), Arc::new(LatexReader));
+    ports.exploration = Arc::new(db.store.clone());
+    ports.blobs = Arc::new(db.store.clone());
+    let app = App::new(ports, Policy::default(), BTreeSet::new());
+    let person = app
+        .sign_in(&VerifiedIdentity {
+            subject: PersonId("persistent-workspace-owner".into()),
+            name: Some("Workspace owner".into()),
+            email: None,
+            picture: None,
+        })
+        .await
+        .unwrap();
+    let caller = Caller::from_person(&person);
+    let input = NewResearchProject {
+        request_key: Some("persistent-project-0001".into()),
+        seed: "A non-sensitive workspace test question".into(),
+        title: String::new(),
+    };
+    let p = app
+        .new_research_project(&caller, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        app.new_research_project(&caller, input).await.unwrap().id,
+        p.id
+    );
+    let command = WorkspaceContribution {
+        request_key: "persistent-file-0001".into(),
+        text: "Original file".into(),
+        context: WorkspaceContext::Project,
+        file: Some(WorkspaceFileInput {
+            path: "notes/fixture.bin".into(),
+            base_version: 0,
+            content_base64: STANDARD.encode(b"persist exact binary\0\xff"),
+            rights: ResourceRights::Owned,
+        }),
+        url: None,
+    };
+    let a = app
+        .contribute_workspace(&caller, &p.id, command.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        app.contribute_workspace(&caller, &p.id, command)
+            .await
+            .unwrap()
+            .id,
+        a.id
+    );
+    let store2 = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    let h = ExplorationStore::workspace(&store2, &p.id).await.unwrap();
+    assert_eq!(h.artifacts.len(), 1);
+    assert_eq!(h.artifacts[0].actor, caller.person);
+    let file = h.artifacts[0].file.as_ref().unwrap();
+    assert_eq!(
+        BlobStore::get(&store2, &file.blob.id)
+            .await
+            .unwrap()
+            .unwrap(),
+        b"persist exact binary\0\xff"
+    );
+    let mut next = h.clone();
+    next.revision += 1;
+    let mut entry = a.clone();
+    entry.id = "second-fixture-entry".into();
+    entry.request_key = "persistent-file-0002".into();
+    entry.file = None;
+    next.artifacts.push(entry);
+    ExplorationStore::save_workspace(&store2, &next, h.revision)
+        .await
+        .unwrap();
+    assert!(
+        ExplorationStore::save_workspace(&db.store, &next, h.revision)
+            .await
+            .is_err()
+    );
+    let mut rewrite = next.clone();
+    rewrite.revision += 1;
+    rewrite.artifacts[0].text = "forbidden rewrite".into();
+    assert!(
+        ExplorationStore::save_workspace(&store2, &rewrite, next.revision)
+            .await
+            .is_err()
+    );
+    let mut orphan = a.clone();
+    orphan.id = "zz-uncommitted-candidate".into();
+    db.store
+        .insert("research_workspace_artifacts", &orphan)
+        .await
+        .unwrap();
+    let first_page = ExplorationStore::workspace_artifacts(&store2, &p.id, 1, None)
+        .await
+        .unwrap();
+    assert_eq!(first_page.items.len(), 1);
+    assert_ne!(first_page.items[0].id, orphan.id);
+    let second_page =
+        ExplorationStore::workspace_artifacts(&store2, &p.id, 1, first_page.next_before)
+            .await
+            .unwrap();
+    assert_eq!(second_page.items.len(), 1);
+    assert_ne!(first_page.items[0].id, second_page.items[0].id);
+    assert!(
+        ExplorationStore::workspace_artifact(&store2, &p.id, &orphan.id)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    db.store
+        .raw("research_workspace_artifacts")
+        .delete_one(doc! {"id":&orphan.id})
+        .await
+        .unwrap();
+    let header = db
+        .store
+        .raw("research_workspaces")
+        .find_one(doc! {"id":&p.id})
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(header.get_str("storage_format").unwrap(), "references-v1");
+    assert!(header.to_string().len() < 2048);
+    // Neither file bytes nor prose history is copied into the project/header.
+    assert!(!header.to_string().contains("Original file"));
+    assert_eq!(
+        db.store
+            .raw("research_workspace_artifacts")
+            .count_documents(doc! {"project":&p.id})
+            .await
+            .unwrap(),
+        2
+    );
+    store2.shutdown().await;
+    db.drop().await;
+}
+
+mod preprint_preparation;

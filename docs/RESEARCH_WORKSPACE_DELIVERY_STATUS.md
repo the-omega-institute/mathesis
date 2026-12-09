@@ -1,6 +1,118 @@
 # Research services delivery and integration
 
-## Current scope, 2026-12-09
+## Runtime continuation, 2026-12-09
+
+This implementation adds the private storage and contribution slice on the existing
+`codex/research-workspaces` branch. It is **not a claim that D1–D4 live workspace
+execution is complete**. No commit, push, merge, deployment, public repository,
+DOI or proof/credit lifecycle was performed by the implementation worker.
+
+- Project creation accepts an optional actor-scoped stable `request_key`; exact
+  retries return the original project identity and changed bodies conflict.
+  Legacy requests without a key retain their original behavior.
+- `/projects/{id}/workspace/artifacts` accepts text and an exact context with one
+  stable command key, optional link and optional versioned file. It records the
+  actual caller, registered agent owner (when present), context and server time.
+  Registered ownership grants no project, execution or publication authority.
+  Independent appends survive CAS contention; same-path edits require the exact
+  previous file version. Files remain private downloads with verified bytes.
+- Workspace metadata is immutable in separate Mongo collections; GridFS retains
+  file bytes. A bounded reference header commits visibility by revision CAS.
+  Pagination queries only committed ids and cannot expose losing candidates.
+  This avoids copying an entire history blob on every append. Existing inline
+  project resources/question history remain readable through their original
+  routes and retain their limits; this is an additive path, not a destructive
+  migration or a claim that old resource APIs now accept unlimited histories.
+- Snapshots select at most 100 exact artifacts and 64 MiB of files, with parent,
+  question/project revisions and a versioned manifest digest. New snapshot
+  selections express rename/deletion by their exact file manifest. Workspace
+  quotas are 10,000 artifacts, 1,000 snapshots, 1 GiB of versioned file bytes and
+  100 MiB of history metadata. The bounded context route selects at most 20 recent
+  artifacts/128 KiB and names omissions; original history remains accessible.
+- Web, REST/OpenAPI and the Mathesis contribution CLI/MCP project these operations.
+  The web has a private save action, a contextual contribution/file editor,
+  paginated originals and exact snapshot selection. Own-AI calls use the caller's
+  existing bearer and ACL. Ordinary collaborators gain no execution/publication
+  rights; owner-cookie publication gates remain unchanged.
+- The Rust CMA carrier has an opt-in pre-cleanup completion seam and selected-file
+  capture/restore primitives. The transfer adapter currently permits 1 MiB per
+  file and 16 MiB per transfer under the existing bounded JSON transport. It
+  validates exact size/hash, captures before deletion, preserves the original
+  response on a lost persistence fence and reads restored bytes back. These are
+  tested adapter primitives, **not a production CaptureStore or live restoration
+  receipt**. Ordinary referee/advice/letter/report-only callers retain cleanup
+  and issue no file calls.
+- Owner workspace-run requests pin a committed snapshot/digest before queue
+  admission and return `waiting_isolation`. The leased worker pauses them before
+  bibliography, model or file calls. Two private projects using one configured
+  operator client are a required negative-admission regression; a path prefix or
+  different credentials is not treated as isolation evidence. There is no route
+  that accepts a user-selected provider agent as execution authority.
+
+The live schema was read through `nyxid proxy request cma
+/agent-manager/openapi.json`: fresh-environment creation is `POST /api/v1/agents`
+without `workspace_id`/`sandbox_id`; an existing workspace reuses its Sandbox.
+The pinned CMA filesystem service delegates access to that Sandbox's runtime and
+exposes the mounted home. The existing published-profile report path therefore
+cannot establish private project isolation merely by selecting a new agent.
+
+A non-sensitive owned creation probe with stable key
+`mathesis-workspace-runtime-isolation-probe-20261209-1` was actually submitted.
+After correcting the request's missing JSON Content-Type (HTTP 415, no admission),
+CMA rejected it with HTTP 409 `cma_sandbox_account_slot_occupied`, holding
+`creation_in_progress`, created
+`2026-11-19T14:22:20.526Z`. CMA's stated release condition is confirmation that the
+original request created nothing, or confirmation that its sandbox is retired.
+This unrelated reservation was not modified. This is evidence for the probe's
+principal; it does not establish production operator readiness or a platform-wide
+outage. No live file transfer or mathematical result was obtained.
+
+Remaining D3/D4 work after an authorized provider owner resolves that reservation
+or supplies eligible disposable isolated environments: persist provider-account/
+credential-generation/lineage admission, wire a lease-fenced durable CaptureStore
+and restore preparation into the worker, enforce transfer bounds before admission,
+and run the opt-in same-token two-sandbox probe plus revoked-authority, unknown
+creation/response and lost-environment cases. The current waiting gate must remain
+closed until that work and actual readback pass. Its public API is deliberately
+truthful while private saving/reading continues to work.
+
+Runtime validation on this local Mac used the single task cache
+`/private/tmp/mathesis-workspace-runtime-target`, `debug=0`, `incremental=false`,
+one Rust build job and two test threads for the final full API run. The final
+web run used two workers. These are local execution choices, not shared CI changes.
+
+| Check actually run | Result |
+|---|---|
+| API `cargo fmt --all --check`; `cargo clippy --all-targets --all-features -j 1 -- -D warnings` | Passed |
+| API `cargo test --workspace -j 1 --quiet -- --test-threads=2`, with real local MongoDB and `WISHPOOL_TEST_TEX_BIN=/Library/TeX/texbin` | 785 passed; eight ignored (including opt-in real CMA and prepared Lean checks). First invocation supplied the TeX executable instead of its bin directory; corrected full run passed |
+| API `cargo deny check` | Passed; existing duplicate-version warnings |
+| `sdk/contribute` format, strict all-target Clippy and locked workspace tests | Passed; five tests. Tool-list expectation updated for the new MCP tools |
+| Web `npm ci`, format, lint, typecheck, `npm run test -- --maxWorkers=2`, production build, showcase build, high-severity audit threshold | Passed; 779 tests passed, one skipped. Audit reports nine moderate issues; no high-severity failure |
+| OpenAPI JSON/reference validation, `git diff --check`, changed/new source gitleaks scan | Passed; no secrets detected |
+| Existing `sdk/proof-harness` source | Unchanged from the merged starting branch |
+| Actual fresh owned CMA environment probe | HTTP 409 account reservation refusal; no live capture/restore/isolation pass |
+
+The persistent-store regression checks restart byte readback, revision CAS,
+immutable metadata, and exclusion of uncommitted candidates from pagination.
+Core regressions cover concurrent append/file conflicts, retry identities,
+authority, exact selected snapshots, history beyond 500 entries/2 MiB, and bounded
+context with originals retained. Adapter tests cover capture before cleanup,
+lost-fence continuation, failed capture cleanup, exact restore readback and
+separate operation keys for two equal-content paths. The actual leased-worker
+regression refuses both private projects on the same operator client before any
+search/model/file call. Provider fixtures establish control flow, not live CMA
+isolation or a portable sandbox receipt.
+
+The caller still owns independent runtime review, commits/PR/merge/deployment,
+full-history `gitleaks git --redact --verbose .`, image builds, kubeconform and
+remaining cross-package CI gates. Exact existing image/schema commands remain
+`docker build -f infra/api/Dockerfile -t mathesis-api:ci .`,
+`docker build -f infra/web/Dockerfile -t mathesis-web:ci .`, and
+`kubeconform -strict -summary infra/api/*.yaml infra/web/*.yaml infra/worker/*.yaml infra/verifier/*.yaml`.
+They were not run or bypassed by this worker. The design reviews below retain
+their original scope and do not certify this runtime candidate.
+
+## Design baseline, 2026-12-09
 
 **The branch implements bounded report exploration and selected public preprints.
 The requested durable, editable cloud research workspace is the next implementation
@@ -186,3 +298,68 @@ publishing workflow, real user grant or deployment was executed for this change.
 The [sshx design review](RESEARCH_SERVICE_DESIGN_REVIEW.md) remains historical
 and covers its recorded design baseline. This engineering continuation does not
 claim a new sshx runtime review.
+
+## 2026-12-10 Core/SDK source-publication integration
+
+The uncommitted integration of D1/D2 commit `c5c2587` preserves D5 commit `3dda44f`
+and SDK repair `7d5fc07`. All eight source conflicts retain both features. This
+continuation implements the file-to-release bridge in the existing owner-cookie
+release flow: exact committed artifacts/file pins, explicit manuscript vs note
+classification, original creator/editor/agent ownership and rights, selected bytes,
+and no private contexts, parents or unselected history. Workspace-only projects
+retain their actual zero project revision and positive committed workspace revision.
+
+Core now serves `mathesis.preprint-preparation-state.v1` and the frozen original
+source ZIP; author-selected context and source eligibility are separate from
+permanent-archive consent. Withdrawal preserves the immutable selected downloads.
+The existing SDK paper repository snapshot retains the original preparation and
+all members. `PreparedSourceKind::Preprint` has a strict original release/preparation
+binding with current live source gates; record/collected gates and old manifests,
+request/release digests and archive/DOI behavior keep their representation. See
+§37 and §38 for exact fields, routes and the complete-source/unsupported-source limits.
+
+The separate optional `WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL` worker replays native
+public response evidence, rejoins retained original preparation/source/target/
+environment and explicit producer/machine/delivery/baseline admission, quarantines
+unknown/mismatched reports, and stores revision-fenced GridFS history. Public and
+private original-release views display actual external progress and proof/run/PR/
+author links. Duplicate observations and proof commits do not duplicate records;
+late attribution keeps its actual observation reference. These are receiver public
+reports with null kernel receipt and no Mathesis proof admission or credit.
+
+Local acceptance uses real MongoDB 8/GridFS and TeX, exact Catalog commit
+`666663232d1dc30c9bfe185cd1a6166137304a5e` fixtures, the pinned native source/result
+tests, and a direct current-Core → current-SDK → pinned-native source snapshot test.
+The latter's reusable fixture is in `sdk/catalog/tests/fixtures/`; the Catalog
+worktree and its production SDK pin are unchanged. Engineering registration includes
+all new D1/D2/D5/D6 paths with their existing owners and test dependencies.
+
+This is local integrated Core/SDK delivery. The independent CMA runtime handoff
+remains in its original tree for caller integration. Production source-pin alignment,
+independent review, clean committed-candidate registration, image CI, deployment
+and real authorized GitHub/Zenodo/Lean4Human readback remain caller-owned. The local
+Docker/browser attachment and prepared live Lean/CMA environments were unavailable;
+no production publication, DOI, grant, proof admission or deployment is claimed.
+
+The final merged local checks passed: API fmt/strict all-target/all-feature Clippy,
+797 tests with real Mongo/GridFS and TeX enabled (eight existing environment-gated
+ignores), and cargo-deny under the unchanged policy. SDK tests passed 58/1 ignored
+for Catalog, 6 for Contributor, 28 for Operations and 1 for the bundled projection,
+with their format/strict Clippy gates. Web passed format/lint/typecheck, 782 tests
+with one existing opt-in live-discussion integration skip, production/showcase builds
+and the high-severity audit threshold (nine moderate findings). Native pinned source
+and result tests passed 6 and 10; the direct current-Core/SDK native-consumer bridge
+passed 1. Kubeconform validated 11 resources with zero errors. The exact working
+registration inventory contains 1,191 paths; the native committed-candidate check
+requires the caller's subsequent clean commit and is not claimed for this intentionally
+uncommitted merge. Docker images, browser attachment and live remote operations
+remain outside these local results.
+
+The staged secret scan passes without a new ignore. The fixed native result JSON
+is base64-wrapped for test transport and decoded byte-for-byte before validation;
+its deterministic idempotency UUID, all public response bytes and all hashes are
+unchanged. The post-encoding pure replay and real Mongo bridge tests also pass.
+Cleanup removed 393,871,360 allocated bytes of disposable native-source exports,
+validation tooling and web build output, plus two owned databases left by failed
+fixture iterations. The specified shared API/SDK caches and useful dependencies
+were retained. Source and required reusable acceptance fixtures remain staged.

@@ -39,6 +39,13 @@ pub struct LatexReader;
 
 #[async_trait::async_trait]
 impl PaperReader for LatexReader {
+    fn source_zip(
+        &self,
+        members: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        mathesis_latex::source_members::create_zip(members).map_err(|e| e.to_string())
+    }
+
     fn complete_text_members(
         &self,
         bytes: &[u8],

@@ -91,3 +91,90 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
 - `/preprints/{id}/materials` consumes the existing exact-version materials sidecar.
   A repository link appears only after actual publisher discovery, under the same
   public URL boundary and last-valid-index replacement contract as §33.
+
+## Private workspace runtime
+
+- New project clients supply an actor-scoped stable creation key; legacy omitted
+  keys remain compatible. Same actor/key/exact body returns the original project
+  identity; a changed body conflicts. Creating/saving never grants execution or
+  public release rights.
+- `/projects/{id}/workspace/artifacts` appends private contextual contributions
+  with immutable attribution and optional versioned files. Context identifies an
+  exact project/question/resource/artifact version, never another project's
+  authority. A registered agent owner is provenance only. Same-file edits fence
+  on the previous file version; independent additions use revision CAS without
+  overwriting another addition.
+- New workspace history uses immutable Mongo metadata, a bounded committed-id
+  header and GridFS bytes. Readers page only committed entries and check project
+  access. Legacy inline resources/question history and their digest/wire behavior
+  remain readable without migration. New limits are 10,000 artifacts, 1,000
+  snapshots, 1 GiB of versioned file bytes, 100 MiB of history metadata and 30 MiB
+  per stored file. Selected snapshots contain at most 100 artifacts/64 MiB files.
+  Model context remains distinct: at most 20 recent artifacts/128 KiB, with
+  explicit omissions and access to original history.
+- Snapshot commits preserve exact artifacts, file versions/hash/length, parent,
+  question/project revision and `mathesis.workspace-snapshot.v1` digest. They are
+  private checkpoints, not public releases, process-memory backups or proof
+  receipts. No public selection, archive consent, repository or DOI is inferred.
+- Workspace-run requests are owner-only and pin the committed snapshot before
+  queue admission. Until a project-isolated provider environment and renewable
+  scoped authority are admitted, the worker pauses before any provider or search
+  call and explains the gap. The ordinary operator report workspace cannot be
+  admitted from a path name, a fresh agent id or different credentials alone.
+- The CMA pre-cleanup completion hook is opt-in. Ordinary report/referee callers
+  retain their original terminal-answer persistence and cleanup, without file
+  reads. Capture/restore primitives are not an enabled production workspace lane:
+  the current transfer bound is 1 MiB/file and 16 MiB/transfer. A durable,
+  lease-fenced completion store and actual same-principal isolation/readback are
+  still prerequisites. Keep waiting truthful until those are established.
+
+## Selected workspace files and source preparations
+
+The existing owner-cookie `/projects/{id}/releases` accepts additive
+`workspace_artifacts` alongside legacy `resource_versions` and research rounds.
+Each entry names `artifact`, explicit `title`/`kind`, original `rights`, and the
+exact `file_version`/`file_sha256` (null for a text/link artifact). The committed
+project-local artifact must exist; a file's version, checksum and original rights
+must match. Reference-only files, duplicate artifacts and multiple versions of one
+file path are refused. Public resources retain original file creator, actual editor,
+registered agent owner, exact file version/hash and selected path. Context, parent,
+request keys, private history and provider state are excluded. `source_revision`
+uses the committed workspace revision on this additive branch; its provenance also
+retains the actual project revision. Legacy release/request/manifests stay unchanged.
+`GET /projects/{id}/release-candidates` pages the same authorized original versions;
+CLI/MCP expose that inspection, with no bearer publication operation.
+
+A workspace manuscript file must be explicitly classified as `manuscript` and
+contain complete UTF-8 source. Its exact bytes become `source.md`; the decorated
+SDK `preprint.md` remains a separate reading. Supporting notes are not reclassified.
+Publication itself does not request source preparation, a model or permanent
+archiving. The owner separately selects the exact public manuscript through
+`POST /preprints/{id}/preparation`, under a cookie session, with the release digest,
+license, rights/completeness confirmation, stable key and marker
+`preprint-source-preparation-2026-12-09`. The author supplies nonoverlapping UTF-8
+byte ranges for `question`, `main_result`, `argument`, `boundary_cases`, `references`;
+mechanical bounds do not establish mathematical completeness. The web copies exact
+unique author-selected passages rather than inventing anchors. Binary/PDF members,
+incomplete text and unsupported packages return a source gap before any model work.
+
+`GET /preprints/{id}/preparation` returns null when absent, otherwise exactly
+`{schema:"mathesis.preprint-preparation-state.v1",input,eligible}`. The immutable
+`mathesis.preprint-preparation-input.v1` contains `kind: manuscript`, release pin,
+source ZIP and manuscript descriptors, every selected media descriptor, five context
+ranges, and the server-time selection receipt. The package hash is sorted compact
+JSON excluding `selection`; the release/content, descriptor and member hashes are
+rejoined. ZIP creation/parsing is through the existing reader's Layer 3 adapter;
+Core performs no filesystem, transport or ZIP I/O. Original ZIP bytes live in GridFS.
+The complete readable package uses the existing 16-member/2-MiB source bound and
+32-MiB archive cap; each context passage is at least 16 bytes and the manuscript
+has at least 256 bytes/eight nonempty lines. These are eligibility bounds, not an
+independent source audit, elaboration or proof.
+
+`PUT /preprints/{id}/preparation` changes only eligibility after owner-cookie and
+exact package-hash confirmation. `GET .../preparation/source`, original `source.md`
+and selected media remain frozen and downloadable after withdrawal. The SDK stores
+`preprints/vN/preparation.json={release,preparation}` (no mutable flag), `source.archive`
+and the complete ZIP members under `manuscript/`, in the same `paper-{paper UUID}`
+repository and inventory. Old snapshots without preparation remain readable and
+supply no new preprint candidate. Permanent-archive consent/DOI and accepted-WP
+publication retain their independent contracts.

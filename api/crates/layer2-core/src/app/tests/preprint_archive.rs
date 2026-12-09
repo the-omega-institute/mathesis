@@ -38,6 +38,7 @@ async fn fixture() -> (
         .new_research_project(
             &owner,
             NewResearchProject {
+                request_key: None,
                 title: "A finite argument".into(),
                 seed: "What is the finite sum?".into(),
             },
@@ -110,6 +111,7 @@ async fn publish(
             AuthenticationMethod::CookieSession,
             &p.id,
             NewPreprintRelease {
+                workspace_artifacts: vec![],
                 revision: p.revision,
                 request_key: key.into(),
                 authors: vec!["First Author".into(), "Second Author".into()],

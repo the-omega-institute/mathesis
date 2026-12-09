@@ -264,6 +264,34 @@ fn normalized(files: &BTreeMap<String, Vec<u8>>) -> Result<()> {
     Ok(())
 }
 
+/// Deterministic stored ZIP of the complete bounded readable package.
+pub fn create_zip(members: &BTreeMap<String, Vec<u8>>) -> Result<Vec<u8>> {
+    use std::io::Write;
+    normalized(members)?;
+    let mut checked = BTreeMap::new();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in members {
+        insert(&mut checked, name, bytes.clone())?;
+        zip.start_file(
+            name,
+            zip::write::SimpleFileOptions::default()
+                .compression_method(zip::CompressionMethod::Stored),
+        )
+        .map_err(|e| Error::Invalid(e.to_string()))?;
+        zip.write_all(bytes)?;
+    }
+    ensure(!checked.is_empty(), "empty source package")?;
+    let bytes = zip
+        .finish()
+        .map_err(|e| Error::Invalid(e.to_string()))?
+        .into_inner();
+    ensure(
+        read(&bytes)?.members == *members,
+        "source ZIP roundtrip differs",
+    )?;
+    Ok(bytes)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -58,6 +58,39 @@ impl App {
         caller: &Caller,
         input: NewResearchProject,
     ) -> CoreResult<ResearchProject> {
+        let create_digest = input
+            .request_key
+            .as_ref()
+            .map(|key| {
+                super::workspace::workspace_key(key)?;
+                super::workspace::workspace_digest(&input)
+            })
+            .transpose()?;
+        let create_id = input
+            .request_key
+            .as_ref()
+            .map(|key| {
+                super::workspace::workspace_command_id(
+                    caller.person.as_str(),
+                    "project-create",
+                    key,
+                )
+            })
+            .transpose()?;
+        if let Some(id) = &create_id
+            && let Some(p) = self.ports.exploration.project(id).await?
+        {
+            if p.owner != caller.person {
+                return Err(CoreError::not_found("research project", id));
+            }
+            return if p.create_digest == create_digest {
+                Ok(p)
+            } else {
+                Err(CoreError::conflict(
+                    "project request key binds different input",
+                ))
+            };
+        }
         text(&input.seed, 20_000, "research question")?;
         if self.ports.people.get(&caller.person).await?.is_none() {
             return Err(CoreError::Unauthenticated);
@@ -70,7 +103,8 @@ impl App {
         text(&title, 500, "title")?;
         let now = self.ports.clock.now();
         let p = ResearchProject {
-            id: new_uuid(),
+            create_digest,
+            id: create_id.unwrap_or_else(new_uuid),
             owner: caller.person.clone(),
             revision: 0,
             title: title.clone(),
@@ -94,8 +128,20 @@ impl App {
             created_at: now,
             updated_at: now,
         };
-        self.ports.exploration.insert_project(&p).await?;
-        Ok(p)
+        match self.ports.exploration.insert_project(&p).await {
+            Ok(()) => Ok(p),
+            Err(CoreError::Conflict(_)) if input.request_key.is_some() => {
+                let existing = self.research_project(caller, &p.id).await?;
+                if existing.create_digest == p.create_digest {
+                    Ok(existing)
+                } else {
+                    Err(CoreError::conflict(
+                        "project request key binds different input",
+                    ))
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
     pub async fn research_project(&self, caller: &Caller, id: &str) -> CoreResult<ResearchProject> {
         self.ports
@@ -257,6 +303,7 @@ impl App {
             ));
         }
         p.resources.push(ProjectResource {
+            workspace: None,
             id: prior
                 .as_ref()
                 .map(|r| r.id.clone())
@@ -358,6 +405,16 @@ impl App {
         id: &str,
         input: NewExplorationRun,
     ) -> CoreResult<ExplorationRunView> {
+        self.start_exploration_with_binding(caller, id, input, None)
+            .await
+    }
+    pub(super) async fn start_exploration_with_binding(
+        &self,
+        caller: &Caller,
+        id: &str,
+        input: NewExplorationRun,
+        binding: Option<serde_json::Value>,
+    ) -> CoreResult<ExplorationRunView> {
         let mut p = self.research_project(caller, id).await?;
         if caller.person != p.owner {
             return Err(CoreError::forbidden(
@@ -379,7 +436,14 @@ impl App {
             .run_request(id, &input.request_key)
             .await?
         {
-            if r.input.project_revision != input.revision
+            if binding
+                .as_ref()
+                .is_some_and(|b| r.provider_binding.as_ref() != Some(b))
+                || (binding.is_none()
+                    && r.provider_binding
+                        .as_ref()
+                        .is_some_and(|b| b["workspace_contract"] == 1))
+                || r.input.project_revision != input.revision
                 || r.max_rounds != input.rounds
                 || (r.deadline - r.created_at).num_minutes() != i64::from(input.minutes)
             {
@@ -461,6 +525,10 @@ impl App {
             latest.insert(resource.id.clone(), resource.clone());
         }
         let mut snapshot = ExplorationSnapshot {
+            workspace_context: if binding.is_none() { None } else {
+                let context = self.workspace_context_selection(id,binding.as_ref().and_then(|b|b["snapshot"].as_str())).await?;
+                (!context.artifacts.is_empty()).then_some(context)
+            },
             project_revision: p.revision,
             seed_revision: p.seed_revision,
             title: p.title.clone(),
@@ -497,6 +565,26 @@ impl App {
                 snapshot.history_limits.push("Older saved rounds were omitted to fit the context bound; this input is not the complete research history.".into());
             }
         }
+        while serde_json::to_vec(&snapshot)
+            .map_err(|_| CoreError::invalid("invalid snapshot"))?
+            .len()
+            > 511 * 1024
+        {
+            if snapshot
+                .workspace_context
+                .as_ref()
+                .is_some_and(|c| !c.artifacts.is_empty())
+            {
+                let c = snapshot
+                    .workspace_context
+                    .as_mut()
+                    .expect("selected context");
+                c.artifacts.remove(0);
+                c.omitted_artifacts += 1;
+            } else {
+                break;
+            }
+        }
         if serde_json::to_vec(&snapshot)
             .map_err(|_| CoreError::invalid("invalid snapshot"))?
             .len()
@@ -524,7 +612,7 @@ impl App {
             rounds: vec![],
             evidence: None,
             progress: serde_json::Value::Null,
-            provider_binding: None,
+            provider_binding: binding,
             provider_history: vec![],
             created_at: now,
             updated_at: now,
@@ -823,6 +911,7 @@ impl App {
             .resource_versions
             .len()
             .saturating_add(input.research_rounds.len())
+            .saturating_add(input.workspace_artifacts.len())
             > 100
         {
             return Err(CoreError::invalid(
@@ -848,6 +937,117 @@ impl App {
                 ));
             }
             resources.push(r.clone());
+        }
+        let workspace_revision = if input.workspace_artifacts.is_empty() {
+            None
+        } else {
+            Some(self.ports.exploration.workspace_revision(id).await?)
+        };
+        let mut selected_artifacts = BTreeSet::new();
+        let mut selected_paths = BTreeSet::new();
+        for selection in &input.workspace_artifacts {
+            if !selected_artifacts.insert(&selection.artifact) {
+                return Err(CoreError::invalid("duplicate workspace artifact"));
+            }
+            text(&selection.title, 500, "selected artifact title")?;
+            if ![
+                "note",
+                "manuscript",
+                "literature",
+                "formalization",
+                "experiment",
+                "media",
+            ]
+            .contains(&selection.kind.as_str())
+            {
+                return Err(CoreError::invalid(
+                    "classify the selected workspace artifact explicitly",
+                ));
+            }
+            let a = self
+                .ports
+                .exploration
+                .workspace_artifact(id, &selection.artifact)
+                .await?
+                .filter(|a| a.project == id)
+                .ok_or_else(|| {
+                    CoreError::invalid("selected artifact is not committed in this project")
+                })?;
+            let mut body = a.text.clone();
+            let (version, rights, creator, media, path) = if let Some(f) = &a.file {
+                if selection.file_version != Some(f.version)
+                    || selection.file_sha256.as_deref() != Some(&f.blob.sha256)
+                    || selection.rights != f.rights
+                    || !selected_paths.insert(f.path.clone())
+                {
+                    return Err(CoreError::conflict(
+                        "selected file version, hash, rights or unique path differs",
+                    ));
+                }
+                let bytes = self.ports.blobs.get(&f.blob.id).await?.ok_or_else(|| {
+                    CoreError::Unavailable("selected workspace file missing".into())
+                })?;
+                if bytes.len() as u64 != f.blob.bytes || archive_sha256(&bytes) != f.blob.sha256 {
+                    return Err(CoreError::Unavailable(
+                        "selected workspace file checksum differs".into(),
+                    ));
+                }
+                if selection.kind == "manuscript" {
+                    body = String::from_utf8(bytes).map_err(|_| CoreError::invalid("manuscript file must be complete UTF-8 text; binary/PDF source preparation is unsupported"))?;
+                }
+                (
+                    f.version,
+                    f.rights,
+                    f.creator.clone(),
+                    Some(ProjectMedia {
+                        filename: f.path.rsplit('/').next().unwrap_or("file").into(),
+                        content_type: "application/octet-stream".into(),
+                        blob: f.blob.clone(),
+                    }),
+                    Some(f.path.clone()),
+                )
+            } else {
+                if selection.file_version.is_some() || selection.file_sha256.is_some() {
+                    return Err(CoreError::invalid("text artifact has no file version"));
+                }
+                (1, selection.rights, a.actor.clone(), None, None)
+            };
+            if rights == ResourceRights::ReferenceOnly {
+                return Err(CoreError::invalid(
+                    "reference-only workspace material cannot be copied into a release",
+                ));
+            }
+            resources.push(ProjectResource {
+                workspace: Some(PublishedWorkspaceVersion {
+                    project_revision: p.revision,
+                    workspace_revision: workspace_revision.unwrap_or(0),
+                    artifact: a.id.clone(),
+                    path,
+                    actor: a.actor.clone(),
+                    agent_owner: a.agent_owner,
+                }),
+                id: a.id,
+                version,
+                title: selection.title.clone(),
+                kind: selection.kind.clone(),
+                text: body,
+                url: a.url,
+                rights,
+                media,
+                creator,
+                editor: a.actor,
+                created_at: a.created_at,
+            });
+        }
+        if resources
+            .iter()
+            .filter(|r| r.workspace.is_some() && r.kind == "manuscript")
+            .count()
+            > 1
+        {
+            return Err(CoreError::invalid(
+                "select one complete workspace manuscript; supporting files keep their own classification",
+            ));
         }
         let media_bytes = resources
             .iter()
@@ -905,6 +1105,7 @@ impl App {
                 body.push_str("\n```\n");
             }
             resources.push(ProjectResource {
+                workspace: None,
                 id: format!("research-{}", run.id),
                 version: number as u32,
                 title: format!("Research round {number}"),
@@ -917,6 +1118,13 @@ impl App {
                 editor: caller.person.clone(),
                 created_at: round.completed_at.unwrap_or(run.created_at),
             });
+        }
+        if let Some(expected) = workspace_revision
+            && self.ports.exploration.workspace_revision(id).await? != expected
+        {
+            return Err(CoreError::conflict(
+                "workspace changed during exact public selection; inspect and retry",
+            ));
         }
         let mut latest_version = 0;
         let mut before = None;
@@ -951,7 +1159,7 @@ impl App {
             license: input.license,
             digest: String::new(),
             published_at: now,
-            source_revision: p.revision,
+            source_revision: workspace_revision.unwrap_or(p.revision),
             rights_confirmed_at: now,
         };
         if serde_json::to_vec(&r)

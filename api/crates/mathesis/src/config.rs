@@ -185,6 +185,7 @@ pub struct Config {
     pub materials_index_url: Option<String>,
     pub paper_targets_index_url: Option<String>,
     pub prepared_targets_index_url: Option<String>,
+    pub lean4human_results_index_url: Option<String>,
     /// Trusted HTTPS origin/prefix for the existing read-only GitHub adapter.
     pub requests_github_api_base: RequestsGitHubApiBase,
     /// Optional file containing the Bearer credential for the selected API base.
@@ -730,6 +731,7 @@ impl Config {
             materials_index_url: public_index_url("WISHPOOL_MATERIALS_INDEX_URL")?,
             paper_targets_index_url: public_index_url("WISHPOOL_PAPER_TARGETS_INDEX_URL")?,
             prepared_targets_index_url: public_index_url("WISHPOOL_PREPARED_TARGETS_INDEX_URL")?,
+            lean4human_results_index_url: public_index_url("WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL")?,
             // Preserve raw input so the transport parser can reject noncanonical bases.
             requests_github_api_base: RequestsGitHubApiBase::parse(
                 lookup("WISHPOOL_REQUESTS_GITHUB_API_BASE").as_deref(),
@@ -927,6 +929,42 @@ mod tests {
                 .requests_github_token_file
                 .is_none()
         );
+    }
+
+    #[test]
+    fn lean4human_results_feed_is_separate_optional_and_https_only() {
+        let base = [
+            ("WISHPOOL_PUBLIC_URL", "http://127.0.0.1:5173"),
+            ("WISHPOOL_AUTH_MODE", "dev"),
+            ("WISHPOOL_STORAGE", "memory"),
+            ("WISHPOOL_BIND", "127.0.0.1:8080"),
+        ];
+        assert!(
+            config(&base)
+                .unwrap()
+                .lean4human_results_index_url
+                .is_none()
+        );
+        let mut values = base.to_vec();
+        values.push((
+            "WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL",
+            "https://papers.trureturing.org/lean4human-results-index.json",
+        ));
+        let parsed = config(&values).unwrap();
+        assert!(parsed.lean4human_results_index_url.is_some());
+        assert!(parsed.prepared_targets_index_url.is_none());
+        assert!(parsed.archive_index_url.is_none());
+        for bad in [
+            "http://example.org/results.json",
+            "https://user@example.org/results.json",
+            "https://example.org/results.json?q=x",
+            "https://example.org/results.json#x",
+            "bad",
+        ] {
+            let mut values = base.to_vec();
+            values.push(("WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL", bad));
+            assert!(config(&values).is_err());
+        }
     }
 
     #[test]

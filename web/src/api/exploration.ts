@@ -4,6 +4,8 @@ import type { PageParams, RequestOptions } from './client';
 export type ProjectRole = 'viewer' | 'contributor' | 'editor';
 export type ResourceRights = 'owned' | 'permitted' | 'reference_only';
 export interface ProjectResource {
+  workspace?: { artifact: string; path: string | null; actor: string; agent_owner: string | null };
+
   id: string;
   version: number;
   title: string;
@@ -99,12 +101,61 @@ export interface StartExploration {
   minutes: number;
   processing_request: string;
 }
+export interface PublishWorkspaceVersion {
+  artifact: string;
+  title: string;
+  kind: string;
+  file_version: number | null;
+  file_sha256: string | null;
+  rights: ResourceRights;
+}
+export interface PreprintPreparationState {
+  schema: 'mathesis.preprint-preparation-state.v1';
+  eligible: boolean;
+  input: {
+    schema: 'mathesis.preprint-preparation-input.v1';
+    kind: 'manuscript';
+    release: { id: string; paper: string; version: number; sha256: string };
+    source: ArchiveFile;
+    manuscript: ArchiveFile;
+    media: { resource: string; version: number; file: ArchiveFile }[];
+    context: Record<string, { start: number; end: number }>;
+    selection: { marker: string; time: string; release_sha256: string; package_sha256: string };
+  };
+}
+export interface ExternalProgress {
+  proof_reports?: {
+    proof: ExternalProgress['observation']['proofs'][number];
+    observation_sha256: string;
+  }[];
+  observation_sha256: string;
+  last_read_state: string;
+  last_checked_at: number;
+  observation: {
+    origin: { work: string; version: number };
+    reported_status: string;
+    evidence_kind: 'receiver_public_report';
+    kernel_receipt: null;
+    mathesis_proof_admission: false;
+    mathesis_credit: false;
+    receiver: { repository_url: string };
+    proofs: {
+      proofSha: string;
+      proofUrl: string;
+      verdict: string;
+      runUrl: string | null;
+      pullRequestUrl: string | null;
+      author: { githubId: string; login: string } | null;
+    }[];
+  };
+}
 export interface PublishPreprint {
   revision: number;
   request_key: string;
   authors: string[];
   abstract_text: string;
   resource_versions: string[];
+  workspace_artifacts?: PublishWorkspaceVersion[];
   research_rounds?: string[];
   rights_confirmed: boolean;
   license: string;
@@ -148,12 +199,101 @@ export interface ConfirmArchive {
   rights_confirmed: boolean;
   license: string;
 }
+export type WorkspaceContext =
+  | { kind: 'project' }
+  | { kind: 'question'; version: number }
+  | { kind: 'artifact'; id: string; selection?: string }
+  | { kind: 'resource'; id: string; version: number };
+export interface WorkspaceFile {
+  path: string;
+  version: number;
+  blob: { id: string; bytes: number; sha256: string };
+  rights: ResourceRights;
+  creator: string;
+}
+export interface WorkspaceArtifact {
+  id: string;
+  project: string;
+  text: string;
+  context: WorkspaceContext;
+  file: WorkspaceFile | null;
+  url: string | null;
+  actor: string;
+  agent_owner: string | null;
+  created_at: string;
+}
+export interface WorkspaceContribution {
+  request_key: string;
+  text: string;
+  context: WorkspaceContext;
+  url?: string;
+  file?: { path: string; base_version: number; content_base64: string; rights: ResourceRights };
+}
+export interface WorkspaceSnapshot {
+  id: string;
+  project: string;
+  project_revision: number;
+  question_revision: number;
+  artifacts: string[];
+  files: WorkspaceFile[];
+  digest: string;
+  parent: string | null;
+  created_at: string;
+}
 export interface ResearchApi {
+  preparation(id: string, options?: RequestOptions): Promise<PreprintPreparationState | null>;
+  selectPreparation(
+    id: string,
+    input: {
+      request_key: string;
+      release_sha256: string;
+      marker: string;
+      context: Record<string, { start: number; end: number }>;
+      self_contained: boolean;
+      rights_confirmed: boolean;
+      license: string;
+    },
+  ): Promise<PreprintPreparationState>;
+  setPreparation(
+    id: string,
+    input: { eligible: boolean; package_sha256: string },
+  ): Promise<PreprintPreparationState>;
+  preprintProgress(id: string, options?: RequestOptions): Promise<ExternalProgress[]>;
+  projectProgress(id: string, options?: RequestOptions): Promise<ExternalProgress[]>;
+
   archive(id: string, options?: RequestOptions): Promise<PreprintArchive | null>;
   prepareArchive(id: string, selection: ArchiveSelection): Promise<ArchivePreview>;
   confirmArchive(id: string, input: ConfirmArchive): Promise<PreprintArchive>;
+  workspaceHistory(
+    id: string,
+    query?: PageParams,
+    options?: RequestOptions,
+  ): Promise<Listing<WorkspaceArtifact>>;
+  contribute(id: string, input: WorkspaceContribution): Promise<WorkspaceArtifact>;
+  workspaceSnapshots(
+    id: string,
+    query?: PageParams,
+    options?: RequestOptions,
+  ): Promise<Listing<WorkspaceSnapshot>>;
+  commitWorkspace(
+    id: string,
+    input: {
+      request_key: string;
+      project_revision: number;
+      artifacts: string[];
+      parent: string | null;
+    },
+  ): Promise<WorkspaceSnapshot>;
+  workspaceContext(
+    id: string,
+  ): Promise<{ artifacts: WorkspaceArtifact[]; omitted_artifacts: number; limits: string[] }>;
+  workspaceRun(
+    id: string,
+    input: { snapshot: string; exploration: StartExploration },
+  ): Promise<{ run: ExplorationRun; snapshot: string; status: string; prerequisite: string }>;
+
   list(query?: PageParams, options?: RequestOptions): Promise<Listing<ResearchProject>>;
-  create(input: { seed: string; title?: string }): Promise<ResearchProject>;
+  create(input: { seed: string; title?: string; request_key?: string }): Promise<ResearchProject>;
   get(id: string, options?: RequestOptions): Promise<ResearchProject>;
   edit(
     id: string,
@@ -198,12 +338,29 @@ export function researchApi(request: Request, api: (path: string) => string): Re
     return params.size ? `?${params}` : '';
   };
   return {
+    preparation: (id, o) =>
+      request('GET', api(`/preprints/${encodeURIComponent(id)}/preparation`), undefined, o),
+    selectPreparation: (id, input) =>
+      request('POST', api(`/preprints/${encodeURIComponent(id)}/preparation`), input),
+    setPreparation: (id, input) =>
+      request('PUT', api(`/preprints/${encodeURIComponent(id)}/preparation`), input),
+    preprintProgress: (id, o) =>
+      request('GET', api(`/preprints/${encodeURIComponent(id)}/external-progress`), undefined, o),
+    projectProgress: (id, o) => request('GET', path(id, '/external-progress'), undefined, o),
     archive: (id, o) =>
       request('GET', api(`/preprints/${encodeURIComponent(id)}/archive`), undefined, o),
     prepareArchive: (id, selection) =>
       request('POST', api(`/preprints/${encodeURIComponent(id)}/archive/prepare`), selection),
     confirmArchive: (id, input) =>
       request('POST', api(`/preprints/${encodeURIComponent(id)}/archive`), input),
+    workspaceHistory: (id, q = {}, o) =>
+      request('GET', path(id, `/workspace/artifacts${query({ ...q })}`), undefined, o),
+    contribute: (id, input) => request('POST', path(id, '/workspace/artifacts'), input),
+    workspaceSnapshots: (id, q = {}, o) =>
+      request('GET', path(id, `/workspace/snapshots${query({ ...q })}`), undefined, o),
+    commitWorkspace: (id, input) => request('POST', path(id, '/workspace/snapshots'), input),
+    workspaceContext: (id) => request('GET', path(id, '/workspace/context')),
+    workspaceRun: (id, input) => request('POST', path(id, '/workspace/runs'), input),
     list: (q = {}, o) => request('GET', api(`/projects${query({ ...q })}`), undefined, o),
     create: (input) => request('POST', api('/projects'), input),
     get: (id, o) => request('GET', path(id), undefined, o),

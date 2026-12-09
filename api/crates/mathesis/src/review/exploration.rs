@@ -101,6 +101,15 @@ impl Worker {
             ),
             loaded: tokio::sync::Mutex::new(Value::Null),
         };
+        if run
+            .provider_binding
+            .as_ref()
+            .is_some_and(|b| b["workspace_contract"] == 1)
+        {
+            self.ensure_lease(job).await?;
+            self.app.pause_exploration(&self.reviewer,id,"Workspace files are saved privately. Execution is waiting for a project-isolated CMA environment, renewable scoped authority and verified capture/restore capability. The shared operator report workspace is not admitted for private files.").await?;
+            return Ok(false);
+        }
         let authorized = exploration_authorized(&project, &run, chrono::Utc::now());
         if !authorized && run.progress.is_null() {
             if run.state == ExplorationState::Queued || run.state == ExplorationState::Running {

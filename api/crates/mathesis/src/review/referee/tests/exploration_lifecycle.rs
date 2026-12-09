@@ -93,6 +93,7 @@ async fn setup(interrupt: bool, rounds: u32) -> (World, Arc<Carrier>, Arc<Source
         .new_research_project(
             &w.author,
             NewResearchProject {
+                request_key: None,
                 title: String::new(),
                 seed: "Can every finite connected simple graph be colored with two colors?".into(),
             },
@@ -190,4 +191,78 @@ async fn requested_rounds_continue_from_saved_results_and_stop_at_the_authorized
     assert_eq!(source.0.load(Ordering::SeqCst), 1);
     assert!(carrier.prompts.lock().await[1].contains("Fixture research round saved."));
     assert!(w.jobs.claim().await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn two_private_projects_on_one_operator_principal_wait_without_shared_file_or_model_calls() {
+    use mathesis_core::model::{NewWorkspaceExecution, NewWorkspaceSnapshot};
+    let (w, carrier, source, old) = setup(false, 1).await;
+    let (p, _) = w
+        .worker
+        .app
+        .exploration_execution(&w.worker.reviewer, &old)
+        .await
+        .unwrap();
+    w.worker
+        .app
+        .control_exploration(&w.author, &p.id, &old, false)
+        .await
+        .unwrap();
+    // Same configured Client, transport, operator credential and workspace for both projects.
+    for n in 0..2 {
+        let p = w
+            .worker
+            .app
+            .new_research_project(
+                &w.author,
+                NewResearchProject {
+                    request_key: Some(format!("isolated-project-{n}")),
+                    seed: format!("Non-sensitive private project {n}"),
+                    title: String::new(),
+                },
+            )
+            .await
+            .unwrap();
+        let s = w
+            .worker
+            .app
+            .commit_workspace_snapshot(
+                &w.author,
+                &p.id,
+                NewWorkspaceSnapshot {
+                    request_key: format!("isolated-snapshot-{n}"),
+                    project_revision: p.revision,
+                    artifacts: vec![],
+                    parent: None,
+                },
+            )
+            .await
+            .unwrap();
+        let r = w
+            .worker
+            .app
+            .request_workspace_execution(
+                &w.author,
+                &p.id,
+                NewWorkspaceExecution {
+                    snapshot: s.id,
+                    exploration: NewExplorationRun {
+                        revision: p.revision,
+                        request_key: format!("isolation-run-{n}"),
+                        rounds: 1,
+                        minutes: 5,
+                        processing_request: AI_PROCESSING_REQUEST_VERSION.into(),
+                    },
+                },
+            )
+            .await
+            .unwrap();
+        assert_eq!(r.status, "waiting_isolation");
+    }
+    while let Some(job) = w.jobs.claim().await.unwrap() {
+        w.worker.handle(job).await;
+    }
+    assert!(carrier.inner.calls.lock().await.is_empty());
+    assert_eq!(carrier.inner.created.load(Ordering::SeqCst), 0);
+    assert_eq!(source.0.load(Ordering::SeqCst), 0);
 }

@@ -90,7 +90,10 @@ it('starts from one sentence with bounded explicit execution and no manuscript u
       }),
     ),
   );
-  expect(api.projects.create).toHaveBeenCalledWith({ seed: 'Are finite trees bipartite?' });
+  expect(api.projects.create).toHaveBeenCalledWith({
+    seed: 'Are finite trees bipartite?',
+    request_key: expect.any(String),
+  });
   expect(api.createSubmission).not.toHaveBeenCalled();
   expect(api.prepareSubmission).not.toHaveBeenCalled();
 });
@@ -287,4 +290,213 @@ it('owner inspects the exact public package and must explicitly confirm permanen
     ),
   ).toBeVisible();
   expect(screen.queryByText('Verified version DOI')).not.toBeInTheDocument();
+});
+
+it('saves a one sentence project privately without requesting external execution', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.create = vi.fn(async () => project);
+  renderWithApp(<ExplorePage />, api);
+  await user.type(
+    await screen.findByLabelText('What would you like to explore?'),
+    'Does compactness suffice?',
+  );
+  await user.click(screen.getByRole('button', { name: 'Save privately' }));
+  await waitFor(() =>
+    expect(api.projects.create).toHaveBeenCalledWith({
+      seed: 'Does compactness suffice?',
+      request_key: expect.any(String),
+    }),
+  );
+  expect(api.projects.start).not.toHaveBeenCalled();
+  expect(api.projects.publish).not.toHaveBeenCalled();
+});
+
+it('retries a contextual contribution with its original key and body after a lost response', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.contribute = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('connection lost'))
+    .mockResolvedValueOnce({ id: 'artifact-saved' });
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  await user.type(await screen.findByLabelText('Add a thought'), 'Compactness is needed here.');
+  await user.click(screen.getByRole('button', { name: 'Save contribution privately' }));
+  await user.click(await screen.findByRole('button', { name: 'Retry saved contribution' }));
+  await waitFor(() => expect(api.projects.contribute).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(api.projects.contribute).mock.calls;
+  expect(calls[1]).toEqual(calls[0]);
+  expect(calls[0]?.[1]).toMatchObject({
+    text: 'Compactness is needed here.',
+    context: { kind: 'question', version: project.seed_revision },
+    request_key: expect.any(String),
+  });
+  expect(api.projects.start).not.toHaveBeenCalled();
+  expect(api.projects.publish).not.toHaveBeenCalled();
+});
+
+it('attaches a teacher comment to the exact selected artifact version', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.workspaceHistory = vi.fn(async () => ({
+    items: [
+      {
+        id: 'artifact-version-1',
+        project: project.id,
+        text: 'Earlier argument',
+        context: { kind: 'question' as const, version: 1 },
+        file: null,
+        url: null,
+        actor: author.id,
+        agent_owner: null,
+        created_at: project.created_at,
+      },
+    ],
+    next_before: null,
+  }));
+  api.projects.contribute = vi.fn().mockResolvedValue({ id: 'new-comment' });
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  await user.click(await screen.findByRole('button', { name: 'Comment on this version' }));
+  await user.type(
+    screen.getByLabelText('Add a thought'),
+    'This version needs a closedness hypothesis.',
+  );
+  await user.click(screen.getByRole('button', { name: 'Save contribution privately' }));
+  await waitFor(() =>
+    expect(api.projects.contribute).toHaveBeenCalledWith(
+      project.id,
+      expect.objectContaining({
+        context: { kind: 'artifact', id: 'artifact-version-1' },
+        text: 'This version needs a closedness hypothesis.',
+      }),
+    ),
+  );
+  expect(api.projects.start).not.toHaveBeenCalled();
+  expect(api.projects.publish).not.toHaveBeenCalled();
+});
+
+it('selects exact workspace file pins and keeps notes distinct from a manuscript', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.workspaceHistory = vi.fn(async () => ({
+    items: [
+      {
+        id: 'artifact-exact',
+        project: project.id,
+        text: 'A saved note',
+        context: { kind: 'project' as const },
+        file: {
+          path: 'draft/source.md',
+          version: 3,
+          blob: { id: 'private-blob', bytes: 350, sha256: 'd'.repeat(64) },
+          creator: 'original-author',
+          rights: 'permitted' as const,
+        },
+        url: null,
+        actor: 'actual-editor',
+        agent_owner: 'teacher',
+        created_at: project.created_at,
+      },
+    ],
+    next_before: null,
+  }));
+  api.projects.publish = vi.fn().mockRejectedValue(new Error('Fixture stops before publication'));
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  await user.click(await screen.findByText('Publish a preprint'));
+  await user.click(await screen.findByRole('checkbox', { name: /draft\/source.md · v3/ }));
+  expect(screen.getByLabelText('Publication type artifact-exact')).toHaveValue('note');
+  expect(screen.getByText(/Creator: original-author · Editor: actual-editor/)).toBeVisible();
+  await user.selectOptions(screen.getByLabelText('Publication type artifact-exact'), 'manuscript');
+  await user.type(
+    screen.getByLabelText('Authors (one name per line, in order)'),
+    'Original Author',
+  );
+  await user.type(screen.getByLabelText('Abstract'), 'An exact source version.');
+  await user.click(screen.getByRole('checkbox', { name: /I am authorized by the listed authors/ }));
+  await user.click(screen.getByRole('button', { name: 'Publish this version publicly' }));
+  await waitFor(() =>
+    expect(api.projects.publish).toHaveBeenCalledWith(
+      project.id,
+      expect.objectContaining({
+        workspace_artifacts: [
+          {
+            artifact: 'artifact-exact',
+            title: 'draft/source.md',
+            kind: 'manuscript',
+            file_version: 3,
+            file_sha256: 'd'.repeat(64),
+            rights: 'permitted',
+          },
+        ],
+      }),
+    ),
+  );
+});
+
+it('shows withdrawn preparation downloads and labels external proof reports without local credit', async () => {
+  const api = fakeApi();
+  const release: PreprintRelease = {
+    id: 'release-1',
+    paper: project.id,
+    version: 1,
+    title: project.title,
+    authors: ['Original Author'],
+    abstract_text: 'Exact source',
+    statement: project.seed,
+    resources: [],
+    license: 'CC-BY-4.0',
+    digest: 'a'.repeat(64),
+    published_at: project.created_at,
+    source_revision: 2,
+  };
+  api.projects.release = vi.fn(async () => release);
+  api.projects.preparation = vi.fn().mockResolvedValue({
+    schema: 'mathesis.preprint-preparation-state.v1',
+    eligible: false,
+    input: {
+      source: { url: '/api/v1/preprints/release-1/preparation/source' },
+      selection: { package_sha256: 'frozen-package' },
+    },
+  });
+  api.projects.preprintProgress = vi.fn().mockResolvedValue([
+    {
+      observation_sha256: 'observation-1',
+      last_read_state: 'unavailable_or_mismatched',
+      last_checked_at: 1000,
+      observation: {
+        origin: { work: 'release-1', version: 1 },
+        reported_status: 'proved',
+        evidence_kind: 'receiver_public_report',
+        kernel_receipt: null,
+        mathesis_proof_admission: false,
+        mathesis_credit: false,
+        receiver: { repository_url: 'https://github.com/lean4human/original' },
+        proofs: [
+          {
+            proofSha: 'proof-commit',
+            proofUrl: 'https://github.com/lean4human/original/commit/proof-commit',
+            verdict: 'proved',
+            runUrl: null,
+            pullRequestUrl: null,
+            author: { githubId: '1234', login: 'OriginalSolver' },
+          },
+        ],
+      },
+    },
+  ]);
+  renderWithApp(<PreprintsPage id={release.id} />, api);
+  expect(await screen.findByText(/Source preparation withdrawn/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Download frozen original source ZIP' })).toHaveAttribute(
+    'href',
+    '/api/v1/preprints/release-1/preparation/source',
+  );
+  expect(await screen.findByText(/Receiver public report: proved/)).toBeVisible();
+  expect(
+    screen.getByText(/No archived kernel receipt, Mathesis proof admission or Mathesis credit/),
+  ).toBeVisible();
+  expect(screen.getByText(/OriginalSolver/)).toBeVisible();
+  expect(api.projects.get).not.toHaveBeenCalled();
 });

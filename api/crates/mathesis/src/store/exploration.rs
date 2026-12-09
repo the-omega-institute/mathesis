@@ -13,9 +13,11 @@ use mongodb::{
     options::IndexOptions,
 };
 
+const PREPARATIONS: &str = "preprint_preparations";
 const PROJECTS: &str = "research_projects";
 const RUNS: &str = "exploration_runs";
 const ARCHIVES: &str = "preprint_archives";
+const WORKSPACES: &str = "research_workspaces";
 const RELEASES: &str = "preprint_releases";
 pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
     let unique = |keys: Document| {
@@ -25,6 +27,20 @@ pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
             .build()
     };
     let plain = |keys: Document| IndexModel::builder().keys(keys).build();
+    s.raw(PREPARATIONS)
+        .create_index(unique(doc! {"id":1}))
+        .await?;
+    s.raw(WORKSPACES)
+        .create_index(unique(doc! {"id":1}))
+        .await?;
+    for col in [
+        "research_workspace_artifacts",
+        "research_workspace_snapshots",
+    ] {
+        s.raw(col)
+            .create_indexes([unique(doc! {"id":1}), plain(doc! {"project":1,"id":-1})])
+            .await?;
+    }
     s.raw(PROJECTS)
         .create_indexes([
             unique(doc! {"id":1}),
@@ -54,6 +70,24 @@ pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
     Ok(())
 }
 impl MongoStore {
+    async fn workspace_refs(&self, project: &str, field: &str) -> CoreResult<Vec<String>> {
+        let Some(h) = self
+            .raw(WORKSPACES)
+            .find_one(doc! {"id":project})
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(vec![]);
+        };
+        if h.get_str("storage_format") != Ok("references-v1") {
+            return Err(mathesis_core::CoreError::Unavailable(
+                "unknown workspace storage format".into(),
+            ));
+        }
+        mongodb::bson::from_bson(h.get(field).cloned().unwrap_or_default()).map_err(|_| {
+            mathesis_core::CoreError::Unavailable("invalid workspace references".into())
+        })
+    }
     async fn exploration_one<T: serde::de::DeserializeOwned>(
         &self,
         col: &str,
@@ -74,7 +108,11 @@ impl MongoStore {
         before: Option<String>,
     ) -> CoreResult<Listing<T>> {
         if let Some(before) = before {
-            filter.insert("id", doc! {"$lt":before});
+            if let Ok(id) = filter.get_document_mut("id") {
+                id.insert("$lt", before);
+            } else {
+                filter.insert("id", doc! {"$lt":before});
+            }
         }
         let mut cursor = self
             .raw(col)
@@ -106,6 +144,45 @@ impl MongoStore {
 }
 #[async_trait]
 impl ExplorationStore for MongoStore {
+    async fn preprint_preparation(
+        &self,
+        release: &str,
+    ) -> CoreResult<Option<PreprintPreparationRecord>> {
+        self.exploration_one(PREPARATIONS, doc! {"id":release})
+            .await
+    }
+    async fn save_preprint_preparation(
+        &self,
+        r: &PreprintPreparationRecord,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if r.revision != expected + 1 {
+            return Err(mathesis_core::CoreError::conflict(
+                "preparation revision differs",
+            ));
+        }
+        if let Some(old) = self.preprint_preparation(&r.id).await? {
+            if old.revision != expected
+                || old.state.input != r.state.input
+                || old.source != r.source
+                || old.request_digest != r.request_digest
+                || old.authorized_by != r.authorized_by
+            {
+                return Err(mathesis_core::CoreError::conflict(
+                    "preparation input is immutable",
+                ));
+            }
+        } else if expected != 0 {
+            return Err(mathesis_core::CoreError::conflict("preparation missing"));
+        }
+        if expected == 0 {
+            self.insert(PREPARATIONS, r).await
+        } else {
+            self.replace_revision(PREPARATIONS, "preprint preparation", &r.id, r, expected)
+                .await
+        }
+    }
+
     async fn preprint_archives(&self, paper: &str) -> CoreResult<PreprintArchives> {
         Ok(self
             .exploration_one(ARCHIVES, doc! {"id":paper})
@@ -143,6 +220,199 @@ impl ExplorationStore for MongoStore {
         }
     }
 
+    async fn workspace_revision(&self, project: &str) -> CoreResult<u64> {
+        let Some(header) = self
+            .raw(WORKSPACES)
+            .find_one(doc! {"id":project})
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(0);
+        };
+        header
+            .get_i64("revision")
+            .ok()
+            .and_then(|r| u64::try_from(r).ok())
+            .ok_or_else(|| {
+                mathesis_core::CoreError::Unavailable("invalid workspace revision".into())
+            })
+    }
+    async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
+        Ok(self.workspace_refs(project, "artifacts").await?.len())
+    }
+    async fn workspace_artifact(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> CoreResult<Option<WorkspaceArtifact>> {
+        if !self
+            .workspace_refs(project, "artifacts")
+            .await?
+            .iter()
+            .any(|a| a == id)
+        {
+            return Ok(None);
+        }
+        self.exploration_one(
+            "research_workspace_artifacts",
+            doc! {"project":project,"id":id},
+        )
+        .await
+    }
+    async fn workspace_artifacts(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<WorkspaceArtifact>> {
+        let ids = self.workspace_refs(project, "artifacts").await?;
+        self.exploration_page(
+            "research_workspace_artifacts",
+            doc! {"project":project,"id":{"$in":ids}},
+            limit,
+            before,
+        )
+        .await
+    }
+    async fn workspace_checkpoints(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<WorkspaceSnapshot>> {
+        let ids = self.workspace_refs(project, "snapshots").await?;
+        self.exploration_page(
+            "research_workspace_snapshots",
+            doc! {"project":project,"id":{"$in":ids}},
+            limit,
+            before,
+        )
+        .await
+    }
+    async fn workspace(&self, project: &str) -> CoreResult<WorkspaceHistory> {
+        let Some(header) = self
+            .raw(WORKSPACES)
+            .find_one(doc! {"id":project})
+            .await
+            .map_err(unavailable)?
+        else {
+            return Ok(WorkspaceHistory::empty(project));
+        };
+        let revision = header.get_i64("revision").map_err(|_| {
+            mathesis_core::CoreError::Unavailable("invalid workspace revision".into())
+        })?;
+        let artifacts: Vec<String> =
+            mongodb::bson::from_bson(header.get("artifacts").cloned().unwrap_or_default())
+                .map_err(|_| {
+                    mathesis_core::CoreError::Unavailable(
+                        "invalid workspace artifact references".into(),
+                    )
+                })?;
+        let snapshots: Vec<String> =
+            mongodb::bson::from_bson(header.get("snapshots").cloned().unwrap_or_default())
+                .map_err(|_| {
+                    mathesis_core::CoreError::Unavailable(
+                        "invalid workspace snapshot references".into(),
+                    )
+                })?;
+        let mut entries = Vec::new();
+        let mut cursor = self
+            .raw("research_workspace_artifacts")
+            .find(doc! {"project":project,"id":{"$in":&artifacts}})
+            .await
+            .map_err(unavailable)?;
+        while let Some(d) = cursor.try_next().await.map_err(unavailable)? {
+            entries.push(from_document::<WorkspaceArtifact>(d)?);
+        }
+        let mut checkpoints = Vec::new();
+        let mut cursor = self
+            .raw("research_workspace_snapshots")
+            .find(doc! {"project":project,"id":{"$in":&snapshots}})
+            .await
+            .map_err(unavailable)?;
+        while let Some(d) = cursor.try_next().await.map_err(unavailable)? {
+            checkpoints.push(from_document::<WorkspaceSnapshot>(d)?);
+        }
+        // Header ordering is the committed append order, independent of losing candidates.
+        let mut entries: std::collections::BTreeMap<_, _> =
+            entries.into_iter().map(|a| (a.id.clone(), a)).collect();
+        let mut checkpoints: std::collections::BTreeMap<_, _> =
+            checkpoints.into_iter().map(|a| (a.id.clone(), a)).collect();
+        let artifacts = artifacts
+            .into_iter()
+            .map(|id| {
+                entries.remove(&id).ok_or_else(|| {
+                    mathesis_core::CoreError::Unavailable(
+                        "committed workspace artifact missing".into(),
+                    )
+                })
+            })
+            .collect::<CoreResult<_>>()?;
+        let snapshots = snapshots
+            .into_iter()
+            .map(|id| {
+                checkpoints.remove(&id).ok_or_else(|| {
+                    mathesis_core::CoreError::Unavailable(
+                        "committed workspace snapshot missing".into(),
+                    )
+                })
+            })
+            .collect::<CoreResult<_>>()?;
+        Ok(WorkspaceHistory {
+            id: project.into(),
+            revision: revision as u64,
+            artifacts,
+            snapshots,
+        })
+    }
+    async fn save_workspace(&self, history: &WorkspaceHistory, expected: u64) -> CoreResult<()> {
+        let old = self.workspace(&history.id).await?;
+        if old.revision != expected {
+            return Err(mathesis_core::CoreError::conflict(
+                "workspace history changed",
+            ));
+        }
+        crate::store::exploration::check_workspace_append(&old, history)?;
+        // Persist immutable candidate first. Only the header CAS makes it visible.
+        // One new metadata document per append avoids quadratic full-history copies.
+        let (collection, id) = if let Some(a) = history.artifacts.get(old.artifacts.len()) {
+            self.insert("research_workspace_artifacts", a).await?;
+            ("research_workspace_artifacts", a.id.clone())
+        } else {
+            let a = &history.snapshots[old.snapshots.len()];
+            self.insert("research_workspace_snapshots", a).await?;
+            ("research_workspace_snapshots", a.id.clone())
+        };
+        let artifact_ids: Vec<_> = history.artifacts.iter().map(|a| a.id.as_str()).collect();
+        let snapshot_ids: Vec<_> = history.snapshots.iter().map(|a| a.id.as_str()).collect();
+        let header = doc! {"id":&history.id,"revision":history.revision as i64,"storage_format":"references-v1","artifacts":artifact_ids,"snapshots":snapshot_ids};
+        let result = if expected == 0 {
+            self.raw(WORKSPACES)
+                .insert_one(header)
+                .await
+                .map(|_| ())
+                .map_err(super::write_error)
+        } else {
+            self.raw(WORKSPACES)
+                .replace_one(doc! {"id":&history.id,"revision":expected as i64}, header)
+                .await
+                .map_err(super::write_error)
+                .and_then(|r| {
+                    if r.matched_count == 1 {
+                        Ok(())
+                    } else {
+                        Err(mathesis_core::CoreError::conflict(
+                            "workspace history changed",
+                        ))
+                    }
+                })
+        };
+        if matches!(result, Err(mathesis_core::CoreError::Conflict(_))) {
+            let _ = self.raw(collection).delete_one(doc! {"id":id}).await;
+        }
+        // Unknown writes retain candidates; committed files and old versions are never deleted.
+        result
+    }
     async fn run_count(
         &self,
         owner: &PersonId,
@@ -228,4 +498,8 @@ impl ExplorationStore for MongoStore {
         )
         .await
     }
+}
+
+fn check_workspace_append(old: &WorkspaceHistory, new: &WorkspaceHistory) -> CoreResult<()> {
+    mathesis_core::model::validate_workspace_append(old, new)
 }

@@ -11,6 +11,535 @@
     }
   ],
   "paths": {
+    "/api/v1/projects/{id}/workspace/artifacts/{artifact}/content": {
+      "get": {
+        "operationId": "workspace_file_content",
+        "summary": "Read exact checksum-verified private file bytes as base64",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "$ref": "#/components/schemas/WorkspaceFile"
+                    },
+                    "content_base64": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "content_base64"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/artifacts": {
+      "get": {
+        "operationId": "workspace_history",
+        "summary": "workspace history (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WorkspaceArtifact"
+                      }
+                    },
+                    "next_before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_before"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      },
+      "post": {
+        "operationId": "contribute_workspace",
+        "summary": "contribute workspace (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceArtifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceContribution"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/artifacts/{artifact}": {
+      "get": {
+        "operationId": "workspace_artifact",
+        "summary": "workspace artifact (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceArtifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/artifacts/{artifact}/file": {
+      "get": {
+        "operationId": "workspace_file",
+        "summary": "workspace file (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/snapshots": {
+      "get": {
+        "operationId": "workspace_snapshots",
+        "summary": "workspace snapshots (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WorkspaceSnapshot"
+                      }
+                    },
+                    "next_before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_before"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      },
+      "post": {
+        "operationId": "commit_workspace_snapshot",
+        "summary": "commit workspace snapshot (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkspaceSnapshot"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/context": {
+      "get": {
+        "operationId": "workspace_context",
+        "summary": "workspace context (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceContextView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/runs": {
+      "post": {
+        "operationId": "request_workspace_execution",
+        "summary": "request workspace execution (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExecutionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkspaceExecution"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/papers": {
       "get": {
         "operationId": "search_papers",
@@ -6256,6 +6785,372 @@
           }
         }
       }
+    },
+    "/api/v1/preprints/{id}/preparation": {
+      "get": {
+        "summary": "Exact frozen preparation state; eligibility is independently mutable",
+        "operationId": "getPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PreprintPreparationState"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Owner cookie explicitly selects complete original source and its context",
+        "operationId": "postPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintPreparationState"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectPreprintPreparation"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Owner cookie withdraws/restores eligibility; original bytes stay frozen",
+        "operationId": "putPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintPreparationState"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPreprintPreparationEligibility"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/preparation/source": {
+      "get": {
+        "summary": "Original frozen selected ZIP, retained after eligibility withdrawal",
+        "operationId": "getPreprintsIdPreparationSource",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/external-progress": {
+      "get": {
+        "summary": "Original release external receiver-public-report progress; no kernel receipt/admission/credit",
+        "operationId": "getPreprintsIdExternal-Progress",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/external-progress": {
+      "get": {
+        "summary": "Original release external receiver-public-report progress; no kernel receipt/admission/credit",
+        "operationId": "getProjectsIdExternal-Progress",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/release-candidates": {
+      "get": {
+        "summary": "Inspect authorized exact resource/artifact/file versions before owner-cookie release",
+        "operationId": "getProjectsIdRelease-Candidates",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/staff/lean4human-results/quarantine": {
+      "get": {
+        "summary": "Staff inspects uncertain exact native reports; never proof admission",
+        "operationId": "getStaffLean4Human-ResultsQuarantine",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/staff/lean4human-deliveries": {
+      "post": {
+        "summary": "Staff cookie admits an exact saved producer/machine/delivery/baseline binding",
+        "operationId": "postStaffLean4Human-Deliveries",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "producer",
+                  "origin",
+                  "receiver"
+                ],
+                "properties": {
+                  "producer": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "origin": {
+                    "type": "object"
+                  },
+                  "receiver": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -6273,6 +7168,410 @@
       }
     },
     "schemas": {
+      "WorkspaceFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blob": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "bytes",
+              "sha256"
+            ]
+          },
+          "rights": {
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          },
+          "creator": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "version",
+          "blob",
+          "rights",
+          "creator"
+        ]
+      },
+      "WorkspaceContext": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "project"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "question"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind",
+              "version"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "artifact"
+              },
+              "id": {
+                "type": "string"
+              },
+              "selection": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "resource"
+              },
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "version"
+            ]
+          }
+        ]
+      },
+      "WorkspaceFileInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "content_base64": {
+            "type": "string"
+          },
+          "rights": {
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "base_version",
+          "content_base64",
+          "rights"
+        ]
+      },
+      "WorkspaceContribution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "context": {
+            "$ref": "#/components/schemas/WorkspaceContext"
+          },
+          "file": {
+            "$ref": "#/components/schemas/WorkspaceFileInput"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_key",
+          "text",
+          "context"
+        ]
+      },
+      "NewWorkspaceSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_key": {
+            "type": "string"
+          },
+          "project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "request_key",
+          "project_revision",
+          "artifacts"
+        ]
+      },
+      "NewWorkspaceExecution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "snapshot": {
+            "type": "string"
+          },
+          "exploration": {
+            "$ref": "#/components/schemas/NewExplorationRun"
+          }
+        },
+        "required": [
+          "snapshot",
+          "exploration"
+        ]
+      },
+      "WorkspaceArtifact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "request_digest": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/WorkspaceContext"
+          },
+          "file": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent_owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "text",
+          "context",
+          "actor",
+          "created_at"
+        ]
+      },
+      "WorkspaceSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "question_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "request_digest": {
+            "type": "string"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceFile"
+            }
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "project_revision",
+          "question_revision",
+          "artifacts",
+          "files",
+          "digest",
+          "actor",
+          "created_at"
+        ]
+      },
+      "WorkspaceContextView": {
+        "type": "object",
+        "properties": {
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceArtifact"
+            }
+          },
+          "omitted_artifacts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "artifacts",
+          "omitted_artifacts",
+          "limits"
+        ]
+      },
+      "WorkspaceExecutionView": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "object"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "status": {
+            "const": "waiting_isolation"
+          },
+          "prerequisite": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "snapshot",
+          "status",
+          "prerequisite"
+        ]
+      },
       "MethodologyReading": {
         "type": "object",
         "description": "Private source-based reviewer evidence under review contract 3. Not a Lean receipt, compiled Trureturing registration or formal FIB result. Missing/unusable model evidence becomes an explicit insufficient/undetermined reading. Historical claims omit this field.",
@@ -13630,7 +14929,8 @@
                 "type": "string",
                 "enum": [
                   "collected",
-                  "record"
+                  "record",
+                  "preprint"
                 ]
               },
               "url": {
@@ -13663,8 +14963,12 @@
               },
               "prior_credit": {
                 "type": "string"
+              },
+              "preprint": {
+                "$ref": "#/components/schemas/PreprintSourceBinding"
               }
-            }
+            },
+            "description": "For kind preprint require source.preprint, no PDF reading, exact release/selection/member/author/repository bindings and current eligibility. Reject preprint field for all other kinds."
           },
           "target": {
             "type": "object",
@@ -14461,6 +15765,12 @@
       "NewResearchProject": {
         "type": "object",
         "properties": {
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100,
+            "description": "Stable actor-scoped creation key; exact retry returns original object, changed body conflicts. Optional for legacy clients."
+          },
           "seed": {
             "type": "string",
             "minLength": 1,
@@ -14638,6 +15948,9 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/PublishedWorkspaceVersion"
           }
         },
         "required": [
@@ -14950,6 +16263,14 @@
               "CC-BY-4.0",
               "CC0-1.0"
             ]
+          },
+          "workspace_artifacts": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PublishWorkspaceVersion"
+            },
+            "description": "Exact committed versions selected alongside existing resources. Only the owner cookie session may finalize. No private context/parent/provider history is copied."
           }
         },
         "required": [
@@ -15480,6 +16801,422 @@
           "rights_confirmed",
           "license"
         ]
+      },
+      "PublishedWorkspaceVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "path",
+          "actor",
+          "agent_owner",
+          "project_revision",
+          "workspace_revision"
+        ],
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent_owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workspace_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PublishWorkspaceVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "title",
+          "kind",
+          "file_version",
+          "file_sha256",
+          "rights"
+        ],
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "literature",
+              "note",
+              "formalization",
+              "experiment",
+              "media",
+              "manuscript"
+            ]
+          },
+          "file_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "file_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          }
+        }
+      },
+      "PreprintContextAnchor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PreprintPreparationSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "marker",
+          "time",
+          "release_sha256",
+          "package_sha256"
+        ],
+        "properties": {
+          "marker": {
+            "type": "string",
+            "const": "preprint-source-preparation-2026-12-09"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "release_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintPreparationFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "sha256",
+          "bytes",
+          "license"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 33554432
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        }
+      },
+      "PreprintPreparationMedia": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource",
+          "version",
+          "file"
+        ],
+        "properties": {
+          "resource": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "file": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          }
+        }
+      },
+      "PreprintPreparationRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "paper",
+          "version",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "paper": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintPreparationInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "kind",
+          "release",
+          "source",
+          "manuscript",
+          "media",
+          "context",
+          "selection"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "mathesis.preprint-preparation-input.v1"
+          },
+          "kind": {
+            "type": "string",
+            "const": "manuscript"
+          },
+          "release": {
+            "$ref": "#/components/schemas/PreprintPreparationRelease"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          },
+          "manuscript": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PreprintPreparationMedia"
+            }
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "main_result",
+              "argument",
+              "boundary_cases",
+              "references"
+            ],
+            "properties": {
+              "question": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "main_result": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "argument": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "boundary_cases": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "references": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              }
+            }
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PreprintPreparationSelection"
+          }
+        }
+      },
+      "PreprintPreparationState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "input",
+          "eligible"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "mathesis.preprint-preparation-state.v1"
+          },
+          "input": {
+            "$ref": "#/components/schemas/PreprintPreparationInput"
+          },
+          "eligible": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SelectPreprintPreparation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_key",
+          "release_sha256",
+          "marker",
+          "context",
+          "self_contained",
+          "rights_confirmed",
+          "license"
+        ],
+        "properties": {
+          "request_key": {
+            "type": "string"
+          },
+          "release_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "marker": {
+            "type": "string",
+            "const": "preprint-source-preparation-2026-12-09"
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "main_result",
+              "argument",
+              "boundary_cases",
+              "references"
+            ],
+            "properties": {
+              "question": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "main_result": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "argument": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "boundary_cases": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "references": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              }
+            }
+          },
+          "self_contained": {
+            "type": "boolean",
+            "const": true
+          },
+          "rights_confirmed": {
+            "type": "boolean",
+            "const": true
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        }
+      },
+      "SetPreprintPreparationEligibility": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eligible",
+          "package_sha256"
+        ],
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintSourceBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "release",
+          "preparation"
+        ],
+        "properties": {
+          "release": {
+            "type": "object",
+            "description": "Exact public release manifest fields plus id,digest; excludes schema and request bookkeeping."
+          },
+          "preparation": {
+            "$ref": "#/components/schemas/PreprintPreparationInput"
+          }
+        }
       }
     }
   }

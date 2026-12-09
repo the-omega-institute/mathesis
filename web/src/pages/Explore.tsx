@@ -1,3 +1,8 @@
+import {
+  PreprintSourcePreparation,
+  ExternalResearchProgress,
+} from '../components/PreprintSourcePreparation';
+import { WorkspacePanel } from '../components/WorkspacePanel';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useApi } from '../api/context';
 import { useAsync } from '../api/useAsync';
@@ -12,6 +17,7 @@ import type {
   ResourceRights,
   PublishPreprint,
   PreprintRelease,
+  PublishWorkspaceVersion,
   ArchivePreview,
   PreprintArchive,
 } from '../api/exploration';
@@ -71,12 +77,12 @@ export function ExplorePage() {
     [api],
   );
   const projects = usePaged(person ? fetchPage : null);
-  async function start(event: FormEvent) {
+  async function start(event: { preventDefault(): void }, explore = true) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      let project = saved ?? (await api.projects.create({ seed }));
+      let project = saved ?? (await api.projects.create({ seed, request_key: key.current }));
       setSaved(project);
       for (const file of files) {
         project = await api.projects.media(
@@ -95,13 +101,14 @@ export function ExplorePage() {
         setSaved(project);
         setFiles((remaining) => remaining.filter((value) => value !== file));
       }
-      await api.projects.start(project.id, {
-        revision: project.revision,
-        request_key: key.current,
-        rounds: 1,
-        minutes: 15,
-        processing_request: PROCESSING_REQUEST_VERSION,
-      });
+      if (explore)
+        await api.projects.start(project.id, {
+          revision: project.revision,
+          request_key: key.current,
+          rounds: 1,
+          minutes: 15,
+          processing_request: PROCESSING_REQUEST_VERSION,
+        });
       navigate({ kind: 'explore', id: project.id });
     } catch (e) {
       setError(e);
@@ -129,7 +136,7 @@ export function ExplorePage() {
         <SignInPrompt what="explore a question" />
       ) : (
         <>
-          <form onSubmit={start} className="research-composer">
+          <form onSubmit={(event) => start(event)} className="research-composer">
             <Field
               htmlFor="research-seed"
               label="What would you like to explore?"
@@ -195,6 +202,13 @@ export function ExplorePage() {
             <InlineError error={error} />
             <button className="button" disabled={busy || !seed.trim()}>
               {busy ? t('Starting…') : saved ? t('Retry exploration') : t('Start exploring')}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !seed.trim()}
+              onClick={(event) => start(event, false)}
+            >
+              {t('Save privately')}
             </button>
             {saved ? (
               <p>
@@ -280,6 +294,7 @@ export function ProjectPage({ id }: { id: string }) {
               project.reload();
             }}
           />
+          <WorkspacePanel project={project.value} person={person.id} />
           <section className="research-section">
             <h2>{t('Exploration history')}</h2>
             <button
@@ -472,6 +487,7 @@ function ProjectEditor({
           <PublishForm project={p} runs={runs} />
         </>
       ) : null}
+      <ExternalResearchProgress project={p.id} />
     </>
   );
 }
@@ -879,6 +895,13 @@ function PublishForm({ project: p, runs }: { project: ResearchProject; runs: Exp
   const [authors, setAuthors] = useState('');
   const [abstract, setAbstract] = useState('');
   const [rounds, setRounds] = useState<string[]>([]);
+  const [workspaceSelected, setWorkspaceSelected] = useState<PublishWorkspaceVersion[]>([]);
+  const loadWorkspace = useCallback(
+    (before: string | null, signal: AbortSignal) =>
+      api.projects.workspaceHistory(p.id, { before, limit: 25 }, { signal }),
+    [api, p.id],
+  );
+  const workspace = usePaged(loadWorkspace);
   const [selected, setSelected] = useState<string[]>([]);
   const [license, setLicense] = useState('CC-BY-4.0');
   const [rights, setRights] = useState(false);
@@ -898,6 +921,7 @@ function PublishForm({ project: p, runs }: { project: ResearchProject; runs: Exp
         .filter(Boolean),
       abstract_text: abstract,
       resource_versions: selected,
+      workspace_artifacts: workspaceSelected,
       research_rounds: rounds,
       rights_confirmed: rights,
       license,
@@ -958,6 +982,126 @@ function PublishForm({ project: p, runs }: { project: ResearchProject; runs: Exp
               </label>
             );
           })}
+        </fieldset>
+        <fieldset>
+          <legend>Select exact saved workspace versions</legend>
+          <p>
+            Select each version explicitly and classify a complete manuscript as “manuscript”.
+            Supporting notes keep their own type.
+          </p>
+          {workspace.value?.items.map((a) => {
+            const selected = workspaceSelected.find((s) => s.artifact === a.id);
+            return (
+              <div key={a.id}>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={!!selected}
+                    disabled={a.file?.rights === 'reference_only'}
+                    onChange={(e) =>
+                      setWorkspaceSelected(
+                        e.target.checked
+                          ? [
+                              ...workspaceSelected,
+                              {
+                                artifact: a.id,
+                                title: a.file?.path ?? a.text.slice(0, 100),
+                                kind: 'note',
+                                file_version: a.file?.version ?? null,
+                                file_sha256: a.file?.blob.sha256 ?? null,
+                                rights: a.file?.rights ?? 'owned',
+                              },
+                            ]
+                          : workspaceSelected.filter((s) => s.artifact !== a.id),
+                      )
+                    }
+                  />
+                  {a.file?.path ?? a.text.slice(0, 100)} ·{' '}
+                  {a.file ? `v${a.file.version} · SHA-256 ${a.file.blob.sha256}` : a.id}
+                </label>
+                <p>
+                  Creator: {a.file?.creator ?? a.actor} · Editor: {a.actor}
+                  {a.agent_owner ? ` · Agent owner: ${a.agent_owner}` : ''}
+                </p>
+                <a
+                  href={`/api/v1/projects/${encodeURIComponent(p.id)}/workspace/artifacts/${encodeURIComponent(a.id)}/file`}
+                >
+                  Inspect selected file
+                </a>
+                {selected ? (
+                  <>
+                    <label>
+                      Public title
+                      <input
+                        aria-label={`Public title ${a.id}`}
+                        value={selected.title}
+                        required
+                        onChange={(e) =>
+                          setWorkspaceSelected(
+                            workspaceSelected.map((s) =>
+                              s.artifact === a.id ? { ...s, title: e.target.value } : s,
+                            ),
+                          )
+                        }
+                      />
+                    </label>
+                    <label>
+                      Publication type
+                      <select
+                        aria-label={`Publication type ${a.id}`}
+                        value={selected.kind}
+                        onChange={(e) =>
+                          setWorkspaceSelected(
+                            workspaceSelected.map((s) =>
+                              s.artifact === a.id ? { ...s, kind: e.target.value } : s,
+                            ),
+                          )
+                        }
+                      >
+                        {[
+                          'note',
+                          'manuscript',
+                          'literature',
+                          'formalization',
+                          'experiment',
+                          'media',
+                        ].map((k) => (
+                          <option key={k}>{k}</option>
+                        ))}
+                      </select>
+                    </label>
+                    {!a.file ? (
+                      <label>
+                        Rights
+                        <select
+                          aria-label={`Publication rights ${a.id}`}
+                          value={selected.rights}
+                          onChange={(e) =>
+                            setWorkspaceSelected(
+                              workspaceSelected.map((s) =>
+                                s.artifact === a.id
+                                  ? { ...s, rights: e.target.value as ResourceRights }
+                                  : s,
+                              ),
+                            )
+                          }
+                        >
+                          <option value="owned">Owned</option>
+                          <option value="permitted">Permission granted</option>
+                        </select>
+                      </label>
+                    ) : (
+                      <p>Original file rights: {a.file.rights}</p>
+                    )}
+                  </>
+                ) : null}
+              </div>
+            );
+          })}
+          {workspace.state.status === 'error' ? (
+            <InlineError error={workspace.state.error} />
+          ) : null}
+          <Pager paged={workspace} />
         </fieldset>
         <fieldset>
           <legend>{t('Select saved research rounds to include')}</legend>
@@ -1087,6 +1231,16 @@ export function PreprintsPage({ id }: { id?: string }) {
                     </a>
                   ) : null}
                   <Media resource={resource} url={preprintMediaUrl(r.id, resource)} />
+                  {resource.workspace ? (
+                    <p className="muted small">
+                      Original contributor: {resource.creator} · Editor: {resource.editor} · Version{' '}
+                      {resource.version}
+                      {resource.workspace.agent_owner
+                        ? ` · Agent owner: ${resource.workspace.agent_owner}`
+                        : ''}
+                      {resource.media ? ` · SHA-256 ${resource.media.blob.sha256}` : ''}
+                    </p>
+                  ) : null}
                 </section>
               ))}
               {materials.value ? (
@@ -1106,6 +1260,7 @@ export function PreprintsPage({ id }: { id?: string }) {
                 </a>
               </p>
               <PreprintArchiving release={r} />
+              <ExternalResearchProgress release={r.id} />
               <details>
                 <summary>{t('Cite this version')}</summary>
                 <p>
@@ -1194,6 +1349,7 @@ function PreprintArchiving({ release }: { release: PreprintRelease }) {
   }
   return (
     <section>
+      <PreprintSourcePreparation release={release} owner={owner} />
       <h2>{t('Permanent archive')}</h2>
       <p>
         {t(

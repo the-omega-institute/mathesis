@@ -144,6 +144,14 @@ fn request_optional_bytes(
     url: &str,
     allow_missing: bool,
 ) -> Result<Option<Vec<u8>>> {
+    request_optional_bytes_cap(client, url, allow_missing, MAX_DOWNLOAD_BYTES)
+}
+fn request_optional_bytes_cap(
+    client: &Client,
+    url: &str,
+    allow_missing: bool,
+    max_bytes: usize,
+) -> Result<Option<Vec<u8>>> {
     let mut last = String::new();
     for attempt in 0..4u64 {
         let response = client
@@ -153,13 +161,10 @@ fn request_optional_bytes(
         match response {
             Ok(r) if r.status().is_success() => {
                 let mut out = Vec::new();
-                let mut limited = r.take((MAX_DOWNLOAD_BYTES + 1) as u64);
+                let mut limited = r.take((max_bytes + 1) as u64);
                 limited.read_to_end(&mut out)?;
-                if out.len() > MAX_DOWNLOAD_BYTES {
-                    return Err(msg(format!(
-                        "download exceeds {} bytes: {url}",
-                        MAX_DOWNLOAD_BYTES
-                    )));
+                if out.len() > max_bytes {
+                    return Err(msg(format!("download exceeds {} bytes: {url}", max_bytes)));
                 }
                 return Ok(Some(out));
             }

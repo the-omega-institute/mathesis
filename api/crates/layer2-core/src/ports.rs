@@ -154,6 +154,14 @@ pub struct ReadPaper {
 /// Reads LaTeX sources (a `.tex`, `.zip` or `.tar.gz`).
 #[async_trait]
 pub trait PaperReader: Send + Sync {
+    /// Deterministic bounded source ZIP creation. No filesystem or ZIP I/O in Core.
+    fn source_zip(
+        &self,
+        _members: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        Err("source ZIP creation unavailable".into())
+    }
+
     /// Complete bounded UTF-8 source members, preserving their raw archive paths.
     /// This does not apply intake's legacy filename/path normalization.
     fn complete_text_members(
@@ -428,6 +436,13 @@ pub trait GrantStore: Send + Sync {
 /// Everything Layer 2 needs, bundled for composition.
 #[async_trait]
 pub trait MaterialsStore: Send + Sync {
+    async fn load_lean4human_results(&self) -> CoreResult<crate::model::Lean4HumanResults>;
+    async fn replace_lean4human_results(
+        &self,
+        state: &crate::model::Lean4HumanResults,
+        expected: u64,
+    ) -> CoreResult<()>;
+
     async fn source_reading(
         &self,
         key: &str,
@@ -721,10 +736,71 @@ impl ArchiveRegistry for UnavailableArchiveRegistry {
 /// Independent projects/runs/releases; none requires a Submission record.
 #[async_trait]
 pub trait ExplorationStore: Send + Sync {
+    async fn preprint_preparation(
+        &self,
+        release: &str,
+    ) -> CoreResult<Option<crate::model::PreprintPreparationRecord>>;
+    async fn save_preprint_preparation(
+        &self,
+        record: &crate::model::PreprintPreparationRecord,
+        expected: u64,
+    ) -> CoreResult<()>;
+
     async fn preprint_archives(&self, paper: &str) -> CoreResult<crate::model::PreprintArchives>;
     async fn save_preprint_archives(
         &self,
         state: &crate::model::PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn workspace_revision(&self, project: &str) -> CoreResult<u64> {
+        Ok(self.workspace(project).await?.revision)
+    }
+    async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
+        Ok(self.workspace(project).await?.artifacts.len())
+    }
+    async fn workspace_artifact(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> CoreResult<Option<crate::model::WorkspaceArtifact>> {
+        Ok(self
+            .workspace(project)
+            .await?
+            .artifacts
+            .into_iter()
+            .find(|a| a.id == id))
+    }
+    async fn workspace_artifacts(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::WorkspaceArtifact>> {
+        Ok(crate::model::workspace_page(
+            &self.workspace(project).await?.artifacts,
+            limit,
+            before,
+            |a| &a.id,
+        ))
+    }
+    async fn workspace_checkpoints(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::WorkspaceSnapshot>> {
+        Ok(crate::model::workspace_page(
+            &self.workspace(project).await?.snapshots,
+            limit,
+            before,
+            |a| &a.id,
+        ))
+    }
+    async fn workspace(&self, project: &str) -> CoreResult<crate::model::WorkspaceHistory>;
+    /// Atomic revision CAS, including creation at expected revision zero.
+    async fn save_workspace(
+        &self,
+        history: &crate::model::WorkspaceHistory,
         expected: u64,
     ) -> CoreResult<()>;
     async fn run_count(&self, owner: &PersonId, since: DateTime<Utc>) -> CoreResult<u64>;

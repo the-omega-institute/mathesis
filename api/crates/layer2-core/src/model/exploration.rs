@@ -15,6 +15,8 @@ pub enum ProjectRole {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResearchProject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create_digest: Option<String>,
     pub id: String,
     pub owner: PersonId,
     pub revision: u64,
@@ -54,6 +56,8 @@ impl ResearchProject {
 /// A revision is immutable; later revisions retain the original contributor.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectResource {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<PublishedWorkspaceVersion>,
     pub id: String,
     pub version: u32,
     pub title: String,
@@ -82,6 +86,8 @@ pub struct ProjectMedia {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewResearchProject {
+    #[serde(default)]
+    pub request_key: Option<String>,
     pub seed: String,
     #[serde(default)]
     pub title: String,
@@ -107,6 +113,8 @@ pub struct NewProjectResource {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExplorationSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_context: Option<super::WorkspaceContextView>,
     pub project_revision: u64,
     pub seed_revision: u64,
     pub title: String,
@@ -230,10 +238,35 @@ pub struct NewPreprintRelease {
     pub authors: Vec<String>,
     pub abstract_text: String,
     pub resource_versions: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub workspace_artifacts: Vec<PublishWorkspaceVersion>,
     #[serde(default)]
     pub research_rounds: Vec<String>,
     pub rights_confirmed: bool,
     pub license: String,
+}
+/// An immutable artifact is selected explicitly; file pins must match its stored bytes.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishWorkspaceVersion {
+    pub artifact: String,
+    pub title: String,
+    pub kind: String,
+    pub file_version: Option<u32>,
+    pub file_sha256: Option<String>,
+    /// Text/link artifacts have no file-level rights; the owner must classify those rights.
+    pub rights: ResourceRights,
+}
+/// Only selected public provenance, never private context, parents or request/provider state.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PublishedWorkspaceVersion {
+    pub project_revision: u64,
+    pub workspace_revision: u64,
+    pub artifact: String,
+    pub path: Option<String>,
+    pub actor: PersonId,
+    pub agent_owner: Option<PersonId>,
 }
 /// The exact public package, independent of editorial admission and immutable.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -268,6 +301,15 @@ pub struct PublicRepositoryAccess {
 
 impl PreprintRelease {
     pub fn source_markdown(&self) -> String {
+        let manuscripts: Vec<_> = self
+            .resources
+            .iter()
+            .filter(|r| r.kind == "manuscript" && r.workspace.is_some())
+            .collect();
+        if let [manuscript] = manuscripts.as_slice() {
+            return manuscript.text.clone();
+        }
+
         let mut text = format!(
             "# {}\n\n{}\n\nPreprint v{} · {} · {}\n\n## Abstract\n\n{}\n\n## Research statement\n\n{}\n",
             self.title,
