@@ -1,61 +1,92 @@
 # Research services delivery and integration
 
-## ARCH-1: bounded Mongo workspace append recovery, 2026-12-10
+## ARCH-1: durable original capture across ordinary edits, 2026-12-10
 
-This repair starts from clean HEAD `3f1457ce5c15532e40dda3f70da43b449ee877ae`
-and is staged, uncommitted work for the single admitted ARCH-1 assignment. It
-changes the existing Mongo append/recovery path, its capture error mapping and
-runtime regressions. No requirement, authority, queue, public interface, schema,
-hash algorithm or provider configuration changes. The caller owns the mandatory
-fresh independent review triplet and subsequent integration gates.
+The second and final repair terminal starts from clean HEAD
+`d4514ec180b10516e68b15b83a7dfb1ed10e18bf`. Its changes are staged and
+uncommitted. The first repair's matching candidate adoption, uncertain header
+acknowledgement reconciliation, candidate retention and unavailable-storage
+persistence fence remain in place. The caller owns the mandatory fresh independent
+review triplet and any later integration or deployment.
 
-Both artifact and snapshot appends can adopt a matching immutable candidate after
-an interrupted insert or uncertain acknowledgement, then perform the original
-revision-fenced header commit. Matching compares the complete serialized metadata,
-including project, actor, rights, file/blob identity, versions and run provenance.
-Replay regenerates `created_at`; the first inserted timestamp is retained without
-rewriting the stored candidate. Different metadata remains a conflict. Uncertain
-header writes are reconciled against the exact requested header. CAS losers never
-delete candidate metadata, because another writer may already have adopted it.
-Readers still expose only committed header references, and stale revisions still
-conflict. Storage unavailability retains the original capture/agent for lease
-recovery instead of settling as partial and cleaning up its environment.
+Core now admits the complete artifact and checkpoint metadata as one immutable
+`WorkspaceRuntime.capture_commit` before inserting any capture candidate. Both
+constructors share this plan: artifact identities, keys, request digests, actor,
+context, text, rights, creator, exact blob references, file versions and provenance;
+and checkpoint identity, project/question revisions, parent, selected artifacts,
+files, digest, actor and timestamp. Replay checks the complete plan against the
+original run, round, authorization generation, source snapshot and validated byte
+receipts. It appends those exact payloads against the current history revision,
+preserving the intervening history. Ordinary runtime updates cannot create,
+replace or remove this internal plan. The worker rejoins the persisted runtime
+before acknowledging its checkpoint.
 
-Four added runtime tests cover twelve cases across the actual
-`research_workspace_artifacts` and `research_workspace_snapshots` append paths:
-interruption after metadata insertion, lost insert acknowledgement, header failure
-before commit, lost acknowledgement after commit, a competing matching commit and
-restore in the next already-authorized round of the original run. They use actual
-Core-generated identities/serialization, MongoDB 8.0.26, GridFS and Mongo job leases.
-Each recovery produces exactly one complete checkpoint before any further turn,
-retains exact metadata/bytes/provenance/actor/rights, refuses changed candidates and
-expired leases, and performs ordinary cleanup. The restore cases then consume the
-same run's existing two-round budget. Faults are injected at the real store command
-and acknowledgement boundaries; CMA remains a stateful local protocol fixture.
+The existing workspace header additionally holds internal per-path version high
+water marks. Mongo atomically reserves numbers, seeded by visible history; the
+memory adapter follows the same contract. Ordinary App file saves still require
+the exact latest visible base version. An interrupted capture may reserve version
+2 while a later human save from visible version 1 receives version 3. Committing
+the retained capture then preserves both immutable versions and leaves the human
+save as the latest version. Gaps and later visibility of earlier reservations are
+valid; duplicate committed path/version pairs are refused. Header CAS updates
+preserve concurrent reservations, and uncertain header acknowledgement comparison
+still checks the exact requested visible header. An interruption before plan
+admission can consume numbers but creates no capture candidate; after admission,
+new leases replay the saved complete metadata without deriving it from live
+project or file state.
 
-| Check on this repair | Actual result |
+These are optional private persistence fields in the existing runtime/header,
+with absent-field compatibility. No public request, SDK projection, published
+source/target/result format, digest algorithm, provider/credential configuration,
+permission authority, queue, credit or cookie boundary changes. The existing
+256 KiB runtime bound applies independently of the bounded 768 KiB internal plan;
+selected file/transfer and ordinary history quotas remain unchanged.
+
+The real-Mongo runtime suite now covers sixteen append-boundary cases in six
+regressions, including the first repair's twelve cases. The four added cases pause
+after actual artifact/checkpoint insertion, execute an ordinary authorized App
+command, then either interrupt/reclaim the original lease or resume immediately.
+The file case saves different bytes to the same path as the project owner, a
+different actor from the capture worker, against the visible base version. The
+project case calls `edit_research_project`, advancing project and question history
+without revoking the run. Each produces one usable complete checkpoint under the
+original identity, exact captured bytes/rights/provenance, preserved human edits,
+unique immutable versions and ordinary cleanup. Replacement-lease cases also
+restore that checkpoint in the next already-authorized round. Recovery itself
+creates no additional paid turn. Negative tests cover all candidate metadata
+families, including foreign project/actor, keys, source provenance, rights,
+creator, file/blob identity, hashes, lengths, versions, context and snapshot
+revision/parent/selection/digest. Existing orphan invisibility, stale-lease/no-I/O,
+revocation and interruption/acknowledgement/CAS cases remain tested.
+
+| Check on the final repair | Actual result |
 | --- | --- |
-| API format; locked strict all-target/all-feature Clippy, two build jobs, debug info off and incremental compilation off | Passed |
-| Locked API workspace tests, real Mongo/GridFS and `/Library/TeX/texbin`, two test threads | **820 passed, 0 failed, 8 existing ignores**: binary 280, Core 323/1 ignored, LaTeX 36, public 34, review 123/1 ignored, verifier 24/6 ignored |
-| Existing workspace/runtime/source/ACL and committed-history/orphan-invisibility regressions | Passed within the full API suite; the existing orphan-invisibility test is unchanged |
-| API `cargo deny check` | Passed under the unchanged policy; existing duplicate-version warnings |
-| Exact file inventory, ownership/test edges, symlink targets and layer rules | **1,196 paths**, no additions, omissions or duplicates; no inventory edit needed |
-| Staged secret scan and whitespace | Passed without new ignores |
+| API format and locked strict all-target/all-feature Clippy; two build jobs, debug info off, incremental off | Passed |
+| Locked full API workspace tests with MongoDB/GridFS and `/Library/TeX/texbin`; two test threads | **822 passed, 0 failed, 8 existing ignores**: binary 282, Core 323/1 ignored, LaTeX 36, public 34, review 123/1 ignored, verifier 24/6 ignored |
+| Workspace runtime suite, including ordinary same-path save/project edit, exact capture and next-round restore | **15 passed**, also included in the full API suite |
+| API `cargo deny check` under the unchanged policy | Passed; existing duplicate-version warnings |
+| Exact working registration inventory, ownership/execution declarations, symlink targets and pinned native tool checksums | **1,196 paths**, no additions, omissions or duplicates; passed, no registration edit needed |
+| Exact Catalog `5267758c059288770496f8612e3a179a455acae2` source tests with current Core/SDK and existing bridge | **7 passed**, including the direct current-Core/current-SDK/native-consumer bridge |
+| Exact pinned native result tests; current SDK public-preprint tests; operations registration tests | **10 + 4 + 2 passed**, respectively; fixture/loopback checks only |
+| Staged secret scan and whitespace | Passed; no new ignores |
 
-The changed files are `api/crates/mathesis/src/store/exploration.rs`, the test-only
-fault-module re-export in `api/crates/mathesis/src/store/mod.rs`,
-`api/crates/mathesis/src/review/exploration_workspace.rs`,
-`api/crates/mathesis/src/review/referee/tests/workspace_runtime.rs` and this record.
-Shared Core/model/SDK contracts, native auth, Catalog and its fixed pin, web,
-upstream/Lean4Human, proof harness/templates, source/result fixtures and shared CI
-remain unchanged. SDK/web/full harness and unchanged manifest gates were not rerun.
-Image and real Lean checks remain caller-owned; no live provider, research,
-publication, DOI, receiver or deployment operation was performed.
+Native compatibility validation uses a disposable source export with test-only
+path dependencies and the existing bridge fixture. The admitted Catalog checkout
+and its immutable Core/SDK pin `766fcbd2202f6e90c293e60238fffcee10d1747e`
+remain untouched. No full web/proof-harness suite or provider investigation was
+repeated. No live CMA/research, publication, DOI, receiver, credential, login,
+provider configuration, commit, push, PR/merge or deployment operation was made.
+Image builds and real Lean checks are outside this bounded repair.
 
-Cleanup removed one owned database left by a failed test iteration, reclaiming
-**1,097,728 bytes** of reported Mongo storage; successful cases dropped their own
-databases and temporary work automatically. No owned append-test database remains.
-The shared API/SDK caches, active work and dependencies were retained.
+Cleanup dropped the two owned databases from the failed immediate-resume test
+helper iteration after preserving the corrected regressions and validation results,
+reclaiming **2,195,456 bytes** of Mongo-reported allocated storage and indexes.
+Successful cases drop their own databases. After checking live processes, cleanup
+removed **446,230,528 allocated filesystem bytes** of temporary validation sources,
+logs, the owned native test executable and its fingerprints. Combined measured
+cleanup is **448,425,984 bytes**. Shared API/SDK dependency caches, active work and
+required reusable sources remain. Validation results are preserved in this record
+and the required runner result envelope.
 
 ## Fourth terminal: bounded NyxID caller adapter, 2026-12-10
 

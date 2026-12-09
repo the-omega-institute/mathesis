@@ -217,10 +217,11 @@ impl App {
                     allocated = Some(blob.id.clone());
                     saved_file = Some(WorkspaceFile {
                         path: f.path.clone(),
-                        version: f
-                            .base_version
-                            .checked_add(1)
-                            .ok_or_else(|| CoreError::invalid("file version exhausted"))?,
+                        version: self
+                            .ports
+                            .exploration
+                            .reserve_workspace_file_version(project, &f.path, f.base_version)
+                            .await?,
                         blob,
                         rights: f.rights,
                         creator: prior

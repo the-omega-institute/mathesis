@@ -89,6 +89,20 @@ impl ExplorationStore for MemoryStores {
             .cloned()
             .unwrap_or_else(|| WorkspaceHistory::empty(project)))
     }
+    async fn reserve_workspace_file_version(
+        &self,
+        project: &str,
+        path: &str,
+        visible_version: u32,
+    ) -> CoreResult<u32> {
+        let mut versions = self.workspace_file_versions.lock().await;
+        let version = versions.entry((project.into(), path.into())).or_default();
+        *version = (*version)
+            .max(visible_version)
+            .checked_add(1)
+            .ok_or_else(|| CoreError::invalid("file version exhausted"))?;
+        Ok(*version)
+    }
     async fn save_workspace(&self, history: &WorkspaceHistory, expected: u64) -> CoreResult<()> {
         let mut all = self.workspaces.lock().await;
         if history.revision != expected + 1

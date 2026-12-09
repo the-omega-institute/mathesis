@@ -79,6 +79,7 @@ impl App {
             restored: false,
             retired: false,
             capture_intent: None,
+            capture_commit: None,
             captured: vec![],
             checkpoint: None,
             status: "provisioning".into(),
@@ -108,6 +109,8 @@ impl App {
             || next.root != previous.root
             || next.source_snapshot != previous.source_snapshot
             || next.source_digest != previous.source_digest
+            || serde_json::to_value(&next.capture_commit).ok()
+                != serde_json::to_value(&previous.capture_commit).ok()
             || previous
                 .environment
                 .as_ref()
@@ -244,8 +247,10 @@ impl App {
             ));
         }
         workspace_transfer_bounds(&next.captured)?;
+        let mut bounded = next.clone();
+        bounded.capture_commit = None;
         if next.captured.len() > 100
-            || serde_json::to_vec(&next)
+            || serde_json::to_vec(&bounded)
                 .map_err(|_| CoreError::invalid("invalid workspace runtime"))?
                 .len()
                 > 256 * 1024
@@ -396,7 +401,7 @@ impl App {
         id: &str,
         round: usize,
     ) -> CoreResult<String> {
-        let (p, r) = self.live_workspace_run(c, id, round).await?;
+        let (p, mut r) = self.live_workspace_run(c, id, round).await?;
         let w = r
             .workspace_runtime
             .clone()
@@ -431,129 +436,94 @@ impl App {
                 ));
             }
         }
-        let provenance = WorkspaceProvenance {
-            run: id.into(),
-            round,
-            authorization_generation: r.authorization_generation,
-            source_snapshot: w.source_snapshot.clone(),
-            source_digest: w.source_digest.clone(),
+        let h = self.ports.exploration.workspace(&r.project).await?;
+        let source = h
+            .snapshots
+            .iter()
+            .find(|s| s.id == w.source_snapshot && s.digest == w.source_digest)
+            .ok_or_else(|| CoreError::conflict("capture source missing"))?;
+        let plan = if let Some(plan) = &w.capture_commit {
+            plan.clone()
+        } else {
+            let mut files = w.captured.clone();
+            for f in &mut files {
+                let visible = h
+                    .artifacts
+                    .iter()
+                    .filter_map(|a| a.file.as_ref())
+                    .filter(|a| a.path == f.path)
+                    .map(|f| f.version)
+                    .max()
+                    .unwrap_or(0);
+                f.version = self
+                    .ports
+                    .exploration
+                    .reserve_workspace_file_version(&r.project, &f.path, visible)
+                    .await?;
+            }
+            let plan = capture_commit_plan(
+                &r,
+                &w,
+                &c.person,
+                p.revision,
+                source,
+                files,
+                self.ports.clock.now(),
+            )?;
+            // Reserve before admission, then persist the WHOLE construction before
+            // any candidate insert. Interruption before this CAS only wastes version
+            // numbers; after it every lease replays these exact metadata bytes.
+            self.live_workspace_run(c, id, round).await?;
+            r.workspace_runtime.as_mut().unwrap().capture_commit = Some(plan.clone());
+            self.save_exploration(&mut r).await?;
+            plan
         };
-        let key = format!("capture-{id}-{round}");
-        let digest = workspace_digest(&(
-            "mathesis.workspace-capture.v1",
-            &provenance,
-            intent,
-            &w.captured,
-        ))?;
+        let expected_plan = capture_commit_plan(
+            &r,
+            &w,
+            &c.person,
+            plan.snapshot.project_revision,
+            source,
+            plan.snapshot.files.clone(),
+            plan.snapshot.created_at,
+        )?;
+        if plan.snapshot.project_revision > p.revision
+            || serde_json::to_value(&plan).ok() != serde_json::to_value(&expected_plan).ok()
+        {
+            return Err(CoreError::conflict("capture commit metadata changed"));
+        }
         for _ in 0..256 {
             self.live_workspace_run(c, id, round).await?;
             let mut h = self.ports.exploration.workspace(&r.project).await?;
-            if let Some(s) = h.snapshots.iter().find(|s| s.request_key == key) {
-                return if s.request_digest == digest {
+            if let Some(s) = h.snapshots.iter().find(|s| s.id == plan.snapshot.id) {
+                return if serde_json::to_value(s).ok() == serde_json::to_value(&plan.snapshot).ok()
+                {
                     Ok(s.id.clone())
                 } else {
                     Err(CoreError::conflict("capture checkpoint conflict"))
                 };
             }
-            let source = h
-                .snapshots
-                .iter()
-                .find(|s| s.id == w.source_snapshot && s.digest == w.source_digest)
-                .ok_or_else(|| CoreError::conflict("capture source missing"))?
-                .clone();
-            let mut output_ids = vec![];
-            let mut files = vec![];
             let mut appended = false;
-            for f in &w.captured {
-                let artifact_id = super::workspace::workspace_command_id(id, &key, &f.path)?;
-                if let Some(a) = h.artifacts.iter().find(|a| a.id == artifact_id) {
-                    let saved = a
-                        .file
-                        .as_ref()
-                        .ok_or_else(|| CoreError::conflict("capture artifact missing file"))?;
-                    if saved.blob.sha256 != f.blob.sha256
-                        || saved.blob.bytes != f.blob.bytes
-                        || a.provenance.as_ref() != Some(&provenance)
-                    {
+            for artifact in &plan.artifacts {
+                if let Some(a) = h.artifacts.iter().find(|a| a.id == artifact.id) {
+                    if serde_json::to_value(a).ok() != serde_json::to_value(artifact).ok() {
                         return Err(CoreError::conflict("capture artifact identity conflict"));
                     }
-                    output_ids.push(a.id.clone());
-                    files.push(saved.clone());
                 } else {
-                    let mut file = f.clone();
-                    file.version = h
-                        .artifacts
-                        .iter()
-                        .filter_map(|a| a.file.as_ref())
-                        .filter(|a| a.path == f.path)
-                        .map(|a| a.version)
-                        .max()
-                        .unwrap_or(0)
-                        .checked_add(1)
-                        .ok_or_else(|| CoreError::invalid("file version exhausted"))?;
-                    h.artifacts.push(WorkspaceArtifact {
-                        id: artifact_id,
-                        project: r.project.clone(),
-                        request_key: format!("{key}:{}", f.path),
-                        request_digest: workspace_digest(&(id, round, f))?,
-                        text: "Selected output captured from an authorized private research turn."
-                            .into(),
-                        context: WorkspaceContext::Project,
-                        file: Some(file),
-                        url: None,
-                        actor: c.person.clone(),
-                        agent_owner: None,
-                        created_at: self.ports.clock.now(),
-                        provenance: Some(provenance.clone()),
-                    });
+                    h.artifacts.push(artifact.clone());
                     appended = true;
                     break;
                 }
             }
-            if appended {
-                let expected = h.revision;
-                h.revision += 1;
-                history_budget(&h)?;
-                match self.ports.exploration.save_workspace(&h, expected).await {
-                    Ok(()) | Err(CoreError::Conflict(_) | CoreError::StaleRevision { .. }) => {
-                        continue;
-                    }
-                    Err(e) => return Err(e),
-                }
-            }
-            let snapshot_digest = workspace_digest(&(
-                "mathesis.workspace-snapshot.v1",
-                &r.project,
-                p.revision,
-                source.question_revision,
-                &output_ids,
-                &files,
-                &source.id,
-                &provenance,
-            ))?;
-            let snapshot = WorkspaceSnapshot {
-                id: super::workspace::workspace_command_id(id, "checkpoint", &key)?,
-                project: r.project.clone(),
-                project_revision: p.revision,
-                question_revision: source.question_revision,
-                request_key: key.clone(),
-                request_digest: digest.clone(),
-                artifacts: output_ids,
-                files,
-                parent: Some(source.id),
-                digest: snapshot_digest,
-                actor: c.person.clone(),
-                created_at: self.ports.clock.now(),
-                provenance: Some(provenance.clone()),
-            };
-            let result = snapshot.id.clone();
             let expected = h.revision;
             h.revision += 1;
-            h.snapshots.push(snapshot);
+            if !appended {
+                h.snapshots.push(plan.snapshot.clone());
+            }
             history_budget(&h)?;
             match self.ports.exploration.save_workspace(&h, expected).await {
-                Ok(()) => return Ok(result),
-                Err(CoreError::Conflict(_) | CoreError::StaleRevision { .. }) => continue,
+                Ok(()) if !appended => return Ok(plan.snapshot.id.clone()),
+                Ok(()) | Err(CoreError::Conflict(_) | CoreError::StaleRevision { .. }) => continue,
                 Err(e) => return Err(e),
             }
         }
@@ -561,4 +531,99 @@ impl App {
             "workspace checkpoint contention; retry original capture",
         ))
     }
+}
+
+/// All capture metadata is derived here, once from live state, then checked
+/// against immutable runtime/source inputs on every replay. Only the admitted
+/// version numbers and project revision come from the saved internal plan.
+fn capture_commit_plan(
+    r: &ExplorationRun,
+    w: &WorkspaceRuntime,
+    actor: &crate::ids::PersonId,
+    project_revision: u64,
+    source: &WorkspaceSnapshot,
+    files: Vec<WorkspaceFile>,
+    created_at: chrono::DateTime<chrono::Utc>,
+) -> CoreResult<WorkspaceCaptureCommit> {
+    if files.len() != w.captured.len()
+        || files.iter().zip(&w.captured).any(|(f, captured)| {
+            let mut expected = captured.clone();
+            expected.version = f.version;
+            f.version == 0 || serde_json::to_value(f).ok() != serde_json::to_value(expected).ok()
+        })
+    {
+        return Err(CoreError::conflict(
+            "capture plan differs from validated receipts",
+        ));
+    }
+    let provenance = WorkspaceProvenance {
+        run: r.id.clone(),
+        round: w.round,
+        authorization_generation: r.authorization_generation,
+        source_snapshot: w.source_snapshot.clone(),
+        source_digest: w.source_digest.clone(),
+    };
+    let key = format!("capture-{}-{}", r.id, w.round);
+    let artifacts: Vec<_> = files
+        .iter()
+        .zip(&w.captured)
+        .map(|(file, receipt)| {
+            Ok(WorkspaceArtifact {
+                id: super::workspace::workspace_command_id(&r.id, &key, &file.path)?,
+                project: r.project.clone(),
+                request_key: format!("{key}:{}", file.path),
+                request_digest: workspace_digest(&(&r.id, w.round, receipt))?,
+                text: "Selected output captured from an authorized private research turn.".into(),
+                context: WorkspaceContext::Project,
+                file: Some(file.clone()),
+                url: None,
+                actor: actor.clone(),
+                agent_owner: None,
+                created_at,
+                provenance: Some(provenance.clone()),
+            })
+        })
+        .collect::<CoreResult<_>>()?;
+    let output_ids: Vec<_> = artifacts.iter().map(|a| a.id.clone()).collect();
+    let digest = workspace_digest(&(
+        "mathesis.workspace-snapshot.v1",
+        &r.project,
+        project_revision,
+        source.question_revision,
+        &output_ids,
+        &files,
+        &source.id,
+        &provenance,
+    ))?;
+    let plan = WorkspaceCaptureCommit {
+        artifacts,
+        snapshot: WorkspaceSnapshot {
+            id: super::workspace::workspace_command_id(&r.id, "checkpoint", &key)?,
+            project: r.project.clone(),
+            project_revision,
+            question_revision: source.question_revision,
+            request_key: key,
+            request_digest: workspace_digest(&(
+                "mathesis.workspace-capture.v1",
+                &provenance,
+                &w.capture_intent,
+                &w.captured,
+            ))?,
+            artifacts: output_ids,
+            files,
+            parent: Some(source.id.clone()),
+            digest,
+            actor: actor.clone(),
+            created_at,
+            provenance: Some(provenance),
+        },
+    };
+    if serde_json::to_vec(&plan)
+        .map_err(|_| CoreError::invalid("invalid capture metadata"))?
+        .len()
+        > 768 * 1024
+    {
+        return Err(CoreError::invalid("capture commit metadata exceeds limits"));
+    }
+    Ok(plan)
 }

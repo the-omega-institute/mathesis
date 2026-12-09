@@ -747,19 +747,36 @@ async fn reject_changed_append_candidates(
     } else {
         json!(crate::store::from_document::<WorkspaceSnapshot>(original.clone()).unwrap())
     };
-    for field in [
+    let mut fields = vec![
         "project",
         "actor",
+        "request_key",
         "request_digest",
         "provenance",
         "rights",
         "blob",
+        "sha256",
+        "bytes",
+        "path",
+        "creator",
         "version",
-    ] {
+    ];
+    fields.extend(if artifact {
+        vec!["text", "context", "url", "agent_owner"]
+    } else {
+        vec![
+            "project_revision",
+            "question_revision",
+            "parent",
+            "artifacts",
+            "digest",
+        ]
+    });
+    for field in fields {
         let mut changed = original.clone();
         match field {
             "provenance" => changed["provenance"]["authorization_generation"] = json!(999),
-            "rights" | "blob" | "version" => {
+            "rights" | "blob" | "version" | "sha256" | "bytes" | "path" | "creator" => {
                 let f = if artifact {
                     &mut changed["file"]
                 } else {
@@ -768,9 +785,15 @@ async fn reject_changed_append_candidates(
                 match field {
                     "rights" => f["rights"] = json!(ResourceRights::ReferenceOnly),
                     "blob" => f["blob"]["id"] = json!("foreign-gridfs-identity"),
-                    _ => f["version"] = json!(999),
+                    "version" => f["version"] = json!(999),
+                    "sha256" => f["blob"]["sha256"] = json!("0".repeat(64)),
+                    "bytes" => f["blob"]["bytes"] = json!(999),
+                    _ => f[field] = json!("foreign-candidate"),
                 }
             }
+            "project_revision" | "question_revision" => changed[field] = json!(999),
+            "artifacts" => changed[field] = json!(["foreign-artifact"]),
+            "context" => changed[field] = json!({"kind":"question", "version":999}),
             _ => changed[field] = json!("foreign-candidate"),
         }
         let mut h = store.workspace(project).await.unwrap();
@@ -791,12 +814,19 @@ async fn reject_changed_append_candidates(
     }
 }
 
+#[derive(Clone, Copy)]
+enum OrdinaryCommand {
+    SamePathSave,
+    ProjectEdit,
+}
+
 async fn mongo_append_recovery(
     collection: &'static str,
     point: crate::store::append_fault::Point,
     pause: bool,
     competing_commit: bool,
     restore_next: bool,
+    ordinary: Option<(OrdinaryCommand, bool)>,
 ) {
     use crate::store::append_fault::{FAULT, Fault, Point};
     use mathesis_core::ports::BlobStore;
@@ -827,6 +857,8 @@ async fn mongo_append_recovery(
     )
     .await;
     let job = first.claim().await.unwrap().unwrap();
+    let mut intervening_file = None;
+    let mut intervening_project = None;
     let fault = Fault::new(collection, point, pause);
     {
         let work = FAULT.scope(fault.clone(), w.worker.exploration_job(&job));
@@ -837,7 +869,76 @@ async fn mongo_append_recovery(
                 result=&mut work=>panic!("missing metadata interruption: {result:?}"),
                 _=tokio::time::sleep(Duration::from_secs(20))=>panic!("append boundary timed out"),
             }
-            if competing_commit {
+            if let Some((command, resume)) = ordinary {
+                // Exercise the ordinary authorized App input with a DIFFERENT
+                // actor/body, while Mongo has an invisible capture candidate.
+                assert_ne!(w.author.person, w.worker.reviewer.person);
+                match command {
+                    OrdinaryCommand::SamePathSave => {
+                        let h = first.workspace(&project.id).await.unwrap();
+                        let base = h
+                            .artifacts
+                            .iter()
+                            .filter_map(|a| a.file.as_ref())
+                            .filter(|f| f.path == "notes/input.txt")
+                            .max_by_key(|f| f.version)
+                            .unwrap();
+                        let saved = w
+                            .worker
+                            .app
+                            .contribute_workspace(
+                                &w.author,
+                                &project.id,
+                                WorkspaceContribution {
+                                    request_key: "ordinary-intervening-save".into(),
+                                    text: "Human edit while original capture is interrupted".into(),
+                                    context: WorkspaceContext::Project,
+                                    file: Some(WorkspaceFileInput {
+                                        path: base.path.clone(),
+                                        base_version: base.version,
+                                        content_base64: STANDARD.encode(b"human intervening edit"),
+                                        rights: ResourceRights::Owned,
+                                    }),
+                                    url: None,
+                                },
+                            )
+                            .await
+                            .unwrap();
+                        assert!(saved.file.as_ref().unwrap().version > base.version);
+                        intervening_file = Some(saved);
+                    }
+                    OrdinaryCommand::ProjectEdit => {
+                        let current = w
+                            .worker
+                            .app
+                            .research_project(&w.author, &project.id)
+                            .await
+                            .unwrap();
+                        let edited = w
+                            .worker
+                            .app
+                            .edit_research_project(
+                                &w.author,
+                                &project.id,
+                                EditResearchProject {
+                                    revision: current.revision,
+                                    title: "Intervening human title".into(),
+                                    seed: "Intervening human research question".into(),
+                                },
+                            )
+                            .await
+                            .unwrap();
+                        assert!(edited.revision > current.revision);
+                        intervening_project = Some(edited);
+                    }
+                }
+                if resume {
+                    // Also exercise an actual header CAS loss and immediate
+                    // rebase, without abandoning the original worker future.
+                    fault.resume.notify_one();
+                    assert_eq!(work.await.unwrap(), restore_next);
+                }
+            } else if competing_commit {
                 // Another matching writer commits while the original holder is
                 // paused. Its later CAS loss must not delete the shared metadata.
                 let candidate = first
@@ -882,7 +983,9 @@ async fn mongo_append_recovery(
         .unwrap()
         .clone();
     assert_eq!(runtime.captured.len(), 2);
-    let checkpoint_pending = (pause && !competing_commit) || point == Point::BeforeHeader;
+    let checkpoint_pending =
+        (pause && !competing_commit && !ordinary.is_some_and(|(_, resume)| resume))
+            || point == Point::BeforeHeader;
     if checkpoint_pending {
         assert!(runtime.checkpoint.is_none());
         let h = first.workspace(&project.id).await.unwrap();
@@ -891,6 +994,15 @@ async fn mongo_append_recovery(
         assert!(provider.state.lock().await.deleted.is_empty());
         assert!(provider.state.lock().await.retired.is_empty());
         reject_changed_append_candidates(&first, &project.id, collection, &original).await;
+        let mut changed = runtime.clone();
+        changed.capture_commit = None;
+        assert!(
+            w.worker
+                .app
+                .save_workspace_runtime(&w.worker.reviewer, &id, &runtime, changed)
+                .await
+                .is_err()
+        );
     }
     // Expire only this test's lease. The next holder claims the existing Mongo
     // job; there is no new request, queue identity, run, round or paid turn.
@@ -946,9 +1058,62 @@ async fn mongo_append_recovery(
     let checkpoint = complete.checkpoint.as_ref().unwrap();
     let h = reopened.workspace(&project.id).await.unwrap();
     assert_eq!(h.snapshots.len(), 2); // original source + exactly one complete output
-    assert_eq!(h.artifacts.len(), 3); // original source + two selected capture files
+    assert_eq!(
+        h.artifacts.len(),
+        3 + usize::from(intervening_file.is_some())
+    );
+    // Every committed path/version pair is unique, even when visibility order
+    // differs from reservation order. The human save remains the latest version.
+    let mut versions = BTreeSet::new();
+    for f in h.artifacts.iter().filter_map(|a| a.file.as_ref()) {
+        assert!(versions.insert((&f.path, f.version)));
+    }
+    if let Some(human) = &intervening_file {
+        let stored = h.artifacts.iter().find(|a| a.id == human.id).unwrap();
+        assert_eq!(json!(stored), json!(human));
+        assert_eq!(stored.actor, w.author.person);
+        let file = stored.file.as_ref().unwrap();
+        assert_eq!(
+            w.worker
+                .app
+                .workspace_file(&w.author, &project.id, &human.id)
+                .await
+                .unwrap()
+                .1,
+            b"human intervening edit"
+        );
+        assert_eq!(
+            h.artifacts
+                .iter()
+                .filter_map(|a| a.file.as_ref())
+                .filter(|f| f.path == file.path)
+                .map(|f| f.version)
+                .max(),
+            Some(file.version)
+        );
+    }
+    if let Some(edited) = &intervening_project {
+        let current = w
+            .worker
+            .app
+            .research_project(&w.author, &project.id)
+            .await
+            .unwrap();
+        assert_eq!(json!(current), json!(edited));
+        let pinned = runtime
+            .capture_commit
+            .as_ref()
+            .unwrap()
+            .snapshot
+            .project_revision;
+        assert!(pinned < current.revision);
+    }
     let s = h.snapshots.iter().find(|s| &s.id == checkpoint).unwrap();
     assert_eq!(json!(s.files), json!(runtime.captured));
+    assert_eq!(
+        json!(s),
+        json!(runtime.capture_commit.as_ref().unwrap().snapshot)
+    );
     assert_eq!(s.parent.as_ref(), Some(&runtime.source_snapshot));
     assert_eq!(s.actor, w.worker.reviewer.person);
     assert_eq!(s.provenance.as_ref().unwrap().run, id);
@@ -1069,7 +1234,7 @@ async fn real_mongo_metadata_append_interruption_recovers_original_capture() {
         "research_workspace_artifacts",
         "research_workspace_snapshots",
     ] {
-        mongo_append_recovery(collection, Point::Candidate, true, false, false).await;
+        mongo_append_recovery(collection, Point::Candidate, true, false, false, None).await;
     }
 }
 
@@ -1081,7 +1246,7 @@ async fn real_mongo_uncertain_workspace_append_acknowledgements_recover() {
         "research_workspace_snapshots",
     ] {
         for point in [Point::Candidate, Point::BeforeHeader, Point::AfterHeader] {
-            mongo_append_recovery(collection, point, false, false, false).await;
+            mongo_append_recovery(collection, point, false, false, false, None).await;
         }
     }
 }
@@ -1093,7 +1258,7 @@ async fn real_mongo_adopted_workspace_candidate_survives_losing_header_writer() 
         "research_workspace_artifacts",
         "research_workspace_snapshots",
     ] {
-        mongo_append_recovery(collection, Point::Candidate, true, true, false).await;
+        mongo_append_recovery(collection, Point::Candidate, true, true, false, None).await;
     }
 }
 
@@ -1104,7 +1269,39 @@ async fn real_mongo_recovered_checkpoint_restores_next_original_run_round() {
         "research_workspace_artifacts",
         "research_workspace_snapshots",
     ] {
-        mongo_append_recovery(collection, Point::Candidate, true, false, true).await;
+        mongo_append_recovery(collection, Point::Candidate, true, false, true, None).await;
+    }
+}
+
+#[tokio::test]
+async fn real_mongo_original_capture_survives_ordinary_same_path_save() {
+    use crate::store::append_fault::Point;
+    for resume in [false, true] {
+        mongo_append_recovery(
+            "research_workspace_artifacts",
+            Point::Candidate,
+            true,
+            false,
+            !resume,
+            Some((OrdinaryCommand::SamePathSave, resume)),
+        )
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn real_mongo_original_checkpoint_survives_ordinary_project_edit() {
+    use crate::store::append_fault::Point;
+    for resume in [false, true] {
+        mongo_append_recovery(
+            "research_workspace_snapshots",
+            Point::Candidate,
+            true,
+            false,
+            !resume,
+            Some((OrdinaryCommand::ProjectEdit, resume)),
+        )
+        .await;
     }
 }
 

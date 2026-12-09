@@ -805,6 +805,14 @@ pub trait ExplorationStore: Send + Sync {
         ))
     }
     async fn workspace(&self, project: &str) -> CoreResult<crate::model::WorkspaceHistory>;
+    /// Reserve a unique number without publishing an artifact. A failed or
+    /// interrupted admission can leave a gap; numbers are never reused.
+    async fn reserve_workspace_file_version(
+        &self,
+        project: &str,
+        path: &str,
+        visible_version: u32,
+    ) -> CoreResult<u32>;
     /// Atomic revision CAS, including creation at expected revision zero.
     async fn save_workspace(
         &self,

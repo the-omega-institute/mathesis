@@ -10,8 +10,9 @@ use mathesis_core::{
 use mongodb::{
     IndexModel,
     bson::{Document, doc},
-    options::IndexOptions,
+    options::{IndexOptions, ReturnDocument},
 };
+use sha2::{Digest, Sha256};
 
 const PREPARATIONS: &str = "preprint_preparations";
 const PROJECTS: &str = "research_projects";
@@ -436,6 +437,45 @@ impl ExplorationStore for MongoStore {
             snapshots,
         })
     }
+    async fn reserve_workspace_file_version(
+        &self,
+        project: &str,
+        path: &str,
+        visible_version: u32,
+    ) -> CoreResult<u32> {
+        // The same header owns both visible references and the allocation high
+        // water marks. Hash keys keep arbitrary paths out of Mongo field syntax.
+        // Neither operation changes visibility or the history CAS revision.
+        let field = format!("file_versions.{:x}", Sha256::digest(path.as_bytes()));
+        self.raw(WORKSPACES)
+            .update_one(
+                doc! {"id":project},
+                doc! {"$max":{&field:i64::from(visible_version)},
+                    "$setOnInsert":{"id":project,"revision":0_i64,"storage_format":"references-v1","artifacts":[],"snapshots":[]}},
+            )
+            .upsert(true)
+            .await
+            .map_err(super::write_error)?;
+        let saved = self
+            .raw(WORKSPACES)
+            .find_one_and_update(
+                doc! {"id":project,&field:{"$lt":i64::from(u32::MAX)}},
+                doc! {"$inc":{&field:1_i64}},
+            )
+            .return_document(ReturnDocument::After)
+            .await
+            .map_err(unavailable)?
+            .ok_or_else(|| mathesis_core::CoreError::invalid("file version exhausted"))?;
+        let version = saved
+            .get_document("file_versions")
+            .and_then(|v| v.get_i64(field.strip_prefix("file_versions.").unwrap_or_default()))
+            .map_err(|_| {
+                mathesis_core::CoreError::Unavailable("invalid file version reservation".into())
+            })?;
+        u32::try_from(version).map_err(|_| {
+            mathesis_core::CoreError::Unavailable("invalid file version reservation".into())
+        })
+    }
     async fn save_workspace(&self, history: &WorkspaceHistory, expected: u64) -> CoreResult<()> {
         let old = self.workspace(&history.id).await?;
         if old.revision != expected {
@@ -467,22 +507,17 @@ impl ExplorationStore for MongoStore {
         let before: CoreResult<()> = Ok(());
         let result = if let Err(error) = before {
             Err(error)
-        } else if expected == 0 {
-            self.raw(WORKSPACES)
-                .insert_one(header.clone())
-                .await
-                .map(|_| ())
-                .map_err(super::write_error)
         } else {
             self.raw(WORKSPACES)
-                .replace_one(
+                .update_one(
                     doc! {"id":&history.id,"revision":expected as i64},
-                    header.clone(),
+                    doc! {"$set":header.clone()},
                 )
+                .upsert(expected == 0)
                 .await
                 .map_err(super::write_error)
                 .and_then(|r| {
-                    if r.matched_count == 1 {
+                    if r.matched_count == 1 || r.upserted_id.is_some() {
                         Ok(())
                     } else {
                         Err(mathesis_core::CoreError::conflict(
@@ -504,6 +539,7 @@ impl ExplorationStore for MongoStore {
                 .map_err(unavailable)?
         {
             committed.remove("_id");
+            committed.remove("file_versions");
             if committed == header {
                 return Ok(());
             }

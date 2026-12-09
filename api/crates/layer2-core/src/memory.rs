@@ -69,6 +69,7 @@ pub struct MemoryStores {
     lean4human_results: Mutex<Lean4HumanResults>,
     pub(crate) preprint_preparations: Mutex<BTreeMap<String, PreprintPreparationRecord>>,
     pub(crate) workspaces: Mutex<BTreeMap<String, WorkspaceHistory>>,
+    pub(crate) workspace_file_versions: Mutex<BTreeMap<(String, String), u32>>,
     pub(crate) projects: Mutex<BTreeMap<String, ResearchProject>>,
     pub(crate) exploration_runs: Mutex<BTreeMap<String, ExplorationRun>>,
     pub(crate) preprint_archives: Mutex<BTreeMap<String, PreprintArchives>>,

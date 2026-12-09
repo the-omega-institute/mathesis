@@ -36,7 +36,8 @@ pub struct WorkspaceContribution {
 #[serde(deny_unknown_fields)]
 pub struct WorkspaceFileInput {
     pub path: String,
-    /// Zero creates a path; subsequent versions require the exact previous version.
+    /// Zero creates a path; saves require the latest visible version. Reserved
+    /// versions may commit later, so assigned numbers can have gaps.
     pub base_version: u32,
     pub content_base64: String,
     pub rights: ResourceRights,
@@ -171,7 +172,21 @@ pub fn validate_workspace_append(
             == serde_json::to_value(&old.artifacts).ok()
         && serde_json::to_value(&new.snapshots[..old.snapshots.len()]).ok()
             == serde_json::to_value(&old.snapshots).ok();
-    if valid {
+    let unique_file_version = new
+        .artifacts
+        .get(old.artifacts.len())
+        .is_none_or(|candidate| {
+            !old.artifacts.iter().any(|a| a.id == candidate.id)
+                && candidate.file.as_ref().is_none_or(|f| {
+                    f.version > 0
+                        && !old.artifacts.iter().any(|a| {
+                            a.file
+                                .as_ref()
+                                .is_some_and(|old| old.path == f.path && old.version == f.version)
+                        })
+                })
+        });
+    if valid && unique_file_version {
         Ok(())
     } else {
         Err(crate::CoreError::conflict(
@@ -242,10 +257,19 @@ pub struct WorkspaceRuntime {
     #[serde(default)]
     pub retired: bool,
     pub capture_intent: Option<serde_json::Value>,
+    /// Internal, immutable metadata admitted before the first candidate insert.
+    /// Not part of WorkspaceRuntimeView or any publication/SDK payload.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub capture_commit: Option<WorkspaceCaptureCommit>,
     pub captured: Vec<WorkspaceFile>,
     pub checkpoint: Option<String>,
     pub status: String,
     pub gap: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceCaptureCommit {
+    pub artifacts: Vec<WorkspaceArtifact>,
+    pub snapshot: WorkspaceSnapshot,
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceRuntimeView {

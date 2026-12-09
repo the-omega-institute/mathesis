@@ -306,7 +306,7 @@ impl CaptureStore for WorkspaceTransfer<'_> {
             .map_err(capture_error)
     }
     async fn commit(&self, _: &CaptureIntent) -> ReviewResult<()> {
-        let previous = self.store.runtime().await?;
+        let mut previous = self.store.runtime().await?;
         let mut next = previous.clone();
         if self.restore {
             next.restored = true;
@@ -315,13 +315,17 @@ impl CaptureStore for WorkspaceTransfer<'_> {
             if !self.store.active().await? {
                 return Err(ReviewError::PersistenceFence);
             }
-            next.checkpoint = Some(
-                self.store
-                    .app
-                    .commit_workspace_capture(&self.store.caller, &self.store.run, self.store.round)
-                    .await
-                    .map_err(capture_error)?,
-            );
+            let checkpoint = self
+                .store
+                .app
+                .commit_workspace_capture(&self.store.caller, &self.store.run, self.store.round)
+                .await
+                .map_err(capture_error)?;
+            // Core may have admitted the immutable commit plan while appending.
+            // Rejoin that exact runtime before the checkpoint acknowledgement.
+            previous = self.store.runtime().await?;
+            next = previous.clone();
+            next.checkpoint = Some(checkpoint);
             next.status = "captured".into();
         }
         self.store.update_runtime(&previous, next).await
