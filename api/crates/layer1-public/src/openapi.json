@@ -11,6 +11,535 @@
     }
   ],
   "paths": {
+    "/api/v1/projects/{id}/workspace/artifacts/{artifact}/content": {
+      "get": {
+        "operationId": "workspace_file_content",
+        "summary": "Read exact checksum-verified private file bytes as base64",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "file": {
+                      "$ref": "#/components/schemas/WorkspaceFile"
+                    },
+                    "content_base64": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "file",
+                    "content_base64"
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/artifacts": {
+      "get": {
+        "operationId": "workspace_history",
+        "summary": "workspace history (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WorkspaceArtifact"
+                      }
+                    },
+                    "next_before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_before"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      },
+      "post": {
+        "operationId": "contribute_workspace",
+        "summary": "contribute workspace (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceArtifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WorkspaceContribution"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/artifacts/{artifact}": {
+      "get": {
+        "operationId": "workspace_artifact",
+        "summary": "workspace artifact (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceArtifact"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/artifacts/{artifact}/file": {
+      "get": {
+        "operationId": "workspace_file",
+        "summary": "workspace file (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "artifact",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/snapshots": {
+      "get": {
+        "operationId": "workspace_snapshots",
+        "summary": "workspace snapshots (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/WorkspaceSnapshot"
+                      }
+                    },
+                    "next_before": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_before"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      },
+      "post": {
+        "operationId": "commit_workspace_snapshot",
+        "summary": "commit workspace snapshot (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceSnapshot"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkspaceSnapshot"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/context": {
+      "get": {
+        "operationId": "workspace_context",
+        "summary": "workspace context (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceContextView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        }
+      }
+    },
+    "/api/v1/projects/{id}/workspace/runs": {
+      "post": {
+        "operationId": "request_workspace_execution",
+        "summary": "request workspace execution (private project ACL; no publication)",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Success",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WorkspaceExecutionView"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthenticated"
+          },
+          "403": {
+            "description": "Insufficient role"
+          },
+          "404": {
+            "description": "Unavailable or not visible"
+          },
+          "409": {
+            "description": "Retry body, base version, project revision or quota conflict"
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewWorkspaceExecution"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/papers": {
       "get": {
         "operationId": "search_papers",
@@ -5105,6 +5634,1523 @@
           }
         }
       }
+    },
+    "/api/v1/projects": {
+      "get": {
+        "summary": "List authorized independent research projects",
+        "operationId": "getProjects",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ResearchProject"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_before"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Save a question without manuscript intake or execution",
+        "operationId": "postProjects",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchProject"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewResearchProject"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}": {
+      "get": {
+        "summary": "Read an authorized research project",
+        "operationId": "getProjectsId",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchProject"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Revise a research question with optimistic concurrency",
+        "operationId": "putProjectsId",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchProject"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditResearchProject"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/members/{person}": {
+      "put": {
+        "summary": "Owner grants or revokes project access",
+        "operationId": "putProjectsIdMembersPerson",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchProject"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "person",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "role": {
+                    "$ref": "#/components/schemas/ProjectRole",
+                    "nullable": true
+                  }
+                },
+                "required": [
+                  "revision"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/repository": {
+      "put": {
+        "summary": "Owner requests access for verified GitHub maintainers",
+        "operationId": "putProjectsIdRepository",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchProject"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "revision": {
+                    "type": "integer",
+                    "minimum": 0
+                  },
+                  "maintainers": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "revision",
+                  "maintainers"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/resources": {
+      "post": {
+        "summary": "Append an attributed resource revision",
+        "operationId": "postProjectsIdResources",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchProject"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewProjectResource"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/media": {
+      "post": {
+        "summary": "Save one media attachment with byte-derived passive preview type",
+        "operationId": "postProjectsIdMedia",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResearchProject"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "metadata": {
+                    "type": "string",
+                    "description": "JSON-encoded NewProjectResource"
+                  },
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                },
+                "required": [
+                  "metadata",
+                  "file"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/resources/{resource}/{version}/file": {
+      "get": {
+        "summary": "Read authorized private media",
+        "operationId": "getProjectsIdResourcesResourceVersionFile",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/runs": {
+      "get": {
+        "summary": "Read paged exploration history without provider state",
+        "operationId": "getProjectsIdRuns",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ExplorationRunView"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_before"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      },
+      "post": {
+        "summary": "Owner authorizes bounded exploration of one exact snapshot",
+        "operationId": "postProjectsIdRuns",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorationRunView"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewExplorationRun"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/runs/{run}/control": {
+      "post": {
+        "summary": "Stop or resume within the original authorization",
+        "operationId": "postProjectsIdRunsRunControl",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ExplorationRunView"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "run",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "resume": {
+                    "type": "boolean"
+                  }
+                },
+                "required": [
+                  "resume"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/releases": {
+      "post": {
+        "summary": "Owner browser session publishes an exact licensed preprint",
+        "operationId": "postProjectsIdReleases",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintRelease"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NewPreprintRelease"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints": {
+      "get": {
+        "summary": "List immutable public preprint versions",
+        "operationId": "getPreprints",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/PreprintRelease"
+                      }
+                    },
+                    "next_before": {
+                      "type": "string",
+                      "nullable": true
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next_before"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "paper",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}": {
+      "get": {
+        "summary": "Read an exact public preprint, independent of editorial acceptance",
+        "operationId": "getPreprintsId",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintRelease"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/repository": {
+      "get": {
+        "summary": "Read current desired repository grants; not a GitHub receipt",
+        "operationId": "getPreprintsIdRepository",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicRepositoryAccess"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/resources/{resource}/{version}/file": {
+      "get": {
+        "summary": "Read only media selected in this public release",
+        "operationId": "getPreprintsIdResourcesResourceVersionFile",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "resource",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/source.md": {
+      "get": {
+        "summary": "Download the exact preprint text",
+        "operationId": "getPreprintsIdSourceMd",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "text/markdown": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/materials": {
+      "get": {
+        "summary": "Read the actually published repository/materials link for this exact preprint",
+        "operationId": "getPreprintMaterials",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "nullable": true,
+                  "$ref": "#/components/schemas/PaperMaterials"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/submissions/{id}/repository-access": {
+      "put": {
+        "summary": "Submitting author selects verified linked co-authors as maintainers of the existing public repository",
+        "operationId": "setPaperRepositoryAccess",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RepositoryAccessUpdate"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/papers/{record}/repository-access": {
+      "get": {
+        "summary": "Read explicitly selected GitHub permissions for an existing accepted-paper repository; no private manuscript data",
+        "operationId": "getPaperRepositoryAccess",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicRepositoryAccess"
+                }
+              }
+            }
+          }
+        },
+        "security": [],
+        "parameters": [
+          {
+            "name": "record",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/archive": {
+      "get": {
+        "summary": "Read exact permanent-archive consent and independently verified citation, or null",
+        "operationId": "getPreprintArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/components/schemas/PreprintArchiveInput"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No eligible release or no private parent access"
+          },
+          "409": {
+            "description": "Package, retry key or release changed"
+          }
+        }
+      },
+      "post": {
+        "summary": "Owner cookie session authorizes the inspected exact public manuscript for permanent archiving; exact retry retains consent time",
+        "operationId": "confirmPreprintArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintArchiveInput"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No eligible release or no private parent access"
+          },
+          "409": {
+            "description": "Package, retry key or release changed"
+          }
+        },
+        "security": [
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmPreprintArchive"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/preprints/{id}/archive/prepare": {
+      "post": {
+        "summary": "Inspect exact public manuscript package under the existing parent ACL; bearer may prepare but cannot authorize",
+        "operationId": "preparePreprintArchive",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintArchivePreview"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No eligible release or no private parent access"
+          },
+          "409": {
+            "description": "Package, retry key or release changed"
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          },
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreprintArchiveSelection"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/preprints/{id}/preparation": {
+      "get": {
+        "summary": "Exact frozen preparation state; eligibility is independently mutable",
+        "operationId": "getPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "$ref": "#/components/schemas/PreprintPreparationState"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      },
+      "post": {
+        "summary": "Owner cookie explicitly selects complete original source and its context",
+        "operationId": "postPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintPreparationState"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SelectPreprintPreparation"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      },
+      "put": {
+        "summary": "Owner cookie withdraws/restores eligibility; original bytes stay frozen",
+        "operationId": "putPreprintsIdPreparation",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreprintPreparationState"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetPreprintPreparationEligibility"
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/preparation/source": {
+      "get": {
+        "summary": "Original frozen selected ZIP, retained after eligibility withdrawal",
+        "operationId": "getPreprintsIdPreparationSource",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/zip": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/preprints/{id}/external-progress": {
+      "get": {
+        "summary": "Original release external receiver-public-report progress; no kernel receipt/admission/credit",
+        "operationId": "getPreprintsIdExternal-Progress",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/external-progress": {
+      "get": {
+        "summary": "Original release external receiver-public-report progress; no kernel receipt/admission/credit",
+        "operationId": "getProjectsIdExternal-Progress",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/projects/{id}/release-candidates": {
+      "get": {
+        "summary": "Inspect authorized exact resource/artifact/file versions before owner-cookie release",
+        "operationId": "getProjectsIdRelease-Candidates",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            }
+          },
+          {
+            "name": "before",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/staff/lean4human-results/quarantine": {
+      "get": {
+        "summary": "Staff inspects uncertain exact native reports; never proof admission",
+        "operationId": "getStaffLean4Human-ResultsQuarantine",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
+    },
+    "/api/v1/staff/lean4human-deliveries": {
+      "post": {
+        "summary": "Staff cookie admits an exact saved producer/machine/delivery/baseline binding",
+        "operationId": "postStaffLean4Human-Deliveries",
+        "tags": [
+          "Independent research"
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          }
+        },
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "producer",
+                  "origin",
+                  "receiver"
+                ],
+                "properties": {
+                  "producer": {
+                    "type": "string",
+                    "format": "uri"
+                  },
+                  "origin": {
+                    "type": "object"
+                  },
+                  "receiver": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "security": [
+          {
+            "nyxid": []
+          }
+        ]
+      }
     }
   },
   "components": {
@@ -5113,9 +7159,440 @@
         "type": "http",
         "scheme": "bearer",
         "bearerFormat": "NyxID access JWT"
+      },
+      "ownerCookieSession": {
+        "type": "apiKey",
+        "in": "cookie",
+        "name": "wp_session",
+        "description": "Opaque HttpOnly browser session. Unsafe requests also require the configured public Origin."
       }
     },
     "schemas": {
+      "WorkspaceFile": {
+        "type": "object",
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "blob": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "bytes",
+              "sha256"
+            ]
+          },
+          "rights": {
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          },
+          "creator": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "path",
+          "version",
+          "blob",
+          "rights",
+          "creator"
+        ]
+      },
+      "WorkspaceContext": {
+        "oneOf": [
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "project"
+              }
+            },
+            "required": [
+              "kind"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "question"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind",
+              "version"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "artifact"
+              },
+              "id": {
+                "type": "string"
+              },
+              "selection": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "maxLength": 4000
+              }
+            },
+            "required": [
+              "kind",
+              "id"
+            ]
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "resource"
+              },
+              "id": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "kind",
+              "id",
+              "version"
+            ]
+          }
+        ]
+      },
+      "WorkspaceFileInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "base_version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "content_base64": {
+            "type": "string"
+          },
+          "rights": {
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          }
+        },
+        "required": [
+          "path",
+          "base_version",
+          "content_base64",
+          "rights"
+        ]
+      },
+      "WorkspaceContribution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "context": {
+            "$ref": "#/components/schemas/WorkspaceContext"
+          },
+          "file": {
+            "$ref": "#/components/schemas/WorkspaceFileInput"
+          },
+          "url": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "request_key",
+          "text",
+          "context"
+        ]
+      },
+      "NewWorkspaceSnapshot": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_key": {
+            "type": "string"
+          },
+          "project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 100
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "request_key",
+          "project_revision",
+          "artifacts"
+        ]
+      },
+      "NewWorkspaceExecution": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "snapshot": {
+            "type": "string"
+          },
+          "exploration": {
+            "$ref": "#/components/schemas/NewExplorationRun"
+          }
+        },
+        "required": [
+          "snapshot",
+          "exploration"
+        ]
+      },
+      "WorkspaceArtifact": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "request_digest": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "context": {
+            "$ref": "#/components/schemas/WorkspaceContext"
+          },
+          "file": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceFile"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent_owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "text",
+          "context",
+          "actor",
+          "created_at"
+        ]
+      },
+      "WorkspaceSnapshot": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "question_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "request_digest": {
+            "type": "string"
+          },
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceFile"
+            }
+          },
+          "parent": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "digest": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "project_revision",
+          "question_revision",
+          "artifacts",
+          "files",
+          "digest",
+          "actor",
+          "created_at"
+        ]
+      },
+      "WorkspaceContextView": {
+        "type": "object",
+        "properties": {
+          "artifacts": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/WorkspaceArtifact"
+            }
+          },
+          "omitted_artifacts": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "artifacts",
+          "omitted_artifacts",
+          "limits"
+        ]
+      },
+      "WorkspaceExecutionView": {
+        "type": "object",
+        "properties": {
+          "run": {
+            "type": "object"
+          },
+          "snapshot": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "description": "Initial queue state; follow run.workspace for provisioning, restoring, running, capturing, captured, partial, waiting or failed."
+          },
+          "prerequisite": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "run",
+          "snapshot",
+          "status",
+          "prerequisite"
+        ]
+      },
       "MethodologyReading": {
         "type": "object",
         "description": "Private source-based reviewer evidence under review contract 3. Not a Lean receipt, compiled Trureturing registration or formal FIB result. Missing/unusable model evidence becomes an explicit insufficient/undetermined reading. Historical claims omit this field.",
@@ -12473,7 +14950,8 @@
                 "type": "string",
                 "enum": [
                   "collected",
-                  "record"
+                  "record",
+                  "preprint"
                 ]
               },
               "url": {
@@ -12506,8 +14984,12 @@
               },
               "prior_credit": {
                 "type": "string"
+              },
+              "preprint": {
+                "$ref": "#/components/schemas/PreprintSourceBinding"
               }
-            }
+            },
+            "description": "For kind preprint require source.preprint, no PDF reading, exact release/selection/member/author/repository bindings and current eligibility. Reject preprint field for all other kinds."
           },
           "target": {
             "type": "object",
@@ -13298,6 +15780,1530 @@
             "items": {
               "type": "string"
             }
+          }
+        }
+      },
+      "NewResearchProject": {
+        "type": "object",
+        "properties": {
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100,
+            "description": "Stable actor-scoped creation key; exact retry returns original object, changed body conflicts. Optional for legacy clients."
+          },
+          "seed": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "title": {
+            "type": "string",
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "seed"
+        ],
+        "additionalProperties": false
+      },
+      "EditResearchProject": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seed": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          }
+        },
+        "required": [
+          "revision",
+          "seed",
+          "title"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectRole": {
+        "type": "string",
+        "enum": [
+          "viewer",
+          "contributor",
+          "editor"
+        ]
+      },
+      "NewProjectResource": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "id": {
+            "type": "string",
+            "nullable": true
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "literature",
+              "note",
+              "formalization",
+              "experiment",
+              "media",
+              "manuscript"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          }
+        },
+        "required": [
+          "revision",
+          "title",
+          "kind",
+          "rights"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectMedia": {
+        "type": "object",
+        "properties": {
+          "filename": {
+            "type": "string"
+          },
+          "content_type": {
+            "type": "string"
+          },
+          "blob": {
+            "$ref": "#/components/schemas/BlobRef"
+          }
+        },
+        "required": [
+          "filename",
+          "content_type",
+          "blob"
+        ],
+        "additionalProperties": false
+      },
+      "ProjectResource": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "literature",
+              "note",
+              "formalization",
+              "experiment",
+              "media",
+              "manuscript"
+            ]
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 100000
+          },
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "nullable": true
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "media": {
+            "$ref": "#/components/schemas/ProjectMedia",
+            "nullable": true
+          },
+          "creator": {
+            "type": "string"
+          },
+          "editor": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "workspace": {
+            "$ref": "#/components/schemas/PublishedWorkspaceVersion"
+          }
+        },
+        "required": [
+          "id",
+          "version",
+          "title",
+          "kind",
+          "text",
+          "url",
+          "rights",
+          "media",
+          "creator",
+          "editor",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "ResearchProject": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "owner": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "title": {
+            "type": "string"
+          },
+          "seed": {
+            "type": "string"
+          },
+          "seed_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "seed_history": {
+            "type": "array",
+            "items": {
+              "type": "object"
+            }
+          },
+          "members": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ProjectRole"
+            }
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectResource"
+            }
+          },
+          "repository_maintainers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "processing_allowed": {
+            "type": "boolean"
+          },
+          "authorization_generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "active_run": {
+            "type": "string",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "repository_bindings": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/GithubIdentity"
+            }
+          },
+          "repository_grant_history": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GithubIdentity"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "owner",
+          "revision",
+          "title",
+          "seed",
+          "seed_revision",
+          "seed_history",
+          "members",
+          "resources",
+          "repository_maintainers",
+          "processing_allowed",
+          "authorization_generation",
+          "active_run",
+          "created_at",
+          "updated_at",
+          "repository_bindings",
+          "repository_grant_history"
+        ],
+        "additionalProperties": false
+      },
+      "NewExplorationRun": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "rounds": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 5
+          },
+          "minutes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 60
+          },
+          "processing_request": {
+            "type": "string",
+            "enum": [
+              "ai-review-request-2026-10-29"
+            ]
+          }
+        },
+        "required": [
+          "revision",
+          "request_key",
+          "rounds",
+          "minutes",
+          "processing_request"
+        ],
+        "additionalProperties": false
+      },
+      "ExplorationRound": {
+        "type": "object",
+        "properties": {
+          "summary": {
+            "type": "string"
+          },
+          "assumptions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "findings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "next_steps": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "limits": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "completed_at": {
+            "type": "string",
+            "format": "date-time",
+            "nullable": true
+          }
+        },
+        "required": [
+          "summary",
+          "assumptions",
+          "findings",
+          "next_steps",
+          "limits"
+        ],
+        "additionalProperties": false
+      },
+      "ExplorationRunView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "project": {
+            "type": "string"
+          },
+          "input_digest": {
+            "type": "string"
+          },
+          "seed_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "queued",
+              "running",
+              "paused",
+              "stopped",
+              "completed",
+              "failed"
+            ]
+          },
+          "reason": {
+            "type": "string",
+            "nullable": true
+          },
+          "max_rounds": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "deadline": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "rounds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ExplorationRound"
+            }
+          },
+          "evidence": {
+            "type": "object",
+            "nullable": true
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "workspace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRuntimeView"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "project",
+          "input_digest",
+          "seed_revision",
+          "state",
+          "reason",
+          "max_rounds",
+          "deadline",
+          "rounds",
+          "evidence",
+          "created_at"
+        ],
+        "additionalProperties": false
+      },
+      "NewPreprintRelease": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "abstract_text": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 20000
+          },
+          "resource_versions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "research_rounds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "rights_confirmed": {
+            "type": "boolean"
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          },
+          "workspace_artifacts": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PublishWorkspaceVersion"
+            },
+            "description": "Exact committed versions selected alongside existing resources. Only the owner cookie session may finalize. No private context/parent/provider history is copied."
+          }
+        },
+        "required": [
+          "revision",
+          "request_key",
+          "authors",
+          "abstract_text",
+          "resource_versions",
+          "rights_confirmed",
+          "license"
+        ],
+        "additionalProperties": false
+      },
+      "PreprintRelease": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "paper": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "request_key": {
+            "type": "string"
+          },
+          "request_digest": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "abstract_text": {
+            "type": "string"
+          },
+          "statement": {
+            "type": "string"
+          },
+          "resources": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProjectResource"
+            }
+          },
+          "license": {
+            "type": "string"
+          },
+          "digest": {
+            "type": "string"
+          },
+          "published_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "source_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "rights_confirmed_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "paper",
+          "version",
+          "request_key",
+          "request_digest",
+          "title",
+          "authors",
+          "abstract_text",
+          "statement",
+          "resources",
+          "license",
+          "digest",
+          "published_at",
+          "source_revision",
+          "rights_confirmed_at"
+        ],
+        "additionalProperties": false
+      },
+      "GithubIdentity": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "login": {
+            "type": "string"
+          },
+          "verified_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "login",
+          "verified_at"
+        ],
+        "additionalProperties": false
+      },
+      "PublicRepositoryAccess": {
+        "type": "object",
+        "properties": {
+          "paper": {
+            "type": "string"
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maintainers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GithubIdentity"
+            }
+          },
+          "public_access": {
+            "type": "string"
+          },
+          "maintainer_access": {
+            "type": "string"
+          },
+          "contribution_policy": {
+            "type": "string"
+          },
+          "managed_identities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/GithubIdentity"
+            }
+          }
+        },
+        "required": [
+          "paper",
+          "generation",
+          "maintainers",
+          "public_access",
+          "maintainer_access",
+          "contribution_policy",
+          "managed_identities"
+        ],
+        "additionalProperties": false
+      },
+      "BlobRef": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "bytes": {
+            "type": "integer"
+          },
+          "sha256": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "bytes",
+          "sha256"
+        ]
+      },
+      "RepositoryAccessUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "maintainers": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "revision",
+          "maintainers"
+        ]
+      },
+      "WorkspaceRuntimeView": {
+        "type": "object",
+        "required": [
+          "status",
+          "checkpoint",
+          "source_snapshot",
+          "gap"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "checkpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_snapshot": {
+            "type": "string"
+          },
+          "gap": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WorkspaceProvenance": {
+        "type": "object",
+        "required": [
+          "run",
+          "round",
+          "authorization_generation",
+          "source_snapshot",
+          "source_digest"
+        ],
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "authorization_generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_snapshot": {
+            "type": "string"
+          },
+          "source_digest": {
+            "type": "string"
+          }
+        }
+      },
+      "PreprintArchiveFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 67108864
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        },
+        "required": [
+          "url",
+          "sha256",
+          "bytes",
+          "license"
+        ]
+      },
+      "PreprintArchiveSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "manuscript_resources": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 100,
+            "uniqueItems": true,
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "manuscript_resources"
+        ]
+      },
+      "PreprintArchivePackage": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mathesis.preprint-archive-input.v1"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "manuscript"
+            ]
+          },
+          "release": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "paper": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "paper",
+              "version",
+              "sha256"
+            ]
+          },
+          "manuscript": {
+            "$ref": "#/components/schemas/PreprintArchiveFile"
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "resource": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "file": {
+                  "$ref": "#/components/schemas/PreprintArchiveFile"
+                }
+              },
+              "required": [
+                "resource",
+                "version",
+                "file"
+              ]
+            }
+          }
+        },
+        "required": [
+          "schema",
+          "kind",
+          "release",
+          "manuscript",
+          "media"
+        ]
+      },
+      "PreprintArchivePreview": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "package": {
+            "$ref": "#/components/schemas/PreprintArchivePackage"
+          },
+          "package_sha256": {
+            "type": "string"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PreprintArchiveSelection"
+          },
+          "title": {
+            "type": "string"
+          },
+          "authors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "package",
+          "package_sha256",
+          "selection",
+          "title",
+          "authors"
+        ]
+      },
+      "PreprintArchiveInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "schema": {
+            "type": "string",
+            "enum": [
+              "mathesis.preprint-archive-input.v1"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "manuscript"
+            ]
+          },
+          "release": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "paper": {
+                "type": "string"
+              },
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "paper",
+              "version",
+              "sha256"
+            ]
+          },
+          "manuscript": {
+            "$ref": "#/components/schemas/PreprintArchiveFile"
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 500,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "properties": {
+                "resource": {
+                  "type": "string"
+                },
+                "version": {
+                  "type": "integer",
+                  "minimum": 1
+                },
+                "file": {
+                  "$ref": "#/components/schemas/PreprintArchiveFile"
+                }
+              },
+              "required": [
+                "resource",
+                "version",
+                "file"
+              ]
+            }
+          },
+          "consent": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "marker": {
+                "type": "string",
+                "enum": [
+                  "preprint-permanent-archive-2026-12-09"
+                ]
+              },
+              "time": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "release_sha256": {
+                "type": "string"
+              },
+              "package_sha256": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "marker",
+              "time",
+              "release_sha256",
+              "package_sha256"
+            ]
+          },
+          "doi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "concept_doi": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "schema",
+          "kind",
+          "release",
+          "manuscript",
+          "media",
+          "consent",
+          "doi",
+          "concept_doi"
+        ]
+      },
+      "ConfirmPreprintArchive": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100,
+            "pattern": "^[A-Za-z0-9_-]+$"
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PreprintArchiveSelection"
+          },
+          "release_sha256": {
+            "type": "string"
+          },
+          "package_sha256": {
+            "type": "string"
+          },
+          "marker": {
+            "type": "string",
+            "enum": [
+              "preprint-permanent-archive-2026-12-09"
+            ]
+          },
+          "self_contained": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "rights_confirmed": {
+            "type": "boolean",
+            "enum": [
+              true
+            ]
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        },
+        "required": [
+          "request_key",
+          "selection",
+          "release_sha256",
+          "package_sha256",
+          "marker",
+          "self_contained",
+          "rights_confirmed",
+          "license"
+        ]
+      },
+      "PublishedWorkspaceVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "path",
+          "actor",
+          "agent_owner",
+          "project_revision",
+          "workspace_revision"
+        ],
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "path": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "actor": {
+            "type": "string"
+          },
+          "agent_owner": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_revision": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "workspace_revision": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PublishWorkspaceVersion": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "artifact",
+          "title",
+          "kind",
+          "file_version",
+          "file_sha256",
+          "rights"
+        ],
+        "properties": {
+          "artifact": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 500
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "literature",
+              "note",
+              "formalization",
+              "experiment",
+              "media",
+              "manuscript"
+            ]
+          },
+          "file_version": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1
+          },
+          "file_sha256": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "rights": {
+            "type": "string",
+            "enum": [
+              "owned",
+              "permitted",
+              "reference_only"
+            ]
+          }
+        }
+      },
+      "PreprintContextAnchor": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "start",
+          "end"
+        ],
+        "properties": {
+          "start": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "end": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "PreprintPreparationSelection": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "marker",
+          "time",
+          "release_sha256",
+          "package_sha256"
+        ],
+        "properties": {
+          "marker": {
+            "type": "string",
+            "const": "preprint-source-preparation-2026-12-09"
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "release_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintPreparationFile": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "url",
+          "sha256",
+          "bytes",
+          "license"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 33554432
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        }
+      },
+      "PreprintPreparationMedia": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "resource",
+          "version",
+          "file"
+        ],
+        "properties": {
+          "resource": {
+            "type": "string"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "file": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          }
+        }
+      },
+      "PreprintPreparationRelease": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "id",
+          "paper",
+          "version",
+          "sha256"
+        ],
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "paper": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "version": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintPreparationInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "kind",
+          "release",
+          "source",
+          "manuscript",
+          "media",
+          "context",
+          "selection"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "mathesis.preprint-preparation-input.v1"
+          },
+          "kind": {
+            "type": "string",
+            "const": "manuscript"
+          },
+          "release": {
+            "$ref": "#/components/schemas/PreprintPreparationRelease"
+          },
+          "source": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          },
+          "manuscript": {
+            "$ref": "#/components/schemas/PreprintPreparationFile"
+          },
+          "media": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "$ref": "#/components/schemas/PreprintPreparationMedia"
+            }
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "main_result",
+              "argument",
+              "boundary_cases",
+              "references"
+            ],
+            "properties": {
+              "question": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "main_result": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "argument": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "boundary_cases": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "references": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              }
+            }
+          },
+          "selection": {
+            "$ref": "#/components/schemas/PreprintPreparationSelection"
+          }
+        }
+      },
+      "PreprintPreparationState": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "schema",
+          "input",
+          "eligible"
+        ],
+        "properties": {
+          "schema": {
+            "type": "string",
+            "const": "mathesis.preprint-preparation-state.v1"
+          },
+          "input": {
+            "$ref": "#/components/schemas/PreprintPreparationInput"
+          },
+          "eligible": {
+            "type": "boolean"
+          }
+        }
+      },
+      "SelectPreprintPreparation": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "request_key",
+          "release_sha256",
+          "marker",
+          "context",
+          "self_contained",
+          "rights_confirmed",
+          "license"
+        ],
+        "properties": {
+          "request_key": {
+            "type": "string"
+          },
+          "release_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          },
+          "marker": {
+            "type": "string",
+            "const": "preprint-source-preparation-2026-12-09"
+          },
+          "context": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "question",
+              "main_result",
+              "argument",
+              "boundary_cases",
+              "references"
+            ],
+            "properties": {
+              "question": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "main_result": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "argument": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "boundary_cases": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              },
+              "references": {
+                "$ref": "#/components/schemas/PreprintContextAnchor"
+              }
+            }
+          },
+          "self_contained": {
+            "type": "boolean",
+            "const": true
+          },
+          "rights_confirmed": {
+            "type": "boolean",
+            "const": true
+          },
+          "license": {
+            "type": "string",
+            "enum": [
+              "CC-BY-4.0",
+              "CC0-1.0"
+            ]
+          }
+        }
+      },
+      "SetPreprintPreparationEligibility": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "eligible",
+          "package_sha256"
+        ],
+        "properties": {
+          "eligible": {
+            "type": "boolean"
+          },
+          "package_sha256": {
+            "type": "string",
+            "pattern": "^[a-f0-9]{64}$"
+          }
+        }
+      },
+      "PreprintSourceBinding": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "release",
+          "preparation"
+        ],
+        "properties": {
+          "release": {
+            "type": "object",
+            "description": "Exact public release manifest fields plus id,digest; excludes schema and request bookkeeping."
+          },
+          "preparation": {
+            "$ref": "#/components/schemas/PreprintPreparationInput"
           }
         }
       }

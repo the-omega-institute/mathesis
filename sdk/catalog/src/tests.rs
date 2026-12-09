@@ -548,6 +548,8 @@ fn check_rejects_tampered_stats() {
 
 #[test]
 fn cff_is_valid_yaml_and_escapes_special_scalars() {
+    use saphyr::LoadableYamlNode;
+
     let work = Work {
         kind: None,
         repository_url: None,
@@ -574,7 +576,9 @@ fn cff_is_valid_yaml_and_escapes_special_scalars() {
         previous_version: None,
     };
     let cff = citation(&work, "https://mathesis.example");
-    let parsed: serde_yaml::Value = serde_yaml::from_str(&cff).expect("generated CFF is YAML");
+    let documents = saphyr::Yaml::load_from_str(&cff).expect("generated CFF is YAML");
+    assert_eq!(documents.len(), 1);
+    let parsed = &documents[0];
     assert_eq!(parsed["cff-version"].as_str(), Some("1.2.0"));
     assert_eq!(parsed["title"].as_str(), Some(work.title.as_str()));
     assert_eq!(

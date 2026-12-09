@@ -43,3 +43,13 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
 
 - Keep legacy review prompt bytes unchanged when no computational evidence is declared;
   existing admitted task input digests must remain resumable across this upgrade.
+
+- Public preprint permanent archiving is an independent, exact-package owner-cookie
+  authorization, never implied by project/read/repository/processing rights.
+  Nonempty public manuscript text, all selected media, owned/permitted deposit
+  rights, uniform CC-BY-4.0 or CC0-1.0, actual hashes/lengths and a 64 MiB aggregate
+  bound are required. The exact marker is `preprint-permanent-archive-2026-12-09`.
+  Store request/consent/descriptor and verified citation in separate revision-fenced
+  sidecars; retain every original release manifest/hash/time/source revision and
+  contributor identity. See `docs/EXPLORATION_AND_PREPRINT.md` for the wire and retry
+  contract. Manuscript classification confers no editorial/proof authority.

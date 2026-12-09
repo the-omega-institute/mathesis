@@ -28,6 +28,7 @@ import { RefereeWorkspace } from '../components/referee';
 import { Async, Badge, DateText, ExternalLink, Fold, Loading } from '../components/ui';
 import {
   ContributorsToggle,
+  PaperRepositoryAccess,
   FormalizationForAuthor,
   NewVersionForm,
   VisibilityChoice,
@@ -299,6 +300,11 @@ export function Workspace({
               ) : null}
             </p>
             <VisibilityChoice submission={s} onChange={onChange} />
+            <PaperRepositoryAccess
+              key={s.repository_access?.generation ?? 0}
+              submission={s}
+              onChange={onChange}
+            />
             {s.kind === 'conjecture' || s.lean_statements.length > 0 ? (
               <LeanStatementCard submission={s} onChange={onChange} />
             ) : null}

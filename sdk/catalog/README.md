@@ -270,3 +270,76 @@ The complete formalization tree is covered by `.mathesis/rendered.json` and
 [FORMALIZATION_REPOSITORY.md](../../docs/FORMALIZATION_REPOSITORY.md) for the
 schemas, anonymous image probe, real snapshot, commands, publisher handoff and
 the design-only next package splitting SolveFile stores.
+
+## Author-published preprints
+
+```sh
+mathesis-catalog preprints --api-base https://mathesis.example --output /tmp/preprints-stage
+mathesis-catalog render --snapshot /tmp/mathesis-snapshot \
+  --output /tmp/mathesis-output --organization mathesis-papers \
+  --site-base https://mathesis.example --preprints /tmp/preprints-stage
+mathesis-catalog check --output /tmp/mathesis-output
+```
+
+Preprint collection traverses every public page, rereads each exact release,
+verifies its canonical manifest and downloads only selected media with byte-size
+and SHA-256 validation. Failure never promotes a partial stage. No private project
+or manuscript endpoint is read. Versions share `paper-<project-id>` and preserve
+ordered authors, explicit license, server time and selected research citations.
+
+The projection owns `PREPRINTS.md`, `preprints/` and `.mathesis/preprints.json`;
+unrelated repository drafts coexist. Preprints join the existing site material
+index and generated hashes, without inflating accepted-paper/proof statistics.
+The existing external publisher holds GitHub credentials, performs CAS writes,
+preserves frozen versions and reconciles Core's numeric GitHub access plans.
+A Core preprint or desired access plan alone is not a GitHub publication receipt.
+
+The library's `preprints::archive_input(api_base, release_id)` returns the typed,
+additive `mathesis.preprint-archive-input.v1` descriptor or `None` when absent.
+It rejects unknown fields and a mismatched release/package digest. This read is
+separate from preprint snapshot identity and performs no publication. Catalog's
+existing archive producer, rather than this generator, packages consented
+manuscripts and supplies `mathesis.preprint-archive-index.v1` for Core's independent
+registry/file readback. See `docs/EXPLORATION_AND_PREPRINT.md` in the source tree.
+
+Public preprint snapshots now retain the independently selected source preparation
+in the existing `preprints/index.json` / `paper-{paper UUID}` flow. Each selected
+`preprints/vN/` has immutable `preparation.json={release,preparation}`, the exact
+`source.archive` ZIP, and all original ZIP members under `manuscript/`. The SDK
+rejoins the canonical release/package, ordered authors, original descriptors,
+member hashes and public routes before sealing this same repository inventory.
+The mutable `eligible` flag is read live and never replaces frozen Git input;
+withdrawn selections retain their files. Old snapshots without a preparation stay
+readable and yield no source-first preprint candidates. The decorated `preprint.md`
+is separate from the original manuscript. Core's strict `source.kind: preprint`
+branch retains `source.preprint={release,preparation}`; old record/collected source
+and generator/digest contracts keep their representation.
+
+The external bridge fixture at `tests/fixtures/native_preprint_bridge.rs` is executed
+inside a disposable source export of Catalog commit
+`666663232d1dc30c9bfe185cd1a6166137304a5e`, appended to its
+`src/preprint_source/tests.rs`. The disposable Cargo manifest adds only dev path
+dependencies on this checkout's `sdk/catalog`, `api/crates/layer2-core` and
+`api/crates/layer3-latex`, plus Tokio's runtime. Run with
+`MATHESIS_CATALOG_CONTROL_REVISION` set to that exact native revision and the shared
+SDK target directory:
+
+```sh
+cargo test --manifest-path "$native_check_dir/Cargo.toml" --offline --lib \
+  current_core_workspace_release_and_sdk_snapshot_pass_the_pinned_native_consumer \
+  -- --test-threads=1
+```
+
+This test makes an ordinary private workspace-only project, saves original bytes,
+performs explicit local owner release/preparation, stages the current SDK snapshot
+through public loopback routes, and feeds it to the unchanged pinned native
+`preprint_source::staged` and package validators. It starts no model, external
+publisher, DOI operation, receiver mutation, Lean or proof admission. The fixture
+is retained here so the source export and test can be repeated; the Catalog
+worktree and production SDK source pin remain untouched.
+
+The native results-index fixture is stored as
+`api/fixtures/lean4human-results-index.json.base64`; decoding it yields the exact
+bytes of Catalog `66666323:tests/fixtures/lean4human-results-index.json`. Tests decode
+before invoking the native wire validator. Its deterministic publication UUID is
+retained unchanged; no scanner ignore or credential fixture is introduced.

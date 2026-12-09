@@ -1,0 +1,84 @@
+.research-page section,
+.research-page details,
+.research-composer {
+  margin-block: 1.5rem;
+}
+.research-page {
+  overflow-wrap: anywhere;
+}
+.research-page > :where(form, section, article, details),
+.research-page .page-head {
+  max-width: 78rem;
+}
+.research-page .prose,
+.research-page .hint,
+.research-composer {
+  max-width: 52rem;
+}
+.research-section,
+.research-run,
+.research-resource {
+  border-top: 1px solid var(--rule, #d7d6d0);
+  padding-top: 1.25rem;
+}
+.research-fields {
+  display: flex;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+}
+.research-fields input {
+  max-width: 10rem;
+}
+.research-page :where(input:not([type='checkbox']), textarea, select) {
+  max-width: 100%;
+}
+.research-page textarea {
+  width: 100%;
+}
+.research-check {
+  display: flex;
+  align-items: baseline;
+  gap: 0.65rem;
+  margin-block: 1rem;
+  max-width: 52rem;
+}
+.research-check input {
+  flex-shrink: 0;
+}
+.research-media {
+  margin-inline: 0;
+  max-width: 44rem;
+}
+.research-media :where(img, video, audio) {
+  max-width: 100%;
+  max-height: 32rem;
+}
+.research-list {
+  list-style: none;
+  padding: 0;
+}
+.research-list li {
+  padding-block: 1rem;
+  border-top: 1px solid var(--rule, #d7d6d0);
+}
+.research-page pre {
+  white-space: pre-wrap;
+  max-height: 24rem;
+  overflow: auto;
+}
+.research-page summary {
+  cursor: pointer;
+}
+.research-digest {
+  font-family: monospace;
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 40rem) {
+  .research-fields {
+    display: block;
+  }
+  .research-media :where(video, audio) {
+    width: 100%;
+  }
+}

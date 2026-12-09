@@ -283,7 +283,7 @@ fn paper_json(work: &Work, snapshot_root: &Path) -> Result<Value> {
     Ok(json!({"work": work, "files": files, "source_identity": "Mathesis public projection"}))
 }
 
-fn write_text(path: &Path, value: &str) -> Result<()> {
+pub(crate) fn write_text(path: &Path, value: &str) -> Result<()> {
     if let Some(p) = path.parent() {
         fs::create_dir_all(p)?;
     }
@@ -374,6 +374,34 @@ pub fn render_with_materials(
     mapping_path: Option<&Path>,
     materials_root: Option<&Path>,
 ) -> Result<()> {
+    render_with_sources(
+        snapshot_root,
+        output,
+        organization,
+        display_name,
+        site_base,
+        mapping_path,
+        SupplementalSources {
+            materials: materials_root,
+            preprints: None,
+        },
+    )
+}
+
+pub struct SupplementalSources<'a> {
+    pub materials: Option<&'a Path>,
+    pub preprints: Option<&'a Path>,
+}
+pub fn render_with_sources(
+    snapshot_root: &Path,
+    output: &Path,
+    organization: &str,
+    display_name: &str,
+    site_base: &str,
+    mapping_path: Option<&Path>,
+    sources: SupplementalSources<'_>,
+) -> Result<()> {
+    let materials_root = sources.materials;
     let snapshot = load_snapshot(snapshot_root)?;
     let mapping = mapping_file(mapping_path)?;
     let mut works = Vec::new();
@@ -435,6 +463,9 @@ pub fn render_with_materials(
             site_base,
             &mapping,
         )?;
+        if let Some(preprints) = sources.preprints {
+            crate::preprints::append_to_output(preprints, &temp, organization)?;
+        }
         let snapshot_projection = json!({"time": snapshot.meta.captured_at, "api_base": snapshot.meta.api_base, "generator_version": GENERATOR_VERSION, "schema_versions": {"snapshot": SNAPSHOT_SCHEMA, "catalog": CATALOG_SCHEMA}, "listings": snapshot.meta.listings, "rows": {"works": works.len(), "nodes": nodes.len()}});
         write_json(&catalog.join("snapshot.json"), &snapshot_projection)?;
         write_text(

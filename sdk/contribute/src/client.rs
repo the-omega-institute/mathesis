@@ -548,6 +548,157 @@ impl Client {
             body,
         )
     }
+    pub fn paper_repository_access(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .put(format!(
+                    "{}/submissions/{}/repository-access",
+                    self.base,
+                    segment(id)
+                ))
+                .json(body),
+        )
+    }
+    pub fn projects(&self, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects?limit=25{}",
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn new_project(&self, body: &Value) -> ApiResult<Value> {
+        self.post("/projects", body)
+    }
+    pub fn project(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/projects/{}", segment(id)))
+    }
+    pub fn edit_project(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .put(format!("{}/projects/{}", self.base, segment(id)))
+                .json(body),
+        )
+    }
+    pub fn workspace_history(&self, id: &str, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/artifacts?limit=25{}",
+            segment(id),
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn workspace_artifact(&self, id: &str, artifact: &str) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/artifacts/{}",
+            segment(id),
+            segment(artifact)
+        ))
+    }
+    pub fn workspace_file(&self, id: &str, artifact: &str) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/artifacts/{}/content",
+            segment(id),
+            segment(artifact)
+        ))
+    }
+    pub fn workspace_context(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/projects/{}/workspace/context", segment(id)))
+    }
+    pub fn workspace_snapshots(&self, id: &str, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/snapshots?limit=25{}",
+            segment(id),
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn workspace_command(&self, id: &str, operation: &str, body: &Value) -> ApiResult<Value> {
+        self.post(
+            &format!("/projects/{}/workspace/{}", segment(id), segment(operation)),
+            body,
+        )
+    }
+    pub fn project_resource(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.post(&format!("/projects/{}/resources", segment(id)), body)
+    }
+    pub fn project_member(&self, id: &str, person: &str, body: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .put(format!(
+                    "{}/projects/{}/members/{}",
+                    self.base,
+                    segment(id),
+                    segment(person)
+                ))
+                .json(body),
+        )
+    }
+    pub fn project_repository(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.send(
+            self.http
+                .put(format!("{}/projects/{}/repository", self.base, segment(id)))
+                .json(body),
+        )
+    }
+    pub fn explore_project(&self, id: &str, body: &Value) -> ApiResult<Value> {
+        self.post(&format!("/projects/{}/runs", segment(id)), body)
+    }
+    pub fn project_runs(&self, id: &str, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/runs?limit=25{}",
+            segment(id),
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn project_run_control(&self, id: &str, run: &str, resume: bool) -> ApiResult<Value> {
+        self.post(
+            &format!("/projects/{}/runs/{}/control", segment(id), segment(run)),
+            &json!({"resume":resume}),
+        )
+    }
+    pub fn preprints(&self, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/preprints?limit=25{}",
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn preprint_preparation(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}/preparation", segment(id)))
+    }
+    pub fn preprint_external_progress(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}/external-progress", segment(id)))
+    }
+    pub fn project_external_progress(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/projects/{}/external-progress", segment(id)))
+    }
+    pub fn preprint_release_candidates(&self, id: &str, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/release-candidates?limit=25{}",
+            segment(id),
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn preprint_archive(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}/archive", segment(id)))
+    }
+    pub fn prepare_preprint_archive(&self, id: &str, input: &Value) -> ApiResult<Value> {
+        self.post(
+            &format!("/preprints/{}/archive/prepare", segment(id)),
+            input,
+        )
+    }
+    pub fn preprint(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/preprints/{}", segment(id)))
+    }
     pub fn research(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/submissions/{}/research", segment(id)))
     }

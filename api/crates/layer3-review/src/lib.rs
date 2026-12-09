@@ -18,6 +18,7 @@
 pub mod advisor;
 pub mod cma;
 pub mod computation;
+pub mod exploration;
 pub mod knowledge;
 pub mod lean;
 pub mod lean_environment;

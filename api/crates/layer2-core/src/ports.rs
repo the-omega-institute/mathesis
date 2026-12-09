@@ -39,6 +39,15 @@ pub struct Listing<T> {
 
 #[async_trait]
 pub trait PersonStore: Send + Sync {
+    async fn bind_verified_github(
+        &self,
+        _id: &PersonId,
+        _github: &crate::model::GithubIdentity,
+    ) -> CoreResult<()> {
+        Err(crate::CoreError::Unavailable(
+            "verified GitHub identity storage unavailable".into(),
+        ))
+    }
     async fn upsert_sign_in(
         &self,
         identity: &VerifiedIdentity,
@@ -145,6 +154,14 @@ pub struct ReadPaper {
 /// Reads LaTeX sources (a `.tex`, `.zip` or `.tar.gz`).
 #[async_trait]
 pub trait PaperReader: Send + Sync {
+    /// Deterministic bounded source ZIP creation. No filesystem or ZIP I/O in Core.
+    fn source_zip(
+        &self,
+        _members: &std::collections::BTreeMap<String, Vec<u8>>,
+    ) -> Result<Vec<u8>, String> {
+        Err("source ZIP creation unavailable".into())
+    }
+
     /// Complete bounded UTF-8 source members, preserving their raw archive paths.
     /// This does not apply intake's legacy filename/path normalization.
     fn complete_text_members(
@@ -181,6 +198,7 @@ pub enum JobKind {
     Referee,
     PaperExplanation,
     CollectedExplanation,
+    Exploration,
     CollectedFormalization,
     /// The independent verifier reads a curated problem's Lean target.
     CollectedProblemTarget,
@@ -418,6 +436,13 @@ pub trait GrantStore: Send + Sync {
 /// Everything Layer 2 needs, bundled for composition.
 #[async_trait]
 pub trait MaterialsStore: Send + Sync {
+    async fn load_lean4human_results(&self) -> CoreResult<crate::model::Lean4HumanResults>;
+    async fn replace_lean4human_results(
+        &self,
+        state: &crate::model::Lean4HumanResults,
+        expected: u64,
+    ) -> CoreResult<()>;
+
     async fn source_reading(
         &self,
         key: &str,
@@ -467,6 +492,7 @@ pub trait MaterialsStore: Send + Sync {
 }
 
 pub struct Ports {
+    pub exploration: Arc<dyn ExplorationStore>,
     pub materials: Arc<dyn MaterialsStore>,
     pub archives: Arc<dyn ArchiveRegistry>,
     pub collected: Arc<dyn CollectedPaperStore>,
@@ -676,6 +702,14 @@ pub trait CollectedProblemStore: Send + Sync {
 /// Reads a public published record and checks its archived file bytes against this version.
 #[async_trait]
 pub trait ArchiveRegistry: Send + Sync {
+    async fn verify_preprint(
+        &self,
+        _: &crate::model::PreprintArchiveVerification,
+    ) -> CoreResult<crate::model::ArchiveCitation> {
+        Err(crate::CoreError::Unavailable(
+            "preprint archive verification is unavailable".into(),
+        ))
+    }
     async fn verify(
         &self,
         doi: &str,
@@ -698,3 +732,127 @@ impl ArchiveRegistry for UnavailableArchiveRegistry {
         ))
     }
 }
+
+/// Independent projects/runs/releases; none requires a Submission record.
+#[async_trait]
+pub trait ExplorationStore: Send + Sync {
+    /// Permanently reserve each provider sandbox for one Mathesis run/round.
+    async fn claim_workspace_environment(
+        &self,
+        project: &str,
+        run: &str,
+        round: usize,
+        environment: &crate::model::WorkspaceEnvironment,
+    ) -> CoreResult<()>;
+    async fn preprint_preparation(
+        &self,
+        release: &str,
+    ) -> CoreResult<Option<crate::model::PreprintPreparationRecord>>;
+    async fn save_preprint_preparation(
+        &self,
+        record: &crate::model::PreprintPreparationRecord,
+        expected: u64,
+    ) -> CoreResult<()>;
+
+    async fn preprint_archives(&self, paper: &str) -> CoreResult<crate::model::PreprintArchives>;
+    async fn save_preprint_archives(
+        &self,
+        state: &crate::model::PreprintArchives,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn workspace_revision(&self, project: &str) -> CoreResult<u64> {
+        Ok(self.workspace(project).await?.revision)
+    }
+    async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
+        Ok(self.workspace(project).await?.artifacts.len())
+    }
+    async fn workspace_artifact(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> CoreResult<Option<crate::model::WorkspaceArtifact>> {
+        Ok(self
+            .workspace(project)
+            .await?
+            .artifacts
+            .into_iter()
+            .find(|a| a.id == id))
+    }
+    async fn workspace_artifacts(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::WorkspaceArtifact>> {
+        Ok(crate::model::workspace_page(
+            &self.workspace(project).await?.artifacts,
+            limit,
+            before,
+            |a| &a.id,
+        ))
+    }
+    async fn workspace_checkpoints(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::WorkspaceSnapshot>> {
+        Ok(crate::model::workspace_page(
+            &self.workspace(project).await?.snapshots,
+            limit,
+            before,
+            |a| &a.id,
+        ))
+    }
+    async fn workspace(&self, project: &str) -> CoreResult<crate::model::WorkspaceHistory>;
+    /// Reserve a unique number without publishing an artifact. A failed or
+    /// interrupted admission can leave a gap; numbers are never reused.
+    async fn reserve_workspace_file_version(
+        &self,
+        project: &str,
+        path: &str,
+        visible_version: u32,
+    ) -> CoreResult<u32>;
+    /// Atomic revision CAS, including creation at expected revision zero.
+    async fn save_workspace(
+        &self,
+        history: &crate::model::WorkspaceHistory,
+        expected: u64,
+    ) -> CoreResult<()>;
+    async fn run_count(&self, owner: &PersonId, since: DateTime<Utc>) -> CoreResult<u64>;
+    async fn project(&self, id: &str) -> CoreResult<Option<ResearchProject>>;
+    async fn insert_project(&self, p: &ResearchProject) -> CoreResult<()>;
+    async fn replace_project(&self, p: &ResearchProject, expected: u64) -> CoreResult<()>;
+    async fn projects(
+        &self,
+        person: &PersonId,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<ResearchProject>>;
+    async fn run(&self, id: &str) -> CoreResult<Option<ExplorationRun>>;
+    async fn run_request(&self, project: &str, key: &str) -> CoreResult<Option<ExplorationRun>>;
+    async fn insert_run(&self, r: &ExplorationRun) -> CoreResult<()>;
+    async fn replace_run(&self, r: &ExplorationRun, expected: u64) -> CoreResult<()>;
+    async fn runs(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<ExplorationRun>>;
+    async fn pending_runs(
+        &self,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<ExplorationRun>>;
+    async fn release(&self, id: &str) -> CoreResult<Option<PreprintRelease>>;
+    async fn release_request(&self, paper: &str, key: &str) -> CoreResult<Option<PreprintRelease>>;
+    async fn insert_release(&self, r: &PreprintRelease) -> CoreResult<()>;
+    async fn releases(
+        &self,
+        paper: Option<&str>,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<PreprintRelease>>;
+}
+
+use crate::model::{ExplorationRun, PreprintRelease, ResearchProject};

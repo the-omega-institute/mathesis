@@ -143,3 +143,46 @@ review and provider logs remain outside the public projection. Catalog joins the
 original saved query receipt before emitting this block. Complete source coverage
 moves a unified packet to reference data, preserving its original paper role and
 statement; it does not create or reassign proof credit.
+
+The additive `source.kind: preprint` uses immutable release UUID as `work`, the
+original release version, and `source.preprint={release,preparation}`. The binding
+is required only for this branch and rejected for record/collected sources.
+Preprints cannot use `source.reading` or a PDF-derived fallback. Import and every
+public prepared-entry read rejoin the exact release manifest/ordered authors,
+license, original ZIP/member bytes, resource/version/digests, current eligibility,
+and `paper-{paper UUID}` repository lineage/revision. Existing target, environment,
+proposal, independent-audit and elaboration contracts still apply. A withdrawn
+selection hides fresh prepared entries while preserving its source bytes and
+historical source-bound preparations for late result attribution.
+
+Optional HTTPS `WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL` independently refreshes the
+32-MiB `mathesis.lean4human-results-index.v1` through the existing anonymous bounded
+Rust worker transport every five minutes. The shared pure Core validator replays
+original request/publication and ordered native public GET evidence bytes with
+exact length/SHA-256, target/ready registry/environment, status, pagination and
+proof/run/PR/author checks. Native contract/fixture provenance is Catalog commit
+`66666323`; a source-query or current target never substitutes for the original
+release/version. Invalid envelope/transport retains prior observations.
+
+Source-joined preparations are retained by their original full-entry fingerprint.
+Unknown source or producer/machine/publication/repository/target/baseline bindings
+remain quarantined, including their exact evidence. Staff can inspect
+`GET /staff/lean4human-results/quarantine`, then explicitly admit an exact saved
+binding through owner-independent admin-cookie `POST /staff/lean4human-deliveries`;
+it must match a retained preparation and a validated quarantined report. This is
+an immutable external-delivery binding, not proof admission. Repeated original
+identity/observation hashes create no duplicate observation. Late reports and late
+native author attribution remain attached to that original version even after
+eligibility withdrawal. Latest read uncertainty is separate from the last complete
+receiver status; no missing source or transport failure implies proof regression.
+Mongo's revision-fenced result header references a checksummed GridFS snapshot;
+append-only observations/history are bounded to 128 MiB, with no truncation on overflow.
+
+Public `/preprints/{id}/external-progress` and authorized private
+`/projects/{id}/external-progress` project only matched original deliveries and
+retain actual receiver proof/commit/run/PR/author links and evidence. The label is
+`receiver_public_report`; `kernel_receipt` is null and both
+`mathesis_proof_admission` and `mathesis_credit` are false. A traversal is not an
+atomic receiver snapshot. No receiver mutation, model call, Attempt, proof admission
+or contribution point is created. Catalog and Lean4Human keep their existing sender,
+verification and credit authority.

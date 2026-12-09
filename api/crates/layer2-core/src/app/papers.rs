@@ -272,6 +272,7 @@ impl App {
             identity
         });
         let submission = Submission {
+            repository_access: Default::default(),
             removed_from_work_at: None,
             intake: preparing.then(SubmissionIntake::default),
             manuscript,

@@ -134,6 +134,7 @@ impl App {
     pub async fn reconcile_prepared_targets_index(&self, bytes: &[u8]) -> CoreResult<usize> {
         let feed = parse_prepared_targets_index(bytes)?;
         let saved = self.ports.materials.load_prepared_targets().await?;
+        self.retain_prepared_origins(&saved.targets).await?;
         if saved.observed_at.is_some_and(|at| at > feed.generated_at)
             || feed.generated_at > self.ports.clock.now() + chrono::Duration::minutes(5)
         {
@@ -146,6 +147,13 @@ impl App {
         let mut readings = BTreeMap::new();
         let mut targets = Vec::new();
         for target in feed.targets {
+            if target.source.kind == PreparedSourceKind::Preprint {
+                if self.preprint_target_current(&target).await? {
+                    targets.push(target);
+                }
+                continue;
+            }
+
             let key = (target.work.clone(), target.version);
             if let std::collections::btree_map::Entry::Vacant(entry) = sources.entry(key.clone()) {
                 entry.insert(
@@ -296,12 +304,13 @@ impl App {
                     &PreparedTargetsSnapshot {
                         revision: saved.revision + 1,
                         observed_at: Some(feed.generated_at),
-                        targets,
+                        targets: targets.clone(),
                     },
                     saved.revision,
                 )
                 .await?;
         }
+        self.retain_prepared_origins(&targets).await?;
         Ok(count)
     }
 
@@ -477,6 +486,26 @@ impl App {
         let mut sources = BTreeMap::new();
         let mut rows = Vec::new();
         for target in snapshot.targets {
+            if target.source.kind == PreparedSourceKind::Preprint {
+                if query.work.as_ref().is_none_or(|w| w == &target.work)
+                    && query.version.is_none_or(|v| v == target.version)
+                    && query.kind.is_none_or(|k| k == target.target.kind)
+                    && query
+                        .priority
+                        .is_none_or(|p| p == target.selection.priority)
+                    && self.preprint_target_current(&target).await?
+                    && (search.is_empty()
+                        || target.target.reading.values().any(|r| {
+                            [&r.title, &r.statement, &r.motivation]
+                                .iter()
+                                .any(|s| s.to_lowercase().contains(&search))
+                        }))
+                {
+                    rows.push(target);
+                }
+                continue;
+            }
+
             if query.work.as_ref().is_some_and(|w| w != &target.work)
                 || query.version.is_some_and(|v| v != target.version)
                 || query.kind.is_some_and(|kind| kind != target.target.kind)
@@ -526,6 +555,13 @@ impl App {
             .into_iter()
             .find(|r| r.identity == identity)
             .ok_or_else(|| CoreError::not_found("prepared target", identity))?;
+        if target.source.kind == PreparedSourceKind::Preprint {
+            return if self.preprint_target_current(&target).await? {
+                Ok(target)
+            } else {
+                Err(CoreError::not_found("prepared target", identity))
+            };
+        }
         let source = self
             .prepared_source(&target.work, Some(target.version))
             .await?;
@@ -566,6 +602,50 @@ impl App {
         work: &str,
         version: Option<u32>,
     ) -> CoreResult<Option<Source>> {
+        if let Some(r) = self.ports.exploration.release(work).await? {
+            let Some(preparation) = self.ports.exploration.preprint_preparation(work).await? else {
+                return Ok(None);
+            };
+            if !preparation.state.eligible || version.is_some_and(|v| u64::from(v) != r.version) {
+                return Ok(None);
+            }
+            preparation.state.input.validate(&r)?;
+            let archive = self.preprint_preparation_source(work).await?;
+            let members = self
+                .ports
+                .reader
+                .complete_text_members(&archive)
+                .map_err(CoreError::Unavailable)?;
+            preparation
+                .state
+                .input
+                .validate_members(&archive, &members)?;
+            if members.get("source.md").map(Vec::as_slice) != Some(r.source_markdown().as_bytes()) {
+                return Err(CoreError::Unavailable(
+                    "original preprint source member differs".into(),
+                ));
+            }
+
+            return Ok(Some(Source {
+                public: PreparedPaperSource {
+                    kind: PreparedSourceKind::Preprint,
+                    work: work.into(),
+                    version: u32::try_from(r.version).map_err(|_| {
+                        CoreError::invalid("preprint version exceeds prepared protocol")
+                    })?,
+                    archive_sha256: preparation.source.sha256.clone(),
+                    title: r.title,
+                    authors: r.authors,
+                    msc: vec![],
+                    pdf: None,
+                    pdf_url: None,
+                    reading: None,
+                },
+                archive: preparation.source,
+                pdf: None,
+                filename: "source.zip".into(),
+            }));
+        }
         if work.starts_with("WP-") {
             let Some(record) = self.ports.records.get(&RecordId::from(work)).await? else {
                 return Ok(None);

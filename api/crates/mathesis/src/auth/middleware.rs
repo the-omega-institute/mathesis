@@ -4,6 +4,9 @@
 //!   falls back to the cookie or to anonymous.
 //! - The session cookie authenticates browsers. Unsafe methods authenticated
 //!   by cookie must come from the public origin.
+//! - NyxID proxy headers select the separately pinned signed assertion/delegation
+//!   verifier. Invalid, incomplete or mixed credentials never fall back to cookies.
+//!   Successful proxy calls retain Bearer provenance, including with a cookie.
 //! - Without either, the request proceeds anonymously and Layer 2 decides.
 
 use std::sync::Arc;
@@ -54,12 +57,25 @@ pub async fn authenticate(
     next: Next,
 ) -> Response {
     let headers = request.headers();
-    let method = if bearer(headers).is_some() {
+    let proxy = super::nyxid::is_proxy_request(headers);
+    let method = if proxy || bearer(headers).is_some() {
         mathesis_core::model::AuthenticationMethod::Bearer
     } else {
         mathesis_core::model::AuthenticationMethod::CookieSession
     };
-    let identity = if let Some(token) = bearer(headers) {
+    let identity = if proxy {
+        let verified = match &state.provider {
+            Provider::NyxId(client) => client.verify_proxy_caller(headers).await,
+            Provider::Dev => Err(CoreError::Unauthenticated),
+        };
+        match verified {
+            Ok(identity) => Some(identity),
+            Err(CoreError::Unauthenticated) => {
+                return refuse(StatusCode::UNAUTHORIZED, CoreError::Unauthenticated);
+            }
+            Err(error) => return refuse(StatusCode::SERVICE_UNAVAILABLE, error),
+        }
+    } else if let Some(token) = bearer(headers) {
         let verified = match &state.provider {
             Provider::NyxId(client) => client.verify_access_token(token).await,
             // Dev mode accepts `Bearer dev:<name>` for scripting.

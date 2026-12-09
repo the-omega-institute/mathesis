@@ -36,6 +36,8 @@ const KID: &str = "test-key";
 const CLIENT_ID: &str = "wishpool-test";
 const PUBLIC: &str = "http://127.0.0.1:5173";
 
+mod proxy_tests;
+
 fn signing_key() -> &'static (EncodingKey, Value) {
     static KEY: OnceLock<(EncodingKey, Value)> = OnceLock::new();
     KEY.get_or_init(|| {
@@ -66,6 +68,8 @@ struct FakeNyxId {
     issuer: String,
     /// code -> (expected PKCE challenge, nonce to embed)
     codes: Mutex<HashMap<String, (String, String)>>,
+    github: Mutex<Option<Value>>,
+    proxy: Mutex<proxy_tests::ProviderState>,
 }
 
 async fn token(
@@ -105,6 +109,7 @@ async fn token(
     let id_token = sign(json!({
         "sub": "user-1", "iss": p.issuer, "aud": CLIENT_ID, "exp": now() + 3600, "iat": now(),
         "nonce": nonce, "name": "Ada Lovelace", "email": "ada@example.org",
+        "github_id": 999999, "github_login": "untrusted-oidc-name",
     }));
     (
         StatusCode::OK,
@@ -149,11 +154,17 @@ async fn harness() -> Harness {
 }
 
 async fn harness_with_cma(enabled: bool) -> Harness {
+    harness_options(enabled, false).await
+}
+
+async fn harness_options(enabled: bool, proxy: bool) -> Harness {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let issuer = format!("http://{}", listener.local_addr().unwrap());
     let provider = Arc::new(FakeNyxId {
         issuer: issuer.clone(),
         codes: Mutex::default(),
+        github: Mutex::default(),
+        proxy: Mutex::new(proxy_tests::ProviderState::default()),
     });
     let jwk = signing_key().1.clone();
     let discovery = json!({
@@ -163,6 +174,8 @@ async fn harness_with_cma(enabled: bool) -> Harness {
         "jwks_uri": format!("{issuer}/.well-known/jwks.json"),
     });
     let fake = Router::new()
+        .route("/api/v1/keys/{id}", get(proxy_tests::connection))
+        .route("/api/v1/users/me", get(proxy_tests::profile))
         .route(
             "/.well-known/openid-configuration",
             get(move || async move { Json(discovery) }),
@@ -184,6 +197,15 @@ async fn harness_with_cma(enabled: bool) -> Harness {
             assert_eq!(revision,3);
             Json(json!({"content":{"model_access":if id == "sbp_managed" {"chronoai_managed"} else {"own_credentials"}}}))
         }))
+        .route("/api/v1/proxy/s/api-github/user",get(|State(p):State<Arc<FakeNyxId>>,headers:axum::http::HeaderMap|async move {
+            if headers.get(header::AUTHORIZATION).and_then(|v|v.to_str().ok())!=Some("Bearer opaque") {
+                return (StatusCode::UNAUTHORIZED,Json(json!({"error":"unavailable"})));
+            }
+            match p.github.lock().unwrap().clone() {
+                Some(value)=>(StatusCode::OK,Json(value)),
+                None=>(StatusCode::NOT_FOUND,Json(json!({"error":"connection_absent"}))),
+            }
+        }))
         .route("/oauth/token", post(token))
         .route("/gateway/v1/chat/completions", post(gateway))
         .with_state(provider.clone());
@@ -197,6 +219,13 @@ async fn harness_with_cma(enabled: bool) -> Harness {
     )
     .await
     .unwrap();
+    let client = if proxy {
+        client
+            .with_proxy(proxy_tests::config(), PUBLIC.into())
+            .unwrap()
+    } else {
+        client
+    };
     let stores = Arc::new(MemoryStores::default());
     let client = Arc::new(client);
     let cma = enabled.then(|| {
@@ -754,7 +783,7 @@ async fn donated_quota_retains_rotation_without_legacy_hosted_judgements() {
 #[tokio::test]
 async fn lean_target_response_requires_cookie_provenance_even_with_a_valid_bearer() {
     use mathesis_core::{app::Upload, model::*, ports::SubmissionStore};
-    let h = harness().await;
+    let h = harness_options(false, true).await;
     let (state, nonce, challenge, binding) = begin(&h, "/submit").await;
     h.provider
         .codes
@@ -859,6 +888,24 @@ async fn lean_target_response_requires_cookie_provenance_even_with_a_valid_beare
             request
                 .body(Body::from(
                     json!({"digest":digest, "confirm":true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{:?}", reply.json);
+    }
+    // The genuine signed proxy fixture is the same original author, but can
+    // never become the browser session even when that cookie accompanies it.
+    for cookie in [false, true] {
+        let mut request = proxy_tests::request(&h, "POST", &uri, "user-1");
+        if cookie {
+            request = request.header(header::COOKIE, &session);
+        }
+        let reply = send(
+            &h.router,
+            request
+                .body(Body::from(
+                    json!({"digest":digest,"confirm":true}).to_string(),
                 ))
                 .unwrap(),
         )
@@ -1037,4 +1084,47 @@ async fn author_cma_consent_is_ordinary_generation_fenced_and_donation_slots_are
             .status,
         StatusCode::UNAUTHORIZED
     );
+}
+
+#[tokio::test]
+async fn github_binding_comes_from_the_verified_exchange_connection_and_is_optional() {
+    for connected in [false, true] {
+        let h = harness().await;
+        if connected {
+            *h.provider.github.lock().unwrap() =
+                Some(json!({"id":12345,"login":"verified-github-author"}));
+        }
+        let (state, nonce, challenge, binding) = begin(&h, "/explore").await;
+        h.provider
+            .codes
+            .lock()
+            .unwrap()
+            .insert("github-code".into(), (challenge, nonce));
+        let reply = send(
+            &h.router,
+            get_req(
+                &format!("/auth/callback?code=github-code&state={state}"),
+                Some(&binding),
+            ),
+        )
+        .await;
+        assert_eq!(reply.status, StatusCode::SEE_OTHER);
+        let session = cookie_pair(&reply.cookies, "wp_session");
+        let me = send(&h.router, get_req("/api/v1/me", Some(&session))).await;
+        assert_eq!(me.status, StatusCode::OK);
+        if connected {
+            assert_eq!(me.json["github"]["id"], 12345);
+            assert_eq!(me.json["github"]["login"], "verified-github-author");
+        } else {
+            assert!(me.json["github"].is_null());
+        }
+        assert!(!me.json.to_string().contains("opaque"));
+        assert!(!me.json.to_string().contains("untrusted-oidc-name"));
+        assert!(
+            h.client
+                .connected_github("wrong-connection-token")
+                .await
+                .is_none()
+        );
+    }
 }

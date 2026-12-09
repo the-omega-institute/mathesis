@@ -1,3 +1,4 @@
+import { researchApi, type ResearchApi } from './exploration';
 import type { PreparedPaperTarget, ResearchProblem, ResearchProblemSummary } from './types';
 import type {
   FormalizationWork,
@@ -267,6 +268,12 @@ export function versionBody(source: File, note: string, processingConsent?: stri
 }
 
 export interface ApiClient {
+  projects: ResearchApi;
+  setPaperRepositoryAccess(
+    id: string,
+    revision: number,
+    maintainers: string[],
+  ): Promise<Submission>;
   preparedTargets(
     query?: {
       work?: string;
@@ -611,6 +618,9 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
   const page = (p: PageParams) => ({ before: p.before, limit: p.limit });
 
   const client: ApiClient = {
+    projects: researchApi(request, api),
+    setPaperRepositoryAccess: (id, revision, maintainers) =>
+      request('PUT', sub(id, '/repository-access'), { revision, maintainers }),
     preparedTargets: (query = {}, options) =>
       request('GET', api(`/prepared-targets${buildQuery(query)}`), undefined, options),
     preparedTarget: (identity, options) =>

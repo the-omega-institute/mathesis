@@ -24,6 +24,7 @@ const ARCHIVE_INDEX_MAX_BYTES: usize = 1024 * 1024;
 const ARCHIVE_INDEX_TIMEOUT: Duration = Duration::from_secs(30);
 
 pub struct Worker {
+    pub literature: Arc<dyn mathesis_review::exploration::BibliographicSearch>,
     pub knowledge: Option<Arc<dyn crate::knowledge::KnowledgeSource>>,
     pub review_concurrency: usize,
     pub collection_concurrency: usize,
@@ -305,7 +306,8 @@ impl Worker {
                 tracing::warn!(reason, "job will be retried");
                 if matches!(
                     job.kind,
-                    JobKind::CollectedFormalization
+                    JobKind::Exploration
+                        | JobKind::CollectedFormalization
                         | JobKind::CollectedExplanation
                         | JobKind::CollectedProblemTarget
                 ) {
@@ -329,6 +331,9 @@ impl Worker {
     }
 
     async fn process(&self, job: &LeasedJob) -> Result<bool, Failure> {
+        if job.kind == JobKind::Exploration {
+            return self.exploration_job(job).await;
+        }
         if job.kind == JobKind::CollectedExplanation {
             return self.collected_explanation_job(job).await;
         }
@@ -393,7 +398,8 @@ impl Worker {
             Err(error) => return Err(error.into()),
         };
         match job.kind {
-            JobKind::CollectedFormalization
+            JobKind::Exploration
+            | JobKind::CollectedFormalization
             | JobKind::CollectedExplanation
             | JobKind::CollectedProblemTarget
             | JobKind::PaperExplanation
@@ -556,7 +562,7 @@ fn parse_archive_index(bytes: &[u8]) -> Result<Vec<ArchiveIndexEntry>, String> {
     Ok(entries)
 }
 
-async fn fetch_archive_index(url: &str) -> Result<Vec<ArchiveIndexEntry>, String> {
+async fn fetch_archive_index_bytes(url: &str) -> Result<Vec<u8>, String> {
     let parsed = url::Url::parse(url).map_err(|_| "archive index URL is invalid".to_owned())?;
     if parsed.scheme() != "https" {
         return Err("archive index URL must use HTTPS".into());
@@ -593,13 +599,37 @@ async fn fetch_archive_index(url: &str) -> Result<Vec<ArchiveIndexEntry>, String
         }
         body.extend_from_slice(&chunk);
     }
-    parse_archive_index(&body)
+    Ok(body)
+}
+async fn fetch_archive_index(url: &str) -> Result<Vec<ArchiveIndexEntry>, String> {
+    parse_archive_index(&fetch_archive_index_bytes(url).await?)
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PreprintArchiveIndex {
+    schema: String,
+    entries: Vec<mathesis_core::model::PreprintArchiveIndexEntry>,
+}
+fn parse_preprint_archive_index(
+    bytes: &[u8],
+) -> Result<Vec<mathesis_core::model::PreprintArchiveIndexEntry>, String> {
+    if bytes.len() > ARCHIVE_INDEX_MAX_BYTES {
+        return Err("preprint archive index exceeds its bound".into());
+    }
+    let index: PreprintArchiveIndex =
+        serde_json::from_slice(bytes).map_err(|_| "invalid preprint archive index".to_owned())?;
+    if index.schema != "mathesis.preprint-archive-index.v1" || index.entries.len() > 10_000 {
+        return Err("invalid preprint archive index schema or count".into());
+    }
+    Ok(index.entries)
 }
 
 pub async fn run_reconciler(
     app: Arc<App>,
     mut shutdown: watch::Receiver<bool>,
     archive_index_url: Option<String>,
+    preprint_archive_index_url: Option<String>,
     materials_index_url: Option<String>,
 ) {
     loop {
@@ -628,6 +658,21 @@ pub async fn run_reconciler(
                 Err(error) => tracing::warn!(%error, "archive index fetch failed"),
             }
         }
+        if let Some(url) = preprint_archive_index_url.as_deref() {
+            match fetch_archive_index_bytes(url)
+                .await
+                .and_then(|bytes| parse_preprint_archive_index(&bytes))
+            {
+                Ok(entries) => {
+                    for entry in entries {
+                        if let Err(error) = app.discover_preprint_archive(&entry).await {
+                            tracing::warn!(id=%entry.id,%error,"preprint archive citation was not attached; retrying");
+                        }
+                    }
+                }
+                Err(error) => tracing::warn!(%error,"preprint archive index fetch failed"),
+            }
+        }
         if let Some(url) = materials_index_url.as_deref() {
             match super::materials::fetch_materials_index(url).await {
                 Ok(bytes) => match app.reconcile_materials_index(&bytes).await {
@@ -646,6 +691,24 @@ pub async fn run_reconciler(
 
 #[cfg(test)]
 mod archive_index_tests {
+    #[test]
+    fn preprint_archive_feed_never_accepts_the_accepted_index_or_unknown_fields() {
+        let good = serde_json::json!({"schema":"mathesis.preprint-archive-index.v1","entries":[]});
+        assert!(
+            super::parse_preprint_archive_index(&serde_json::to_vec(&good).unwrap())
+                .unwrap()
+                .is_empty()
+        );
+        for bad in [
+            serde_json::json!({"schema":"mathesis.archive-index.v1","generated_at":"2026-12-09T00:00:00Z","entries":[]}),
+            serde_json::json!({"schema":"mathesis.preprint-archive-index.v1","entries":[],"private":true}),
+        ] {
+            assert!(
+                super::parse_preprint_archive_index(&serde_json::to_vec(&bad).unwrap()).is_err()
+            );
+        }
+    }
+
     use super::*;
 
     fn document(entries: &str) -> Vec<u8> {

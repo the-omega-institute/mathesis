@@ -22,6 +22,7 @@ mod bindings;
 mod cma;
 mod collected;
 mod deposits;
+mod exploration;
 mod feedback;
 mod network;
 mod papers;
@@ -30,6 +31,7 @@ mod research;
 mod review;
 mod shared_requests;
 mod solving;
+mod workspace;
 
 pub(crate) type AppState = State<Arc<App>>;
 pub(crate) type ApiResult<T> = Result<T, Problem>;
@@ -49,6 +51,8 @@ pub(crate) struct Query<T>(pub(crate) T);
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
         .merge(solving::routes())
+        .merge(exploration::routes())
+        .merge(workspace::routes())
         .merge(shared_requests::routes())
         .merge(papers::routes())
         .merge(prepared_targets::routes())

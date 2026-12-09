@@ -57,6 +57,7 @@ export function Header() {
               k === 'learn_lean'
             }
           />
+          <NavLink to={{ kind: 'explore' }} label={t('Explore')} active={k === 'explore'} />
           <NavLink to={{ kind: 'submit' }} label={t('Submit')} active={k === 'submit'} />
           {person ? (
             <NavLink

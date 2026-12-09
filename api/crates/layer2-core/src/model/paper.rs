@@ -346,6 +346,11 @@ pub struct ProcessingConsent {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Submission {
+    #[serde(
+        default,
+        skip_serializing_if = "super::AuthorRepositoryAccess::is_empty"
+    )]
+    pub repository_access: super::AuthorRepositoryAccess,
     /// Reversible removal of a withdrawn submission from the author's work list.
     /// Source bytes and producer delivery identity remain available for recovery.
     #[serde(default, skip_serializing_if = "Option::is_none")]

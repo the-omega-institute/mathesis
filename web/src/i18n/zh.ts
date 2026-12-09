@@ -1,5 +1,34 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Workspace execution': '工作区执行',
+  'Saved checkpoint': '已保存的检查点',
+  'Authorize 1 workspace round (5 minutes)': '授权执行一轮工作区研究（5 分钟）',
+  'Snapshots preserve only selected files. A workspace run restores this exact snapshot in a fresh private environment and saves selected output before cleanup. Execution permits at most 1 MiB per file and 16 MiB total; larger files remain stored here.':
+    '快照仅保留选定的文件。工作区执行会在全新的私有环境中恢复该确切快照，并在清理前保存选定的输出。执行传输限每个文件 1 MiB、总计 16 MiB；更大的文件仍保存在此处。',
+
+  Context: '上下文',
+  'Use current question': '使用当前问题版本',
+  'Comment on this version': '补充此版本',
+  'File rights': '文件权利来源',
+  'My original file': '我的原创文件',
+  'I have permission to store it': '我已获准保存',
+
+  'Private workspace': '私有研究工作区',
+  'Save privately': '私有保存',
+  'Keep contributions and exact file versions here. Saving does not start AI work or publish your research. Older versions remain available in history.':
+    '在此保存补充想法和精确文件版本。保存不会启动 AI 工作或公开研究。旧版本可在历史中查阅。',
+  'Add a thought': '补充一句想法',
+  'Optional file you own or may store': '可选文件（您拥有或获准保存）',
+  'Files are limited to 30 MiB.': '单文件上限为 30 MiB。',
+  'File path': '文件路径',
+  'Previous file version (0 for a new file)': '上一文件版本（新文件填 0）',
+  'Retry saved contribution': '重试原补充',
+  'Save contribution privately': '私有保存补充',
+  'Select for snapshot': '选入快照',
+  'Commit selected snapshot': '提交所选快照',
+  'Snapshots preserve only their selected artifacts and files. Cloud file execution is waiting for a verified isolated environment; the shared report environment is not used for workspace files.':
+    '快照只保存所选内容和文件。云端文件执行正在等待已核验的隔离环境；共享报告环境不用于工作区文件。',
+
   Targets: '命题列表',
   'About these targets': '关于这些目标',
   'Statement compilation and proof completion are recorded separately.':
@@ -2895,4 +2924,136 @@ export const zh: Record<string, string> = {
     '被接收的贡献会保留与问题、证明和贡献者的联系。',
   'command prepares manuscripts and reads public research and shared formalization requests. It reads':
     '命令可以准备稿件、阅读公开研究和共享形式化任务。它读取',
+
+  Explore: '探索',
+  'Explore a question': '探索一个问题',
+  'Start with one sentence. Keep the literature, mathematical notes and next steps together as your question develops.':
+    '从一句话开始。随着问题发展，把文献、数学笔记和下一步工作保存在一起。',
+  'Read preprints': '阅读预印本',
+  'Submit a manuscript for review': '提交稿件供审阅',
+  'A rough conjecture or question is enough. Add optional attachments here and invite collaborators in the project.':
+    '一个初步猜想或问题就够了。可以在这里添加附件，并在项目中邀请协作者。',
+  'For example: Can every finite connected graph be colored with two colors?':
+    '例如：每个有限连通图都能用两种颜色着色吗？',
+  'Add images, audio, video or documents (optional)': '添加图片、音频、视频或文档（可选）',
+  'Up to 30 MiB per file. Describe the essential mathematics in text; automatic transcription, OCR and video understanding are not enabled.':
+    '每个文件最多 30 MiB。请用文字描述关键数学内容；目前尚未启用自动转录、文字识别和视频理解。',
+  'Start exploring requests one AI research round, up to 15 minutes, using the platform research service. The question and shared resource text may be sent to CMA and bibliographic search providers. No manuscript, public release or paid account connection is required.':
+    '点击开始探索，将请求平台执行一轮 AI 研究，最长 15 分钟。问题与共享资源中的文字可能发送给 CMA 和文献检索服务。无需先准备稿件、公开发表或绑定付费账户。',
+  'Starting…': '正在启动…',
+  'Retry exploration': '重试探索',
+  'Start exploring': '开始探索',
+  'Your question is saved. Open the project.': '问题已保存，打开项目。',
+  'Your research projects': '你的研究项目',
+  'Your collaboration ID': '你的协作 ID',
+  'Share this ID with a project owner to receive access.':
+    '将此 ID 提供给项目所有者，以便加入协作。',
+  Owner: '所有者',
+  Collaborator: '协作者',
+  'Exploration history': '探索记录',
+  'Refresh results': '刷新结果',
+  'No exploration has run yet. Your question and materials are saved privately.':
+    '尚未运行探索。你的问题和资料已私密保存。',
+  'Private research project': '私密研究项目',
+  'Question version': '问题版本',
+  'Edit the question': '修改问题',
+  'Save question': '保存问题',
+  'Question history': '问题历史',
+  'Research materials': '研究资料',
+  'Keep references, analyses, experiments and formalization resources here. Members can read the shared history. A public preprint includes only the versions you select.':
+    '在此保存参考文献、分析、实验和形式化资源。项目成员可以阅读共享历史。公开预印本仅包含你选中的版本。',
+  'Added by you': '由你添加',
+  'Shared contribution': '协作者贡献',
+  'Revision history and attribution': '版本历史与贡献归属',
+  'Edit resource': '修改资源',
+  'Continue from saved findings with this question and the latest shared materials. The platform funds at most the selected number of AI rounds within this time limit; retries reuse the same task. This is a task limit, not a token or currency receipt. Media is stored and previewed; automatic transcription or video understanding is not enabled.':
+    '基于当前问题、最新共享资料和已保存结果继续探索。平台在所选时限内承担至多指定轮数的 AI 研究；重试复用同一任务。此处限制任务轮数和时间，不是实际 token 或费用账单。媒体支持保存与预览，尚未启用自动转录和视频理解。',
+  'Requesting exploration authorizes sending the question and shared resource text to the configured AI and search services. Stop closes new work; cancellation of an in-flight task may finish later.':
+    '请求探索即授权将问题和共享资料文字发送给已配置的 AI 与检索服务。停止后不再启动新工作，正在执行的任务可能需要一段时间完成取消。',
+  'Request exploration': '请求探索',
+  'Add a resource or attachment': '添加资源或附件',
+  'Up to 30 MiB. Passive media previews are supported; other files remain downloads. A text-only edit retains the previous attachment.':
+    '最多 30 MiB。支持安全媒体预览，其他文件可下载。仅修改文字会保留原附件。',
+  'My own material': '我的原创资料',
+  'I have permission to share it': '我有权分享此资料',
+  'Citation only; do not republish the contents': '仅作引用，不再发布原文内容',
+  'Save resource': '保存资源',
+  'Collaborators and access': '协作者与访问权限',
+  'Viewers read shared resources and research results. Contributors add resources and revise their own. Editors revise the question and all resources. Only the owner starts AI work, manages access or publishes. Project access grants no private manuscript review or GitHub write permission.':
+    '读者可阅读共享资料与研究结果；贡献者可添加资源并修改自己的贡献；编辑可修改问题和全部资料。仅所有者可以启动 AI 工作、管理权限或公开发布。加入项目不会获得私密审稿内容或 GitHub 写入权限。',
+  'Remove access': '移除访问权限',
+  'research rounds': '轮研究',
+  'Search sources and scope': '检索来源与范围',
+  'Bibliographic metadata; full text has not been opened by this search.':
+    '文献元数据；此次检索未打开全文。',
+  'Literature search was unavailable for this run.': '本次运行未能完成文献检索。',
+  'Formalization resources': '形式化资源',
+  'No formalization source query completed. The model must treat this as a search gap.':
+    '未完成形式化资源检索。模型必须将此视为检索缺口。',
+  'Research findings are model-assisted work. Search records, proposed mathematics and independent proof verification establish different things; this run does not issue a proof certificate.':
+    '研究结果由模型辅助生成。检索记录、数学建议和独立证明核验各有不同的证据意义；本次探索不颁发证明凭证。',
+  'Resume within the original limits': '在原授权范围内恢复',
+  'Stop exploration': '停止探索',
+  'Publish a preprint': '发布预印本',
+  'Publish this exact question and selected materials with a permanent version link, timestamp and content fingerprint. This can document when this version was made public; it does not determine ownership, patent rights, originality or mathematical correctness. Public copies and the selected license cannot be recalled by hiding the research project.':
+    '为当前问题和选定资料发布固定版本，保留永久链接、时间戳与内容指纹。这可以记录该版本的公开时间，但不裁定所有权、专利权、原创性或数学正确性。将研究项目设为私密不会收回已公开的副本或已授予的许可。',
+  'Select the exact resource versions to publish': '选择要公开的具体资源版本',
+  'Select saved research rounds to include': '选择要公开的已保存研究轮次',
+  'I am authorized by the listed authors and contributors to publish this selected material under this license, including in the platform-managed public paper repository.':
+    '我已获得所列作者和贡献者授权，可按此许可公开选定资料，包括发布到平台管理的公开论文仓库。',
+  'Publish this version publicly': '公开发布此版本',
+  Preprints: '预印本',
+  'Author-published research versions. Publication here does not imply editorial acceptance or proof verification.':
+    '作者自主发布的研究版本。在此发布不表示通过编辑审查或证明核验。',
+  Preprint: '预印本',
+  'Author-published; not an editorial acceptance or proof receipt.':
+    '作者自主发布，未表示编辑接收或证明核验。',
+  'Research statement': '研究陈述',
+  'Public paper repository': '公开论文仓库',
+  'Download this version': '下载此版本',
+  'Cite this version': '引用此版本',
+  'Public repository permissions': '公开仓库权限',
+  'The platform manages one public repository for this paper. Public readers can read, fork and propose changes; that grants no write or merge rights. Select the owner and editors who may maintain it through protected branches. A GitHub account must be connected in NyxID and verified when signing in. This saves requested access; the publisher applies and checks actual GitHub permissions.':
+    '平台为此论文管理一个公开仓库。公众可阅读、派生和提出修改，但不会因此获得写入或合并权限。你可以选择所有者和项目编辑，通过受保护分支维护仓库。维护者需在 NyxID 绑定 GitHub 并在登录时完成核验。此处保存授权意向，发布器负责应用并核对实际 GitHub 权限。',
+  'Project owner': '项目所有者',
+  'Save repository access': '保存仓库授权',
+  'Choose which linked authors may maintain this paper’s platform-managed public repository. Public readers may read, fork and propose changes; proposals grant no write or merge rights. Existing branch rules and organization administrator authority still apply. Saving publishes only this GitHub permission plan; it does not publish private manuscript or review content.':
+    '选择可维护此论文公开仓库的关联作者。公众可阅读、派生和提出修改，但不会因此获得写入或合并权限。现有分支规则与组织管理员权限继续适用。保存仅公开 GitHub 授权意向，不会公开私密稿件或审稿内容。',
+  'Verified GitHub account': '已核验的 GitHub 账号',
+  'Connect GitHub in NyxID, then sign in again to verify the account used for repository access.':
+    '在 NyxID 绑定 GitHub，然后重新登录，以核验用于仓库授权的账号。',
+  'Open NyxID': '打开 NyxID',
+  'Refresh GitHub connection': '刷新 GitHub 绑定',
+  'Submitting author': '投稿作者',
+  'The publisher applies and checks the actual GitHub grants and invitations. Revocation also cancels pending invitations; source versions, reviews and proof credit keep their existing rules.':
+    '发布器应用并核对实际 GitHub 授权和邀请。撤销权限也会取消待接受邀请；稿件版本、审稿与证明贡献仍遵循各自规则。',
+  'explore a question': '探索问题',
+  'What would you like to explore?': '你想探索什么问题？',
+  'Research attachments': '研究附件',
+  'How do these attachments relate to your question?': '这些附件与问题有什么关系？',
+  'open this research project': '打开此研究项目',
+  'Research question': '研究问题',
+  'Research rounds': '研究轮数',
+  'Time limit (minutes)': '时限（分钟）',
+  'Resource title': '资源标题',
+  'Resource type': '资源类型',
+  'Notes, mathematics or a description of the attachment': '笔记、数学内容或附件说明',
+  'Image, audio, video or document (optional)': '图片、音频、视频或文档（可选）',
+  'Reuse rights': '使用许可',
+  'Mathesis account ID': 'Mathesis 账号 ID',
+  'Authors (one name per line, in order)': '作者（按顺序，每行一位）',
+  'Public license': '公开许可',
+  viewer: '读者',
+  editor: '编辑',
+  literature: '文献',
+  note: '笔记',
+  formalization: '形式化',
+  experiment: '实验',
+  media: '媒体',
+  queued: '排队中',
+  running: '运行中',
+  paused: '已暂停',
+  stopped: '已停止',
+  completed: '已完成',
+  failed: '失败',
 };

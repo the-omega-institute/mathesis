@@ -4,6 +4,8 @@ import { normaliseDoi } from '../lib/links';
 
 export type Route =
   | { kind: 'home' }
+  | { kind: 'explore'; id?: string }
+  | { kind: 'preprints'; id?: string }
   | { kind: 'subjects' }
   | { kind: 'subject'; msc: string }
   | { kind: 'research_graph'; focus?: string; q?: string; before?: string }
@@ -86,6 +88,8 @@ export function parseRoute(pathname: string, search = ''): Route {
   const segments = path.slice(1).split('/').map(decodeSegment);
   if (segments.some((s) => s === null)) return notFound;
   const [first, second] = segments as string[];
+  if (segments.length <= 2 && (first === 'explore' || first === 'preprints'))
+    return { kind: first, ...(second ? { id: second } : {}) };
   if (first === 'papers' && second === 'doi' && segments.length >= 4) {
     const doi = segments.slice(2).join('/');
     if (!/^10\.\d{4,9}\/[^\s]+$/.test(doi)) return notFound;
@@ -280,6 +284,9 @@ const seg = encodeURIComponent;
 
 export function routePath(route: Route): string {
   switch (route.kind) {
+    case 'explore':
+    case 'preprints':
+      return `/${route.kind}${route.id ? `/${seg(route.id)}` : ''}`;
     case 'subjects':
       return '/subjects';
     case 'subject':
