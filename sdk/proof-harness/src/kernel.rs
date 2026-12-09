@@ -1,5 +1,7 @@
 //! Native Lean Comparator: source compilation stays inside its sandbox;
 //! exported proof terms are compared and replayed by Lean and NanoDa.
+#[cfg(target_os = "linux")]
+mod export_watch;
 mod timing;
 
 use crate::{Result, Shard};
@@ -198,12 +200,21 @@ pub(crate) async fn check_project(
     }
     let deadline = Duration::from_secs(1200);
     let mut timing = timing::Timing::new(deadline);
+    #[cfg(target_os = "linux")]
+    let watch = export_watch::ExportWatch::new(temporary.path()).ok();
+    let comparison_started = async {
+        #[cfg(target_os = "linux")]
+        if let Some(watch) = watch {
+            return watch.comparison_started().await.is_ok();
+        }
+        std::future::pending().await
+    };
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let task = async {
         let (mut out, err, status) = tokio::try_join!(
-            timing::read_stdout(stdout, &mut timing),
+            timing::read_stdout(stdout, &mut timing, comparison_started),
             read_output(stderr),
             async { child.wait().await.map_err(|e| e.to_string()) }
         )?;

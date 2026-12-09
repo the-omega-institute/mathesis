@@ -17,7 +17,9 @@ enum Stage {
     BuildChallenge,
     ExportChallenge,
     BuildSolution,
+    ExportSolution,
     ExportAndCompareSolution,
+    CompareDeclarations,
     Nanoda,
     LeanKernel,
     Complete,
@@ -32,11 +34,11 @@ impl Stage {
             b"Running nanoda kernel on solution" => Some(Self::Nanoda),
             b"Running Lean default kernel on solution" => Some(Self::LeanKernel),
             b"Your solution is okay!" => Some(Self::Complete),
-            line if line.starts_with(b"Exporting ") && line.ends_with(b" from Challenge") => {
+            line if line.starts_with(b"Exporting #[") && line.ends_with(b" from Challenge") => {
                 Some(Self::ExportChallenge)
             }
-            line if line.starts_with(b"Exporting ") && line.ends_with(b" from Solution") => {
-                Some(Self::ExportAndCompareSolution)
+            line if line.starts_with(b"Exporting #[") && line.ends_with(b" from Solution") => {
+                Some(Self::ExportSolution)
             }
             _ => None,
         }
@@ -79,8 +81,15 @@ impl Timing {
             return;
         }
         let elapsed = self.start.elapsed().as_millis();
+        // Without the filesystem event, Lake reports the solution export
+        // and comparison as one interval.
+        let stage = match (self.last_stage, next) {
+            (Stage::ExportSolution, Stage::CompareDeclarations) => Stage::ExportSolution,
+            (Stage::ExportSolution, _) => Stage::ExportAndCompareSolution,
+            (stage, _) => stage,
+        };
         self.stages.push(Measurement {
-            stage: self.last_stage,
+            stage,
             elapsed_ms: elapsed - self.elapsed_ms,
         });
         self.last_stage = next;
@@ -89,6 +98,9 @@ impl Timing {
 
     pub(super) fn finish(mut self, outcome: &'static str) -> String {
         let elapsed = self.start.elapsed().as_millis();
+        if self.last_stage == Stage::ExportSolution {
+            self.last_stage = Stage::ExportAndCompareSolution;
+        }
         if self.last_stage != Stage::Complete {
             self.stages.push(Measurement {
                 stage: self.last_stage,
@@ -147,24 +159,43 @@ impl Resources {
 pub(super) async fn read_stdout(
     mut stream: impl AsyncRead + Unpin,
     timing: &mut Timing,
+    comparison_started: impl Future<Output = bool>,
 ) -> Result<Vec<u8>> {
     let mut report = Vec::new();
-    let mut start = 0;
+    let mut line_start = 0;
     let mut buffer = [0; 8192];
+    let mut comparison_started = std::pin::pin!(comparison_started);
+    let mut watching = true;
     loop {
-        let size = stream.read(&mut buffer).await.map_err(|e| e.to_string())?;
+        let size = tokio::select! {
+            biased;
+            observed = &mut comparison_started, if watching && timing.last_stage == Stage::ExportSolution => {
+                if observed {
+                    timing.advance(Stage::CompareDeclarations);
+                }
+                watching = false;
+                continue;
+            }
+            result = stream.read(&mut buffer) => result.map_err(|e| e.to_string())?,
+        };
         if size == 0 {
             return Ok(report);
         }
         if report.len() + size > OUTPUT_LIMIT {
             return Err("Comparator output exceeded its bound".into());
         }
+        let offset = report.len();
         report.extend_from_slice(&buffer[..size]);
-        while let Some(length) = report[start..].iter().position(|&byte| byte == b'\n') {
-            if let Some(stage) = Stage::marker(&report[start..start + length]) {
+        for (index, _) in buffer[..size]
+            .iter()
+            .enumerate()
+            .filter(|&(_, byte)| *byte == b'\n')
+        {
+            let end = offset + index;
+            if let Some(stage) = Stage::marker(&report[line_start..end]) {
                 timing.advance(stage);
             }
-            start += length + 1;
+            line_start = end + 1;
         }
     }
 }
@@ -178,19 +209,41 @@ mod tests {
     async fn timeout_preserves_progress_without_waiting_for_eof() {
         let (mut writer, reader) = tokio::io::duplex(128);
         writer
-            .write_all(b"Resolving dependencies\nBuilding Challenge\nExporting [] from Challenge\n")
+            .write_all(
+                b"Resolving dependencies\nBuilding Challenge\nExporting #[] from Challenge\n",
+            )
             .await
             .unwrap();
         let mut timing = Timing::new(Duration::from_millis(10));
         assert!(
-            tokio::time::timeout(Duration::from_millis(10), read_stdout(reader, &mut timing))
-                .await
-                .is_err()
+            tokio::time::timeout(
+                Duration::from_millis(10),
+                read_stdout(reader, &mut timing, std::future::pending())
+            )
+            .await
+            .is_err()
         );
         let report = timing.finish("deadline");
         let parsed: serde_json::Value = serde_json::from_str(&report).unwrap();
         assert_eq!(parsed["last_stage"], "export_challenge");
         assert_eq!(parsed["outcome"], "deadline");
         assert_eq!(parsed["stages"].as_array().unwrap().len(), 4);
+    }
+
+    #[tokio::test]
+    async fn splits_solution_export_when_lake_reopens_the_export_for_comparison() {
+        let (mut writer, reader) = tokio::io::duplex(128);
+        writer
+            .write_all(b"Building Solution\nExporting #[wishpool_solution] from Solution\n")
+            .await
+            .unwrap();
+        let mut timing = Timing::new(Duration::from_millis(10));
+        let _ = tokio::time::timeout(
+            Duration::from_millis(10),
+            read_stdout(reader, &mut timing, std::future::ready(true)),
+        )
+        .await;
+        assert_eq!(timing.last_stage, Stage::CompareDeclarations);
+        assert_eq!(timing.stages.last().unwrap().stage, Stage::ExportSolution);
     }
 }
