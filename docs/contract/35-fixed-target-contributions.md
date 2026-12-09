@@ -58,7 +58,10 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   Reuse §12's compiler receipt only as corroboration after comparison passes.
   Run candidate Lean in a disposable, unprivileged, offline container
   with no credentials, read-only inputs/root, dropped capabilities, resource
-  bounds and a deadline. A catalog check or skipped job is not proof acceptance.
+  bounds and a deadline. Hosted CI allows up to 360 minutes per job, including
+  environment setup, proof verification and receipt upload. The Comparator,
+  compiler and target elaboration can each use the time available in that job.
+  A catalog check or skipped job is not proof acceptance.
 - Receipts bind the actual PR author from the GitHub event, base/head revisions,
   target, solution/helpers, dependency locks, checker revision and independent
   result. Require every expected receipt and reject absent, stale, mismatched

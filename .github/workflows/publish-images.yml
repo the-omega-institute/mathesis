@@ -193,7 +193,7 @@ jobs:
       }}
     runs-on: ubuntu-24.04
     # A new Lean base compiles the prepared library; an existing one is reused.
-    timeout-minutes: 300
+    timeout-minutes: 360
     steps:
       - name: Check out the tested commit
         uses: actions/checkout@v4

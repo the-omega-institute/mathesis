@@ -203,9 +203,15 @@ impl KernelCheck {
 }
 
 pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<KernelCheck> {
-    check_project(&shard.verification, &shard.environment, workspace, scratch)
-        .await
-        .map_err(|failure| failure.reason)
+    check_project(
+        &shard.verification,
+        &shard.environment,
+        workspace,
+        scratch,
+        crate::CI_TIMEOUT,
+    )
+    .await
+    .map_err(|failure| failure.reason)
 }
 
 pub(crate) async fn check_project(
@@ -213,6 +219,7 @@ pub(crate) async fn check_project(
     environment: &Environment,
     workspace: &Path,
     scratch: &Path,
+    deadline: Duration,
 ) -> std::result::Result<KernelCheck, Failure> {
     if !cfg!(target_os = "linux") {
         return Err("public proof verification requires the Linux Comparator sandbox; local target elaboration remains available".into());
@@ -344,7 +351,6 @@ pub(crate) async fn check_project(
     if let Some(binary) = std::env::var_os("COMPARATOR_BWRAP") {
         command.env("COMPARATOR_BWRAP", binary);
     }
-    let deadline = Duration::from_secs(1200);
     let mut stdout = Output {
         timing: Some(timing::Timing::new(deadline)),
         ..Output::default()

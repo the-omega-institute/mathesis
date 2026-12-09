@@ -1,5 +1,5 @@
 use mathesis_proof_harness::{ContributionReceipt, Plan, Result, kernel::KernelCheck, paper};
-use std::{path::Path, time::Duration};
+use std::path::Path;
 
 fn read<T: serde::de::DeserializeOwned>(path: &str) -> Result<T> {
     let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
@@ -123,8 +123,7 @@ async fn run() -> Result<()> {
         }
         ["verify", plan, workspace, output] => {
             let plan: Plan = read(plan)?;
-            let checker = mathesis_verifier::Checker { workspace: workspace.into(),
-                scratch: std::env::temp_dir(), timeout: Duration::from_secs(1200) };
+            let checker = mathesis_proof_harness::ci_checker(Path::new(workspace));
             let receipt = mathesis_proof_harness::verify(&plan, &checker).await?;
             write(output, &receipt)?;
             write_kernel_log(output, receipt.comparison.as_ref(), receipt.failure_log.as_deref())?;
@@ -165,8 +164,7 @@ async fn run() -> Result<()> {
             write(output, &paper::fork::input(Path::new(repo), base, head, revision)?)?;
         },
         ["paper-fork-verify", input, workspace] => {
-            let checker = mathesis_verifier::Checker { workspace: workspace.into(),
-                scratch: std::env::temp_dir(), timeout: Duration::from_secs(1200) };
+            let checker = mathesis_proof_harness::ci_checker(Path::new(workspace));
             paper::fork::verify(&read(input)?, &checker).await
                 .map_err(|reason| proof_check_failure("fork proof precheck failed", &reason))?;
         },
@@ -207,8 +205,7 @@ async fn run() -> Result<()> {
         },
         ["paper-verify", plan, workspace, output] => {
             let plan: paper::Plan = read(plan)?;
-            let checker = mathesis_verifier::Checker { workspace: workspace.into(),
-                scratch: std::env::temp_dir(), timeout: Duration::from_secs(1200) };
+            let checker = mathesis_proof_harness::ci_checker(Path::new(workspace));
             let receipt = paper::verify(&plan, &checker).await?;
             write(output, &receipt)?;
             write_kernel_log(output, receipt.comparison.as_ref(), receipt.failure_log.as_deref())?;

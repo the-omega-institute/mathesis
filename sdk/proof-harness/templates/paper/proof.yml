@@ -22,7 +22,7 @@ jobs:
     name: Paper contribution checks
     if: github.event_name == 'pull_request_target' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
     runs-on: ubuntu-24.04
-    timeout-minutes: 50
+    timeout-minutes: 360
     steps:
       - name: Attach the contribution gate to the actual PR head
         if: github.event_name == 'pull_request_target'

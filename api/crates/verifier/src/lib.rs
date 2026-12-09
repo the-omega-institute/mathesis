@@ -714,6 +714,12 @@ pub struct Checker {
 }
 impl Checker {
     pub async fn verify(&self, request: &Request) -> Receipt {
+        self.verify_with_limit(request, Duration::from_secs(3600))
+            .await
+    }
+
+    /// Supply the ceiling for a trusted execution context such as a hosted CI job.
+    pub async fn verify_with_limit(&self, request: &Request, limit: Duration) -> Receipt {
         let start = Instant::now();
         let mut receipt = Receipt {
             used_constants: vec![],
@@ -727,12 +733,7 @@ impl Checker {
             checked_at: Utc::now(),
             duration: 0,
         };
-        match tokio::time::timeout(
-            self.timeout.min(Duration::from_secs(3600)),
-            self.check(request),
-        )
-        .await
-        {
+        match tokio::time::timeout(self.timeout.min(limit), self.check(request)).await {
             Ok(Ok((verdict, toolchain, axioms, used_constants, library_use))) => {
                 receipt.used_constants = used_constants;
                 receipt.library_use = library_use;

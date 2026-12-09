@@ -1299,11 +1299,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
     let environment = Environment::read(workspace)?;
     let foundation = install::profile_for(&environment)?;
     check_environment_files(workspace, &environment, &file_digests(&foundation.files))?;
-    let checker = Checker {
-        workspace: workspace.into(),
-        scratch: std::env::temp_dir(),
-        timeout: std::time::Duration::from_secs(1200),
-    };
+    let checker = crate::ci_checker(workspace);
     let target =
         "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := ∀ n : Nat, n + 0 = n\n";
     let mut request = Request {
