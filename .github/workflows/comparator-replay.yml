@@ -1,0 +1,86 @@
+name: Comparator replay
+on:
+  push:
+    branches: [integration/268-frozen-profiles]
+    paths: [.github/workflows/comparator-replay.yml]
+permissions:
+  actions: read
+  contents: read
+jobs:
+  replay:
+    name: Replay ${{ matrix.case }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 50
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - case: D5E5
+            repository: lean4human/L4H-20261208-181354-D5E5-DDMOGFiveOrMoreCyclesFourAttachmentVerticesMinimumLength
+            run: '48136221182'
+            plan_sha256: 919a4d2c0ac384771ad12f98d075424fe8bf2d1cf12f562253a0c2b3e6be96ab
+          - case: 48EA
+            repository: lean4human/L4H-20261208-155945-48EA-DencilOddEndpointMinimum67To71
+            run: '48202203216'
+            plan_sha256: a7235ec4526c07d48df49ac52a131e6fba88d5d1135eb0b56ca48fbb943f1039
+          - case: F537
+            repository: lean4human/L4H-20261208-225428-F537-NikiforovRankSixSymmetricSignMatrices
+            run: '48189721430'
+            plan_sha256: 277c03c018255779673025474dd69ac82f7357c1f8b6b07bd7c72ef4158df6d1
+    env:
+      SOURCE_REPO: ${{ matrix.repository }}
+      SOURCE_RUN: ${{ matrix.run }}
+      PLAN_SHA256: ${{ matrix.plan_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Build the checker
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc &
+          cleanup_pid=$!
+          checker_status=0
+          cargo build --locked --release --manifest-path sdk/proof-harness/Cargo.toml || checker_status=$?
+          wait "$cleanup_pid"
+          exit "$checker_status"
+      - name: Load the original frozen plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$SOURCE_RUN" --repo "$SOURCE_REPO" --name paper-proof-2-1 --dir "$RUNNER_TEMP/replay"
+          plan="$RUNNER_TEMP/replay/plan.json"
+          printf '%s  %s\n' "$PLAN_SHA256" "$plan" | sha256sum --check -
+          jq -c '{identity, target_digest: .shards[0].target.target_digest, upstream: .shards[0].upstream.revision}' "$plan"
+          sdk/proof-harness/target/release/mathesis-proof-harness paper-foundation \
+            . "$(jq -er .identity.base "$plan")" "$RUNNER_TEMP/proof-image" "$plan"
+      - name: Prepare the pinned offline environment
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          image="$RUNNER_TEMP/proof-image"
+          bash sdk/proof-harness/templates/paper/prepare-environment.sh sdk/proof-harness "$image"
+      - name: Configure the disposable runner for Comparator namespaces
+        run: bash sdk/proof-harness/templates/configure-sandbox.sh
+      - name: Replay the original proof in the offline sandbox
+        run: |
+          mkdir -m 0777 "$RUNNER_TEMP/proof-output"
+          docker run --rm --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined \
+            --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+            --mount "type=bind,source=$RUNNER_TEMP/replay/plan.json,target=/input/plan.json,readonly" \
+            --mount "type=bind,source=$RUNNER_TEMP/proof-output,target=/scratch" \
+            --mount "type=bind,source=$GITHUB_WORKSPACE/sdk/proof-harness/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
+            --env TMPDIR=/scratch mathesis-proof-environment \
+            paper-verify /input/plan.json /opt/lean-workspace /scratch/receipt.json
+      - name: Preserve replay evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: comparator-replay-${{ matrix.case }}
+          path: |
+            ${{ runner.temp }}/replay/plan.json
+            ${{ runner.temp }}/proof-output/receipt.json
+            ${{ runner.temp }}/proof-output/kernel.log
