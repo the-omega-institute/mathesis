@@ -1,5 +1,7 @@
 //! Native Lean Comparator: source compilation stays inside its sandbox;
 //! exported proof terms are compared and replayed by Lean and NanoDa.
+mod timing;
+
 use crate::{Result, Shard};
 use mathesis_verifier::{Environment, Request, Verdict, digest, solution_digest};
 use serde::{Deserialize, Serialize};
@@ -168,7 +170,15 @@ pub(crate) async fn check_project(
         serde_json::to_vec(&configuration).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
-    let mut command = tokio::process::Command::new(bin.join("lake"));
+    // Lake writes its native phase markers to stdout. Keep them visible
+    // before EOF when the supervisor receives stdout through a pipe.
+    let mut command = if Path::new("/usr/bin/stdbuf").is_file() {
+        let mut line_buffered = tokio::process::Command::new("/usr/bin/stdbuf");
+        line_buffered.arg("-oL").arg(bin.join("lake"));
+        line_buffered
+    } else {
+        tokio::process::Command::new(bin.join("lake"))
+    };
     command
         .current_dir(&project)
         .env_clear()
@@ -186,14 +196,17 @@ pub(crate) async fn check_project(
     if let Some(binary) = std::env::var_os("COMPARATOR_BWRAP") {
         command.env("COMPARATOR_BWRAP", binary);
     }
+    let deadline = Duration::from_secs(1200);
+    let mut timing = timing::Timing::new(deadline);
     let mut child = command.spawn().map_err(|e| e.to_string())?;
     let stdout = child.stdout.take().unwrap();
     let stderr = child.stderr.take().unwrap();
     let task = async {
-        let (mut out, err, status) =
-            tokio::try_join!(read_output(stdout), read_output(stderr), async {
-                child.wait().await.map_err(|e| e.to_string())
-            })?;
+        let (mut out, err, status) = tokio::try_join!(
+            timing::read_stdout(stdout, &mut timing),
+            read_output(stderr),
+            async { child.wait().await.map_err(|e| e.to_string()) }
+        )?;
         out.extend(err);
         let report = String::from_utf8(out).map_err(|_| "Comparator output is not UTF-8")?;
         if !status.success() {
@@ -212,9 +225,25 @@ pub(crate) async fn check_project(
         }
         Ok(report)
     };
-    let report = tokio::time::timeout(Duration::from_secs(1200), task)
-        .await
-        .map_err(|_| "Comparator deadline exceeded")??;
+    let result = tokio::time::timeout(deadline, task).await;
+    let outcome = match &result {
+        Ok(Ok(_)) => "accepted",
+        Ok(Err(_)) => "failed",
+        Err(_) => "deadline",
+    };
+    let timing = timing.finish(outcome);
+    eprintln!("Comparator timing {timing}");
+    let report = match result {
+        Ok(result) => result?,
+        Err(_) => {
+            // Reap the supervisor. Bubblewrap also ties its sandbox to its parent.
+            child.kill().await.map_err(|error| error.to_string())?;
+            return Err(format!(
+                "Comparator deadline exceeded
+Comparator timing {timing}"
+            ));
+        }
+    };
     Ok(KernelCheck {
         backend: "lean-lake-comparator.v1".into(),
         sandboxed: true,
