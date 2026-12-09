@@ -63,14 +63,8 @@ fn select_from(context: &Path, lock: &str) -> Result<Option<String>> {
     let Some(entry) = matching.next() else {
         return Ok(None);
     };
-    if matching.next().is_some()
-        || !entry.image.strip_prefix(PACKAGE).is_some_and(|hash| {
-            hash.len() == 64
-                && hash
-                    .bytes()
-                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-        })
-    {
+    let suffix = entry.image.strip_prefix(PACKAGE).map(str::as_bytes);
+    if !super::policy::base_image_pin(matching.next().is_some(), suffix) {
         return Err("invalid or ambiguous published paper base image pin".into());
     }
     Ok(Some(entry.image))

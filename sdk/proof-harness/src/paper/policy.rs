@@ -3,6 +3,52 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg(verus_keep_ghost)]
+verus! {
+pub(crate) open spec fn lower_hex(byte: u8) -> bool {
+    0x30 <= byte <= 0x39 || 0x61 <= byte <= 0x66
+}
+
+pub(crate) open spec fn sha256_bytes(bytes: &[u8]) -> bool {
+    bytes.len() == 64 && forall|i: int| 0 <= i < bytes.len() ==> #[trigger] lower_hex(bytes@[i])
+}
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == sha256_bytes(bytes)))]
+pub(crate) fn hex_digest(bytes: &[u8]) -> bool {
+    if bytes.len() != 64 {
+        return false;
+    }
+    let mut i = 0;
+    #[cfg_attr(verus_keep_ghost, verus_spec(invariant
+        bytes.len() == 64, i <= bytes.len(),
+        forall|j: int| 0 <= j < i ==> #[trigger] lower_hex(bytes@[j]),
+        decreases bytes.len() - i,
+    ))]
+    while i < bytes.len() {
+        let byte = bytes[i];
+        if !((0x30..=0x39).contains(&byte) || (0x61..=0x66).contains(&byte)) {
+            #[cfg(verus_keep_ghost)]
+            proof! { assert(!lower_hex(bytes@[i as int])); }
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+/// Called after matching the environment and stripping the registered package prefix.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (!duplicate && match suffix {
+    Some(bytes) => sha256_bytes(bytes),
+    None => false,
+})))]
+pub(crate) fn base_image_pin(duplicate: bool, suffix: Option<&[u8]>) -> bool {
+    match suffix {
+        Some(bytes) => !duplicate && hex_digest(bytes),
+        None => false,
+    }
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) enum Contribution {
     Empty,

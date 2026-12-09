@@ -230,12 +230,6 @@ pub(crate) fn branch_name(name: &str) -> bool {
         })
 }
 
-fn hex_digest(s: &str) -> bool {
-    s.len() == 64
-        && s.bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
-}
-
 fn source_path(path: &str) -> bool {
     !path.starts_with("lean/")
         && !path.starts_with(".github/")
@@ -307,8 +301,8 @@ impl Target {
         let source = &self.source;
         if !crate::sha(&source.revision)
             || !source_path(&source.path)
-            || !hex_digest(&source.sha256)
-            || !hex_digest(&self.target_digest)
+            || !policy::hex_digest(source.sha256.as_bytes())
+            || !policy::hex_digest(self.target_digest.as_bytes())
             || !crate::reviewed_text(&source.locator)
             || !crate::reviewed_text(&source.prior_credit)
             || source.authors.is_empty()
@@ -329,7 +323,7 @@ impl Target {
         }
         if self.request_alias.as_ref().is_some_and(|alias| {
             alias.request == 0
-                || !hex_digest(&alias.request_source_digest)
+                || !policy::hex_digest(alias.request_source_digest.as_bytes())
                 || alias.target_digest != self.target_digest
         }) {
             return Err("invalid exact shared request alias".into());
