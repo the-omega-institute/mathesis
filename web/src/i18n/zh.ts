@@ -1,5 +1,11 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  'Workspace execution': '工作区执行',
+  'Saved checkpoint': '已保存的检查点',
+  'Authorize 1 workspace round (5 minutes)': '授权执行一轮工作区研究（5 分钟）',
+  'Snapshots preserve only selected files. A workspace run restores this exact snapshot in a fresh private environment and saves selected output before cleanup. Execution permits at most 1 MiB per file and 16 MiB total; larger files remain stored here.':
+    '快照仅保留选定的文件。工作区执行会在全新的私有环境中恢复该确切快照，并在清理前保存选定的输出。执行传输限每个文件 1 MiB、总计 16 MiB；更大的文件仍保存在此处。',
+
   Context: '上下文',
   'Use current question': '使用当前问题版本',
   'Comment on this version': '补充此版本',

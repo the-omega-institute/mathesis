@@ -4,7 +4,7 @@ use mathesis_core::model::{
 };
 use serde_json::{Value, json};
 
-struct Sources(AtomicUsize);
+pub(super) struct Sources(pub(super) AtomicUsize);
 #[async_trait]
 impl mathesis_review::exploration::BibliographicSearch for Sources {
     async fn search(&self, query: &str) -> ReviewResult<Value> {
@@ -257,7 +257,7 @@ async fn two_private_projects_on_one_operator_principal_wait_without_shared_file
             )
             .await
             .unwrap();
-        assert_eq!(r.status, "waiting_isolation");
+        assert_eq!(r.status, "queued");
     }
     while let Some(job) = w.jobs.claim().await.unwrap() {
         w.worker.handle(job).await;

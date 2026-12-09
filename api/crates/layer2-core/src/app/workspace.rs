@@ -37,7 +37,7 @@ pub(super) fn workspace_command_id(actor: &str, scope: &str, key: &str) -> CoreR
         &d[20..32]
     ))
 }
-fn history_budget(h: &WorkspaceHistory) -> CoreResult<()> {
+pub(super) fn history_budget(h: &WorkspaceHistory) -> CoreResult<()> {
     let file_bytes = h
         .artifacts
         .iter()
@@ -238,6 +238,7 @@ impl App {
                 .find(|a| a.id == c.person.as_str() && a.kind == EntrantKind::Agent)
                 .and_then(|a| a.owner.map(|o| o.id));
             let a = WorkspaceArtifact {
+                provenance: None,
                 id: new_uuid(),
                 project: project.into(),
                 request_key: input.request_key.clone(),
@@ -365,6 +366,7 @@ impl App {
                 &input.parent,
             ))?;
             let s = WorkspaceSnapshot {
+                provenance: None,
                 id: new_uuid(),
                 project: project.into(),
                 project_revision: p.revision,
@@ -474,11 +476,12 @@ impl App {
             .iter()
             .find(|s| s.id == input.snapshot)
             .ok_or_else(|| CoreError::invalid("select a committed snapshot in this project"))?;
+        workspace_transfer_bounds(&snapshot.files)?;
         // Persist the admission gap before queue admission; no worker can race an unpinned request.
-        let binding = serde_json::json!({"workspace_contract":1,"snapshot":input.snapshot,"snapshot_digest":snapshot.digest,"snapshot_question_revision":snapshot.question_revision,"status":"waiting_isolation","gap":"A provider environment with verified filesystem isolation for this project and renewable scoped authority is required. The configured operator report workspace is shared and is not admissible for private files."});
+        let binding = serde_json::json!({"workspace_contract":1,"snapshot":input.snapshot,"snapshot_digest":snapshot.digest,"snapshot_question_revision":snapshot.question_revision,"status":"queued"});
         let view = self
             .start_exploration_with_binding(c, project, input.exploration, Some(binding))
             .await?;
-        Ok(WorkspaceExecutionView{run:view,snapshot:input.snapshot,status:"waiting_isolation".into(),prerequisite:"Project-isolated CMA sandbox/workspace, same-principal cross-project filesystem tests, scoped renewable authority and capture/restore readback are required before file admission.".into()})
+        Ok(WorkspaceExecutionView{status:view.workspace.as_ref().map_or_else(||format!("{:?}",view.state).to_lowercase(),|w|w.status.clone()),run:view,snapshot:input.snapshot,prerequisite:"Execution requires fresh owner-delegated CMA provisioning; provider refusals retain the original operation and private snapshot.".into()})
     }
 }

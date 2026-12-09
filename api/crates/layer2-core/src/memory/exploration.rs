@@ -2,6 +2,25 @@ use super::*;
 
 #[async_trait]
 impl ExplorationStore for MemoryStores {
+    async fn claim_workspace_environment(
+        &self,
+        project: &str,
+        run: &str,
+        round: usize,
+        e: &WorkspaceEnvironment,
+    ) -> CoreResult<()> {
+        let mut claims = self.workspace_environments.lock().await;
+        let key = format!("{}:{}", e.owner, e.sandbox);
+        let claim = serde_json::json!({"project":project,"run":run,"round":round,"environment":e});
+        if claims.get(&key).is_some_and(|old| old != &claim) {
+            return Err(CoreError::conflict(
+                "provider environment already belongs to another workspace execution",
+            ));
+        }
+        claims.insert(key, claim);
+        Ok(())
+    }
+
     async fn workspace(&self, project: &str) -> CoreResult<WorkspaceHistory> {
         Ok(self
             .workspaces

@@ -51,6 +51,8 @@ pub struct WorkspaceFile {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct WorkspaceArtifact {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<WorkspaceProvenance>,
     pub id: String,
     pub project: String,
     pub request_key: String,
@@ -88,6 +90,8 @@ pub struct WorkspaceSnapshot {
     pub digest: String,
     pub actor: PersonId,
     pub created_at: DateTime<Utc>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provenance: Option<WorkspaceProvenance>,
 }
 /// A bounded Mongo header references immutable metadata; file bytes reside in GridFS.
 /// Separate from legacy projects: no legacy resource, release or input digest is rewritten.
@@ -196,4 +200,82 @@ pub fn workspace_page<T: Clone>(
         None
     };
     crate::ports::Listing { items, next_before }
+}
+
+/// Private execution receipts. No provider identity is accepted from an API caller.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceEnvironment {
+    pub namespace: String,
+    pub owner: String,
+    pub sandbox: String,
+    pub workspace: String,
+    pub agent: String,
+    pub lifecycle: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceProvenance {
+    pub run: String,
+    pub round: usize,
+    pub authorization_generation: u64,
+    pub source_snapshot: String,
+    pub source_digest: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WorkspaceSelection {
+    pub path: String,
+    pub bytes: u64,
+    pub sha256: String,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceRuntime {
+    pub round: usize,
+    pub namespace: String,
+    pub profile: serde_json::Value,
+    #[serde(default)]
+    pub profile_source: serde_json::Value,
+    pub root: String,
+    pub source_snapshot: String,
+    pub source_digest: String,
+    pub environment: Option<WorkspaceEnvironment>,
+    pub restore_intent: Option<serde_json::Value>,
+    pub restored: bool,
+    #[serde(default)]
+    pub retired: bool,
+    pub capture_intent: Option<serde_json::Value>,
+    pub captured: Vec<WorkspaceFile>,
+    pub checkpoint: Option<String>,
+    pub status: String,
+    pub gap: Option<String>,
+}
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct WorkspaceRuntimeView {
+    pub status: String,
+    pub checkpoint: Option<String>,
+    pub source_snapshot: String,
+    pub gap: Option<String>,
+}
+impl From<&WorkspaceRuntime> for WorkspaceRuntimeView {
+    fn from(r: &WorkspaceRuntime) -> Self {
+        Self {
+            status: r.status.clone(),
+            checkpoint: r.checkpoint.clone(),
+            source_snapshot: r.source_snapshot.clone(),
+            gap: r.gap.clone(),
+        }
+    }
+}
+pub const WORKSPACE_TRANSFER_FILE: u64 = 1024 * 1024;
+pub const WORKSPACE_TRANSFER_TOTAL: u64 = 16 * 1024 * 1024;
+pub fn workspace_transfer_bounds(files: &[WorkspaceFile]) -> crate::CoreResult<()> {
+    if files.len() > 100
+        || files
+            .iter()
+            .any(|f| !workspace_path(&f.path) || f.blob.bytes > WORKSPACE_TRANSFER_FILE)
+        || files.iter().map(|f| f.blob.bytes).sum::<u64>() > WORKSPACE_TRANSFER_TOTAL
+    {
+        return Err(crate::CoreError::invalid(
+            "CMA execution selects at most 100 files, 1 MiB per file and 16 MiB total; larger files remain privately stored",
+        ));
+    }
+    Ok(())
 }

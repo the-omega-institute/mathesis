@@ -377,7 +377,8 @@ async fn live_same_principal_two_sandbox_selected_file_probe() {
             .await
             .unwrap();
         assert_eq!(
-            detail["workspace_id"], workspace,
+            resources::agent_lineage(&detail).unwrap().0,
+            workspace,
             "agent lineage must match the admitted owned workspace"
         );
         let i = CaptureIntent {

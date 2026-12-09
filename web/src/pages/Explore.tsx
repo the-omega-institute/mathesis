@@ -286,7 +286,14 @@ export function ProjectPage({ id }: { id: string }) {
               project.reload();
             }}
           />
-          <WorkspacePanel project={project.value} person={person.id} />
+          <WorkspacePanel
+            project={project.value}
+            person={person.id}
+            onRun={() => {
+              runs.reload();
+              project.reload();
+            }}
+          />
           <section className="research-section">
             <h2>{t('Exploration history')}</h2>
             <button
@@ -793,6 +800,19 @@ function Run({
         {t('research rounds')}
       </p>
       {r.reason ? <p role="status">{t(r.reason)}</p> : null}
+      {r.workspace ? (
+        <div role="status">
+          <p>
+            {t('Workspace execution')}: {t(r.workspace.status)}
+          </p>
+          {r.workspace.checkpoint ? (
+            <p>
+              {t('Saved checkpoint')}: {r.workspace.checkpoint}
+            </p>
+          ) : null}
+          {r.workspace.gap ? <p>{r.workspace.gap}</p> : null}
+        </div>
+      ) : null}
       {r.rounds.map((round, i) => (
         <section key={i}>
           <h4>

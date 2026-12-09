@@ -14,6 +14,7 @@ mod collected_explanations;
 mod error_reports;
 mod explanations;
 mod exploration;
+mod exploration_workspace;
 mod feedback;
 mod knowledge;
 mod knowledge_mapping;

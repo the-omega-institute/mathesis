@@ -713,6 +713,14 @@ impl ArchiveRegistry for UnavailableArchiveRegistry {
 /// Independent projects/runs/releases; none requires a Submission record.
 #[async_trait]
 pub trait ExplorationStore: Send + Sync {
+    /// Permanently reserve each provider sandbox for one Mathesis run/round.
+    async fn claim_workspace_environment(
+        &self,
+        project: &str,
+        run: &str,
+        round: usize,
+        environment: &crate::model::WorkspaceEnvironment,
+    ) -> CoreResult<()>;
     async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
         Ok(self.workspace(project).await?.artifacts.len())
     }

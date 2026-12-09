@@ -220,7 +220,7 @@ async fn workspace_file_versions_exact_snapshots_and_owner_only_waiting_admissio
         .request_workspace_execution(&owner, &p.id, run.clone())
         .await
         .unwrap();
-    assert_eq!(v.status, "waiting_isolation");
+    assert_eq!(v.status, "queued");
     assert_eq!(
         v.run.id,
         w.app
@@ -253,6 +253,7 @@ async fn workspace_history_exceeds_legacy_inline_limit_and_context_is_bounded_wi
         let previous = h.revision;
         h.revision += 1;
         h.artifacts.push(WorkspaceArtifact {
+            provenance: None,
             id: format!("artifact-{n:05}"),
             project: p.id.clone(),
             request_key: format!("history-key-{n:05}"),
@@ -307,5 +308,67 @@ async fn workspace_history_exceeds_legacy_inline_limit_and_context_is_bounded_wi
         ExplorationStore::save_workspace(w.stores.as_ref(), &h, stale.revision)
             .await
             .is_err()
+    );
+}
+
+#[tokio::test]
+async fn stored_large_files_are_not_silently_admitted_to_bounded_cma_transfer() {
+    let w = World::new().await;
+    let owner = w.person("large-workspace-owner", &[]).await;
+    let p = w
+        .app
+        .new_research_project(&owner, create("large-workspace-project"))
+        .await
+        .unwrap();
+    let a = w
+        .app
+        .contribute_workspace(
+            &owner,
+            &p.id,
+            file("large-file-contribution", 0, &vec![7; 30 * 1024 * 1024]),
+        )
+        .await
+        .unwrap();
+    let snapshot = w
+        .app
+        .commit_workspace_snapshot(
+            &owner,
+            &p.id,
+            NewWorkspaceSnapshot {
+                request_key: "large-file-snapshot".into(),
+                project_revision: p.revision,
+                artifacts: vec![a.id],
+                parent: None,
+            },
+        )
+        .await
+        .unwrap();
+    assert_eq!(snapshot.files[0].blob.bytes, 30 * 1024 * 1024);
+    let error = w
+        .app
+        .request_workspace_execution(
+            &owner,
+            &p.id,
+            NewWorkspaceExecution {
+                snapshot: snapshot.id,
+                exploration: NewExplorationRun {
+                    revision: p.revision,
+                    request_key: "large-file-execution".into(),
+                    rounds: 1,
+                    minutes: 5,
+                    processing_request: AI_PROCESSING_REQUEST_VERSION.into(),
+                },
+            },
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(error,CoreError::Invalid(ref message) if message.contains("1 MiB per file")));
+    assert!(w.stores.take_job().await.is_none());
+    assert!(
+        !w.app
+            .research_project(&owner, &p.id)
+            .await
+            .unwrap()
+            .processing_allowed
     );
 }

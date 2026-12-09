@@ -1,6 +1,139 @@
 # Research services delivery and integration
 
-## Runtime continuation, 2026-12-09
+
+## Second terminal runtime implementation, 2026-12-09
+
+The private file execution path is now wired through the real leased application
+worker. This candidate remains uncommitted and undeployed for caller consolidation.
+The first terminal's storage/API/web/SDK implementation and its historical evidence
+below are preserved. Live CMA isolation/capture/restore acceptance is **gated**, not
+claimed as a pass.
+
+- The owner-only existing workspace-run command admits an exact committed snapshot.
+  The worker uses `POST /api/v1/agents` without selecting an existing sandbox or
+  workspace, pins the original creation body/key and credential namespace, reads
+  its lifecycle, and checks Agent → Workspace → Sandbox lineage. An immutable
+  owner/sandbox claim prevents another project/run/round from admitting that
+  environment, including after a credential namespace changes. Arbitrary provider
+  agent ids are not an API authority.
+- The worker materializes only the selected known bytes under its generated root,
+  with size/hash readback before research input. Explicit ancestor directories
+  and unknown file writes are read back before replay. It persists restore and
+  capture intents separately from the original CMA response state. Unknown
+  creation/turn recovery retains the original key/body/namespace; no replacement
+  environment or second paid turn is admitted on uncertainty.
+- A terminal response selects a bounded output manifest. The production CaptureStore
+  verifies each selected file while the agent still exists, saves bytes in GridFS,
+  and commits private immutable artifacts plus a complete snapshot. Each artifact
+  and snapshot carries run, round, authorization generation and exact source
+  snapshot/digest provenance; original file creators and rights survive. New
+  generated files begin as reference-only for publication rights. Partial capture
+  retains its admitted receipts and the previous checkpoint, and cleans up the
+  owned environment. Domain checks reject a partial or foreign checkpoint pointer.
+- Completed snapshots restore in the next fresh admitted environment. A confirmed
+  environment loss during a later capture records a partial result; the next
+  authorized round restores the last successful checkpoint. An unresolved
+  in-flight result is never silently replaced. These are selected-file checkpoints,
+  not hidden conversation, process-memory or full-machine restoration.
+- Every transition checks the current run/round/deadline and job lease. Revocation
+  prevents new input, capture promotion and research continuation while allowing
+  cleanup under the original identity. Agent cleanup precedes retirement of the
+  freshly created sandbox; retirement is read back and pending cleanup retains
+  the same durable job/handles. Report/referee/advice/letter paths keep their
+  default no-file hooks and original persisted identities.
+- Transfer admission explicitly allows at most 100 files, 1 MiB per file and
+  16 MiB total. Storage still allows 30 MiB files and 64 MiB snapshots; the new
+  regression stores a 30 MiB file and rejects its execution before any job/payment
+  authorization. Large private storage is not advertised as transferable.
+- HTTP transport reuses trusted operator custody. Refresh rotation preserves a
+  stored delegation generation; reauthorization changes it. Mounted token changes
+  stop uncertain operations instead of replaying them with replacement authority.
+  Legacy delegated slots without generation metadata need renewed owner
+  authorization for this new file path; ordinary report execution is unchanged.
+  No credential enters a project, prompt, public view or model result.
+- REST, web, CLI and MCP use the same domain command. The web adds an explicit
+  one-round/five-minute snapshot authorization and retains the exact retry body.
+  Run projections show waiting/running/captured/partial/failed state, checkpoint
+  identity and a sanitized gap, without provider identifiers. Saving stays private
+  and does not authorize paid execution or publication.
+
+The final source check consumed CMA commit
+`6b1ec7c596199959036c0c611e40332461025bb1` and the actual Agent Manager schema.
+Current Agent detail uses nested `workspace.id` and `sandbox.id`; the adapter
+accepts legacy flat ids only when they do not contradict those contexts.
+Published profile revision fields (`thinking_effort`, `permission_level`, skill
+source) are mapped to inline lifecycle fields (`reasoning_effort`,
+`permission_mode`, inline skills), retaining the source pin. A published
+`isolated_agent: true` setting cannot be represented by this inline interface and
+is explicitly refused, rather than silently dropped.
+
+The exact owner recovery interface was inspected in NyxID source (HEAD readback
+`c58b9d33d127001638e47d7d2677a96531bfd2eb`):
+`GET /api/v1/assistant/nyxagent/sandboxes/{local-reservation-id}` and
+`POST .../{id}/commands` with `generation` / `recover_creation`. The management
+handler requires a first-party human; recovery is fenced to the original
+creation identity. The CMA source also exposes an owner-authorized creation
+outcome lookup, whose identity includes deployment, wire digest and original key;
+those underlying November-19 request facts are not supplied here.
+
+Only the exact reservation readback was attempted. At `2026-12-09T15:31:30Z`,
+GET for `7945180e-ce8c-4b03-abf8-2a2975e81301` returned HTTP 403 Cloudflare error
+1010, `browser_signature_banned`, `owner_action_required: true`, ray
+`a6750ea13aee4d5f`, explicitly instructing no retry. No new creation, recovery
+command, cancellation, reset or retirement was sent. The known rejected probe
+`mathesis-workspace-runtime-isolation-probe-20261209-1` was not resubmitted.
+The held reservation remains preserved: age is not absence or retirement proof.
+
+This terminal supplied no `WISHPOOL_*`/CMA operator configuration. The personal
+NyxID CLI connection is not asserted to be the production Mathesis operator.
+The remaining live prerequisite is a working first-party owner recovery/readback
+path (including resolution of the observed access-layer denial), authoritative
+original-request absence or actual sandbox-retirement evidence for the held
+allocation, and the intended HTTP operator credential/delegation namespace for
+the bounded acceptance run. This is not evidence of platform-wide Agent API
+unavailability. No live file execution, capture, restore or same-principal
+cross-project isolation pass is fabricated.
+
+Final candidate checks completed at approximately 2026-12-09 16:07 UTC
+(2026-12-10 Singapore time). All Rust execution reused
+`/private/tmp/mathesis-workspace-runtime-target`, with debug information disabled,
+incremental compilation disabled and one build job. Cargo locking was respected;
+API tests used two test threads. Measured system memory free remained about
+45–51 percent during validation. No unrelated process was killed.
+
+| Check executed in this terminal | Final result |
+| --- | --- |
+| API `cargo fmt --all --check`; strict all-target/all-feature Clippy | Passed |
+| API `cargo test --workspace -j 1 --quiet -- --test-threads=2`, `WISHPOOL_TEST_MONGODB_URI=mongodb://127.0.0.1:27017`, `WISHPOOL_TEST_TEX_BIN=/Library/TeX/texbin` | **796 passed, 0 failed, 8 ignored**. Includes eight new leased-worker runtime tests, the real Mongo restart/restore test, source-shaped profile/lineage mapping, credential-generation custody and the 30 MiB negative transfer admission. The ignored real-CMA/prepared-Lean checks are not claimed as passes |
+| API `cargo deny check` | Passed; existing duplicate-version warnings |
+| Contribution SDK format, strict all-target/all-feature Clippy and workspace tests | Passed; **5 passed, 0 failed, 0 ignored** |
+| Web `npm ci`, format, lint, types, tests with two workers, production build, showcase build and high-severity audit threshold | Passed; **781 passed, 0 failed, 1 skipped**. Audit retains nine moderate findings and no high-severity failure |
+| OpenAPI JSON and local references; whitespace; redacted changed/new-file gitleaks scan | Passed; **348 local references** validated; no secret detected |
+| Actual owner reservation readback | HTTP 403 / Cloudflare 1010; original held creation remains unresolved and untouched |
+| Actual fresh CMA file execution/capture/restore/isolation | **Gated, not performed**; zero new live environments and zero live research/test turns in this terminal |
+| Image builds and kubeconform | Not run: Docker and kubeconform executables unavailable here. No infrastructure or shared CI settings changed |
+
+The runtime tests are stateful provider protocol fixtures plus real local
+MongoDB, not live CMA receipts. They exercise unknown create/directory/file/turn
+outcomes, capture checksum failure, lost lease, revocation, credential replacement,
+foreign agent/run/snapshot binding, selected-file quotas, two Mathesis owners on
+one operator, checkpoint restoration and confirmed environment loss. A forged or
+partial checkpoint is rejected before promotion. Ordinary report exploration and
+referee/advice/letter cleanup regressions pass in the full suite.
+
+Caller-owned independent review, Git/PR lifecycle, deployment and live acceptance
+remain outside this terminal's allowed effects. No prior worker logs/results or
+caller transcript were opened; only the expressly permitted saved probe intent
+was read. No agents were spawned. The separate preprint-core worktree and archive
+DOI features were not edited. Temporary source/probe reads and reproducible web
+build outputs were removed after verification; cleanup reclaimed 19709952
+allocated bytes across two passes. The shared 2.6 GiB Cargo target and required
+dependencies remain intact; isolated runtime-test databases were dropped.
+
+The sections below are historical handoff records. Their remaining-work lists
+are superseded by this terminal's implementation and explicitly gated evidence.
+
+## First terminal storage continuation, 2026-12-09
 
 This implementation adds the private storage and contribution slice on the existing
 `codex/research-workspaces` branch. It is **not a claim that D1–D4 live workspace

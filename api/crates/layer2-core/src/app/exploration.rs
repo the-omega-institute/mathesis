@@ -378,7 +378,7 @@ impl App {
             .ok_or_else(|| CoreError::not_found("media", resource))?;
         Ok((media, bytes))
     }
-    async fn save_exploration(&self, r: &mut ExplorationRun) -> CoreResult<()> {
+    pub(super) async fn save_exploration(&self, r: &mut ExplorationRun) -> CoreResult<()> {
         if serde_json::to_vec(r)
             .map_err(|_| CoreError::invalid("invalid exploration state"))?
             .len()
@@ -428,13 +428,25 @@ impl App {
             .run_request(id, &input.request_key)
             .await?
         {
-            if binding
-                .as_ref()
-                .is_some_and(|b| r.provider_binding.as_ref() != Some(b))
-                || (binding.is_none()
-                    && r.provider_binding
-                        .as_ref()
-                        .is_some_and(|b| b["workspace_contract"] == 1))
+            if binding.as_ref().is_some_and(|b| {
+                if b["workspace_contract"] == 1 {
+                    r.provider_binding.as_ref().is_none_or(|old| {
+                        [
+                            "workspace_contract",
+                            "snapshot",
+                            "snapshot_digest",
+                            "snapshot_question_revision",
+                        ]
+                        .iter()
+                        .any(|key| old[*key] != b[*key])
+                    })
+                } else {
+                    r.provider_binding.as_ref() != Some(b)
+                }
+            }) || (binding.is_none()
+                && r.provider_binding
+                    .as_ref()
+                    .is_some_and(|b| b["workspace_contract"] == 1))
                 || r.input.project_revision != input.revision
                 || r.max_rounds != input.rounds
                 || (r.deadline - r.created_at).num_minutes() != i64::from(input.minutes)
@@ -606,6 +618,8 @@ impl App {
             progress: serde_json::Value::Null,
             provider_binding: binding,
             provider_history: vec![],
+            workspace_runtime: None,
+            workspace_history: vec![],
             created_at: now,
             updated_at: now,
         };
@@ -809,6 +823,9 @@ impl App {
         round.completed_at = Some(self.ports.clock.now());
         r.rounds.push(round);
         r.provider_history.push(std::mem::take(&mut r.progress));
+        if let Some(runtime) = r.workspace_runtime.take() {
+            r.workspace_history.push(runtime);
+        }
         let budget_remains = r.rounds.len() < r.max_rounds as usize;
         let more = budget_remains && r.deadline > self.ports.clock.now();
         r.state = if more {

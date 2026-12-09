@@ -201,3 +201,16 @@ funded; local elaboration and proof verification carry no CMA payer.
   Formalization advice identifies an exact bounded `target_statement` and
   `source_location`; probes use that substatement, not the whole source excerpt.
   Whole-manuscript scopes cannot become public proposition targets.
+
+
+Private project workspace runs opt into fresh inline lifecycle provisioning;
+they never materialize files in the configured shared report workspace. Layer 2
+binds the exact snapshot, authorization generation and owner/sandbox claim;
+the leased worker restores selected size/hash-checked bytes before research
+input and captures selected output before agent cleanup. Complete checkpoints
+and partial/gap outcomes remain distinct. Transfers are at most 100 files,
+1 MiB per file and 16 MiB total, independently of larger private storage quotas.
+Unknown writes retain their original body, key and credential namespace; revoked
+authority cannot promote a new checkpoint. Cleanup retires only the environment
+this run freshly created, with readback under the original authority. Default
+report/referee/advice/letter hooks perform no file or sandbox-retirement calls.

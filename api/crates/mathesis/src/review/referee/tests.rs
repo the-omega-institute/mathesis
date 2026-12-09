@@ -6379,3 +6379,6 @@ async fn methodology_submissions_receive_non_binding_instructions_in_the_initial
 }
 
 mod exploration_lifecycle;
+
+#[path = "tests/workspace_runtime.rs"]
+mod workspace_runtime;

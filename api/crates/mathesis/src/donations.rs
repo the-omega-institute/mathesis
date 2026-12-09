@@ -71,6 +71,9 @@ impl TokenCipher {
 /// Sealed refresh tokens by donor.
 #[async_trait]
 pub trait DonorTokens: Send + Sync {
+    async fn generation(&self, _donor: &PersonId) -> CoreResult<Option<String>> {
+        Ok(None)
+    }
     async fn put(&self, donor: &PersonId, sealed: &str) -> CoreResult<()>;
     async fn get(&self, donor: &PersonId) -> CoreResult<Option<String>>;
     async fn delete(&self, donor: &PersonId) -> CoreResult<()>;
@@ -78,24 +81,30 @@ pub trait DonorTokens: Send + Sync {
 }
 
 #[derive(Default)]
-pub struct MemoryDonorTokens(Mutex<HashMap<PersonId, String>>);
+pub struct MemoryDonorTokens(Mutex<HashMap<PersonId, (String, String)>>);
 
 #[async_trait]
 impl DonorTokens for MemoryDonorTokens {
+    async fn generation(&self, donor: &PersonId) -> CoreResult<Option<String>> {
+        Ok(self.0.lock().await.get(donor).map(|v| v.1.clone()))
+    }
     async fn rotate(&self, donor: &PersonId, expected: &str, sealed: &str) -> CoreResult<()> {
         let mut tokens = self.0.lock().await;
-        if tokens.get(donor).map(String::as_str) != Some(expected) {
+        if tokens.get(donor).map(|v| v.0.as_str()) != Some(expected) {
             return Err(CoreError::Unauthenticated);
         }
-        tokens.insert(donor.clone(), sealed.into());
+        tokens.get_mut(donor).unwrap().0 = sealed.into();
         Ok(())
     }
     async fn put(&self, donor: &PersonId, sealed: &str) -> CoreResult<()> {
-        self.0.lock().await.insert(donor.clone(), sealed.to_owned());
+        self.0.lock().await.insert(
+            donor.clone(),
+            (sealed.to_owned(), mathesis_core::ids::new_uuid()),
+        );
         Ok(())
     }
     async fn get(&self, donor: &PersonId) -> CoreResult<Option<String>> {
-        Ok(self.0.lock().await.get(donor).cloned())
+        Ok(self.0.lock().await.get(donor).map(|v| v.0.clone()))
     }
     async fn delete(&self, donor: &PersonId) -> CoreResult<()> {
         self.0.lock().await.remove(donor);
@@ -107,6 +116,14 @@ const DONOR_TOKENS: &str = "donor_tokens";
 
 #[async_trait]
 impl DonorTokens for MongoStore {
+    async fn generation(&self, donor: &PersonId) -> CoreResult<Option<String>> {
+        Ok(self
+            .raw(DONOR_TOKENS)
+            .find_one(doc! {"_id":donor.as_str()})
+            .await
+            .map_err(unavailable)?
+            .and_then(|d| d.get_str("generation").ok().map(str::to_owned)))
+    }
     async fn rotate(&self, donor: &PersonId, expected: &str, sealed: &str) -> CoreResult<()> {
         let result = self
             .raw(DONOR_TOKENS)
@@ -125,7 +142,7 @@ impl DonorTokens for MongoStore {
         self.raw(DONOR_TOKENS)
             .replace_one(
                 doc! { "_id": donor.as_str() },
-                doc! { "_id": donor.as_str(), "sealed": sealed },
+                doc! { "_id": donor.as_str(), "sealed": sealed,"generation":mathesis_core::ids::new_uuid() },
             )
             .upsert(true)
             .await
@@ -261,5 +278,26 @@ mod tests {
         assert!(valid_model("claude-opus-5-5"));
         assert!(!valid_model("x"));
         assert!(!valid_model("rm -rf"));
+    }
+    #[tokio::test]
+    async fn credential_refresh_keeps_generation_and_reauthorization_changes_it() {
+        let tokens = MemoryDonorTokens::default();
+        let account = PersonId("workspace-custody-fixture".into());
+        let a = crate::auth::random_token();
+        let b = crate::auth::random_token();
+        tokens.put(&account, &a).await.unwrap();
+        let generation = tokens.generation(&account).await.unwrap().unwrap();
+        tokens.rotate(&account, &a, &b).await.unwrap();
+        assert_eq!(
+            tokens.generation(&account).await.unwrap().as_deref(),
+            Some(generation.as_str())
+        );
+        tokens.put(&account, &a).await.unwrap();
+        assert_ne!(
+            tokens.generation(&account).await.unwrap().unwrap(),
+            generation
+        );
+        tokens.delete(&account).await.unwrap();
+        assert!(tokens.generation(&account).await.unwrap().is_none());
     }
 }

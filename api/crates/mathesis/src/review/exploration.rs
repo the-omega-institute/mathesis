@@ -15,18 +15,19 @@ use mathesis_review::{
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 
-struct ExplorationStore {
-    app: Arc<App>,
-    jobs: Arc<dyn JobLease>,
-    job: LeasedJob,
-    caller: Caller,
-    run: String,
-    round: usize,
-    key: String,
-    loaded: tokio::sync::Mutex<Value>,
+pub(super) struct ExplorationStore {
+    pub(super) app: Arc<App>,
+    pub(super) jobs: Arc<dyn JobLease>,
+    pub(super) job: LeasedJob,
+    pub(super) caller: Caller,
+    pub(super) run: String,
+    pub(super) round: usize,
+    pub(super) key: String,
+    pub(super) workspace: bool,
+    pub(super) loaded: tokio::sync::Mutex<Value>,
 }
 impl ExplorationStore {
-    async fn read(&self) -> ReviewResult<(ResearchProject, ExplorationRun)> {
+    pub(super) async fn read(&self) -> ReviewResult<(ResearchProject, ExplorationRun)> {
         if !self
             .jobs
             .renew(&self.job)
@@ -48,6 +49,42 @@ impl RunStore for ExplorationStore {
     }
     fn retain_pending(&self) -> bool {
         true
+    }
+    fn fresh_environment(&self) -> bool {
+        self.workspace
+    }
+    async fn before_input(
+        &self,
+        client: &Client,
+        state: &mathesis_review::cma::RunState,
+    ) -> ReviewResult<()> {
+        if self.workspace {
+            self.restore(client, state).await
+        } else {
+            Ok(())
+        }
+    }
+    async fn after_cleanup(
+        &self,
+        client: &Client,
+        state: &mathesis_review::cma::RunState,
+    ) -> ReviewResult<()> {
+        if self.workspace {
+            self.retire(client, state).await
+        } else {
+            Ok(())
+        }
+    }
+    async fn before_cleanup(
+        &self,
+        client: &Client,
+        state: &mathesis_review::cma::RunState,
+    ) -> ReviewResult<()> {
+        if self.workspace {
+            self.capture(client, state).await
+        } else {
+            Ok(())
+        }
     }
     async fn active(&self) -> ReviewResult<bool> {
         let (p, r) = self.read().await?;
@@ -99,17 +136,12 @@ impl Worker {
                 run.input_digest,
                 run.rounds.len()
             ),
+            workspace: run
+                .provider_binding
+                .as_ref()
+                .is_some_and(|b| b["workspace_contract"] == 1),
             loaded: tokio::sync::Mutex::new(Value::Null),
         };
-        if run
-            .provider_binding
-            .as_ref()
-            .is_some_and(|b| b["workspace_contract"] == 1)
-        {
-            self.ensure_lease(job).await?;
-            self.app.pause_exploration(&self.reviewer,id,"Workspace files are saved privately. Execution is waiting for a project-isolated CMA environment, renewable scoped authority and verified capture/restore capability. The shared operator report workspace is not admitted for private files.").await?;
-            return Ok(false);
-        }
         let authorized = exploration_authorized(&project, &run, chrono::Utc::now());
         if !authorized && run.progress.is_null() {
             if run.state == ExplorationState::Queued || run.state == ExplorationState::Running {
@@ -127,22 +159,100 @@ impl Worker {
                 ))
             };
         };
-        if run.provider_binding.is_none() {
-            self.app.bind_exploration_provider(&self.reviewer,id,json!({"workspace":configured.workspace,"profile":configured.profile,"payer":"operator","authorization":"bounded_exploration"})).await?;
-            run = self.app.exploration_execution(&self.reviewer, id).await?.1;
-        }
-        let binding = run
-            .provider_binding
-            .as_ref()
-            .ok_or_else(|| Failure::Permanent("missing exploration carrier pin".into()))?;
-        let client = Client {
-            transport: configured.transport.clone(),
-            workspace: binding["workspace"]
-                .as_str()
-                .ok_or_else(|| Failure::Permanent("invalid exploration carrier pin".into()))?
-                .into(),
-            profile: binding.get("profile").filter(|v| !v.is_null()).cloned(),
-            poll: configured.poll,
+        let client = if store.workspace {
+            let namespace = match configured.transport.namespace().await {
+                Ok(namespace) => namespace,
+                Err(error) => {
+                    self.app.pause_exploration(&self.reviewer,id,&format!("Workspace execution waits for trusted credential custody: {error}. Private files remain saved.")).await?;
+                    return Ok(false);
+                }
+            };
+            if let Some(w) = &run.workspace_runtime
+                && w.namespace != namespace
+            {
+                if authorized {
+                    let mut waiting = w.clone();
+                    waiting.status = "waiting".into();
+                    waiting.gap=Some("The original provider credential namespace is required. No uncertain creation, turn or file write was replayed under replacement authority.".into());
+                    store
+                        .update_runtime(w, waiting)
+                        .await
+                        .map_err(model_failure)?;
+                    self.app.pause_exploration(&self.reviewer,id,"Workspace execution waits for its original provider credential namespace. Operation identities and private snapshots are retained.").await?;
+                    return Ok(false);
+                }
+                return Err(Failure::Transient(
+                    "Workspace cleanup waits for its original credential namespace".into(),
+                ));
+            }
+            let profile = if let Some(w) = &run.workspace_runtime {
+                w.profile.clone()
+            } else {
+                let pin = configured.profile.as_ref().ok_or_else(|| {
+                    Failure::Permanent("workspace execution requires an agent profile".into())
+                })?;
+                match mathesis_review::cma::resources::inline_agent_profile(
+                    configured.transport.as_ref(),
+                    pin,
+                )
+                .await
+                {
+                    Ok(profile) => profile,
+                    Err(error) => {
+                        self.app
+                            .pause_exploration(
+                                &self.reviewer,
+                                id,
+                                &format!("Workspace profile preparation waits: {error}"),
+                            )
+                            .await?;
+                        return Ok(false);
+                    }
+                }
+            };
+            self.ensure_lease(job).await?;
+            if authorized {
+                self.app
+                    .prepare_workspace_runtime(
+                        &self.reviewer,
+                        id,
+                        store.round,
+                        &namespace,
+                        profile.clone(),
+                        run.workspace_runtime.as_ref().map_or_else(
+                            || configured.profile.clone().unwrap_or(Value::Null),
+                            |w| w.profile_source.clone(),
+                        ),
+                    )
+                    .await?;
+            }
+            Client {
+                transport: Arc::new(mathesis_review::cma::FencedTransport {
+                    inner: configured.transport.clone(),
+                    namespace,
+                }),
+                workspace: String::new(),
+                profile: Some(profile),
+                poll: configured.poll,
+            }
+        } else {
+            if run.provider_binding.is_none() {
+                self.app.bind_exploration_provider(&self.reviewer,id,json!({"workspace":configured.workspace,"profile":configured.profile,"payer":"operator","authorization":"bounded_exploration"})).await?;
+                run = self.app.exploration_execution(&self.reviewer, id).await?.1;
+            }
+            let binding = run
+                .provider_binding
+                .as_ref()
+                .ok_or_else(|| Failure::Permanent("missing exploration carrier pin".into()))?;
+            Client {
+                transport: configured.transport.clone(),
+                workspace: binding["workspace"]
+                    .as_str()
+                    .ok_or_else(|| Failure::Permanent("invalid exploration carrier pin".into()))?
+                    .into(),
+                profile: binding.get("profile").filter(|v| !v.is_null()).cloned(),
+                poll: configured.poll,
+            }
         };
         if !authorized {
             client.cancel(&store).await.map_err(model_failure)?;
@@ -221,7 +331,7 @@ impl Worker {
                 .await?;
             run = self.app.exploration_execution(&self.reviewer, id).await?.1;
         }
-        if run.progress.is_null() {
+        if run.progress.is_null() && !store.workspace {
             client.preflight().await.map_err(model_failure)?;
         }
         let evidence = serde_json::to_value(&run.evidence)
@@ -230,24 +340,68 @@ impl Worker {
             .map_err(|_| Failure::Permanent("invalid exploration snapshot".into()))?;
         let previous = serde_json::to_value(&run.rounds)
             .map_err(|_| Failure::Permanent("invalid exploration history".into()))?;
-        let prompt = mathesis_review::exploration::prompt(
+        let mut prompt = mathesis_review::exploration::prompt(
             &input,
             &evidence,
             &previous,
             run.rounds.len() + 1,
         );
+        if store.workspace {
+            let w = store.runtime().await.map_err(model_failure)?;
+            prompt.push_str(&format!("\nWORKSPACE EXECUTION: Only the exact selected files have been restored under relative directory {} in this private environment. Use these files for this research turn. Do not read unrelated paths, credentials, service configuration, or other projects. Save useful output only under this directory. Do not create repositories or publish. Add one field workspace_files to the required JSON object: an array of {{path (relative to this directory), bytes (exact length), sha256 (lowercase SHA-256)}} selecting the complete checkpoint file tree, including any input files you want retained. At most 100 files, 1 MiB each, 16 MiB total. A manifest alone does not save bytes; Mathesis independently reads them before cleanup. Hidden conversation/process memory is not restorable.\n",w.root));
+        }
         let remaining = (run.deadline - chrono::Utc::now()).num_seconds().max(1) as u64;
-        let answer = client
+        let answer = match client
             .answer(&store, prompt, Duration::from_secs(remaining.min(3600)))
             .await
-            .map_err(model_failure)?;
+        {
+            Ok(answer) => answer,
+            Err(error) => {
+                if store.workspace
+                    && !matches!(error, ReviewError::PersistenceFence)
+                    && store.active().await.unwrap_or(false)
+                {
+                    let previous = store.runtime().await.map_err(model_failure)?;
+                    let mut next = previous.clone();
+                    let waiting = matches!(
+                        error,
+                        ReviewError::Transport(_)
+                            | ReviewError::Provider {
+                                status: 429 | 500..=599,
+                                ..
+                            }
+                    );
+                    next.status = if waiting { "waiting" } else { "failed" }.into();
+                    next.gap = Some(format!("Workspace provider operation retained: {error}"));
+                    store
+                        .update_runtime(&previous, next)
+                        .await
+                        .map_err(model_failure)?;
+                    if !waiting {
+                        self.app.pause_exploration(&self.reviewer,id,"Workspace execution could not complete under its original provider authority. Saved snapshots and operation receipts are retained.").await?;
+                        return Ok(false);
+                    }
+                }
+                return Err(model_failure(error));
+            }
+        };
         self.ensure_lease(job).await?;
         if answer.len() > 100_000 {
             self.app.pause_exploration(&self.reviewer,id,"The research response exceeded its limit. Start a new run with a narrower goal.").await?;
             return Ok(false);
         }
+        let parsed_answer = if store.workspace {
+            let mut value: Value = serde_json::from_str(&answer)
+                .map_err(|_| Failure::Permanent("invalid workspace research response".into()))?;
+            if let Some(object) = value.as_object_mut() {
+                object.remove("workspace_files");
+            }
+            value.to_string()
+        } else {
+            answer.clone()
+        };
         let round = match mathesis_review::referee_prompts::parse_answer::<ExplorationRound>(
-            &answer,
+            &parsed_answer,
         ) {
             Ok(round) => round,
             Err(_) => {

@@ -8,6 +8,29 @@ const MAX_WIRE: usize = 12_000_000;
 
 #[async_trait]
 pub trait Transport: Send + Sync {
+    /// A trusted transport namespace; never a model/project-supplied credential.
+    /// File execution refuses transports that cannot fence credential replacement.
+    async fn namespace(&self) -> ReviewResult<String> {
+        Err(invalid(
+            "workspace transport needs a stable credential namespace",
+        ))
+    }
+    async fn request_in_namespace(
+        &self,
+        namespace: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        key: Option<&str>,
+    ) -> ReviewResult<TransportReply> {
+        if self.namespace().await? != namespace {
+            return Err(crate::ReviewError::Transport(
+                "original CMA credential namespace required; operation retained".into(),
+            ));
+        }
+        self.request(method, path, body, key).await
+    }
+
     async fn request(
         &self,
         method: &str,
@@ -80,6 +103,25 @@ fn check(status: u16, text: &str) -> ReviewResult<()> {
 
 #[async_trait]
 pub trait TokenSource: Send + Sync {
+    async fn token_in_namespace(&self, expected: &str) -> ReviewResult<String> {
+        if self.namespace().await? != expected {
+            return Err(invalid("credential namespace changed"));
+        }
+        let token = self.token().await?;
+        if self.namespace().await? != expected {
+            return Err(invalid("credential namespace changed"));
+        }
+        Ok(token)
+    }
+    /// Conservative fallback: a changed mounted token cannot replay an unknown write.
+    async fn namespace(&self) -> ReviewResult<String> {
+        use sha2::{Digest, Sha256};
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(self.token().await?.trim().as_bytes())
+        ))
+    }
+
     async fn token(&self) -> ReviewResult<String>;
 }
 pub struct HttpTransport {
@@ -88,6 +130,49 @@ pub struct HttpTransport {
 }
 #[async_trait]
 impl Transport for HttpTransport {
+    async fn request_in_namespace(
+        &self,
+        expected: &str,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        key: Option<&str>,
+    ) -> ReviewResult<TransportReply> {
+        use sha2::{Digest, Sha256};
+        let namespace = self.tokens.namespace().await?;
+        if format!(
+            "{:x}",
+            Sha256::digest(format!("{}:{}", self.base_url, namespace))
+        ) != expected
+        {
+            return Err(crate::ReviewError::Transport(
+                "original CMA credential namespace required; no replay dispatched".into(),
+            ));
+        }
+        let token = self.tokens.token_in_namespace(&namespace).await?;
+        struct PinnedToken(String);
+        #[async_trait]
+        impl TokenSource for PinnedToken {
+            async fn token(&self) -> ReviewResult<String> {
+                Ok(self.0.clone())
+            }
+        }
+        let pinned = HttpTransport {
+            base_url: self.base_url.clone(),
+            tokens: Arc::new(PinnedToken(token)),
+        };
+        pinned.request(method, path, body, key).await
+    }
+
+    async fn namespace(&self) -> ReviewResult<String> {
+        use sha2::{Digest, Sha256};
+        let namespace = self.tokens.namespace().await?;
+        Ok(format!(
+            "{:x}",
+            Sha256::digest(format!("{}:{}", self.base_url, namespace))
+        ))
+    }
+
     async fn request(
         &self,
         method: &str,
@@ -310,4 +395,27 @@ pub(super) fn parse_cli(
     };
     check(reply.status, &reply.body)?;
     Ok(reply)
+}
+
+/// Checks authority before *every* request, including unknown-write recovery and cleanup.
+pub struct FencedTransport {
+    pub inner: Arc<dyn Transport>,
+    pub namespace: String,
+}
+#[async_trait]
+impl Transport for FencedTransport {
+    async fn namespace(&self) -> ReviewResult<String> {
+        Ok(self.namespace.clone())
+    }
+    async fn request(
+        &self,
+        method: &str,
+        path: &str,
+        body: Option<Value>,
+        key: Option<&str>,
+    ) -> ReviewResult<TransportReply> {
+        self.inner
+            .request_in_namespace(&self.namespace, method, path, body, key)
+            .await
+    }
 }

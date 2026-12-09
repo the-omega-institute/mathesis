@@ -11,8 +11,17 @@ import type {
 import { Field, InlineError } from './ui';
 import { Pager } from './Pager';
 import { t } from '../i18n/locale';
+import { PROCESSING_REQUEST_VERSION } from '../api/types';
 
-export function WorkspacePanel({ project, person }: { project: ResearchProject; person: string }) {
+export function WorkspacePanel({
+  project,
+  person,
+  onRun,
+}: {
+  project: ResearchProject;
+  person: string;
+  onRun?: () => void;
+}) {
   const api = useApi();
   const [text, setText] = useState('');
   const [file, setFile] = useState<File | null>(null);
@@ -24,6 +33,12 @@ export function WorkspacePanel({ project, person }: { project: ResearchProject; 
     version: project.seed_revision,
   });
   const [selected, setSelected] = useState<string[]>([]);
+  const execution = useRef<{
+    snapshot: string;
+    exploration: import('../api/exploration').StartExploration;
+  } | null>(null);
+  const [pendingExecution, setPendingExecution] = useState<string | null>(null);
+  const [executionStatus, setExecutionStatus] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
   const key = useRef(crypto.randomUUID());
@@ -119,6 +134,36 @@ export function WorkspacePanel({ project, person }: { project: ResearchProject; 
         snapshotKey.current = crypto.randomUUID();
       }
       setError(e);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function execute(snapshot: string) {
+    setBusy(true);
+    setError(null);
+    try {
+      execution.current ??= {
+        snapshot,
+        exploration: {
+          revision: project.revision,
+          request_key: crypto.randomUUID(),
+          rounds: 1,
+          minutes: 5,
+          processing_request: PROCESSING_REQUEST_VERSION,
+        },
+      };
+      setPendingExecution(execution.current.snapshot);
+      const result = await api.projects.workspaceRun(project.id, execution.current);
+      setExecutionStatus(result.status);
+      execution.current = null;
+      setPendingExecution(null);
+      onRun?.();
+    } catch (e) {
+      setError(e);
+      if (e instanceof ApiError && e.status === 409) {
+        execution.current = null;
+        setPendingExecution(null);
+      }
     } finally {
       setBusy(false);
     }
@@ -262,13 +307,28 @@ export function WorkspacePanel({ project, person }: { project: ResearchProject; 
       ) : null}
       <p>
         {t(
-          'Snapshots preserve only their selected artifacts and files. Cloud file execution is waiting for a verified isolated environment; the shared report environment is not used for workspace files.',
+          'Snapshots preserve only selected files. A workspace run restores this exact snapshot in a fresh private environment and saves selected output before cleanup. Execution permits at most 1 MiB per file and 16 MiB total; larger files remain stored here.',
         )}
       </p>
-      {snapshots.value?.items.map((s) => (
-        <p key={s.id}>
-          {s.id} · {s.files.length} {t('files')} · SHA-256 {s.digest}
+      {executionStatus ? (
+        <p role="status">
+          {t('Workspace execution')}: {t(executionStatus)}
         </p>
+      ) : null}
+      {snapshots.value?.items.map((s) => (
+        <div key={s.id}>
+          <p>
+            {s.id} · {s.files.length} {t('files')} · SHA-256 {s.digest}
+          </p>
+          {project.owner === person ? (
+            <button
+              disabled={busy || (pendingExecution !== null && pendingExecution !== s.id)}
+              onClick={() => execute(s.id)}
+            >
+              {t('Authorize 1 workspace round (5 minutes)')}
+            </button>
+          ) : null}
+        </div>
       ))}
       <Pager paged={snapshots} />
     </section>

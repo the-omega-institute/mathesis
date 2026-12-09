@@ -245,6 +245,7 @@ mathesis-contribute workspace-file PROJECT ARTIFACT
 mathesis-contribute workspace-context PROJECT
 mathesis-contribute workspace-snapshots PROJECT
 mathesis-contribute workspace-commit PROJECT snapshot.json
+mathesis-contribute workspace-run PROJECT execution.json
 ```
 
 The same names are MCP tools. `workspace-file` returns checksum-verified bytes as
@@ -254,6 +255,14 @@ rights}`. Use `base_version: 0` only for a new path; refresh/merge a conflicting
 file instead of replacing its base version automatically. A snapshot command is
 `{request_key, project_revision, artifacts: [exact ids], parent: null | snapshot}`.
 Reuse the exact actor/key/body after a lost response. Public release remains the
-owner's separate browser confirmation. Workspace execution returns an explicit
-isolation prerequisite; stored files are not uploaded into the shared report
-sandbox. Ordinary project exploration and existing submissions remain separate.
+owner's separate browser confirmation. A workspace run takes `{snapshot, exploration: {request_key, revision, rounds,
+minutes, processing_request}}` through the same owner-only domain command as the
+web and API. It provisions a fresh CMA environment, restores the exact selected
+snapshot before research input, and captures selected bytes before cleanup.
+Execution transfers are limited to 100 files, 1 MiB per file and 16 MiB total;
+private storage retains its larger quotas. Follow `run.workspace` for actual
+waiting, running, captured, partial or failed status and checkpoint/gap details.
+A checkpoint preserves selected files, not hidden conversation or process memory.
+Provider refusal or replaced credential authority retains the original operation
+and private snapshot. Ordinary project exploration and existing submissions keep
+their original carrier and cleanup behavior.

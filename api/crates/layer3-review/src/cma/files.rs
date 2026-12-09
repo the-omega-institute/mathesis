@@ -161,6 +161,67 @@ impl Client {
         active(store).await?;
         store.commit(intent).await
     }
+    /// Create only explicitly selected ancestors, querying an unknown directory write
+    /// before any replay. Never enumerate a home or follow an unselected tree.
+    pub async fn prepare_selected_directories(
+        &self,
+        store: &dyn CaptureStore,
+        intent: &CaptureIntent,
+    ) -> ReviewResult<()> {
+        selected(intent)?;
+        active(store).await?;
+        store.intent(intent).await?;
+        let mut directories = std::collections::BTreeSet::new();
+        for path in std::iter::once(intent.root.clone()).chain(
+            intent
+                .files
+                .iter()
+                .map(|f| format!("{}/{}", intent.root, f.path)),
+        ) {
+            let parts: Vec<_> = path.split('/').collect();
+            let count = if path == intent.root {
+                parts.len()
+            } else {
+                parts.len() - 1
+            };
+            for n in 1..=count {
+                directories.insert(parts[..n].join("/"));
+            }
+        }
+        for directory in directories {
+            active(store).await?;
+            let path = format!(
+                "api/v1/agents/{}/files/tree?path={}",
+                intent.agent,
+                url_query(&directory)
+            );
+            match self.request("GET", path.clone(), None, None).await {
+                Ok(v) if v["path"] == directory && v["entries"].is_array() => {}
+                Err(ReviewError::Provider { status: 404, .. }) => {
+                    active(store).await?;
+                    self.request(
+                        "POST",
+                        format!("api/v1/agents/{}/files", intent.agent),
+                        Some(json!({"path":directory,"directory":true,"content_base64":""})),
+                        Some(format!(
+                            "{}:mkdir:{:x}",
+                            intent.key,
+                            Sha256::digest(directory.as_bytes())
+                        )),
+                    )
+                    .await?;
+                    active(store).await?;
+                    let v = self.request("GET", path, None, None).await?;
+                    if v["path"] != directory || !v["entries"].is_array() {
+                        return Err(invalid("selected directory readback mismatch"));
+                    }
+                }
+                Ok(_) => return Err(invalid("selected directory readback mismatch")),
+                Err(e) => return Err(e),
+            }
+        }
+        Ok(())
+    }
     /// Restore only committed selected bytes. No commands, installations or user code run.
     /// An unknown write reuses its key and exact body; readback can establish completion.
     pub async fn restore_selected(

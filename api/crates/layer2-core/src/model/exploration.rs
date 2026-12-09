@@ -175,6 +175,10 @@ pub struct ExplorationRun {
     pub progress: serde_json::Value,
     pub provider_binding: Option<serde_json::Value>,
     pub provider_history: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub workspace_runtime: Option<super::WorkspaceRuntime>,
+    #[serde(default)]
+    pub workspace_history: Vec<super::WorkspaceRuntime>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
 }
@@ -198,6 +202,8 @@ pub struct ExplorationRound {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExplorationRunView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace: Option<super::WorkspaceRuntimeView>,
     pub id: String,
     pub project: String,
     pub input_digest: String,
@@ -213,6 +219,11 @@ pub struct ExplorationRunView {
 impl From<ExplorationRun> for ExplorationRunView {
     fn from(r: ExplorationRun) -> Self {
         Self {
+            workspace: r
+                .workspace_runtime
+                .as_ref()
+                .or_else(|| r.workspace_history.last())
+                .map(Into::into),
             id: r.id,
             project: r.project,
             input_digest: r.input_digest,

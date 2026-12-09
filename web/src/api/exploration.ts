@@ -46,6 +46,12 @@ export interface ResearchRound {
   limits: string[];
 }
 export interface ExplorationRun {
+  workspace?: {
+    status: string;
+    checkpoint: string | null;
+    source_snapshot: string;
+    gap: string | null;
+  };
   id: string;
   project: string;
   input_digest: string;

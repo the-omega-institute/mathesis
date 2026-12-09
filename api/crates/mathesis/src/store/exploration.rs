@@ -25,6 +25,9 @@ pub(super) async fn ensure_indexes(s: &MongoStore) -> anyhow::Result<()> {
             .build()
     };
     let plain = |keys: Document| IndexModel::builder().keys(keys).build();
+    s.raw("research_workspace_environments")
+        .create_index(unique(doc! {"owner":1,"sandbox":1}))
+        .await?;
     s.raw(WORKSPACES)
         .create_index(unique(doc! {"id":1}))
         .await?;
@@ -136,6 +139,27 @@ impl MongoStore {
 }
 #[async_trait]
 impl ExplorationStore for MongoStore {
+    async fn claim_workspace_environment(
+        &self,
+        project: &str,
+        run: &str,
+        round: usize,
+        e: &WorkspaceEnvironment,
+    ) -> CoreResult<()> {
+        let claim = doc! {"owner":&e.owner,"namespace":&e.namespace,"sandbox":&e.sandbox,"project":project,"run":run,"round":round as i64,"environment":mongodb::bson::to_bson(e).map_err(|_|mathesis_core::CoreError::Unavailable("invalid environment claim".into()))?};
+        let col = self.raw("research_workspace_environments");
+        let result = col.insert_one(claim.clone()).await;
+        if result.is_ok() {
+            return Ok(());
+        }
+        if col.find_one(claim).await.map_err(unavailable)?.is_some() {
+            return Ok(());
+        }
+        Err(mathesis_core::CoreError::conflict(
+            "provider environment already belongs to another workspace execution",
+        ))
+    }
+
     async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
         Ok(self.workspace_refs(project, "artifacts").await?.len())
     }

@@ -286,3 +286,61 @@ it('attaches a teacher comment to the exact selected artifact version', async ()
   expect(api.projects.start).not.toHaveBeenCalled();
   expect(api.projects.publish).not.toHaveBeenCalled();
 });
+
+it('authorizes only the exact selected snapshot and retries the same workspace execution command', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.workspaceSnapshots = vi.fn().mockResolvedValue({
+    items: [{ id: 'exact-snapshot', files: [], digest: 'selected-digest' }],
+    next_before: null,
+  });
+  api.projects.workspaceRun = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('lost acceptance'))
+    .mockResolvedValueOnce({ run, snapshot: 'exact-snapshot', status: 'queued', prerequisite: '' });
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  const button = await screen.findByRole('button', {
+    name: 'Authorize 1 workspace round (5 minutes)',
+  });
+  expect(api.projects.workspaceRun).not.toHaveBeenCalled();
+  await user.click(button);
+  await user.click(button);
+  await waitFor(() => expect(api.projects.workspaceRun).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(api.projects.workspaceRun).mock.calls;
+  expect(calls[1]).toEqual(calls[0]);
+  expect(calls[0]?.[1]).toMatchObject({
+    snapshot: 'exact-snapshot',
+    exploration: {
+      rounds: 1,
+      minutes: 5,
+      revision: project.revision,
+      request_key: expect.any(String),
+    },
+  });
+  expect(api.projects.start).not.toHaveBeenCalled();
+  expect(api.projects.publish).not.toHaveBeenCalled();
+});
+
+it('shows partial capture and its gap without claiming that a checkpoint was saved', async () => {
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.runs = vi.fn().mockResolvedValue({
+    items: [
+      {
+        ...run,
+        workspace: {
+          status: 'partial',
+          checkpoint: null,
+          source_snapshot: 'original-snapshot',
+          gap: 'Selected output capture did not complete.',
+        },
+      },
+    ],
+    next_before: null,
+  });
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  expect(await screen.findByText('Selected output capture did not complete.')).toBeInTheDocument();
+  expect(screen.getByText(/Workspace execution: partial/)).toBeInTheDocument();
+  expect(screen.queryByText(/Saved checkpoint/)).not.toBeInTheDocument();
+});

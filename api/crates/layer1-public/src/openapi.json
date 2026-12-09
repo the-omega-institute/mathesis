@@ -6936,6 +6936,16 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -6997,6 +7007,16 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "provenance": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceProvenance"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -7047,7 +7067,8 @@
             "type": "string"
           },
           "status": {
-            "const": "waiting_isolation"
+            "type": "string",
+            "description": "Initial queue state; follow run.workspace for provisioning, restoring, running, capturing, captured, partial, waiting or failed."
           },
           "prerequisite": {
             "type": "string"
@@ -15248,7 +15269,12 @@
       "NewResearchProject": {
         "type": "object",
         "properties": {
-          "request_key": { "type": "string", "minLength": 8, "maxLength": 100, "description": "Stable actor-scoped creation key; exact retry returns original object, changed body conflicts. Optional for legacy clients." },
+          "request_key": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 100,
+            "description": "Stable actor-scoped creation key; exact retry returns original object, changed body conflicts. Optional for legacy clients."
+          },
           "seed": {
             "type": "string",
             "minLength": 1,
@@ -15677,6 +15703,16 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "workspace": {
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/WorkspaceRuntimeView"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -15931,6 +15967,64 @@
           "revision",
           "maintainers"
         ]
+      },
+      "WorkspaceRuntimeView": {
+        "type": "object",
+        "required": [
+          "status",
+          "checkpoint",
+          "source_snapshot",
+          "gap"
+        ],
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "checkpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source_snapshot": {
+            "type": "string"
+          },
+          "gap": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "WorkspaceProvenance": {
+        "type": "object",
+        "required": [
+          "run",
+          "round",
+          "authorization_generation",
+          "source_snapshot",
+          "source_digest"
+        ],
+        "properties": {
+          "run": {
+            "type": "string"
+          },
+          "round": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "authorization_generation": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "source_snapshot": {
+            "type": "string"
+          },
+          "source_digest": {
+            "type": "string"
+          }
+        }
       }
     }
   }
