@@ -1,5 +1,113 @@
 # Research services delivery and integration
 
+## Fourth terminal: bounded NyxID caller adapter, 2026-12-10
+
+Starting branch `codex/research-workspaces` and HEAD
+`d1ba9d051b6ea1349947d13bb908d0bc226abe4b` were clean. This terminal adds staged,
+uncommitted Mathesis binary authentication and configuration only, on the combined
+executable baseline `766fcbd2202f6e90c293e60238fffcee10d1747e`. No Core/SDK wire
+contract, Catalog tree/pin/sender, source-preparation/proof artifact, proof-harness,
+web, upstream source/policy or shared CI changed. This section supersedes earlier
+claims that full caller access-token forwarding is required; it does not claim
+deployment, native connection configuration or full original-agent integration.
+
+The actual provider contract is NyxID's published v0.79.0 release
+`976a8c137b713be16973e4b78268e1a634361b83` (2026-12-07): a 60-second signed
+`X-NyxID-Identity-Token` and a separate 300-second service-origin
+`X-NyxID-Delegation-Token`. The inspected signer, middleware, connection/profile
+readers and delegation documentation match current main
+`da9b64f44200438fdd24899d83d44d327c019745`. Public OIDC discovery independently
+reported issuer `https://nyx-api.chrono-ai.fun` and JWKS/OAuth endpoints at
+`https://api.nyxid.ai`; the adapter preserves that existing discovery trust and
+uses the configured provider origin for its live reads. No published Rust downstream
+JWT validator SDK was found in those trees. `nyxid-crypto` is a credential-envelope
+crate, not that validator. The existing Mathesis Rust JWT/JWKS implementation is
+reused. Lean4Human's matching Rust downstream pattern was read at immutable dev
+source `4775b724d7d67f3995d40f36b3df332a0917ff24`; it supplies source evidence,
+not a released SDK or live Mathesis acceptance. Exact links and wire/configuration
+details are in [Research services](RESEARCH_SERVICES.md#nyxid-connection).
+
+The adapter is disabled by default and admits one exact organization/service/slug.
+It verifies signature, issuer, scalar audience/origin, service, original subject,
+token kind, actor, exact `account:read` scope and bounded time, then uses that
+request-local delegation for read-only NyxID connection and active-person readback.
+The current organization owner, caller access, endpoint/audience, inactive/revoked
+connection, node/catalog/credential modes and delegation configuration are checked.
+Live refusals fail authentication; outages/redirects/invalid responses fail closed
+as temporary unavailability. No credentials/provider response are saved, logged,
+refreshed or sent to models. There is no second permission authority or route patch
+series: the original subject enters existing Layer 2 access and provenance logic.
+Provider roles and plain identity/name headers confer no Mathesis permission.
+
+Proxy requests retain Bearer provenance even with a valid browser cookie. Existing
+owner-cookie publication, permanent archiving and target/source confirmations stay
+denied. Direct user/service-account Bearer, PKCE cookie, CSRF and anonymous public
+behavior remain covered by the old tests. The new HTTP tests use genuine runtime
+RSA signatures and JWKS with the published JSON wire fields, not invented identity
+types or mocked caller extensions. They cover original-account/private-workspace
+creation and actor/key/body replay/conflict, unauthorized private reads, separate
+personas and no inferred agent owner, wrong service/audience/owner/signature/time/
+scope, live refusal/outage, forged/duplicate/mixed headers and cookie-only gates.
+These are local contract fixtures, not a provider-signed production receipt.
+
+| Check on the final staged code | Actual result |
+| --- | --- |
+| API format and `cargo clippy --locked --all-targets --all-features -j 2 -- -D warnings` | Passed |
+| API `cargo test --locked --workspace -j 2 --quiet -- --test-threads=2`, `WISHPOOL_TEST_MONGODB_URI=mongodb://127.0.0.1:27017`, `WISHPOOL_TEST_TEX_BIN=/Library/TeX/texbin` | **816 passed, 0 failed, 8 existing ignores**: binary 276, Core 323/1 ignored, LaTeX 36, public 34, review 123/1 ignored, verifier 24/6 ignored |
+| API `cargo deny check` | Passed under the unchanged policy; existing duplicate-version warnings; no dependency/lockfile changes |
+| Exact staged registration inventory; owners, project/test edges, symlink targets | **1,196 paths**, no duplicates or missing/extra paths |
+| Checksum-verified pinned native registration snapshot/execution declarations and new-file API test selections | Passed; clean committed-candidate verification remains caller-owned because this delivery intentionally has no commit |
+| Root/layer rules and all configuration declarations | Passed; all **79** configuration keys declared in infra, including the three disabled proxy pins |
+| Checksum-verified kubeconform 0.6.7 strict validation | **11 valid resources in nine files**, zero invalid/errors/skips; tarball SHA-256 `cbb47d938a8d18eb5f79cb33663b2cecdee0c8ac0bf562ebcfca903df5f0802f` |
+| Staged gitleaks, whitespace and edited local documentation links | Passed without new ignores |
+
+SDK/web and proof-harness sources and lockfiles are unchanged and their suites
+were not rerun for this binary-only auth addition. Docker/image checks, prepared
+Lean and opt-in real CMA tests were not run; the eight existing ignores are not
+passes. There was no live credential use, login/environment mutation, native
+connection activation, research turn, publication, DOI, grant, deployment or agent
+spawn. Existing #261 remote API/SDK/web status and caller-owned image/verifier
+checks are separate evidence, not rerun or changed here.
+
+Caller prerequisites are concrete. After independent review and the caller's
+integration/deployment gates, set the three documented Mathesis pins for native
+service `a418f605-2b0d-45e5-b474-051e6952fc4d`, slug `mathesis`, organization
+`58116a9d-3426-4b90-9e25-2154e34788e9`, and exact venue origin
+`https://mathesis-omega-research.apps.chrono-ai.fun`. Configure that existing native
+service for JWT identity, the exact origin audience, injected `account:read` service
+delegation, forwarding off, no shared credential and no node binding. The caller
+then owns a real original-person `/api/v1/me` and private read/write check on the
+deployed app. The earlier 403 forwarding refusal remains a platform boundary;
+this terminal neither changed it nor activated the connection. Caller-reported
+restoration to forwarding-off/inactive was not independently read back here.
+
+Two protocol limits remain explicit. The published proxy delegation signer drops
+service-account kind; its active-user read path cannot validate an SA subject.
+No service account, connection owner, supplied persona or model agent is converted
+to the human owner. The existing Mathesis agent-registration lookup is preserved,
+but these provider bytes do not authenticate a distinct originating agent/key/
+agent-owner relationship. They also omit the originating key/session revocation
+handle: live checks cover current account/connection/membership and token expiry,
+not immediate originating-key/session revocation or a method/body-bound request
+proof. NyxID's separate resource-request proof is restricted to admitted NyxBot
+GET/HEAD reads and is not a write/agent substitute. Broader native-agent or stronger
+revocation semantics therefore remain an actual capability gap, not implemented
+by invented claims or a broader trust set.
+
+The original CMA reservation `7945180e-ce8c-4b03-abf8-2a2975e81301` remains an
+unknown-create prerequisite reported in CMA #3805; this assignment did not query,
+retry or create environments/turns. The independently resolved Lean4Human original
+pilot and pending source admission below were not mutated or duplicated.
+
+Validation reused only `/private/tmp/mathesis-workspace-runtime-target`, debug
+information and incremental compilation disabled, two build jobs/two test threads.
+Measured system free memory was 41–43%; basename checks found no Lean/Lake process.
+No unrelated Cargo/Mongo process was stopped. After preserving source references,
+fixtures and these results, cleanup checked no live handles on the owned temporary
+exports/tools and removed **234,123,264 allocated bytes** (nine paths). Both shared
+API/SDK caches, existing dependencies, original workspace and active Catalog work
+were retained. No new worktree or disposable local branch was created.
+
 ## Integration checkpoint, 2026-12-10
 
 The combined implementation below is committed and remotely preserved at

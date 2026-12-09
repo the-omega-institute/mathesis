@@ -98,6 +98,15 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   keys remain compatible. Same actor/key/exact body returns the original project
   identity; a changed body conflicts. Creating/saving never grants execution or
   public release rights.
+- Native NyxID proxy authentication is opt-in for one exact organization/service
+  pin. The binary validates the published signed identity assertion and matching
+  short-lived service `account:read` delegation, then reads current provider
+  connection/account authority. It retains the signed subject and Bearer method;
+  plain headers, connection owners and model-supplied identities grant no access.
+  Layer 2 retains all roles, resource access and cookie-only release/archive/target
+  confirmation rules. Unsupported native service-account or missing agent-owner
+  evidence is not converted into a human owner. See `docs/RESEARCH_SERVICES.md`
+  for exact provider/configuration and revocation-window limits.
 - `/projects/{id}/workspace/artifacts` appends private contextual contributions
   with immutable attribution and optional versioned files. Context identifies an
   exact project/question/resource/artifact version, never another project's

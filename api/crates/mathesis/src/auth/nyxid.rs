@@ -18,6 +18,10 @@ use url::Url;
 const JWKS_REFRESH_FLOOR: Duration = Duration::from_secs(60);
 const LEEWAY_SECONDS: u64 = 60;
 
+mod proxy;
+pub use proxy::ProxyConfig;
+pub use proxy::is_proxy_request;
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct Discovery {
     pub issuer: String,
@@ -28,11 +32,13 @@ pub struct Discovery {
 
 pub struct NyxIdClient {
     http: reqwest::Client,
+    provider_base: Url,
     discovery: Discovery,
     client_id: String,
     client_secret: String,
     redirect_uri: String,
     keys: RwLock<KeyCache>,
+    proxy: Option<proxy::ProxyAuthentication>,
 }
 
 struct KeyCache {
@@ -101,6 +107,7 @@ impl NyxIdClient {
             .await?;
         let client = Self {
             http,
+            provider_base: base_url.clone(),
             discovery,
             client_id,
             client_secret,
@@ -109,6 +116,7 @@ impl NyxIdClient {
                 set: JwkSet { keys: vec![] },
                 fetched_at: None,
             }),
+            proxy: None,
         };
         client
             .refresh_keys()

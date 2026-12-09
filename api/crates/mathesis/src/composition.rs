@@ -127,6 +127,10 @@ impl Composition {
                     redirect_uri,
                 )
                 .await?;
+                let client = match &config.nyxid_proxy {
+                    Some(proxy) => client.with_proxy(proxy.clone(), config.public_origin())?,
+                    None => client,
+                };
                 Provider::NyxId(Arc::new(client))
             }
             AuthMode::Dev => {

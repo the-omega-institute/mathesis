@@ -21,6 +21,12 @@ data:
   WISHPOOL_MONGODB_DATABASE: "wishpool"
   WISHPOOL_AUTH_MODE: "nyxid"
   CHRONO_NYXID_BASE_URL: "https://nyx.chrono-ai.fun"
+  # Optional exact organization-owned no-auth connection. All three are required;
+  # empty keeps proxy authentication off. JWT identity + account:read delegation,
+  # forward_access_token=false. These are public identifiers, never credentials.
+  WISHPOOL_NYXID_PROXY_SERVICE_ID: ""
+  WISHPOOL_NYXID_PROXY_SERVICE_SLUG: ""
+  WISHPOOL_NYXID_PROXY_ORGANIZATION_ID: ""
   # Comma-separated NyxID subjects granted Admin on sign-in.
   WISHPOOL_ADMIN_SUBJECTS: ""
   # Venue preparation accounts: CMA-only referee, no active-submission count cap.

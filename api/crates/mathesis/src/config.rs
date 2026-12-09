@@ -208,6 +208,7 @@ pub struct Config {
     pub public_url: Url,
     pub storage: Storage,
     pub auth: AuthMode,
+    pub nyxid_proxy: Option<crate::auth::nyxid::ProxyConfig>,
     pub bootstrap_admins: BTreeSet<PersonId>,
     pub internal_accounts: BTreeSet<PersonId>,
     /// The machine review model; when absent, model-driven stages wait for humans.
@@ -342,6 +343,48 @@ impl Config {
         if !loopback && (auth == AuthMode::Dev || storage == Storage::Memory) {
             bail!("dev sign-in and memory storage require a loopback WISHPOOL_BIND");
         }
+
+        let proxy_fields = [
+            get("WISHPOOL_NYXID_PROXY_SERVICE_ID"),
+            get("WISHPOOL_NYXID_PROXY_SERVICE_SLUG"),
+            get("WISHPOOL_NYXID_PROXY_ORGANIZATION_ID"),
+        ];
+        let nyxid_proxy = if proxy_fields.iter().all(Option::is_none) {
+            None
+        } else {
+            let [Some(service_id), Some(service_slug), Some(organization_id)] = proxy_fields else {
+                bail!("NyxID proxy requires service id, slug and organization id together");
+            };
+            let identifier = |s: &str| {
+                !s.is_empty()
+                    && s.len() <= 255
+                    && s.bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+            };
+            if !identifier(&service_id)
+                || !identifier(&organization_id)
+                || service_slug.is_empty()
+                || service_slug.len() > 80
+                || !service_slug
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+                || matches!(auth, AuthMode::Dev)
+                || public_url.scheme() != "https"
+                || !public_url.username().is_empty()
+                || public_url.password().is_some()
+                || public_url.query().is_some()
+                || public_url.fragment().is_some()
+            {
+                bail!(
+                    "NyxID proxy requires NyxID auth, a bare HTTPS public origin and exact service/organization identifiers"
+                );
+            }
+            Some(crate::auth::nyxid::ProxyConfig {
+                service_id,
+                service_slug,
+                organization_id,
+            })
+        };
 
         let bootstrap_admins = get("WISHPOOL_ADMIN_SUBJECTS")
             .map(|v| {
@@ -781,6 +824,7 @@ impl Config {
             public_url,
             storage,
             auth,
+            nyxid_proxy,
             bootstrap_admins,
             internal_accounts,
             review_concurrency: {
@@ -851,6 +895,39 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         Config::from_lookup(|k| map.get(k).cloned())
+    }
+
+    #[test]
+    fn proxy_authentication_is_opt_in_complete_and_nyxid_https_only() {
+        let base = [
+            ("WISHPOOL_PUBLIC_URL", "https://mathesis.example"),
+            ("WISHPOOL_STORAGE", "memory"),
+            ("WISHPOOL_BIND", "127.0.0.1:8080"),
+            ("CHRONO_NYXID_CLIENT_ID", "fixture-client"),
+            ("CHRONO_NYXID_CLIENT_SECRET", "fixture-placeholder"),
+        ];
+        assert!(config(&base).unwrap().nyxid_proxy.is_none());
+        let mut enabled = base.to_vec();
+        enabled.push(("WISHPOOL_NYXID_PROXY_SERVICE_ID", "service-id"));
+        assert!(config(&enabled).is_err());
+        enabled.push(("WISHPOOL_NYXID_PROXY_SERVICE_SLUG", "mathesis"));
+        enabled.push(("WISHPOOL_NYXID_PROXY_ORGANIZATION_ID", "org-id"));
+        let proxy = config(&enabled).unwrap().nyxid_proxy.unwrap();
+        assert_eq!(proxy.service_id, "service-id");
+        assert_eq!(proxy.organization_id, "org-id");
+        for (key, value) in [
+            ("WISHPOOL_AUTH_MODE", "dev"),
+            ("WISHPOOL_PUBLIC_URL", "http://mathesis.example"),
+            ("WISHPOOL_PUBLIC_URL", "https://user@mathesis.example"),
+            ("WISHPOOL_PUBLIC_URL", "https://mathesis.example?x=1"),
+            ("WISHPOOL_NYXID_PROXY_SERVICE_ID", "../untrusted-path"),
+            ("WISHPOOL_NYXID_PROXY_SERVICE_SLUG", "MATHESIS"),
+        ] {
+            let mut invalid = enabled.clone();
+            invalid.retain(|(k, _)| *k != key);
+            invalid.push((key, value));
+            assert!(config(&invalid).is_err(), "{key}");
+        }
     }
 
     #[test]
