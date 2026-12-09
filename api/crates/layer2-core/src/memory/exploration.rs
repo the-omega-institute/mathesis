@@ -2,6 +2,32 @@ use super::*;
 
 #[async_trait]
 impl ExplorationStore for MemoryStores {
+    async fn workspace(&self, project: &str) -> CoreResult<WorkspaceHistory> {
+        Ok(self
+            .workspaces
+            .lock()
+            .await
+            .get(project)
+            .cloned()
+            .unwrap_or_else(|| WorkspaceHistory::empty(project)))
+    }
+    async fn save_workspace(&self, history: &WorkspaceHistory, expected: u64) -> CoreResult<()> {
+        let mut all = self.workspaces.lock().await;
+        if history.revision != expected + 1
+            || all.get(&history.id).map_or(0, |h| h.revision) != expected
+        {
+            return Err(CoreError::conflict("workspace history changed"));
+        }
+        validate_workspace_append(
+            &all.get(&history.id)
+                .cloned()
+                .unwrap_or_else(|| WorkspaceHistory::empty(&history.id)),
+            history,
+        )?;
+        all.insert(history.id.clone(), history.clone());
+        Ok(())
+    }
+
     async fn run_count(&self, owner: &PersonId, since: DateTime<Utc>) -> CoreResult<u64> {
         Ok(self
             .exploration_runs

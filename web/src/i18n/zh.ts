@@ -1,5 +1,28 @@
 /** Simplified Chinese interface copy. Research text keeps its original language. */
 export const zh: Record<string, string> = {
+  Context: '上下文',
+  'Use current question': '使用当前问题版本',
+  'Comment on this version': '补充此版本',
+  'File rights': '文件权利来源',
+  'My original file': '我的原创文件',
+  'I have permission to store it': '我已获准保存',
+
+  'Private workspace': '私有研究工作区',
+  'Save privately': '私有保存',
+  'Keep contributions and exact file versions here. Saving does not start AI work or publish your research. Older versions remain available in history.':
+    '在此保存补充想法和精确文件版本。保存不会启动 AI 工作或公开研究。旧版本可在历史中查阅。',
+  'Add a thought': '补充一句想法',
+  'Optional file you own or may store': '可选文件（您拥有或获准保存）',
+  'Files are limited to 30 MiB.': '单文件上限为 30 MiB。',
+  'File path': '文件路径',
+  'Previous file version (0 for a new file)': '上一文件版本（新文件填 0）',
+  'Retry saved contribution': '重试原补充',
+  'Save contribution privately': '私有保存补充',
+  'Select for snapshot': '选入快照',
+  'Commit selected snapshot': '提交所选快照',
+  'Snapshots preserve only their selected artifacts and files. Cloud file execution is waiting for a verified isolated environment; the shared report environment is not used for workspace files.':
+    '快照只保存所选内容和文件。云端文件执行正在等待已核验的隔离环境；共享报告环境不用于工作区文件。',
+
   Targets: '命题列表',
   'About these targets': '关于这些目标',
   'Statement compilation and proof completion are recorded separately.':

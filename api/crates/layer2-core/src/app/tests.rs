@@ -19,6 +19,7 @@ mod research;
 mod research_graph;
 mod shared_requests;
 mod source_readings;
+mod workspace;
 
 use chrono::Datelike;
 

@@ -7,6 +7,7 @@ use serde_json::json;
 
 fn question() -> NewResearchProject {
     NewResearchProject {
+        request_key: None,
         seed: "Can every finite connected simple graph be colored with two colors?".into(),
         title: String::new(),
     }

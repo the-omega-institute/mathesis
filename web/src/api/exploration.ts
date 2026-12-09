@@ -109,9 +109,78 @@ export interface PublishPreprint {
   rights_confirmed: boolean;
   license: string;
 }
+export type WorkspaceContext =
+  | { kind: 'project' }
+  | { kind: 'question'; version: number }
+  | { kind: 'artifact'; id: string; selection?: string }
+  | { kind: 'resource'; id: string; version: number };
+export interface WorkspaceFile {
+  path: string;
+  version: number;
+  blob: { id: string; bytes: number; sha256: string };
+  rights: ResourceRights;
+  creator: string;
+}
+export interface WorkspaceArtifact {
+  id: string;
+  project: string;
+  text: string;
+  context: WorkspaceContext;
+  file: WorkspaceFile | null;
+  url: string | null;
+  actor: string;
+  agent_owner: string | null;
+  created_at: string;
+}
+export interface WorkspaceContribution {
+  request_key: string;
+  text: string;
+  context: WorkspaceContext;
+  url?: string;
+  file?: { path: string; base_version: number; content_base64: string; rights: ResourceRights };
+}
+export interface WorkspaceSnapshot {
+  id: string;
+  project: string;
+  project_revision: number;
+  question_revision: number;
+  artifacts: string[];
+  files: WorkspaceFile[];
+  digest: string;
+  parent: string | null;
+  created_at: string;
+}
 export interface ResearchApi {
+  workspaceHistory(
+    id: string,
+    query?: PageParams,
+    options?: RequestOptions,
+  ): Promise<Listing<WorkspaceArtifact>>;
+  contribute(id: string, input: WorkspaceContribution): Promise<WorkspaceArtifact>;
+  workspaceSnapshots(
+    id: string,
+    query?: PageParams,
+    options?: RequestOptions,
+  ): Promise<Listing<WorkspaceSnapshot>>;
+  commitWorkspace(
+    id: string,
+    input: {
+      request_key: string;
+      project_revision: number;
+      artifacts: string[];
+      parent: string | null;
+    },
+  ): Promise<WorkspaceSnapshot>;
+  workspaceContext(
+    id: string,
+  ): Promise<{ artifacts: WorkspaceArtifact[]; omitted_artifacts: number; limits: string[] }>;
+  workspaceRun(
+    id: string,
+    input: { snapshot: string; exploration: StartExploration },
+  ): Promise<{ run: ExplorationRun; snapshot: string; status: string; prerequisite: string }>;
+
   list(query?: PageParams, options?: RequestOptions): Promise<Listing<ResearchProject>>;
-  create(input: { seed: string; title?: string }): Promise<ResearchProject>;
+  create(input: { seed: string; title?: string; request_key?: string }): Promise<ResearchProject>;
   get(id: string, options?: RequestOptions): Promise<ResearchProject>;
   edit(
     id: string,
@@ -156,6 +225,14 @@ export function researchApi(request: Request, api: (path: string) => string): Re
     return params.size ? `?${params}` : '';
   };
   return {
+    workspaceHistory: (id, q = {}, o) =>
+      request('GET', path(id, `/workspace/artifacts${query({ ...q })}`), undefined, o),
+    contribute: (id, input) => request('POST', path(id, '/workspace/artifacts'), input),
+    workspaceSnapshots: (id, q = {}, o) =>
+      request('GET', path(id, `/workspace/snapshots${query({ ...q })}`), undefined, o),
+    commitWorkspace: (id, input) => request('POST', path(id, '/workspace/snapshots'), input),
+    workspaceContext: (id) => request('GET', path(id, '/workspace/context')),
+    workspaceRun: (id, input) => request('POST', path(id, '/workspace/runs'), input),
     list: (q = {}, o) => request('GET', api(`/projects${query({ ...q })}`), undefined, o),
     create: (input) => request('POST', api('/projects'), input),
     get: (id, o) => request('GET', path(id), undefined, o),

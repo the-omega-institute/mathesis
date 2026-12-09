@@ -58,6 +58,39 @@ impl App {
         caller: &Caller,
         input: NewResearchProject,
     ) -> CoreResult<ResearchProject> {
+        let create_digest = input
+            .request_key
+            .as_ref()
+            .map(|key| {
+                super::workspace::workspace_key(key)?;
+                super::workspace::workspace_digest(&input)
+            })
+            .transpose()?;
+        let create_id = input
+            .request_key
+            .as_ref()
+            .map(|key| {
+                super::workspace::workspace_command_id(
+                    caller.person.as_str(),
+                    "project-create",
+                    key,
+                )
+            })
+            .transpose()?;
+        if let Some(id) = &create_id
+            && let Some(p) = self.ports.exploration.project(id).await?
+        {
+            if p.owner != caller.person {
+                return Err(CoreError::not_found("research project", id));
+            }
+            return if p.create_digest == create_digest {
+                Ok(p)
+            } else {
+                Err(CoreError::conflict(
+                    "project request key binds different input",
+                ))
+            };
+        }
         text(&input.seed, 20_000, "research question")?;
         if self.ports.people.get(&caller.person).await?.is_none() {
             return Err(CoreError::Unauthenticated);
@@ -70,7 +103,8 @@ impl App {
         text(&title, 500, "title")?;
         let now = self.ports.clock.now();
         let p = ResearchProject {
-            id: new_uuid(),
+            create_digest,
+            id: create_id.unwrap_or_else(new_uuid),
             owner: caller.person.clone(),
             revision: 0,
             title: title.clone(),
@@ -94,8 +128,20 @@ impl App {
             created_at: now,
             updated_at: now,
         };
-        self.ports.exploration.insert_project(&p).await?;
-        Ok(p)
+        match self.ports.exploration.insert_project(&p).await {
+            Ok(()) => Ok(p),
+            Err(CoreError::Conflict(_)) if input.request_key.is_some() => {
+                let existing = self.research_project(caller, &p.id).await?;
+                if existing.create_digest == p.create_digest {
+                    Ok(existing)
+                } else {
+                    Err(CoreError::conflict(
+                        "project request key binds different input",
+                    ))
+                }
+            }
+            Err(error) => Err(error),
+        }
     }
     pub async fn research_project(&self, caller: &Caller, id: &str) -> CoreResult<ResearchProject> {
         self.ports
@@ -351,6 +397,16 @@ impl App {
         id: &str,
         input: NewExplorationRun,
     ) -> CoreResult<ExplorationRunView> {
+        self.start_exploration_with_binding(caller, id, input, None)
+            .await
+    }
+    pub(super) async fn start_exploration_with_binding(
+        &self,
+        caller: &Caller,
+        id: &str,
+        input: NewExplorationRun,
+        binding: Option<serde_json::Value>,
+    ) -> CoreResult<ExplorationRunView> {
         let mut p = self.research_project(caller, id).await?;
         if caller.person != p.owner {
             return Err(CoreError::forbidden(
@@ -372,7 +428,14 @@ impl App {
             .run_request(id, &input.request_key)
             .await?
         {
-            if r.input.project_revision != input.revision
+            if binding
+                .as_ref()
+                .is_some_and(|b| r.provider_binding.as_ref() != Some(b))
+                || (binding.is_none()
+                    && r.provider_binding
+                        .as_ref()
+                        .is_some_and(|b| b["workspace_contract"] == 1))
+                || r.input.project_revision != input.revision
                 || r.max_rounds != input.rounds
                 || (r.deadline - r.created_at).num_minutes() != i64::from(input.minutes)
             {
@@ -454,6 +517,10 @@ impl App {
             latest.insert(resource.id.clone(), resource.clone());
         }
         let mut snapshot = ExplorationSnapshot {
+            workspace_context: if binding.is_none() { None } else {
+                let context = self.workspace_context_selection(id,binding.as_ref().and_then(|b|b["snapshot"].as_str())).await?;
+                (!context.artifacts.is_empty()).then_some(context)
+            },
             project_revision: p.revision,
             seed_revision: p.seed_revision,
             title: p.title.clone(),
@@ -490,6 +557,26 @@ impl App {
                 snapshot.history_limits.push("Older saved rounds were omitted to fit the context bound; this input is not the complete research history.".into());
             }
         }
+        while serde_json::to_vec(&snapshot)
+            .map_err(|_| CoreError::invalid("invalid snapshot"))?
+            .len()
+            > 511 * 1024
+        {
+            if snapshot
+                .workspace_context
+                .as_ref()
+                .is_some_and(|c| !c.artifacts.is_empty())
+            {
+                let c = snapshot
+                    .workspace_context
+                    .as_mut()
+                    .expect("selected context");
+                c.artifacts.remove(0);
+                c.omitted_artifacts += 1;
+            } else {
+                break;
+            }
+        }
         if serde_json::to_vec(&snapshot)
             .map_err(|_| CoreError::invalid("invalid snapshot"))?
             .len()
@@ -517,7 +604,7 @@ impl App {
             rounds: vec![],
             evidence: None,
             progress: serde_json::Value::Null,
-            provider_binding: None,
+            provider_binding: binding,
             provider_history: vec![],
             created_at: now,
             updated_at: now,

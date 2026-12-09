@@ -713,6 +713,54 @@ impl ArchiveRegistry for UnavailableArchiveRegistry {
 /// Independent projects/runs/releases; none requires a Submission record.
 #[async_trait]
 pub trait ExplorationStore: Send + Sync {
+    async fn workspace_artifact_count(&self, project: &str) -> CoreResult<usize> {
+        Ok(self.workspace(project).await?.artifacts.len())
+    }
+    async fn workspace_artifact(
+        &self,
+        project: &str,
+        id: &str,
+    ) -> CoreResult<Option<crate::model::WorkspaceArtifact>> {
+        Ok(self
+            .workspace(project)
+            .await?
+            .artifacts
+            .into_iter()
+            .find(|a| a.id == id))
+    }
+    async fn workspace_artifacts(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::WorkspaceArtifact>> {
+        Ok(crate::model::workspace_page(
+            &self.workspace(project).await?.artifacts,
+            limit,
+            before,
+            |a| &a.id,
+        ))
+    }
+    async fn workspace_checkpoints(
+        &self,
+        project: &str,
+        limit: u32,
+        before: Option<String>,
+    ) -> CoreResult<Listing<crate::model::WorkspaceSnapshot>> {
+        Ok(crate::model::workspace_page(
+            &self.workspace(project).await?.snapshots,
+            limit,
+            before,
+            |a| &a.id,
+        ))
+    }
+    async fn workspace(&self, project: &str) -> CoreResult<crate::model::WorkspaceHistory>;
+    /// Atomic revision CAS, including creation at expected revision zero.
+    async fn save_workspace(
+        &self,
+        history: &crate::model::WorkspaceHistory,
+        expected: u64,
+    ) -> CoreResult<()>;
     async fn run_count(&self, owner: &PersonId, since: DateTime<Utc>) -> CoreResult<u64>;
     async fn project(&self, id: &str) -> CoreResult<Option<ResearchProject>>;
     async fn insert_project(&self, p: &ResearchProject) -> CoreResult<()>;

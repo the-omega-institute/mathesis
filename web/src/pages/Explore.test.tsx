@@ -90,7 +90,10 @@ it('starts from one sentence with bounded explicit execution and no manuscript u
       }),
     ),
   );
-  expect(api.projects.create).toHaveBeenCalledWith({ seed: 'Are finite trees bipartite?' });
+  expect(api.projects.create).toHaveBeenCalledWith({
+    seed: 'Are finite trees bipartite?',
+    request_key: expect.any(String),
+  });
   expect(api.createSubmission).not.toHaveBeenCalled();
   expect(api.prepareSubmission).not.toHaveBeenCalled();
 });
@@ -197,4 +200,89 @@ it('public preprints remain distinct from editorial acceptance and never fetch p
   expect(api.projects.runs).not.toHaveBeenCalled();
   expect(api.getSubmission).not.toHaveBeenCalled();
   expect(screen.queryByText('Public paper repository')).not.toBeInTheDocument();
+});
+
+it('saves a one sentence project privately without requesting external execution', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.create = vi.fn(async () => project);
+  renderWithApp(<ExplorePage />, api);
+  await user.type(
+    await screen.findByLabelText('What would you like to explore?'),
+    'Does compactness suffice?',
+  );
+  await user.click(screen.getByRole('button', { name: 'Save privately' }));
+  await waitFor(() =>
+    expect(api.projects.create).toHaveBeenCalledWith({
+      seed: 'Does compactness suffice?',
+      request_key: expect.any(String),
+    }),
+  );
+  expect(api.projects.start).not.toHaveBeenCalled();
+  expect(api.projects.publish).not.toHaveBeenCalled();
+});
+
+it('retries a contextual contribution with its original key and body after a lost response', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.contribute = vi
+    .fn()
+    .mockRejectedValueOnce(new Error('connection lost'))
+    .mockResolvedValueOnce({ id: 'artifact-saved' });
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  await user.type(await screen.findByLabelText('Add a thought'), 'Compactness is needed here.');
+  await user.click(screen.getByRole('button', { name: 'Save contribution privately' }));
+  await user.click(await screen.findByRole('button', { name: 'Retry saved contribution' }));
+  await waitFor(() => expect(api.projects.contribute).toHaveBeenCalledTimes(2));
+  const calls = vi.mocked(api.projects.contribute).mock.calls;
+  expect(calls[1]).toEqual(calls[0]);
+  expect(calls[0]?.[1]).toMatchObject({
+    text: 'Compactness is needed here.',
+    context: { kind: 'question', version: project.seed_revision },
+    request_key: expect.any(String),
+  });
+  expect(api.projects.start).not.toHaveBeenCalled();
+  expect(api.projects.publish).not.toHaveBeenCalled();
+});
+
+it('attaches a teacher comment to the exact selected artifact version', async () => {
+  const user = userEvent.setup();
+  const api = fakeApi({}, author);
+  api.projects.get = vi.fn(async () => project);
+  api.projects.workspaceHistory = vi.fn(async () => ({
+    items: [
+      {
+        id: 'artifact-version-1',
+        project: project.id,
+        text: 'Earlier argument',
+        context: { kind: 'question' as const, version: 1 },
+        file: null,
+        url: null,
+        actor: author.id,
+        agent_owner: null,
+        created_at: project.created_at,
+      },
+    ],
+    next_before: null,
+  }));
+  api.projects.contribute = vi.fn().mockResolvedValue({ id: 'new-comment' });
+  renderWithApp(<ProjectPage id={project.id} />, api);
+  await user.click(await screen.findByRole('button', { name: 'Comment on this version' }));
+  await user.type(
+    screen.getByLabelText('Add a thought'),
+    'This version needs a closedness hypothesis.',
+  );
+  await user.click(screen.getByRole('button', { name: 'Save contribution privately' }));
+  await waitFor(() =>
+    expect(api.projects.contribute).toHaveBeenCalledWith(
+      project.id,
+      expect.objectContaining({
+        context: { kind: 'artifact', id: 'artifact-version-1' },
+        text: 'This version needs a closedness hypothesis.',
+      }),
+    ),
+  );
+  expect(api.projects.start).not.toHaveBeenCalled();
+  expect(api.projects.publish).not.toHaveBeenCalled();
 });

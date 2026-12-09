@@ -18,6 +18,12 @@ export function fakeApi(overrides: Partial<ApiClient> = {}, person?: Person): Ap
   const base: ApiClient = {
     setPaperRepositoryAccess: vi.fn(notFound),
     projects: {
+      workspaceHistory: vi.fn(empty),
+      workspaceSnapshots: vi.fn(empty),
+      contribute: vi.fn(notFound),
+      commitWorkspace: vi.fn(notFound),
+      workspaceContext: vi.fn(async () => ({ artifacts: [], omitted_artifacts: 0, limits: [] })),
+      workspaceRun: vi.fn(notFound),
       materials: vi.fn(async () => null),
       repository: vi.fn(notFound),
       list: vi.fn(empty),

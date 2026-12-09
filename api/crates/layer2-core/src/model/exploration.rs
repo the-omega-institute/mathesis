@@ -15,6 +15,8 @@ pub enum ProjectRole {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ResearchProject {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub create_digest: Option<String>,
     pub id: String,
     pub owner: PersonId,
     pub revision: u64,
@@ -82,6 +84,8 @@ pub struct ProjectMedia {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NewResearchProject {
+    #[serde(default)]
+    pub request_key: Option<String>,
     pub seed: String,
     #[serde(default)]
     pub title: String,
@@ -107,6 +111,8 @@ pub struct NewProjectResource {
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ExplorationSnapshot {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_context: Option<super::WorkspaceContextView>,
     pub project_revision: u64,
     pub seed_revision: u64,
     pub title: String,

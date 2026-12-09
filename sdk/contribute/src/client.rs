@@ -580,6 +580,47 @@ impl Client {
                 .json(body),
         )
     }
+    pub fn workspace_history(&self, id: &str, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/artifacts?limit=25{}",
+            segment(id),
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn workspace_artifact(&self, id: &str, artifact: &str) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/artifacts/{}",
+            segment(id),
+            segment(artifact)
+        ))
+    }
+    pub fn workspace_file(&self, id: &str, artifact: &str) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/artifacts/{}/content",
+            segment(id),
+            segment(artifact)
+        ))
+    }
+    pub fn workspace_context(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/projects/{}/workspace/context", segment(id)))
+    }
+    pub fn workspace_snapshots(&self, id: &str, before: Option<&str>) -> ApiResult<Value> {
+        self.get(&format!(
+            "/projects/{}/workspace/snapshots?limit=25{}",
+            segment(id),
+            before
+                .map(|b| format!("&before={}", segment(b)))
+                .unwrap_or_default()
+        ))
+    }
+    pub fn workspace_command(&self, id: &str, operation: &str, body: &Value) -> ApiResult<Value> {
+        self.post(
+            &format!("/projects/{}/workspace/{}", segment(id), segment(operation)),
+            body,
+        )
+    }
     pub fn project_resource(&self, id: &str, body: &Value) -> ApiResult<Value> {
         self.post(&format!("/projects/{}/resources", segment(id)), body)
     }

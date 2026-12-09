@@ -194,6 +194,7 @@ pub use collected_problems::{
 pub use collected_proofs::CollectedProofView;
 
 mod exploration;
+mod workspace;
 pub use exploration::{exploration_authorized, exploration_job_id, passive_media_type};
 
 mod repository_access;

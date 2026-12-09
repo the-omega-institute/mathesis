@@ -1,3 +1,4 @@
+import { WorkspacePanel } from '../components/WorkspacePanel';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 import { useApi } from '../api/context';
 import { useAsync } from '../api/useAsync';
@@ -68,12 +69,12 @@ export function ExplorePage() {
     [api],
   );
   const projects = usePaged(person ? fetchPage : null);
-  async function start(event: FormEvent) {
+  async function start(event: { preventDefault(): void }, explore = true) {
     event.preventDefault();
     setBusy(true);
     setError(null);
     try {
-      let project = saved ?? (await api.projects.create({ seed }));
+      let project = saved ?? (await api.projects.create({ seed, request_key: key.current }));
       setSaved(project);
       for (const file of files) {
         project = await api.projects.media(
@@ -92,13 +93,14 @@ export function ExplorePage() {
         setSaved(project);
         setFiles((remaining) => remaining.filter((value) => value !== file));
       }
-      await api.projects.start(project.id, {
-        revision: project.revision,
-        request_key: key.current,
-        rounds: 1,
-        minutes: 15,
-        processing_request: PROCESSING_REQUEST_VERSION,
-      });
+      if (explore)
+        await api.projects.start(project.id, {
+          revision: project.revision,
+          request_key: key.current,
+          rounds: 1,
+          minutes: 15,
+          processing_request: PROCESSING_REQUEST_VERSION,
+        });
       navigate({ kind: 'explore', id: project.id });
     } catch (e) {
       setError(e);
@@ -126,7 +128,7 @@ export function ExplorePage() {
         <SignInPrompt what="explore a question" />
       ) : (
         <>
-          <form onSubmit={start} className="research-composer">
+          <form onSubmit={(event) => start(event)} className="research-composer">
             <Field
               htmlFor="research-seed"
               label="What would you like to explore?"
@@ -192,6 +194,13 @@ export function ExplorePage() {
             <InlineError error={error} />
             <button className="button" disabled={busy || !seed.trim()}>
               {busy ? t('Starting…') : saved ? t('Retry exploration') : t('Start exploring')}
+            </button>
+            <button
+              type="button"
+              disabled={busy || !seed.trim()}
+              onClick={(event) => start(event, false)}
+            >
+              {t('Save privately')}
             </button>
             {saved ? (
               <p>
@@ -277,6 +286,7 @@ export function ProjectPage({ id }: { id: string }) {
               project.reload();
             }}
           />
+          <WorkspacePanel project={project.value} person={person.id} />
           <section className="research-section">
             <h2>{t('Exploration history')}</h2>
             <button

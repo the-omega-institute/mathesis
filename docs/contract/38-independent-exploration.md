@@ -91,3 +91,39 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
 - `/preprints/{id}/materials` consumes the existing exact-version materials sidecar.
   A repository link appears only after actual publisher discovery, under the same
   public URL boundary and last-valid-index replacement contract as §33.
+
+## Private workspace runtime
+
+- New project clients supply an actor-scoped stable creation key; legacy omitted
+  keys remain compatible. Same actor/key/exact body returns the original project
+  identity; a changed body conflicts. Creating/saving never grants execution or
+  public release rights.
+- `/projects/{id}/workspace/artifacts` appends private contextual contributions
+  with immutable attribution and optional versioned files. Context identifies an
+  exact project/question/resource/artifact version, never another project's
+  authority. A registered agent owner is provenance only. Same-file edits fence
+  on the previous file version; independent additions use revision CAS without
+  overwriting another addition.
+- New workspace history uses immutable Mongo metadata, a bounded committed-id
+  header and GridFS bytes. Readers page only committed entries and check project
+  access. Legacy inline resources/question history and their digest/wire behavior
+  remain readable without migration. New limits are 10,000 artifacts, 1,000
+  snapshots, 1 GiB of versioned file bytes, 100 MiB of history metadata and 30 MiB
+  per stored file. Selected snapshots contain at most 100 artifacts/64 MiB files.
+  Model context remains distinct: at most 20 recent artifacts/128 KiB, with
+  explicit omissions and access to original history.
+- Snapshot commits preserve exact artifacts, file versions/hash/length, parent,
+  question/project revision and `mathesis.workspace-snapshot.v1` digest. They are
+  private checkpoints, not public releases, process-memory backups or proof
+  receipts. No public selection, archive consent, repository or DOI is inferred.
+- Workspace-run requests are owner-only and pin the committed snapshot before
+  queue admission. Until a project-isolated provider environment and renewable
+  scoped authority are admitted, the worker pauses before any provider or search
+  call and explains the gap. The ordinary operator report workspace cannot be
+  admitted from a path name, a fresh agent id or different credentials alone.
+- The CMA pre-cleanup completion hook is opt-in. Ordinary report/referee callers
+  retain their original terminal-answer persistence and cleanup, without file
+  reads. Capture/restore primitives are not an enabled production workspace lane:
+  the current transfer bound is 1 MiB/file and 16 MiB/transfer. A durable,
+  lease-fenced completion store and actual same-principal isolation/readback are
+  still prerequisites. Keep waiting truthful until those are established.

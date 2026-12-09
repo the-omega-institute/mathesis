@@ -239,6 +239,32 @@ fn main() -> ExitCode {
                 ExitCode::FAILURE
             }
         },
+        ["workspace-history", id] => print(client.workspace_history(id, None)),
+        ["workspace-history", id, before] => print(client.workspace_history(id, Some(before))),
+        ["workspace-artifact", id, artifact] => print(client.workspace_artifact(id, artifact)),
+        ["workspace-file", id, artifact] => print(client.workspace_file(id, artifact)),
+        ["workspace-context", id] => print(client.workspace_context(id)),
+        ["workspace-snapshots", id] => print(client.workspace_snapshots(id, None)),
+        ["workspace-snapshots", id, before] => print(client.workspace_snapshots(id, Some(before))),
+        [
+            command @ ("workspace-contribute" | "workspace-commit" | "workspace-run"),
+            id,
+            file,
+        ] => match read_json(file) {
+            Ok(body) => print(client.workspace_command(
+                id,
+                match *command {
+                    "workspace-contribute" => "artifacts",
+                    "workspace-commit" => "snapshots",
+                    _ => "runs",
+                },
+                &body,
+            )),
+            Err(e) => {
+                eprintln!("{e}");
+                ExitCode::FAILURE
+            }
+        },
         ["projects"] => print(client.projects(None)),
         ["projects", before] => print(client.projects(Some(before))),
         ["project", id] => print(client.project(id)),
@@ -662,6 +688,14 @@ mod tests {
                 "projects",
                 "new-project",
                 "project",
+                "workspace-history",
+                "workspace-artifact",
+                "workspace-file",
+                "workspace-context",
+                "workspace-snapshots",
+                "workspace-contribute",
+                "workspace-commit",
+                "workspace-run",
                 "edit-project",
                 "project-resource",
                 "project-member",

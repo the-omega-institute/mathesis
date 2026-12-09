@@ -226,3 +226,34 @@ The same names are MCP tools. A desired repository plan does not establish that
 GitHub applied a grant. Public preprint release requires the owner's browser
 rights/license confirmation; machine bearer credentials do not publish releases.
 See [OpenAPI](../../api/crates/layer1-public/src/openapi.json) for exact bodies.
+
+## Private workspace contributions
+
+Use a stable `request_key` in `new-project` JSON for retry-safe private creation.
+A collaborator or your own AI can append one sentence using its existing NyxID
+identity and project membership, without authorizing execution or publication:
+
+```json
+{"request_key":"compactness-note-0001","text":"This step needs compactness.","context":{"kind":"question","version":1}}
+```
+
+```sh
+mathesis-contribute workspace-contribute PROJECT note.json
+mathesis-contribute workspace-history PROJECT
+mathesis-contribute workspace-artifact PROJECT ARTIFACT
+mathesis-contribute workspace-file PROJECT ARTIFACT
+mathesis-contribute workspace-context PROJECT
+mathesis-contribute workspace-snapshots PROJECT
+mathesis-contribute workspace-commit PROJECT snapshot.json
+```
+
+The same names are MCP tools. `workspace-file` returns checksum-verified bytes as
+`content_base64`; history records preserve the caller, exact context and file
+versions. Optional file input is `file: {path, base_version, content_base64,
+rights}`. Use `base_version: 0` only for a new path; refresh/merge a conflicting
+file instead of replacing its base version automatically. A snapshot command is
+`{request_key, project_revision, artifacts: [exact ids], parent: null | snapshot}`.
+Reuse the exact actor/key/body after a lost response. Public release remains the
+owner's separate browser confirmation. Workspace execution returns an explicit
+isolation prerequisite; stored files are not uploaded into the shared report
+sandbox. Ordinary project exploration and existing submissions remain separate.
