@@ -1476,6 +1476,27 @@ fn preserve_paper(
     )
 }
 
+// GitHub returns an opaque cursor. Carry only that parameter forward so every
+// page uses the authenticated repository and original branch query.
+fn next_activity_cursor(headers: &str) -> Option<&str> {
+    headers
+        .lines()
+        .filter_map(|line| line.split_once(':'))
+        .filter(|(name, _)| name.eq_ignore_ascii_case("link"))
+        .flat_map(|(_, links)| links.split(','))
+        .find_map(|link| {
+            let (url, relation) = link.trim().split_once(">;")?;
+            if relation.trim() != "rel=\"next\"" {
+                return None;
+            }
+            url.split_once('?')?
+                .1
+                .split('&')
+                .find_map(|param| param.strip_prefix("after="))
+        })
+        .filter(|cursor| !cursor.is_empty())
+}
+
 /// Repository-scoped provider activity binds an installed App to the generated
 /// topic. Copied Git history or a bot name in the review packet cannot bind it.
 fn authenticate_review_merger(
@@ -1518,39 +1539,70 @@ fn authenticate_review_merger(
             && crate::sha(source_revision),
         "source review must be submitted and merged in this repository by its publication App",
     )?;
-    let events = api(
-        g,
-        &format!("repos/{repo}/activity?ref=refs/heads/{branch}&direction=asc&per_page=2"),
-    )?;
-    let rows = events
-        .as_array()
-        .ok_or("missing original branch publication activity")?;
-    let [created, frozen] = rows.as_slice() else {
-        return Err("missing original branch creation and source push".into());
-    };
     let reference = format!("refs/heads/{branch}");
-    require(
-        [created, frozen].iter().all(|row| {
-            row["ref"] == reference && row["actor"]["type"] == "Bot" && row["actor"]["id"] == id
-        }) && created["activity_type"] == "branch_creation"
-            && created["before"] == "0".repeat(40)
-            && created["after"].as_str().is_some_and(crate::sha)
-            && frozen["activity_type"] == "push"
-            && frozen["before"] == created["after"]
-            && frozen["after"] == source_revision,
-        "source-review App differs from the repository creation or frozen source push",
-    )?;
-    let commit = api(g, &format!("repos/{repo}/commits/{source_revision}"))?;
-    require(
-        commit["sha"] == source_revision
-            && commit["parents"]
-                .as_array()
-                .is_some_and(|parents| parents.len() == 1 && parents[0]["sha"] == created["after"])
-            && commit["author"]["type"] == "Bot"
-            && commit["author"]["id"] == id
-            && commit["commit"]["verification"]["verified"] == true,
-        "source-review App does not own the verified frozen publication commit",
-    )
+    let activities = format!("repos/{repo}/activity?ref={reference}&direction=asc&per_page=30");
+    let mut page = activities.clone();
+    let mut parent: Option<String> = None;
+    loop {
+        let response = String::from_utf8(call(g, &["api", &page, "--include"])?)
+            .map_err(|_| "invalid branch activity response")?;
+        let (headers, body) = response
+            .split_once("\r\n\r\n")
+            .or_else(|| response.split_once("\n\n"))
+            .ok_or("missing branch activity response headers")?;
+        let rows: Vec<Value> = serde_json::from_str(body).map_err(|e| e.to_string())?;
+        require(
+            !rows.is_empty(),
+            "missing original branch publication activity",
+        )?;
+        for row in rows {
+            let after = row["after"]
+                .as_str()
+                .filter(|sha| crate::sha(sha))
+                .ok_or("invalid publication activity commit")?;
+            let same_app = row["ref"] == reference
+                && row["actor"]["type"] == "Bot"
+                && row["actor"]["id"] == id;
+            let creation =
+                row["activity_type"] == "branch_creation" && row["before"] == "0".repeat(40);
+            let push =
+                row["activity_type"] == "push" && row["before"].as_str() == parent.as_deref();
+            require(
+                crate::paper::policy::source_publication_activity(
+                    parent.is_none(),
+                    same_app,
+                    creation,
+                    push,
+                ),
+                "source-review App differs from the repository creation or frozen source push",
+            )?;
+            if let Some(before) = &parent {
+                let commit = api(g, &format!("repos/{repo}/commits/{after}"))?;
+                require(
+                    crate::paper::policy::source_publication_commit(
+                        id,
+                        commit["author"]["id"].as_u64(),
+                        commit["author"]["type"] == "Bot",
+                        commit["commit"]["verification"]["verified"] == true,
+                        commit["sha"] == after,
+                        commit["parents"].as_array().is_some_and(|parents| {
+                            parents.len() == 1 && parents[0]["sha"] == *before
+                        }),
+                    ),
+                    "source-review App does not own the verified frozen publication commit",
+                )?;
+                if after == source_revision {
+                    return Ok(());
+                }
+            }
+            parent = Some(after.to_owned());
+        }
+        let cursor = next_activity_cursor(headers)
+            .ok_or("missing publication activity through the frozen source")?;
+        let next = format!("{activities}&after={cursor}");
+        require(next != page, "repeated branch activity cursor")?;
+        page = next;
+    }
 }
 
 fn authenticate_paper_source(g: &mut impl Github, route: Route<'_>, plan: &Value) -> Result<()> {
@@ -1775,25 +1827,43 @@ fn read_original_paper(
 mod review_publication_tests {
     use super::*;
 
+    #[derive(Clone)]
     struct Provider {
         activities: Value,
+        next_page: Option<Value>,
         source: Value,
+        intermediate: Option<Value>,
     }
 
     impl Github for Provider {
         fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
-            assert_eq!(args.len(), 2);
             assert_eq!(args[0], "api");
-            let response = match args[1].as_str() {
-                "repos/example/paper/activity?ref=refs/heads/main&direction=asc&per_page=2" => {
-                    &self.activities
-                }
-                path if path == format!("repos/example/paper/commits/{}", "a".repeat(40)) => {
-                    &self.source
-                }
-                path => panic!("unexpected GitHub read {path}"),
-            };
-            Ok(Some(serde_json::to_vec(response).unwrap()))
+            let path = args[1].as_str();
+            if path.starts_with("repos/example/paper/activity?") {
+                let (rows, link) = if path.ends_with("&after=cursor%3D") {
+                    (self.next_page.as_ref().unwrap(), "")
+                } else {
+                    assert!(!path.contains("&after="));
+                    let link = if self.next_page.is_some() {
+                        "Link: <https://api.github.com/repositories/42/activity?ref=refs%2Fheads%2Fmain&direction=asc&per_page=30&after=cursor%3D>; rel=\"next\"\r\n"
+                    } else {
+                        ""
+                    };
+                    (&self.activities, link)
+                };
+                assert_eq!(args[2..], ["--include"]);
+                return Ok(Some(
+                    format!("HTTP/2.0 200 OK\r\n{link}\r\n{rows}").into_bytes(),
+                ));
+            }
+            assert_eq!(args.len(), 2);
+            assert!(path.starts_with("repos/example/paper/commits/"), "{path}");
+            let sha = path.rsplit('/').next().unwrap();
+            Ok([Some(&self.source), self.intermediate.as_ref()]
+                .into_iter()
+                .flatten()
+                .find(|c| c["sha"] == sha)
+                .map(|c| serde_json::to_vec(c).unwrap()))
         }
     }
 
@@ -1813,6 +1883,8 @@ mod review_publication_tests {
             Provider {
                 activities,
                 source: commit,
+                next_page: None,
+                intermediate: None,
             },
             pr,
         )
@@ -1820,6 +1892,53 @@ mod review_publication_tests {
 
     fn check(provider: &mut Provider, pr: &Value) -> Result<()> {
         authenticate_review_merger(provider, "example/paper", pr, "main", &"a".repeat(40))
+    }
+
+    #[test]
+    fn authenticates_a_corrected_frozen_source_across_activity_pages() {
+        let (mut provider, pr) = fixture();
+        let middle = "c".repeat(40);
+        let mut original = provider.source.clone();
+        original["sha"] = json!(middle);
+        provider.intermediate = Some(original);
+        provider.source["parents"][0]["sha"] = json!(middle);
+        let mut correction = provider.activities[1].clone();
+        correction["before"] = json!(middle);
+        provider.activities[1]["after"] = json!(middle);
+        provider.next_page = Some(json!([correction, {"activity_type":"pr_merge"}]));
+        check(&mut provider, &pr).unwrap();
+
+        for (field, value) in [
+            ("/author/id", json!(86)),
+            ("/parents", json!([])),
+            ("/commit/verification/verified", json!(false)),
+        ] {
+            let mut invalid = provider.clone();
+            *invalid
+                .intermediate
+                .as_mut()
+                .unwrap()
+                .pointer_mut(field)
+                .unwrap() = value;
+            assert!(check(&mut invalid, &pr).is_err(), "{field}");
+        }
+        for (field, value) in [
+            ("/0/actor/id", json!(86)),
+            ("/0/ref", json!("refs/heads/other")),
+            ("/0/before", json!("b".repeat(40))),
+            ("/0/activity_type", json!("force_push")),
+        ] {
+            let mut invalid = provider.clone();
+            *invalid
+                .next_page
+                .as_mut()
+                .unwrap()
+                .pointer_mut(field)
+                .unwrap() = value;
+            assert!(check(&mut invalid, &pr).is_err(), "{field}");
+        }
+        provider.next_page = None;
+        assert!(check(&mut provider, &pr).is_err());
     }
 
     #[test]
