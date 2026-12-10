@@ -46,8 +46,14 @@ are original provenance, not GitHub or human reviewer identities.
 Admission is the actual merged protected owner maintenance PR containing
 those exact packets and registry scope. The publisher and catalog verify the
 provider's merged PR, exact head and merge revision, changed packet paths,
-actual `merged_by` account and its `admin`/`maintain` permission in that paper
-repository. Catalog can also establish a personal repository owner's exact
+actual `merged_by` account and, for a human merger, their `admin`/`maintain`
+permission in that paper repository. For a publication App, the publisher
+checks that its numeric GitHub account both submitted and merged the
+same-repository admission PR. GitHub activity must bind the same App to the
+default branch from its creation through the exact frozen source revision.
+Each intervening push must introduce a verified commit authored by that App
+whose sole parent is the preceding tip. Later activity is outside the frozen
+source. Catalog can also establish a personal repository owner's exact
 provider account ID from public repository metadata; comparing owner names
 does not suffice. The merge must precede the original proof base (or current
 discovery base). This is authenticated owner acceptance of the preserved
@@ -481,8 +487,8 @@ Opening or reopening a PR with matching evidence can start the formal check
 without a body link. An edited PR needs the matching newly added recovery link.
 
 The paper-side proofs cover receipt matching, library-pin order, fixed-target
-updates, proof versus disproof outcomes, and original PR/run/attempt conditions
-used by publication. GitHub authentication, JSON and Git decoding, hashes,
+updates, proof versus disproof outcomes, source-publication activity and
+signed-parent acceptance, and original PR/run/attempt conditions used by publication. GitHub authentication, JSON and Git decoding, hashes,
 Lean kernel and NanoDa evidence, event delivery, uploaded bytes and repository
 writes supply inputs or effects at the boundary. The provider fixtures and
 real fork runs exercise those interfaces. The product's active checker is the
