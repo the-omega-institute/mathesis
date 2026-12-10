@@ -3082,4 +3082,21 @@ export const zh: Record<string, string> = {
   stopped: '已停止',
   completed: '已完成',
   failed: '失败',
+  'Lean4Human progress': 'Lean4Human 进展',
+  'Status and proofs below are public reports from Lean4Human. No archived kernel receipt, Mathesis proof admission or Mathesis credit is supplied by this report.':
+    '以下状态与证明来自 Lean4Human 的公开报告。本报告不提供已归档的内核回执、Mathesis 证明准入或 Mathesis 贡献记分。',
+  'Lean4Human problem': 'Lean4Human 问题',
+  'Original Lean4Human repository': 'Lean4Human 原始仓库',
+  'Receiver public report: unproved': '接收方公开报告：未证明',
+  'Receiver public report: proved': '接收方公开报告：已证明',
+  'Receiver public report: disproved': '接收方公开报告：已反驳',
+  'Receiver public report: {status}': '接收方公开报告：{status}',
+  'commit {sha}': '提交 {sha}',
+  'Attribution unavailable': '未提供署名',
+  'Pull request #{number}': '合并请求 #{number}',
+  'Pull request': '合并请求',
+  'Reported run': '已报告的运行',
+  'Last checked': '最近检查于',
+  'The latest read was unavailable or mismatched; the status shown is the last complete report.':
+    '最近一次读取不可用或不一致；所示状态为最近一次完整报告。',
 };

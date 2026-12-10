@@ -110,8 +110,10 @@ data:
   WISHPOOL_PAPER_TARGETS_INDEX_URL: ""
   # Optional public source-preparation projection; independent of proof admission.
   WISHPOOL_PREPARED_TARGETS_INDEX_URL: ""
-  # Separate read-only native receiver progress; no delivery/proof authority.
-  WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL: ""
+  # Native receiver progress index read by the worker. Its first validated report
+  # for an exactly matching retained preparation creates that delivery's immutable
+  # binding; no receiver mutation, proof admission or credit. Empty disables it.
+  WISHPOOL_LEAN4HUMAN_RESULTS_INDEX_URL: "https://papers.trureturing.org/lean4human-results-index.json"
   # Operator-verified identity inputs: contributors maps numeric GitHub IDs to
   # existing Mathesis entrant IDs. collected_authors may bind a complete author
   # person set to work, version and source_sha256. Missing bindings stay unknown.

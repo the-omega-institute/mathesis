@@ -5543,6 +5543,55 @@
         "security": []
       }
     },
+    "/prepared-targets/sources/{work}/external-progress": {
+      "get": {
+        "operationId": "getPreparedPaperSourceExternalProgress",
+        "summary": "Read Lean4Human receiver public reports for the delivered targets of one current eligible public source",
+        "parameters": [
+          {
+            "name": "work",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Matched original deliveries with the receiver's reported status, proof, run, pull-request and author links, exact response evidence, how the delivery binding was created and the last check. Receiver public reports only: no kernel receipt, Mathesis proof admission or Mathesis credit. Without version, every matched delivery of the work is returned with its original version.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "type": "object"
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid query or preparation cursor."
+          },
+          "404": {
+            "description": "No current public exact-version source or prepared target."
+          },
+          "422": {
+            "description": "Invalid preparation query or cursor."
+          }
+        },
+        "security": []
+      }
+    },
     "/prepared-targets/export": {
       "get": {
         "operationId": "exportPreparedTargets",
@@ -7071,7 +7120,7 @@
     },
     "/api/v1/staff/lean4human-results/quarantine": {
       "get": {
-        "summary": "Staff inspects uncertain exact native reports; never proof admission",
+        "summary": "Staff inspects quarantined exact native reports: unknown or mismatched sources, and reports that differ from a saved delivery binding; never proof admission",
         "operationId": "getStaffLean4Human-ResultsQuarantine",
         "tags": [
           "Independent research"
@@ -7100,7 +7149,7 @@
     },
     "/api/v1/staff/lean4human-deliveries": {
       "post": {
-        "summary": "Staff cookie admits an exact saved producer/machine/delivery/baseline binding",
+        "summary": "Staff cookie admits an exact saved producer/machine/delivery/baseline binding; idempotent for a binding equal to the saved one, including one the configured producer created automatically",
         "operationId": "postStaffLean4Human-Deliveries",
         "tags": [
           "Independent research"

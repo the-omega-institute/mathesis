@@ -7,6 +7,7 @@ mod collected_proofs;
 mod explanations;
 mod exploration;
 mod knowledge;
+mod lean4human_results;
 mod library_binding;
 mod manuscripts;
 mod materials;

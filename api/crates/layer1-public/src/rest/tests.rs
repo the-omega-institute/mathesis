@@ -27,6 +27,7 @@ async fn proposition_discovery_advertises_only_public_data_operations_at_real_pa
     assert!(paths.contains_key("/api/v1/propositions/export"));
     assert!(paths.contains_key("/api/v1/propositions/sync"));
     assert!(paths.contains_key("/api/v1/prepared-targets"));
+    assert!(paths.contains_key("/api/v1/prepared-targets/sources/{work}/external-progress"));
     assert!(paths.contains_key("/api/v1/research-problems"));
     assert!(paths.keys().all(|p| p.starts_with("/api/v1/")));
     assert!(paths.values().all(|operations| {
@@ -178,6 +179,27 @@ async fn prepared_targets_are_public_read_only_and_decode_stable_identity_withou
         .0,
         StatusCode::NOT_FOUND
     );
+    for uri in [
+        "/prepared-targets/sources/missing/external-progress",
+        "/prepared-targets/sources/missing/external-progress?version=1",
+    ] {
+        assert_eq!(
+            call(&app, "GET", uri, None, None).await.0,
+            StatusCode::NOT_FOUND
+        );
+    }
+    assert_eq!(
+        call(
+            &app,
+            "POST",
+            "/prepared-targets/sources/missing/external-progress",
+            None,
+            Some(serde_json::json!({}))
+        )
+        .await
+        .0,
+        StatusCode::METHOD_NOT_ALLOWED
+    );
     assert_eq!(
         call(&app, "GET", "/prepared-targets?version=1", None, None)
             .await
@@ -201,6 +223,7 @@ async fn prepared_targets_are_public_read_only_and_decode_stable_identity_withou
         "/prepared-targets",
         "/prepared-targets/{identity}",
         "/prepared-targets/sources/{work}",
+        "/prepared-targets/sources/{work}/external-progress",
     ] {
         assert!(spec["paths"][path]["get"].is_object());
         assert!(spec["paths"][path]["post"].is_null());

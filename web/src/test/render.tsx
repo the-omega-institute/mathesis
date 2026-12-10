@@ -50,6 +50,7 @@ export function fakeApi(overrides: Partial<ApiClient> = {}, person?: Person): Ap
     },
     preparedTargets: vi.fn(empty),
     preparedTarget: vi.fn(notFound),
+    preparedSourceProgress: vi.fn(async () => []),
     session: vi.fn(async () =>
       person ? { authenticated: true as const, person } : { authenticated: false as const },
     ),
