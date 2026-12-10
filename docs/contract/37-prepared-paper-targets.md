@@ -164,6 +164,14 @@ proof/run/PR/author checks. Native contract/fixture provenance is Catalog commit
 `66666323`; a source-query or current target never substitutes for the original
 release/version. Invalid envelope/transport retains prior observations.
 
+The receiver may revise a publication's editorial metadata after it is created:
+title, source note, value, further tags and translated titles or notes. The
+validator therefore compares the saved original request with the receipt by the
+producer's own rule. Statement, assumptions, Lean input kind, Lean statement and
+target registration are equal; every translated statement or assumptions the
+request carried is equal; and exactly the request's source-form tag remains
+among the receipt's form tags. A difference in any of these rejects the index.
+
 Source-joined preparations are retained by their original full-entry fingerprint.
 The producer is the operator-configured index URL the worker fetched. Its first
 validated entry whose `origin` equals a retained preparation exactly (identity,
