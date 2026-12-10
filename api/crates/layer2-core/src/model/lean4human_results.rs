@@ -180,6 +180,52 @@ fn validate_preprint_origin(row: &Value) -> Result<()> {
     full_sha(s(&source["revision"]))
 }
 /// Validate exact native bytes without network/model/kernel execution. Core separately admits delivery identity.
+/// The receiver may revise editorial metadata of a publication (title, source
+/// note, value, further tags, translated titles and notes). The mathematical
+/// target may not change: statement, assumptions, Lean input and registration,
+/// and every translated statement or assumptions the original request carried.
+/// This is the producer's own comparison (Catalog `same_publication_target`).
+fn same_publication_target(original: &Value, received: &Value) -> bool {
+    [
+        "statement",
+        "assumptions",
+        "leanInputKind",
+        "leanStatement",
+        "targetRegistration",
+    ]
+    .into_iter()
+    .all(|field| original[field] == received[field])
+        && original["translations"].as_object().is_none_or(|locales| {
+            locales.iter().all(|(locale, text)| {
+                ["statement", "assumptions"].into_iter().all(|field| {
+                    text.get(field)
+                        .is_none_or(|value| *value == received["translations"][locale][field])
+                })
+            })
+        })
+}
+
+/// Exactly the original source-form tag remains among the receiver's form tags.
+fn same_publication_form(original: &Value, received: &Value) -> bool {
+    original.get("tags").is_none()
+        || received["tags"].as_array().is_some_and(|tags| {
+            tags.iter()
+                .filter(|tag| {
+                    tag["category"] == "form"
+                        && matches!(
+                            s(&tag["key"]),
+                            "proved-in-source"
+                                | "open-question"
+                                | "conjecture"
+                                | "definition"
+                                | "other"
+                        )
+                })
+                .map(|tag| &tag["key"])
+                .eq(std::iter::once(&original["tags"][0]["key"]))
+        })
+}
+
 pub fn parse_lean4human_results_index(bytes: &[u8]) -> CoreResult<Vec<Value>> {
     if bytes.len() > MAX_INDEX {
         return Err(CoreError::invalid("result index exceeds bound"));
@@ -566,9 +612,9 @@ fn validate_projection(document: &Value) -> Result<()> {
                 && receipt["id"] == origin["publication_id"]
                 && receipt["stage"] == "ready"
                 && matches(r"^[a-f0-9]{24}$", s(&receipt["id"]))
-                && object(&request)?
-                    .iter()
-                    .all(|(k, v)| receipt["content"][k] == *v)
+                && request.is_object()
+                && same_publication_target(&request, &receipt["content"])
+                && same_publication_form(&request, &receipt["content"])
                 && request["leanStatement"] == origin["target"]["lean"]
                 && sha(s(&origin["target"]["lean"]).as_bytes()) == origin["target"]["sha256"]
                 && request["targetRegistration"]["authors"] == origin["source"]["authors"],
@@ -631,13 +677,22 @@ fn validate_projection(document: &Value) -> Result<()> {
     Ok(())
 }
 
-/// This explicit staff admission pins a known original delivery, not a proof.
+/// The immutable first binding of one original delivery identity, not a proof.
+/// The configured producer's first validated report for an exactly matching retained
+/// preparation creates it; the staff route accepts the same three fields.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lean4HumanDeliveryBinding {
     pub producer: String,
     pub origin: Value,
     pub receiver: Value,
+}
+/// Provenance of a binding created without staff admission: the exact validated
+/// report that carried it and the server time of that reconciliation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Lean4HumanAutomaticBinding {
+    pub observation_sha256: String,
+    pub bound_at: chrono::DateTime<chrono::Utc>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Lean4HumanReadState {
@@ -656,6 +711,11 @@ pub struct Lean4HumanResults {
     pub proof_reports: BTreeMap<String, Value>,
     pub latest: BTreeMap<String, Lean4HumanReadState>,
     pub quarantine: BTreeMap<String, Value>,
+    /// Identities in `deliveries` whose binding the configured producer created.
+    /// A binding without an entry here was admitted by staff. Histories saved
+    /// before this field existed load with an empty map.
+    #[serde(default)]
+    pub automatic_deliveries: BTreeMap<String, Lean4HumanAutomaticBinding>,
 }
 
 impl Lean4HumanResults {
@@ -682,6 +742,18 @@ impl Lean4HumanResults {
                     .get(k)
                     .is_some_and(|n| n.last_checked_at >= v.last_checked_at)
             })
+            // The automatic marker is written once, together with the binding it
+            // describes. It is never added to, or removed from, a saved binding.
+            || !next.automatic_deliveries.iter().all(|(k, v)| {
+                match self.automatic_deliveries.get(k) {
+                    Some(old) => old == v,
+                    None => !self.deliveries.contains_key(k) && next.deliveries.contains_key(k),
+                }
+            })
+            || !self
+                .automatic_deliveries
+                .keys()
+                .all(|k| next.automatic_deliveries.contains_key(k))
         {
             return Err(CoreError::conflict(
                 "original external result history is append-only",
@@ -715,6 +787,71 @@ mod tests {
     }
     fn check(v: &Value) -> CoreResult<Vec<Value>> {
         parse_lean4human_results_index(&serde_json::to_vec(v).unwrap())
+    }
+    /// Rewrites the saved publication receipt and rehashes the observation.
+    fn with_receipt_content(edit: impl FnOnce(&mut Value)) -> Value {
+        use base64::Engine as _;
+        let engine = base64::engine::general_purpose::STANDARD;
+        let mut v = fixture();
+        let o = &mut v["entries"][0]["observation"];
+        let mut receipt: Value = serde_json::from_slice(
+            &engine
+                .decode(s(&o["origin"]["publication_receipt"]["base64"]))
+                .unwrap(),
+        )
+        .unwrap();
+        edit(&mut receipt["content"]);
+        let bytes = serde_json::to_vec(&receipt).unwrap();
+        o["origin"]["publication_receipt"] =
+            json!({"sha256":sha(&bytes),"base64":engine.encode(&bytes)});
+        v["entries"][0]["observation_sha256"] = json!(super::super::canonical_research_digest(
+            &v["entries"][0]["observation"]
+        ));
+        v
+    }
+    #[test]
+    fn receiver_editorial_metadata_may_differ_while_the_mathematical_target_may_not() {
+        // The receiver revises display metadata after publication.
+        let edited = with_receipt_content(|content| {
+            content["title"] = json!("A clearer display title");
+            content["source"] = json!("A written proof is in the cited paper.");
+            content["translations"]["en"] = json!({"title":"A clearer display title","source":"A written proof is in the cited paper."});
+            content["translations"]["zh"]["title"] = json!("更清楚的展示题名");
+            content["translations"]["zh"]["source"] = json!("书面证明见所引论文。");
+        });
+        assert_eq!(check(&edited).unwrap().len(), 1);
+        for field in ["statement", "leanStatement", "targetRegistration"] {
+            let changed = with_receipt_content(|content| content[field] = json!("changed"));
+            assert!(check(&changed).is_err(), "{field}");
+        }
+        let request = json!({"statement":"S","assumptions":"A","leanInputKind":"k","leanStatement":"L",
+            "targetRegistration":{"authors":["A"]},"title":"T",
+            "translations":{"zh":{"title":"题","statement":"命题"}},
+            "tags":[{"category":"form","key":"proved-in-source"}]});
+        let mut received = request.clone();
+        received["title"] = json!("Edited");
+        received["translations"]["zh"]["title"] = json!("改");
+        received["tags"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"category":"field","key":"algebra"}));
+        assert!(same_publication_target(&request, &received));
+        assert!(same_publication_form(&request, &received));
+        let mut statement = received.clone();
+        statement["translations"]["zh"]["statement"] = json!("另一个命题");
+        assert!(!same_publication_target(&request, &statement));
+        let mut assumptions = received.clone();
+        assumptions["assumptions"] = json!("B");
+        assert!(!same_publication_target(&request, &assumptions));
+        let mut form = received.clone();
+        form["tags"][0]["key"] = json!("conjecture");
+        assert!(!same_publication_form(&request, &form));
+        let mut second = received.clone();
+        second["tags"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({"category":"form","key":"open-question"}));
+        assert!(!same_publication_form(&request, &second));
     }
     #[test]
     fn pinned_native_result_replays_exact_public_response_bytes() {

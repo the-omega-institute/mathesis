@@ -21,6 +21,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route("/prepared-targets/sources/{work}", get(source))
         .route("/prepared-targets/sources/{work}/reading", get(reading))
         .route("/prepared-targets/sources/{work}/pdf", get(pdf))
+        .route(
+            "/prepared-targets/sources/{work}/external-progress",
+            get(external_progress),
+        )
         .route("/prepared-targets/{identity}", get(target))
 }
 async fn data_openapi() -> Json<serde_json::Value> {
@@ -112,5 +116,16 @@ async fn pdf(
     Ok(super::papers::file_response(
         app.public_source_pdf(&work, query.version).await?,
         true,
+    ))
+}
+/// Receiver public reports of the work's delivered targets; no proof admission or credit.
+async fn external_progress(
+    State(app): AppState,
+    Path(work): Path<String>,
+    Query(query): Query<SourceQuery>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.prepared_source_external_progress(&work, query.version)
+            .await?,
     ))
 }

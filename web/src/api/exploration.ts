@@ -134,22 +134,34 @@ export interface ExternalProgress {
     proof: ExternalProgress['observation']['proofs'][number];
     observation_sha256: string;
   }[];
+  /** How the immutable delivery binding was created. Never a proof admission. */
+  delivery_binding?:
+    | { admission: 'automatic'; observation_sha256: string; bound_at: string }
+    | { admission: 'staff' };
   observation_sha256: string;
   last_read_state: string;
+  /** Unix seconds of the producer's last read. */
   last_checked_at: number;
   observation: {
-    origin: { work: string; version: number };
+    origin: {
+      work: string;
+      version: number;
+      /** The prepared target identity this delivery was made for. */
+      identity?: string;
+      target?: { id: string; reading?: Partial<Record<'en' | 'zh', { title: string }>> };
+    };
     reported_status: string;
     evidence_kind: 'receiver_public_report';
     kernel_receipt: null;
     mathesis_proof_admission: false;
     mathesis_credit: false;
-    receiver: { repository_url: string };
+    receiver: { repository_url: string; problem_id?: string };
     proofs: {
       proofSha: string;
       proofUrl: string;
       verdict: string;
       runUrl: string | null;
+      pullRequestNumber?: string | null;
       pullRequestUrl: string | null;
       author: { githubId: string; login: string } | null;
     }[];

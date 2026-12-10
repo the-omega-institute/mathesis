@@ -403,7 +403,7 @@ describe('solving pages', () => {
     expect(screen.queryByRole('link', { name: 'Fourth paper' })).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Third paper' })).toBeInTheDocument();
     const intro = screen
-      .getByRole('heading', { name: 'Mathematics and theoretical science, carried forward.' })
+      .getByRole('heading', { name: 'Submit research for review. Prove its results in Lean.' })
       .closest('header')!;
     expect(within(intro).queryByRole('search')).not.toBeInTheDocument();
     expect(

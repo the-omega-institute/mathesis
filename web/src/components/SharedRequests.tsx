@@ -23,13 +23,10 @@ import {
 import {
   compareRequests,
   currentPriority,
+  requestDisplayTitle,
   requestSearchText,
   requestStatement,
 } from '../lib/requestPriority';
-
-function requestDisplayTitle(title: string): string {
-  return title.replace(/^\[Formalization\]\s*/, '').replace(/ \| (?:DOI:|No DOI(?= \||$)).*$/, '');
-}
 
 const preparationTrailer =
   'The reviewer component identifies the original author preparation operation, not an independent approval. The preserved audit covers the original proposal; independent audit of this compatibility revision is pending.';

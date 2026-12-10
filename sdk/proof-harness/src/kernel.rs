@@ -496,6 +496,7 @@ mod timing {
     use serde::Serialize;
     use std::{
         fs,
+        io::Write,
         path::Path,
         time::{Duration, Instant},
     };
@@ -585,6 +586,9 @@ mod timing {
             });
             self.last_stage = next;
             self.elapsed_ms = elapsed;
+            // The host can stop the job before the final timing report is written.
+            let progress = serde_json::json!({ "stage": next, "elapsed_ms": elapsed });
+            let _ = writeln!(std::io::stderr().lock(), "Comparator progress {progress}");
         }
 
         pub(super) fn observe(&mut self, line: &[u8]) {
@@ -670,7 +674,7 @@ mod timing {
             let (mut writer, reader) = tokio::io::duplex(128);
             writer
                 .write_all(
-                    b"Resolving dependencies\nBuilding Challenge\nExporting #[] from Challenge\n",
+                    b"Resolving dependencies\nBuilding Challenge\nBuilding Challenge\nunknown\nExporting #[] from Challenge\n",
                 )
                 .await
                 .unwrap();
@@ -688,6 +692,7 @@ mod timing {
             let parsed: serde_json::Value = serde_json::from_str(&timing).unwrap();
             assert_eq!(parsed["last_stage"], "export_challenge");
             assert_eq!(parsed["outcome"], "deadline");
+            assert_eq!(parsed["stages"].as_array().unwrap().len(), 4);
         }
 
         #[test]

@@ -574,24 +574,30 @@ async fn mongo_gridfs_workspace_release_preparation_withdrawal_and_native_result
     }
     let producer = "https://papers.trureturing.org/lean4human-results-index.json";
     let result = result_feed(&target, false, false);
+    // The configured producer's first validated report of this exactly matching
+    // retained preparation creates its delivery binding; nothing is quarantined.
     assert_eq!(
         app.reconcile_lean4human_results(producer, &encoded(&result))
             .await
             .unwrap(),
-        0
+        1
     );
+    let first = app.preprint_external_progress(&release.id).await.unwrap();
+    assert_eq!(first.len(), 1);
+    assert_eq!(first[0]["delivery_binding"]["admission"], "automatic");
     assert!(
-        app.preprint_external_progress(&release.id)
+        app.lean4human_result_quarantine(&owner)
             .await
             .unwrap()
             .is_empty()
     );
-    assert_eq!(
-        app.lean4human_result_quarantine(&owner)
+    assert!(
+        db.store
+            .load_lean4human_results()
             .await
             .unwrap()
-            .len(),
-        1
+            .automatic_deliveries
+            .contains_key(&target.identity)
     );
     let o = &result["entries"][0]["observation"];
     let binding = Lean4HumanDeliveryBinding {
@@ -608,9 +614,12 @@ async fn mongo_gridfs_workspace_release_preparation_withdrawal_and_native_result
         .await
         .is_err()
     );
+    // Staff admission of the equal binding is accepted and changes nothing.
+    let before = db.store.load_lean4human_results().await.unwrap();
     app.admit_lean4human_delivery(&owner, AuthenticationMethod::CookieSession, binding)
         .await
         .unwrap();
+    assert_eq!(before, db.store.load_lean4human_results().await.unwrap());
     assert_eq!(
         app.reconcile_lean4human_results(producer, &encoded(&result))
             .await
