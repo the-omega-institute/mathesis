@@ -33,6 +33,11 @@ export function compareRequests(a: SharedFormalizationRequest, b: SharedFormaliz
   );
 }
 
+/** The request's mathematical title, without its tracker prefix and source locator. */
+export function requestDisplayTitle(title: string): string {
+  return title.replace(/^\[Formalization\]\s*/, '').replace(/ \| (?:DOI:|No DOI(?= \||$)).*$/, '');
+}
+
 export function requestSearchText(row: SharedFormalizationRequest) {
   const curated = row.curated_target;
   const priority = currentPriority(row);

@@ -40,7 +40,7 @@ it('uses one persisted language for navigation, pages and dates without losing t
   expect(document.documentElement).toHaveAttribute('lang', 'zh-Hans');
   expect(window.localStorage.getItem('mathesis.language')).toBe('zh');
   expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-    '让数学与理论科学成果得到审阅',
+    '提交研究，接受审阅。 用 Lean 证明其中的结果。',
   );
   expect(screen.getByRole('searchbox', { name: '搜索所有研究' })).toHaveValue('finite groups');
   expect(formatDate('2026-11-03T00:00:00Z')).toBe('2026年11月3日');
@@ -111,9 +111,7 @@ it('syncs another tab’s preference, and still works when browser storage is un
   });
   act(() => setLocale('en'));
   expect(getLocale()).toBe('en');
-  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(
-    'Mathematics and theoretical science',
-  );
+  expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Submit research for review');
   failingStorage.mockRestore();
 });
 

@@ -1,5 +1,7 @@
 import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { expect, it, vi } from 'vitest';
+import { coefficientRequest } from '../test/priorityFixtures';
 import { fakeApi, renderWithApp } from '../test/render';
 import { HomePage } from './Home';
 
@@ -49,5 +51,78 @@ it('shows recent shared proof work with its contributor alongside research witho
   expect(screen.getByRole('link', { name: 'Agent submission guide' })).toHaveAttribute(
     'href',
     '/skill.md',
+  );
+});
+
+it('states what the venue does, with exact snapshot counts and copyable instructions for a reader’s own AI', async () => {
+  const user = userEvent.setup();
+  renderWithApp(
+    <HomePage />,
+    fakeApi({
+      sharedFormalizationRequests: vi.fn(async () => ({
+        revision: 2,
+        observed_at: '2026-12-10T00:00:00Z',
+        requests: [
+          {
+            ...coefficientRequest,
+            title: '[Formalization] Low-degree coefficient congruence | No DOI | Theorem 1',
+          },
+          { ...coefficientRequest, number: 3, contribution_target: null },
+        ],
+      })),
+    }),
+  );
+  expect(
+    screen.getByRole('heading', {
+      level: 1,
+      name: 'Submit research for review. Prove its results in Lean.',
+    }),
+  ).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Read research' })).toHaveAttribute('href', '/papers');
+  expect(screen.getByRole('link', { name: 'Submit a paper' })).toHaveAttribute('href', '/submit');
+  expect(screen.getByRole('link', { name: 'Prove a result' })).toHaveAttribute(
+    'href',
+    '/formalizations?view=list',
+  );
+  expect(screen.getByRole('link', { name: 'Explore a question' })).toHaveAttribute(
+    'href',
+    '/explore',
+  );
+
+  const readings = await screen.findByRole('region', { name: 'Current participation' });
+  expect(within(readings).getByText('Open formalization requests').nextSibling).toHaveTextContent(
+    '2',
+  );
+  expect(within(readings).getByText('Targets ready to prove').nextSibling).toHaveTextContent('1');
+  expect(within(readings).getByText('Merged proof contributions').nextSibling).toHaveTextContent(
+    '0',
+  );
+
+  const agents = screen.getByRole('region', { name: 'Take part with your own AI' });
+  expect(
+    within(agents).getByRole('link', { name: 'Low-degree coefficient congruence' }),
+  ).toHaveAttribute('href', '/formalizations?view=list&request=563');
+  await user.click(within(agents).getByRole('button', { name: 'Copy instructions for your AI' }));
+  const proof = await navigator.clipboard.readText();
+  expect(proof).toContain('request #563');
+  expect(proof).toContain('proofs/request-563/Solution.lean');
+  await user.click(within(agents).getByRole('button', { name: 'Copy submission instruction' }));
+  expect(await navigator.clipboard.readText()).toContain('/skill.md');
+  expect(within(agents).getAllByText('Copied')).toHaveLength(2);
+});
+
+it('shows no count and no proof instruction before the request record is read', async () => {
+  renderWithApp(
+    <HomePage />,
+    fakeApi({ sharedFormalizationRequests: vi.fn(async () => await new Promise<never>(() => {})) }),
+  );
+  expect(screen.queryByRole('region', { name: 'Current participation' })).toBeNull();
+  const agents = screen.getByRole('region', { name: 'Take part with your own AI' });
+  expect(
+    within(agents).queryByRole('button', { name: 'Copy instructions for your AI' }),
+  ).toBeNull();
+  expect(within(agents).getByRole('link', { name: 'All proof targets' })).toHaveAttribute(
+    'href',
+    '/formalizations?view=list',
   );
 });
