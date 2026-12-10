@@ -790,6 +790,13 @@ author links. Duplicate observations and proof commits do not duplicate records;
 late attribution keeps its actual observation reference. These are receiver public
 reports with null kernel receipt and no Mathesis proof admission or credit.
 
+Since 2026-12-11 the explicit staff step above is no longer required for a first
+binding: the configured producer's first validated report for an exactly matching
+retained preparation creates the immutable delivery binding, and
+`GET /prepared-targets/sources/{work}/external-progress` reads the progress of one
+prepared source work. Mismatched and unknown reports are quarantined as before.
+See §37 for the exact rule.
+
 Local acceptance uses real MongoDB 8/GridFS and TeX, exact Catalog commit
 `666663232d1dc30c9bfe185cd1a6166137304a5e` fixtures, the pinned native source/result
 tests, and a direct current-Core → current-SDK → pinned-native source snapshot test.

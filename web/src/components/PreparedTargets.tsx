@@ -6,6 +6,7 @@ import { t, useLocale } from '../i18n/locale';
 import { Link } from '../routing/router';
 import { Async, ExternalLink } from './ui';
 import { InlineLatex, Markdown } from './Markdown';
+import { SourceLean4HumanProgress } from './Lean4HumanProgress';
 
 function targetReading(row: PreparedPaperTarget, locale: string) {
   return row.target.reading[locale === 'zh' ? 'zh' : 'en'];
@@ -384,6 +385,7 @@ function Entry({ row }: { row: PreparedPaperTarget }) {
             )}
           </p>
         </section>
+        <SourceLean4HumanProgress work={row.work} identity={row.identity} />
       </div>
     </article>
   );

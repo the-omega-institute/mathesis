@@ -1,4 +1,4 @@
-import { researchApi, type ResearchApi } from './exploration';
+import { researchApi, type ExternalProgress, type ResearchApi } from './exploration';
 import type { PreparedPaperTarget, ResearchProblem, ResearchProblemSummary } from './types';
 import type {
   FormalizationWork,
@@ -287,6 +287,8 @@ export interface ApiClient {
     options?: RequestOptions,
   ): Promise<Listing<PreparedPaperTarget>>;
   preparedTarget(identity: string, options?: RequestOptions): Promise<PreparedPaperTarget>;
+  /** Lean4Human receiver public reports for one publicly readable prepared source work. */
+  preparedSourceProgress(work: string, options?: RequestOptions): Promise<ExternalProgress[]>;
   paperResearch(
     record: string,
     version?: number,
@@ -625,6 +627,13 @@ export function createApiClient(fetchImpl: FetchLike = (input, init) => fetch(in
       request('GET', api(`/prepared-targets${buildQuery(query)}`), undefined, options),
     preparedTarget: (identity, options) =>
       request('GET', api(`/prepared-targets/${encodeURIComponent(identity)}`), undefined, options),
+    preparedSourceProgress: (work, options) =>
+      request(
+        'GET',
+        api(`/prepared-targets/sources/${encodeURIComponent(work)}/external-progress`),
+        undefined,
+        options,
+      ),
     feedbackObservation: (id, key, r, o) =>
       request('GET', sub(id, `/feedback/${seg(key)}/observations/${seg(r)}`), undefined, o),
     feedbacks: (id, o) => request('GET', sub(id, '/feedback'), undefined, o),

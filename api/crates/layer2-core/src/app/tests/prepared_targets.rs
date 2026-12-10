@@ -6,7 +6,7 @@ use crate::{
 use serde_json::{Value, json};
 use std::collections::BTreeMap;
 
-struct SourceReader;
+pub(super) struct SourceReader;
 const RAW_TEX: &[u8] = b"\\documentclass{article}\n\\begin{document}Text.\\end{document}";
 
 impl PaperReader for SourceReader {
@@ -24,13 +24,13 @@ impl PaperReader for SourceReader {
         Ok(BTreeMap::from([(upload.0.into(), upload.1.to_vec())]))
     }
 }
-fn fixture() -> Value {
+pub(super) fn fixture() -> Value {
     serde_json::from_slice(include_bytes!(
         "../../../../../fixtures/prepared-paper-targets-index.json"
     ))
     .unwrap()
 }
-fn encoded(value: &Value) -> Vec<u8> {
+pub(super) fn encoded(value: &Value) -> Vec<u8> {
     serde_json::to_vec(value).unwrap()
 }
 async fn world() -> (World, Caller) {

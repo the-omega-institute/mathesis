@@ -97,6 +97,41 @@ it('shows the complete fixed Lean target and attribution without a shared-reques
   expect(screen.queryByRole('link', { name: /claim|issue/i })).not.toBeInTheDocument();
 });
 
+it('shows the Lean4Human delivery of this exact target on its detail page', async () => {
+  const delivered = (identity: string, problem: string) => ({
+    observation_sha256: `observation-${problem}`,
+    last_read_state: 'complete',
+    last_checked_at: 1796908314,
+    observation: {
+      origin: { work: row.work, version: row.version, identity },
+      reported_status: 'unproved',
+      evidence_kind: 'receiver_public_report' as const,
+      kernel_receipt: null,
+      mathesis_proof_admission: false as const,
+      mathesis_credit: false as const,
+      receiver: { repository_url: `https://github.com/lean4human/${problem}`, problem_id: problem },
+      proofs: [],
+    },
+  });
+  const progress = vi.fn(async () => [
+    delivered(row.identity, 'L4H-20261209-175553-765C-Window'),
+    delivered('mathesis-papers/example/other', 'L4H-20261209-175553-765C-Other'),
+  ]);
+  renderWithApp(
+    <PreparedTargetDetail identity={row.identity} />,
+    fakeApi({ preparedTarget: async () => row, preparedSourceProgress: progress }),
+  );
+  expect(await screen.findByRole('heading', { name: 'Lean4Human progress' })).toBeVisible();
+  expect(progress).toHaveBeenCalledWith(row.work, expect.anything());
+  expect(screen.getByText(/Lean4Human problem L4H-20261209-175553-765C-Window/)).toBeVisible();
+  expect(screen.getByRole('link', { name: 'Original Lean4Human repository' })).toHaveAttribute(
+    'href',
+    'https://github.com/lean4human/L4H-20261209-175553-765C-Window',
+  );
+  expect(screen.getByText(/Receiver public report: unproved/)).toBeVisible();
+  expect(screen.queryByText(/765C-Other/)).toBeNull();
+});
+
 it('refuses a downloaded package that differs from the target version digest', async () => {
   const fetchPackage = vi.fn(async () => new Response('{}', { status: 200 }));
   vi.stubGlobal('fetch', fetchPackage);

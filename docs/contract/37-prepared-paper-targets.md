@@ -165,12 +165,31 @@ proof/run/PR/author checks. Native contract/fixture provenance is Catalog commit
 release/version. Invalid envelope/transport retains prior observations.
 
 Source-joined preparations are retained by their original full-entry fingerprint.
-Unknown source or producer/machine/publication/repository/target/baseline bindings
-remain quarantined, including their exact evidence. Staff can inspect
-`GET /staff/lean4human-results/quarantine`, then explicitly admit an exact saved
-binding through owner-independent admin-cookie `POST /staff/lean4human-deliveries`;
-it must match a retained preparation and a validated quarantined report. This is
-an immutable external-delivery binding, not proof admission. Repeated original
+The producer is the operator-configured index URL the worker fetched. Its first
+validated entry whose `origin` equals a retained preparation exactly (identity,
+work, version, archive digest, source, repository, target, package digest and
+full-entry fingerprint) creates that identity's delivery binding of `producer`,
+`origin` and `receiver` in the same revision-fenced write. No staff action is
+required. The history records the binding as automatic with the SHA-256 of the
+entry that created it and the server time; progress reads return this as
+`delivery_binding`. Histories saved before the marker load unchanged, and a
+binding without a marker is a staff admission. The marker is written only together
+with a new binding and is never added to or removed from a saved one.
+
+The first binding of an identity is immutable, whichever way it was created. A
+later entry naming another producer, origin or receiver for a bound identity is
+quarantined with its exact evidence and never replaces the binding. An origin
+with no retained preparation, or differing from it in any compared field, is
+quarantined and creates no binding; so is a known origin reported by a producer
+that is not a credential-free HTTPS index without query or fragment. Quarantine is
+append-only: rows saved before a binding existed remain. Staff can inspect
+`GET /staff/lean4human-results/quarantine`. Owner-independent admin-cookie
+`POST /staff/lean4human-deliveries` remains: a binding equal to the saved one is
+accepted without change, including one created automatically; a differing one
+conflicts; a new one must match a retained preparation and a validated quarantined
+report. A binding is an external-delivery identity, not proof admission: automatic
+binding relies on the configured producer and the byte replay above, and Core does
+not itself read the receiver. Repeated original
 identity/observation hashes create no duplicate observation. Late reports and late
 native author attribution remain attached to that original version even after
 eligibility withdrawal. Latest read uncertainty is separate from the last complete
@@ -180,9 +199,18 @@ append-only observations/history are bounded to 128 MiB, with no truncation on o
 
 Public `/preprints/{id}/external-progress` and authorized private
 `/projects/{id}/external-progress` project only matched original deliveries and
-retain actual receiver proof/commit/run/PR/author links and evidence. The label is
+retain actual receiver proof/commit/run/PR/author links and evidence. Public
+`GET /prepared-targets/sources/{work}/external-progress?version=N` returns the same
+rows for one prepared source work of any kind, including collected papers. It
+repeats the live gate of `GET /prepared-targets/sources/{work}`: a missing,
+private, unconsented, withdrawn or otherwise ineligible source, or a `version`
+other than its current one, returns `not_found`. With `version` only deliveries
+of that version are returned; without it every matched delivery of the work is
+returned with its original version. The collected-paper page and the prepared
+target page show these rows as Lean4Human progress and show nothing without a
+matched delivery. The label is
 `receiver_public_report`; `kernel_receipt` is null and both
 `mathesis_proof_admission` and `mathesis_credit` are false. A traversal is not an
 atomic receiver snapshot. No receiver mutation, model call, Attempt, proof admission
-or contribution point is created. Catalog and Lean4Human keep their existing sender,
-verification and credit authority.
+or contribution point is created by a refresh, a binding or a read. Catalog and
+Lean4Human keep their existing sender, verification and credit authority.

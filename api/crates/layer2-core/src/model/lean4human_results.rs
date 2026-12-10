@@ -631,13 +631,22 @@ fn validate_projection(document: &Value) -> Result<()> {
     Ok(())
 }
 
-/// This explicit staff admission pins a known original delivery, not a proof.
+/// The immutable first binding of one original delivery identity, not a proof.
+/// The configured producer's first validated report for an exactly matching retained
+/// preparation creates it; the staff route accepts the same three fields.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Lean4HumanDeliveryBinding {
     pub producer: String,
     pub origin: Value,
     pub receiver: Value,
+}
+/// Provenance of a binding created without staff admission: the exact validated
+/// report that carried it and the server time of that reconciliation.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Lean4HumanAutomaticBinding {
+    pub observation_sha256: String,
+    pub bound_at: chrono::DateTime<chrono::Utc>,
 }
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Lean4HumanReadState {
@@ -656,6 +665,11 @@ pub struct Lean4HumanResults {
     pub proof_reports: BTreeMap<String, Value>,
     pub latest: BTreeMap<String, Lean4HumanReadState>,
     pub quarantine: BTreeMap<String, Value>,
+    /// Identities in `deliveries` whose binding the configured producer created.
+    /// A binding without an entry here was admitted by staff. Histories saved
+    /// before this field existed load with an empty map.
+    #[serde(default)]
+    pub automatic_deliveries: BTreeMap<String, Lean4HumanAutomaticBinding>,
 }
 
 impl Lean4HumanResults {
@@ -682,6 +696,18 @@ impl Lean4HumanResults {
                     .get(k)
                     .is_some_and(|n| n.last_checked_at >= v.last_checked_at)
             })
+            // The automatic marker is written once, together with the binding it
+            // describes. It is never added to, or removed from, a saved binding.
+            || !next.automatic_deliveries.iter().all(|(k, v)| {
+                match self.automatic_deliveries.get(k) {
+                    Some(old) => old == v,
+                    None => !self.deliveries.contains_key(k) && next.deliveries.contains_key(k),
+                }
+            })
+            || !self
+                .automatic_deliveries
+                .keys()
+                .all(|k| next.automatic_deliveries.contains_key(k))
         {
             return Err(CoreError::conflict(
                 "original external result history is append-only",

@@ -2,6 +2,7 @@ import { useCallback, useRef, useState, type FormEvent } from 'react';
 import { useApi } from '../api/context';
 import { useAsync } from '../api/useAsync';
 import type { PreprintRelease, PreprintPreparationState } from '../api/exploration';
+import { Lean4HumanProgressReport } from './Lean4HumanProgress';
 import { InlineError } from './ui';
 const fields = ['question', 'main_result', 'argument', 'boundary_cases', 'references'] as const;
 export function PreprintSourcePreparation({
@@ -177,47 +178,5 @@ export function ExternalResearchProgress({
     [api, release, project],
   );
   const result = useAsync(load);
-  if (!result.value?.length) return null;
-  return (
-    <section>
-      <h2>Lean4Human progress</h2>
-      {result.value.map((row) => (
-        <article key={row.observation_sha256}>
-          <p>
-            Original release v{row.observation.origin.version} · Receiver public report:{' '}
-            {row.observation.reported_status}
-          </p>
-          <p>
-            Latest read: {row.last_read_state}. No archived kernel receipt, Mathesis proof admission
-            or Mathesis credit is supplied by this report.
-          </p>
-          <a href={row.observation.receiver.repository_url}>Original Lean4Human repository</a>
-          <ul>
-            {(row.proof_reports?.map((r) => r.proof) ?? row.observation.proofs).map((proof) => (
-              <li key={proof.proofSha}>
-                <a href={proof.proofUrl}>
-                  {proof.verdict} · {proof.proofSha}
-                </a>
-                {proof.author
-                  ? ` · ${proof.author.login} (GitHub ${proof.author.githubId})`
-                  : ' · Attribution unavailable'}
-                {proof.runUrl ? (
-                  <>
-                    {' '}
-                    · <a href={proof.runUrl}>Reported run</a>
-                  </>
-                ) : null}
-                {proof.pullRequestUrl ? (
-                  <>
-                    {' '}
-                    · <a href={proof.pullRequestUrl}>Pull request</a>
-                  </>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </article>
-      ))}
-    </section>
-  );
+  return <Lean4HumanProgressReport rows={result.value ?? []} />;
 }

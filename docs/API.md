@@ -1558,6 +1558,20 @@ semantics. See contract §37 for immutable cache and canonical receipt details.
 PDF named by that receipt for every viewer. It never switches to an author's
 working/recompiled copy and performs no extraction.
 
+`GET /prepared-targets/sources/{work}/external-progress?version=N` returns the
+matched Lean4Human deliveries of that source as a JSON array. Each row carries
+`observation` (original `origin`, `receiver` with `problem_id` and
+`repository_url`, `reported_status` of `unproved`, `proved` or `disproved`,
+`proofs`, exact response `evidence`), the deduplicated `proof_reports`,
+`producer`, `delivery_binding` (`admission` of `automatic` or `staff`),
+`observation_sha256`, `last_read_state`, `last_checked_at` in Unix seconds and
+`limits`. The source gate is the one above: a missing, private, unconsented or
+stale source returns `not_found`. With `version` only that version's deliveries
+are returned; without it all of the work's deliveries are returned with their
+original versions. An eligible source without a matched delivery returns `[]`.
+These are receiver public reports: `kernel_receipt` is null and
+`mathesis_proof_admission` and `mathesis_credit` are false. See contract §37.
+
 ### Shared request operations
 
 `PUT /api/v1/staff/formalization-requests/snapshot` is administrator-only and

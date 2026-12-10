@@ -19,6 +19,17 @@ fn admitted_origin(target: &PreparedPaperTarget, origin: &Value) -> bool {
         && row["package"]["sha256"] == origin["package_sha256"]
         && canonical_research_digest(&row) == origin["entry_fingerprint"]
 }
+/// The shape the worker configuration already requires of a result index URL.
+fn https_index(producer: &str) -> bool {
+    url::Url::parse(producer).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str().is_some()
+            && url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+    })
+}
 impl App {
     pub(super) async fn retain_prepared_origins(
         &self,
@@ -52,7 +63,9 @@ impl App {
         }
         Err(CoreError::conflict("external progress changed; retry"))
     }
-    /// Admission requires an already source-joined preparation and exact native evidence.
+    /// Staff admission of one exact binding. It is idempotent for a binding equal to
+    /// the saved one, however that one was created, and never replaces it. A new
+    /// binding requires a retained source-joined preparation and a saved validated report.
     pub async fn admit_lean4human_delivery(
         &self,
         c: &Caller,
@@ -65,15 +78,7 @@ impl App {
                 "delivery binding requires a staff browser session",
             ));
         }
-        let url = url::Url::parse(&input.producer)
-            .map_err(|_| CoreError::invalid("invalid result producer"))?;
-        if url.scheme() != "https"
-            || url.host_str().is_none()
-            || !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-        {
+        if !https_index(&input.producer) {
             return Err(CoreError::invalid("result producer must be an HTTPS index"));
         }
         let mut saved = self.ports.materials.load_lean4human_results().await?;
@@ -89,6 +94,21 @@ impl App {
                 "delivery origin is not a retained source-joined preparation",
             ));
         }
+        let id = input.origin["identity"]
+            .as_str()
+            .ok_or_else(|| CoreError::invalid("missing original identity"))?
+            .to_owned();
+        // The first binding stands, whether the configured producer or staff created
+        // it. An equal request changes nothing, including its automatic marker.
+        if let Some(old) = saved.deliveries.get(&id) {
+            return if old == &input {
+                Ok(())
+            } else {
+                Err(CoreError::conflict(
+                    "original delivery binding is immutable",
+                ))
+            };
+        }
         // A report must have passed the native byte replay before it can be selected.
         if !saved.quarantine.values().any(|q| {
             q["producer"] == input.producer
@@ -99,19 +119,6 @@ impl App {
                 "inspect a saved exact native delivery report before admitting its binding",
             ));
         }
-        let id = input.origin["identity"]
-            .as_str()
-            .ok_or_else(|| CoreError::invalid("missing original identity"))?
-            .to_owned();
-        if let Some(old) = saved.deliveries.get(&id) {
-            return if old == &input {
-                Ok(())
-            } else {
-                Err(CoreError::conflict(
-                    "original delivery binding is immutable",
-                ))
-            };
-        }
         let expected = saved.revision;
         saved.revision += 1;
         saved.deliveries.insert(id, input);
@@ -120,6 +127,10 @@ impl App {
             .replace_lean4human_results(&saved, expected)
             .await
     }
+    /// `producer` is the operator-configured index URL the worker fetched `bytes` from.
+    /// Its first validated report for an exactly matching retained preparation creates
+    /// that identity's immutable delivery binding. A binding is an external-delivery
+    /// identity only: no Attempt, proof admission, credit or contribution point follows.
     pub async fn reconcile_lean4human_results(
         &self,
         producer: &str,
@@ -128,6 +139,7 @@ impl App {
         let rows = parse_lean4human_results_index(bytes)?;
         let mut saved = self.ports.materials.load_lean4human_results().await?;
         let before = saved.clone();
+        let automatic = https_index(producer);
         let mut matched = 0;
         for row in rows {
             let observation = &row["observation"];
@@ -141,6 +153,25 @@ impl App {
                 .prepared
                 .get(fingerprint)
                 .is_some_and(|t| admitted_origin(t, origin));
+            if known && automatic && !saved.deliveries.contains_key(id) {
+                saved.deliveries.insert(
+                    id.into(),
+                    Lean4HumanDeliveryBinding {
+                        producer: producer.into(),
+                        origin: origin.clone(),
+                        receiver: observation["receiver"].clone(),
+                    },
+                );
+                saved.automatic_deliveries.insert(
+                    id.into(),
+                    Lean4HumanAutomaticBinding {
+                        observation_sha256: hash.into(),
+                        bound_at: self.ports.clock.now(),
+                    },
+                );
+            }
+            // A saved binding is never replaced: a later report naming another
+            // producer, origin or receiver for the same identity stays quarantined.
             let bound = saved.deliveries.get(id).is_some_and(|b| {
                 b.producer == producer
                     && b.origin == *origin
@@ -234,6 +265,25 @@ impl App {
         }
         Ok(out)
     }
+    /// Public read for one prepared source work. It repeats the live gate of
+    /// `prepared_paper_source`: a missing, private, withdrawn or ineligible source,
+    /// or a `version` other than its current one, is `not_found`. Without `version`
+    /// every matched delivery of the work is returned with its original version.
+    pub async fn prepared_source_external_progress(
+        &self,
+        work: &str,
+        version: Option<u32>,
+    ) -> CoreResult<Vec<Value>> {
+        let source = self
+            .prepared_source(work, version)
+            .await?
+            .ok_or_else(|| CoreError::not_found("public paper source", work))?;
+        let mut rows = self.external_progress_for_work(work).await?;
+        if version.is_some() {
+            rows.retain(|row| row["observation"]["origin"]["version"] == source.public.version);
+        }
+        Ok(rows)
+    }
     async fn external_progress_for_work(&self, work: &str) -> CoreResult<Vec<Value>> {
         let saved = self.ports.materials.load_lean4human_results().await?;
         let mut out = vec![];
@@ -258,7 +308,14 @@ impl App {
                 .filter(|p| p["identity"] == *id)
                 .cloned()
                 .collect();
-            out.push(json!({"proof_reports":reports,"producer":b.producer,"observation_sha256":state.observation_sha256,"observation":observation,"last_read_state":state.last_read_state,"last_checked_at":state.last_checked_at,
+            // How the immutable delivery binding was created; never a proof admission.
+            let binding = match saved.automatic_deliveries.get(id) {
+                Some(a) => {
+                    json!({"admission":"automatic","observation_sha256":a.observation_sha256,"bound_at":a.bound_at})
+                }
+                None => json!({"admission":"staff"}),
+            };
+            out.push(json!({"proof_reports":reports,"producer":b.producer,"delivery_binding":binding,"observation_sha256":state.observation_sha256,"observation":observation,"last_read_state":state.last_read_state,"last_checked_at":state.last_checked_at,
                 "limits":"Receiver public report; no archived kernel receipt is exposed by these APIs. A complete traversal is not an atomic receiver database snapshot."}));
         }
         Ok(out)
