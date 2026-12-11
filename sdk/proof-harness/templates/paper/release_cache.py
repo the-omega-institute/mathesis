@@ -35,34 +35,64 @@ def download(tag, name, size, digest, path):
             raise ValueError("Release asset differs from its published digest or size")
 
 
-def latest_index(directory, roots):
-    # Releases are newest first. Keep the newest index at each coverage level.
+def compiler_index(directory, release):
+    tag = release["tag_name"]
+    match = TAG.fullmatch(tag)
+    if not match or release["draft"] or release["prerelease"]:
+        return None
+    asset = next((row for row in release["assets"] if row["name"] == "index.json"
+                  and row["state"] == "uploaded"), None)
+    if not asset:
+        return None
+    path = directory / "index.json"
+    download(tag, "index.json", asset["size"], asset["digest"].removeprefix("sha256:"), path)
+    data = json.loads(path.read_bytes())
+    if (data.get("schema") == "lean-module-shards-v1" and data.get("kind") == "compiler"
+            and data.get("version") == tag and data.get("source") == match[1]):
+        return data
+    return None
+
+
+def latest_index(directory, roots, revision):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("expected a locked Trureturing commit")
+    pinned_tag = "lean-modules-" + revision
     best = None
     best_coverage = 0
+    try:
+        pinned = json.loads(subprocess.check_output(
+            ["gh", "api", f"{API}/releases/tags/{pinned_tag}"], stderr=subprocess.PIPE, timeout=60))
+    except subprocess.CalledProcessError as error:
+        if b"(HTTP 404)" not in (error.stderr or b""):
+            raise
+    else:
+        if pinned["tag_name"] != pinned_tag:
+            raise ValueError("Release lookup returned a different tag")
+        best = compiler_index(directory, pinned)
+        if best is not None:
+            best_coverage = len(roots.intersection(best["targets"]))
+            if best_coverage == len(roots):
+                return best
+    # A source may lack a publication or include a root that was only cached
+    # by a different version. Prefer the fixed source on equal coverage.
     page = 1
     while True:
         releases = json.loads(subprocess.check_output(
             ["gh", "api", f"{API}/releases?per_page=20&page={page}"], timeout=60))
         for release in releases:
-            tag = release["tag_name"]
-            if not TAG.fullmatch(tag) or release["draft"] or release["prerelease"]:
+            if release["tag_name"] == pinned_tag:
                 continue
-            index = next((asset for asset in release["assets"] if asset["name"] == "index.json"
-                          and asset["state"] == "uploaded"), None)
-            if index:
-                path = directory / "index.json"
-                download(tag, "index.json", index["size"], index["digest"].removeprefix("sha256:"), path)
-                data = json.loads(path.read_bytes())
-                if data.get("schema") == "lean-module-shards-v1" and data.get("kind") == "compiler":
-                    coverage = len(roots.intersection(data["targets"]))
-                    if coverage == len(roots):
-                        return data
-                    if coverage > best_coverage:
-                        best, best_coverage = data, coverage
+            data = compiler_index(directory, release)
+            if data is not None:
+                coverage = len(roots.intersection(data["targets"]))
+                if coverage == len(roots):
+                    return data
+                if coverage > best_coverage:
+                    best, best_coverage = data, coverage
         if len(releases) < 20:
             break
         page += 1
-    return best
+    return best if best_coverage else None
 
 
 def selected_shards(index, roots):
@@ -158,7 +188,7 @@ def prepare(image):
     with tempfile.TemporaryDirectory(dir=image.parent) as temporary:
         directory = Path(temporary)
         roots = set((env / "library-module.txt").read_text().splitlines())
-        index = latest_index(directory, roots)
+        index = latest_index(directory, roots, official["rev"])
         if index is None:
             print("No published trureturing compiler index covers the requested modules")
             return

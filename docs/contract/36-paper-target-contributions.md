@@ -161,8 +161,7 @@ both profiles.
 
 A paper admits its target over the registered Lean and Mathlib environment. A new proof uses Mathlib by default. To enable the official `the-omega-institute/trureturing` dependency for that submission, put `-- trureturing-ref: dev` on the first line of `Solution.lean`. The value can also name an official branch, tag or full commit. A solution and its helpers can import modules provided by that revision and the packages in its Lake lock. The checker builds the imported modules and their dependency closure.
 
-The paper and fork builds use the newest trureturing Release with a published compiler index. They fetch the Release shards for the requested modules and their
-published imports. The runner stages portable Lake outputs in a temporary cache.
+Paper and fork builds first check the Trureturing compiler Release for the locked source commit. When that index covers all requested roots, they use it directly. Otherwise they select the published index covering the most requested roots, preferring the locked source on a tie, then the newest Release. They fetch the shards for the selected modules and their published imports. The runner stages portable Lake outputs in a temporary cache.
 The offline build resolves them against the selected source, options and actual
 imports. A missing cache or changed input falls back to compilation. To seed a
 local paper image, run `python3 sdk/proof-harness/templates/paper/release_cache.py
