@@ -1,0 +1,82 @@
+name: Dencil Release cache acceptance
+on:
+  push:
+    branches: [integration/694-dencil-release-cache]
+    paths: [.github/workflows/dencil-release-cache.yml]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  replay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      TOPIC: lean4human/L4H-20261208-141111-C6EF-DencilOddDegreeEndpointMinimum
+      UPSTREAM: 1b2df8ede683ef5a44dbc766a717479335fa23b8
+      PROOF_HEAD: 59f9783a3653c448b9c9e8f93a7627b7d3bef959
+      PROOF_BASE: c0884ce431c804bcec9d67e1d2b0869d9979be29
+      ROOT_MODULE: D5.S3.Analytic.Polynomial.DencilConjectureTwentyFourOne
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: d1b183641e0034958572fd9d11ea0f424bd7d938
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
+        with:
+          toolchain: 1.95.0
+      - name: Prepare the environment from the original topic run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo="repos/$TOPIC"
+          gh api "$repo/actions/runs/48755502495/attempts/1" | jq -e --arg head "$PROOF_HEAD" \
+            '.head_sha == $head and .event == "pull_request_target" and .path == ".github/workflows/paper-proof.yml"'
+          gh api "$repo/actions/runs/48755502495/artifacts" | jq -er \
+            '[.artifacts[] | select(.name == "paper-proof-2-1" and (.expired | not))] | select(length == 1) | .[0] | [.id,.digest] | @tsv' > "$RUNNER_TEMP/asset"
+          read -r id digest < "$RUNNER_TEMP/asset"
+          gh api "$repo/actions/artifacts/$id/zip" > "$RUNNER_TEMP/proof.zip"
+          printf '%s  %s\n' "${digest#sha256:}" "$RUNNER_TEMP/proof.zip" | sha256sum --check -
+          unzip -p "$RUNNER_TEMP/proof.zip" plan.json > "$RUNNER_TEMP/plan.json"
+          jq -e --arg topic "$TOPIC" --arg h "$PROOF_HEAD" --arg b "$PROOF_BASE" --arg up "$UPSTREAM" \
+            '.identity.repository == $topic and .identity.pull_request == 2 and .identity.head == $h and .identity.base == $b
+            and .identity.harness_revision == "d1b183641e0034958572fd9d11ea0f424bd7d938" and (.maintenance | not)
+            and (.shards | length) == 1 and .shards[0].upstream.revision == $up' "$RUNNER_TEMP/plan.json"
+          cargo build --release --locked --manifest-path sdk/proof-harness/Cargo.toml
+          sdk/proof-harness/target/release/mathesis-proof-harness paper-foundation \
+            . "$PROOF_BASE" "$RUNNER_TEMP/proof-image" "$RUNNER_TEMP/plan.json"
+          test "$(cat "$RUNNER_TEMP/proof-image/environment/library-module.txt")" = "$ROOT_MODULE"
+      - name: Observe Lake consuming the public compiler Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILDKIT_PROGRESS: plain
+        run: |
+          set -euo pipefail
+          recipe=sdk/proof-harness/templates/paper/Dockerfile
+          test "$(grep -Fc 'LAKE_RESTORE_ARTIFACTS=1 lake build "$@"' "$recipe")" = 1
+          sed -i 's/LAKE_RESTORE_ARTIFACTS=1 lake build/LAKE_RESTORE_ARTIFACTS=1 lake -v build/' "$recipe"
+          log="$RUNNER_TEMP/lake-release.log"
+          if ! bash sdk/proof-harness/templates/paper/prepare-environment.sh sdk/proof-harness "$RUNNER_TEMP/proof-image" > "$log" 2>&1; then
+            tail -100 "$log"
+            exit 1
+          fi
+          python3 - "$log" <<'PY'
+          from hashlib import sha256
+          from pathlib import Path
+          import os, re, sys
+          text=Path(sys.argv[1]).read_text()
+          staged=re.findall(r"^Staged (\d+) Lake mappings from (lean-modules-[0-9a-f]{40}) for trureturing ([0-9a-f]{40})$", text, re.M)
+          assert len(staged)==1 and staged[0][0]=="56" and staged[0][2]==os.environ["UPSTREAM"],staged
+          print("Release selection",staged[0])
+          reused=sorted(set(re.findall(r"\] Reused (D5\.[A-Za-z0-9_.]+)(?=\s|$)", text)))
+          print("Reused",len(reused),*reused,sep="\n")
+          assert os.environ["ROOT_MODULE"] in reused
+          assert sha256(("\n".join(reused)+"\n").encode()).hexdigest()=="c553b9ce46f2002a047f0cd71f2f4893b360fa1e941267847997337eeb2b4d74"
+          PY
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dencil-release-cache
+          path: ${{ runner.temp }}/lake-release.log
+          retention-days: 7
+          if-no-files-found: warn
