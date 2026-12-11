@@ -1,4 +1,4 @@
-name: Dencil partial and cold Release cache acceptance
+name: Dencil production Release cache acceptance
 on:
   push:
     branches: [integration/293-dencil-cache-acceptance]
@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        coverage: [partial]
+        coverage: [full, partial, cold, exact]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     env:
@@ -52,7 +52,7 @@ jobs:
           test "$(cat "$RUNNER_TEMP/proof-image/environment/library-module.txt")" = "$ROOT_MODULE"
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: 39e1e14e8cc9dc9458a25a2de1473c3ded39a18e
+          ref: 81f7583cb26d4afc6412ada191effcea80ee76a6
           path: cache-consumer
           persist-credentials: false
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
@@ -68,13 +68,37 @@ jobs:
           set -euo pipefail
           image="$RUNNER_TEMP/proof-image"
           checker=sdk/proof-harness
-          recipe=cache-consumer/sdk/proof-harness/templates/paper/Dockerfile
-          bash "$checker/templates/paper/prepare-environment.sh" "$checker" "$image/mathlib"
-          python3 measurement/.github/scripts/measure-dencil-release.py stage
+          candidate=cache-consumer/sdk/proof-harness
+          recipe="$candidate/templates/paper/Dockerfile"
+          # The unchanged harness executable renders the historical plan and resolves the foundation.
+          mkdir -p "$candidate/target/release"
+          cp "$checker/target/release/mathesis-proof-harness" "$candidate/target/release/"
+          if [[ "$COVERAGE" == exact ]]; then
+            git init --quiet "$RUNNER_TEMP/topic"
+            git -C "$RUNNER_TEMP/topic" fetch --quiet --depth=8 "https://github.com/$TOPIC.git" "$PROOF_HEAD"
+            git -C "$RUNNER_TEMP/topic" checkout --quiet --detach FETCH_HEAD
+            solution="$RUNNER_TEMP/topic/lean/proofs/proposition/Solution.lean"
+            test "$(head -1 "$solution")" = "-- trureturing-ref: $UPSTREAM"
+            sed -i "1s/$UPSTREAM/f8267b60758ba0ff8f8ea3065335bfe7eb3a6ad6/" "$solution"
+            git -C "$RUNNER_TEMP/topic" -c user.name=measurement -c user.email=measurement@localhost commit -qam 'Select the exact published compiler source for this measurement'
+            "$checker/target/release/mathesis-proof-harness" paper-fork-input "$RUNNER_TEMP/topic" "$PROOF_BASE"               "$(git -C "$RUNNER_TEMP/topic" rev-parse HEAD)" d1b183641e0034958572fd9d11ea0f424bd7d938 "$RUNNER_TEMP/exact.json"
+            image="$RUNNER_TEMP/exact-image"
+            "$checker/target/release/mathesis-proof-harness" paper-foundation "$RUNNER_TEMP/topic" "$PROOF_BASE" "$image" "$RUNNER_TEMP/exact.json"
+            test "$(cat "$image/environment/library-module.txt")" = "$ROOT_MODULE"
+          fi
+          if [[ "$COVERAGE" == partial || "$COVERAGE" == cold ]]; then
+            # Replay the available catalog at the external release-list boundary.
+            export MEASURE_GH
+            MEASURE_GH=$(command -v gh)
+            export PATH="$PWD/measurement/.github/scripts/dencil-catalog:$PATH"
+          fi
           test "$(grep -Fc 'LAKE_RESTORE_ARTIFACTS=1 lake build "$@"' "$recipe")" = 1
           sed -i 's/LAKE_RESTORE_ARTIFACTS=1 lake build/LAKE_RESTORE_ARTIFACTS=1 lake -v build/' "$recipe"
-          docker build --platform linux/amd64 -f "$recipe" -t mathesis-proof-environment "$image" > "$RUNNER_TEMP/lake-release.log" 2>&1
-          python3 measurement/.github/scripts/measure-dencil-release.py report
+          bash "$candidate/templates/paper/prepare-environment.sh" "$candidate" "$image" > "$RUNNER_TEMP/lake-release.log" 2>&1 || {
+            tail -80 "$RUNNER_TEMP/lake-release.log"
+            exit 1
+          }
+          python3 measurement/.github/scripts/measure-dencil-release.py
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
         with:

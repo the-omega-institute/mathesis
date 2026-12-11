@@ -1,0 +1,17 @@
+#!/usr/bin/env python3
+"""Limit only the returned release listing to the specified historical availability."""
+import json
+import os
+import subprocess
+import sys
+
+real = os.environ["MEASURE_GH"]
+if len(sys.argv) == 3 and sys.argv[1] == "api" and sys.argv[2].startswith("repos/the-omega-institute/trureturing/releases?"):
+    if os.environ["COVERAGE"] == "partial":
+        old = "lean-modules-ee912dd74c0221eae7c9380238e95c33b335be29"
+        record = subprocess.check_output([real, "api", "repos/the-omega-institute/trureturing/releases/tags/" + old])
+        print(json.dumps([json.loads(record)]))
+    else:
+        print("[]")
+else:
+    os.execv(real, [real, *sys.argv[1:]])
