@@ -259,7 +259,10 @@ pub(crate) async fn check_project(
         }
         verdict
     };
-    if form == PaperTargetForm::Answer && verdict != Verdict::Proved {
+    if !crate::paper::policy::answer_direction_allowed(
+        form == PaperTargetForm::Answer,
+        verdict == Verdict::Proved,
+    ) {
         return Err(
             "an answer target requires its value and a positive proof of the frozen predicate"
                 .into(),

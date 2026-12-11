@@ -52,7 +52,20 @@ number or `request_alias`. Trureturing is an optional pinned dependency/source.
 | `review.evidence` | SHA-256 of the original proposal and audit files (`proposal_sha256`, `audit_sha256`) and the actual admitting `owner_pull_request`. |
 
 `Target.lean` contains permitted Mathlib imports, confirmed definitions and one
-closed `def wishpool_target_prop : Prop := ...`. No proof hole or new axiom is
+closed `def wishpool_target_prop : Prop := ...`. When the source asks the solver
+to supply an answer, freeze these two definitions in its place.
+
+```lean
+def wishpool_answer_type : Type := ...
+def wishpool_answer_spec : wishpool_answer_type → Prop := ...
+```
+
+Record the original input domain, the allowed data representation and all its
+proof obligations in the proposal and independent review. For an extremum,
+check attainability and the bound for every feasible object. For a
+classification, check the returned criterion in both directions over the
+source's domain. The reviewer must establish that evaluating the proposed
+answer will give the reader the requested result. No proof hole or new axiom is
 allowed there. Use the checker-pinned environment installed by `paper-init`;
 do not copy pins from this document or from a moving dependency branch.
 

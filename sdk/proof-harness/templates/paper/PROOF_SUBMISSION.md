@@ -50,6 +50,21 @@ theorem wishpool_solution : wishpool_target_prop := by
 
 Proofs use Mathlib by default. To enable trureturing for your proof, put `-- trureturing-ref: dev` on the first line of `Solution.lean`. You can replace `dev` with an official branch, tag or full commit. Import the modules you need from that revision of trureturing or its locked dependencies in your solution or helpers. The fork precheck fixes the commit for formal verification. The run's `plan.json` and `proof-output/receipt.json` record the upstream revision and any packages and declarations used by your proof.
 
+An answer target instead freezes `wishpool_answer_type` and
+`wishpool_answer_spec`. In the root of `Solution.lean`, submit an explicit
+computable definition and its certificate. A numeric answer can include its
+attaining object when the frozen interface requires it. A classification can
+return a Boolean criterion for each input. The public definitions have the
+following signatures.
+
+```lean
+def wishpool_answer : wishpool_answer_type := ...
+theorem wishpool_solution : wishpool_answer_spec wishpool_answer := ...
+```
+
+Every successful proof receipt binds both files. A proof of mere existence,
+a noncomputable selection from that proof, or a disproof fails an answer target.
+
 For a disproof, declare `wishpool_disproof : ¬ wishpool_target_prop` instead.
 Helpers belong under `lean/proofs/TARGET_ID/Modules/`; a helper at
 `Modules/Helpers/Bounds.lean` is imported as `Helpers.Bounds`. Submit one target

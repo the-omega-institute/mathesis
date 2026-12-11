@@ -14,6 +14,12 @@ pub(crate) open spec fn sha256_bytes(bytes: &[u8]) -> bool {
 }
 }
 
+/// The answer interface certifies a value against its predicate in the positive direction.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (!answer_target || proof)))]
+pub(crate) fn answer_direction_allowed(answer_target: bool, proof: bool) -> bool {
+    !answer_target || proof
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == sha256_bytes(bytes)))]
 pub(crate) fn hex_digest(bytes: &[u8]) -> bool {
     if bytes.len() != 64 {

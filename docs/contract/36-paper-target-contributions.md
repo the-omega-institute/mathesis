@@ -16,6 +16,24 @@ verifier Environment), optional `primary` (a target ID), and the `targets` map.
 A registry can be empty. The primary reference is presentation metadata. Each
 stable target ID names a separate Lean project.
 
+An open question that asks for a value or a classification can freeze an answer
+interface in `Target.lean`. Declare a closed `wishpool_answer_type : Type` and a
+closed predicate `wishpool_answer_spec : wishpool_answer_type → Prop`. The
+source review must describe which data the question asks for, how a reader uses
+the answer, and how the predicate covers both attainability and optimality, or
+both directions of the classification. Reviewers check whether the proposed
+representation merely repeats the original search, and whether all original
+parameters and boundary cases remain in scope. This mathematical judgement
+belongs to the source review.
+
+Submit a computable `def wishpool_answer : wishpool_answer_type` and a theorem
+`wishpool_solution : wishpool_answer_spec wishpool_answer` in `Solution.lean`.
+The checker compiles the value and checks the certificate against the predicate
+applied to that value. The original source, exact target and solution digests,
+pinned checker, and original CI run identify a proved answer. A declaration of
+existence alone fails this interface. Proposition targets retain their original
+proof and disproof interfaces and receipt format.
+
 Each target contains `kind` (`written-result` or `open-question`), `state`
 (`preparing` or `ready`), `source`, `target_digest`, and bilingual `reading`
 (`en` and `zh` with `title`, `statement`, and `value`). The source object

@@ -947,6 +947,13 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         &shard.verification.modules,
         &shard.environment.libraries,
     )?;
+    let form = mathesis_verifier::validate_paper_target(&shard.verification.target)?;
+    if !policy::answer_direction_allowed(
+        form == mathesis_verifier::PaperTargetForm::Answer,
+        verdict == Verdict::Proved,
+    ) {
+        return Err("a paper answer requires a positive certificate".into());
+    }
     if !policy::same_contribution(
         policy::ReceiptOrigin {
             target: &shard.id,

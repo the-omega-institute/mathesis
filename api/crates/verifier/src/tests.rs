@@ -1184,3 +1184,26 @@ async fn real_lean_prepared_library_proves_a_mathlib_only_target() {
     );
     assert!(report.complete);
 }
+
+#[test]
+fn paper_answer_and_proposition_targets_have_exclusive_interfaces() {
+    let data = "def wishpool_answer_type : Type := Nat";
+    let pred = "def wishpool_answer_spec (n : wishpool_answer_type) : Prop := n = (3 : Nat)";
+    let prop = "def wishpool_target_prop : Prop := True";
+    let make = |body: &str| format!("import Mathlib.Init\n{body}\n");
+    assert_eq!(
+        validate_paper_target(&make(prop)),
+        Ok(PaperTargetForm::Proposition)
+    );
+    let answer = make(&format!("{data}\n{pred}"));
+    assert_eq!(validate_paper_target(&answer), Ok(PaperTargetForm::Answer));
+    assert!(validate_target(&answer).is_err());
+    for invalid in [
+        data.to_owned(),
+        pred.to_owned(),
+        format!("{data}\n{pred}\n{prop}"),
+        format!("{data}\n{data}\n{pred}"),
+    ] {
+        assert!(validate_paper_target(&make(&invalid)).is_err(), "{invalid}");
+    }
+}
