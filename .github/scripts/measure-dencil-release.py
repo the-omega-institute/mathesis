@@ -51,7 +51,7 @@ def stage():
                 received = time.monotonic()
                 count = cache.stage_shard(archive,matches,{'trureturing','reg'},staging)
                 assert count == len(matches)
-                blobs.append(dict(asset=row['asset'],bytes=archive.stat().st_size(),
+                blobs.append(dict(asset=row['asset'],bytes=archive.stat().st_size,
                                   downloadSeconds=received-start,stageSeconds=time.monotonic()-received))
                 expected.update(matches)
                 archive.unlink()
