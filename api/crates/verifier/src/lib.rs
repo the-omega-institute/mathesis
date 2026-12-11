@@ -536,18 +536,26 @@ def mathesis_checked_answer_value : _root_.wishpool_answer_type := _root_.wishpo
 /// Select the frozen interface. Elaboration separately checks the actual declarations.
 pub fn validate_paper_target(text: &str) -> Result<PaperTargetForm, String> {
     validate_target_source(text, &["Mathlib"])?;
-    let declaration = |prefix: &str| {
-        text.lines()
-            .filter(|line| line.trim_start().starts_with(prefix))
-            .count()
-    };
-    let types = declaration("def wishpool_answer_type : Type :=");
-    let specs = declaration("def wishpool_answer_spec ");
+    let declarations: Vec<_> = text
+        .lines()
+        .filter_map(|line| {
+            let (_, rest) = line
+                .trim_start()
+                .split_once(char::is_whitespace)
+                .filter(|(keyword, _)| *keyword == "def")?;
+            rest.trim_start()
+                .split(|c: char| !c.is_alphanumeric() && c != '_')
+                .next()
+        })
+        .collect();
+    let count = |name: &str| declarations.iter().filter(|&&n| n == name).count();
+    let types = count("wishpool_answer_type");
+    let specs = count("wishpool_answer_spec");
     if types == 0 && specs == 0 {
         validate_prop_declaration(text)?;
         return Ok(PaperTargetForm::Proposition);
     }
-    if types == 1 && specs == 1 && declaration("def wishpool_target_prop : Prop :=") == 0 {
+    if types == 1 && specs == 1 && count("wishpool_target_prop") == 0 {
         return Ok(PaperTargetForm::Answer);
     }
     Err("freeze exactly one paper interface: a proposition, or an answer type and its correctness predicate".into())

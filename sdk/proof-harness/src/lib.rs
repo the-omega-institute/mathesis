@@ -23,6 +23,7 @@ const ANSWER_TYPE_GUARD: &str = r#"
 open Lean Meta Elab Command in
 run_cmd liftTermElabM do
   let env ← getEnv
+  if env.contains `wishpool_target_prop then throwError "freeze one paper target interface"
   let some targetModule := env.getModuleIdx? `Target | throwError "missing Target module"
   unless env.getModuleIdxFor? `wishpool_answer_type == some targetModule &&
       env.getModuleIdxFor? `wishpool_answer_spec == some targetModule do

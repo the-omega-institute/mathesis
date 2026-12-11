@@ -1203,6 +1203,7 @@ fn paper_answer_and_proposition_targets_have_exclusive_interfaces() {
         pred.to_owned(),
         format!("{data}\n{pred}\n{prop}"),
         format!("{data}\n{data}\n{pred}"),
+        format!("{data}\n{pred}\ndef wishpool_target_prop: Prop := True"),
     ] {
         assert!(validate_paper_target(&make(&invalid)).is_err(), "{invalid}");
     }
