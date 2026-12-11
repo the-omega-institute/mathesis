@@ -86,10 +86,15 @@ pub(super) fn prepare_project(
             .create_new(true)
             .open(&solution)
             .map_err(|e| e.to_string())?;
-        f.write_all(
-            b"import Target\n\ntheorem wishpool_solution : wishpool_target_prop := by\n  sorry\n",
-        )
-        .map_err(|e| e.to_string())?;
+        let stub = match mathesis_verifier::validate_paper_target(&source)? {
+            mathesis_verifier::PaperTargetForm::Proposition => {
+                "import Target\n\ntheorem wishpool_solution : wishpool_target_prop := by\n  sorry\n"
+            }
+            mathesis_verifier::PaperTargetForm::Answer => {
+                "import Target\n\ndef wishpool_answer : wishpool_answer_type := by\n  sorry\n\ntheorem wishpool_solution : wishpool_answer_spec wishpool_answer := by\n  sorry\n"
+            }
+        };
+        f.write_all(stub.as_bytes()).map_err(|e| e.to_string())?;
     }
     regular(&solution)?;
     if !solution.is_file() {

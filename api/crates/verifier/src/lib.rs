@@ -489,6 +489,11 @@ pub fn validate_target(text: &str) -> Result<(), String> {
     validate_target_imports(text, &["Mathlib"])
 }
 fn validate_target_imports(text: &str, allowed: &[&str]) -> Result<(), String> {
+    validate_target_source(text, allowed)?;
+    validate_prop_declaration(text)
+}
+
+fn validate_target_source(text: &str, allowed: &[&str]) -> Result<(), String> {
     if text.len() > 800_000 {
         return Err("target is too large".into());
     }
@@ -505,6 +510,50 @@ fn validate_target_imports(text: &str, allowed: &[&str]) -> Result<(), String> {
     {
         return Err("Target.lean must first import Mathlib or a specific Mathlib module".into());
     }
+    Ok(())
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum PaperTargetForm {
+    #[default]
+    Proposition,
+    Answer,
+}
+
+/// Require a definition in the submitted root module and compile its runtime value.
+/// The certificate can use standard mathematical axioms.
+pub const ANSWER_VALUE_GUARD: &str = r#"
+open Lean Elab Command in
+run_cmd do
+  let env ← getEnv
+  let some solutionModule := env.getModuleIdx? `Solution | throwError "missing Solution module"
+  let .defnInfo _ ← getConstInfo `wishpool_answer | throwError "declare wishpool_answer as a definition in Solution.lean"
+  unless env.getModuleIdxFor? `wishpool_answer == some solutionModule do
+    throwError "Solution.lean must supply the answer value"
+def mathesis_checked_answer_value : _root_.wishpool_answer_type := _root_.wishpool_answer
+"#;
+
+/// Select the frozen interface. Elaboration separately checks the actual declarations.
+pub fn validate_paper_target(text: &str) -> Result<PaperTargetForm, String> {
+    validate_target_source(text, &["Mathlib"])?;
+    let declaration = |prefix: &str| {
+        text.lines()
+            .filter(|line| line.trim_start().starts_with(prefix))
+            .count()
+    };
+    let types = declaration("def wishpool_answer_type : Type :=");
+    let specs = declaration("def wishpool_answer_spec ");
+    if types == 0 && specs == 0 {
+        validate_prop_declaration(text)?;
+        return Ok(PaperTargetForm::Proposition);
+    }
+    if types == 1 && specs == 1 && declaration("def wishpool_target_prop : Prop :=") == 0 {
+        return Ok(PaperTargetForm::Answer);
+    }
+    Err("freeze exactly one paper interface: a proposition, or an answer type and its correctness predicate".into())
+}
+
+fn validate_prop_declaration(text: &str) -> Result<(), String> {
     let marker = "def wishpool_target_prop : Prop :=";
     if text.matches(marker).count() != 1 {
         return Err("declare exactly one def wishpool_target_prop : Prop".into());
@@ -720,6 +769,17 @@ impl Checker {
 
     /// Supply the ceiling for a trusted execution context such as a hosted CI job.
     pub async fn verify_with_limit(&self, request: &Request, limit: Duration) -> Receipt {
+        self.verify_form(request, limit, PaperTargetForm::Proposition)
+            .await
+    }
+
+    /// A paper checker may select the answer interface from its frozen target.
+    pub async fn verify_form(
+        &self,
+        request: &Request,
+        limit: Duration,
+        form: PaperTargetForm,
+    ) -> Receipt {
         let start = Instant::now();
         let mut receipt = Receipt {
             used_constants: vec![],
@@ -733,7 +793,12 @@ impl Checker {
             checked_at: Utc::now(),
             duration: 0,
         };
-        match tokio::time::timeout(self.timeout.min(limit), self.check(request)).await {
+        match tokio::time::timeout(
+            self.timeout.min(limit),
+            self.check_form(request, None, form),
+        )
+        .await
+        {
             Ok(Ok((verdict, toolchain, axioms, used_constants, library_use))) => {
                 receipt.used_constants = used_constants;
                 receipt.library_use = library_use;
@@ -749,13 +814,20 @@ impl Checker {
         receipt.duration = start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         receipt
     }
-    async fn check(&self, request: &Request) -> Result<Checked, String> {
-        self.check_using(request, None).await
-    }
+    #[cfg(test)]
     async fn check_using(
         &self,
         request: &Request,
         binary: Option<&Path>,
+    ) -> Result<Checked, String> {
+        self.check_form(request, binary, PaperTargetForm::Proposition)
+            .await
+    }
+    async fn check_form(
+        &self,
+        request: &Request,
+        binary: Option<&Path>,
+        form: PaperTargetForm,
     ) -> Result<Checked, String> {
         if request
             .required_declaration
@@ -784,7 +856,17 @@ impl Checker {
         let (verdict, modules) =
             validate_project_with(&request.solution, &request.modules, &roots)?;
         let auxiliary = request.required_declaration.is_some();
-        if auxiliary {
+        if form == PaperTargetForm::Answer {
+            if validate_paper_target(&request.target)? != form
+                || auxiliary
+                || verdict != Verdict::Proved
+            {
+                return Err(
+                    "an answer requires its frozen type, explicit value and positive certificate"
+                        .into(),
+                );
+            }
+        } else if auxiliary {
             if verdict != Verdict::Proved {
                 return Err("a named proposition requires a proof, not a disproof".into());
             }
@@ -975,7 +1057,12 @@ impl Checker {
             )
             .map_err(|e| e.to_string())?;
             if name == "Check" {
-                let (constant, ty) = if verdict == Verdict::Proved {
+                let (constant, ty) = if form == PaperTargetForm::Answer {
+                    (
+                        "wishpool_solution",
+                        "_root_.wishpool_answer_spec _root_.wishpool_answer",
+                    )
+                } else if verdict == Verdict::Proved {
                     ("wishpool_solution", "_root_.wishpool_target_prop")
                 } else {
                     ("wishpool_disproof", "¬ _root_.wishpool_target_prop")
@@ -987,6 +1074,9 @@ impl Checker {
                     request.required_declaration.as_deref(),
                     &request.modules,
                 );
+                if form == PaperTargetForm::Answer {
+                    source.push_str(ANSWER_VALUE_GUARD);
+                }
                 if !imported_libraries.is_empty() {
                     source.push_str(&library_inspection(
                         constant,

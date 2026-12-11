@@ -104,7 +104,8 @@ fn valid_elaboration(target: &PaperProofTarget) -> bool {
             .and_then(|v| v.strip_prefix("sha256:"))
             .is_some_and(|v| hex(v, 64))
         && elaboration["schema"] == "mathesis.target-elaboration.v1"
-        && elaboration["closed_prop_guard"] == true
+        && (elaboration["closed_prop_guard"] == true
+            || elaboration["paper_interface_guard"] == true)
         && elaboration["environment"] == target.environment
         && elaboration["environment_files"].is_object()
         && elaboration["targets"][&target.id].as_str() == target.target_sha256.as_deref()

@@ -19,6 +19,30 @@ pub fn ci_checker(workspace: &Path) -> Checker {
     }
 }
 
+const ANSWER_TYPE_GUARD: &str = r#"
+open Lean Meta Elab Command in
+run_cmd liftTermElabM do
+  let env ← getEnv
+  let some targetModule := env.getModuleIdx? `Target | throwError "missing Target module"
+  unless env.getModuleIdxFor? `wishpool_answer_type == some targetModule &&
+      env.getModuleIdxFor? `wishpool_answer_spec == some targetModule do
+    throwError "the answer type and correctness predicate must be defined in Target.lean"
+  let t ← getConstInfo `wishpool_answer_type
+  let p ← getConstInfo `wishpool_answer_spec
+  unless t.levelParams.isEmpty && t.type == mkSort (.succ .zero) do
+    throwError "wishpool_answer_type must be a closed Type"
+  let expected := mkForall .anonymous .default (mkConst `wishpool_answer_type) (mkSort .zero)
+  unless p.levelParams.isEmpty && (← isDefEq p.type expected) do
+    throwError "wishpool_answer_spec must be a closed predicate on the frozen answer type"
+"#;
+
+fn target_guard(form: mathesis_verifier::PaperTargetForm) -> &'static str {
+    match form {
+        mathesis_verifier::PaperTargetForm::Proposition => TARGET_TYPE_GUARD,
+        mathesis_verifier::PaperTargetForm::Answer => ANSWER_TYPE_GUARD,
+    }
+}
+
 const CAP: usize = 12 * 1024 * 1024;
 pub const SCHEMA: &str = "mathesis.proof-contribution.v1";
 pub const QUEUE: &str = "the-omega-institute/trureturing-requests";
@@ -622,8 +646,8 @@ async fn verify_project(
     )
     .await
     {
-        Ok(comparison) => (
-            checker.verify_with_limit(verification, CI_TIMEOUT).await,
+        Ok((comparison, form)) => (
+            checker.verify_form(verification, CI_TIMEOUT, form).await,
             Some(comparison),
             None,
         ),
@@ -837,11 +861,7 @@ async fn elaborate_project(
     }
     let lean_path = std::env::join_paths(import_paths).map_err(|e| e.to_string())?;
     let guard_file = scratch.path().join("CheckTarget.lean");
-    std::fs::write(
-        &guard_file,
-        format!("import Lean\nimport Target\n{TARGET_TYPE_GUARD}"),
-    )
-    .map_err(|e| e.to_string())?;
+    let mut all_propositions = true;
     let formula_file = scratch.path().join("Formula.lean");
     let formula_output = scratch.path().join("formula.txt");
     if matches!(mode, TargetElaboration::PaperFormulas) {
@@ -860,7 +880,19 @@ async fn elaborate_project(
             return Err("invalid target package".into());
         }
         let source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        mathesis_verifier::validate_target(&source)?;
+        let form = if matches!(mode, TargetElaboration::Shared) {
+            mathesis_verifier::validate_target(&source)?;
+            mathesis_verifier::PaperTargetForm::Proposition
+        } else {
+            mathesis_verifier::validate_paper_target(&source)?
+        };
+        let is_answer = form == mathesis_verifier::PaperTargetForm::Answer;
+        all_propositions &= !is_answer;
+        std::fs::write(
+            &guard_file,
+            format!("import Lean\nimport Target\n{}", target_guard(form)),
+        )
+        .map_err(|e| e.to_string())?;
         let target_id = path
             .file_stem()
             .ok_or("invalid target name")?
@@ -871,7 +903,12 @@ async fn elaborate_project(
         std::fs::write(&target_file, &source).map_err(|e| e.to_string())?;
         let mut inputs = vec![&target_file, &guard_file];
         if matches!(mode, TargetElaboration::PaperFormulas) {
-            inputs.push(&formula_file);
+            if is_answer {
+                // The formula view renders closed propositions. It has no formula for a predicate.
+                std::fs::write(&formula_output, "").map_err(|e| e.to_string())?;
+            } else {
+                inputs.push(&formula_file);
+            }
         }
         for input in inputs {
             let mut command = tokio::process::Command::new(bin.join("lean"));
@@ -928,9 +965,12 @@ async fn elaborate_project(
     if count == 0 && matches!(mode, TargetElaboration::Shared) {
         return Err("no targets were elaborated".into());
     }
-    let receipt = serde_json::json!({"schema":"mathesis.target-elaboration.v1", "environment":environment,
-        "environment_files":files, "targets":target_digests, "closed_prop_guard":true,
+    let mut receipt = serde_json::json!({"schema":"mathesis.target-elaboration.v1", "environment":environment,
+        "environment_files":files, "targets":target_digests, "closed_prop_guard":all_propositions,
         "checked_at":chrono::Utc::now(), "scope":"target elaboration only; no semantic admission, proof receipt or credit"});
+    if !all_propositions {
+        receipt["paper_interface_guard"] = serde_json::json!(true);
+    }
     println!("Elaborated {count} target statements; no proofs or credit were issued.");
     Ok(receipt)
 }

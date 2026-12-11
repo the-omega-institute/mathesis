@@ -364,9 +364,7 @@ impl Target {
         if digest(source) != self.target_digest {
             return Err("Lean target differs from its recorded digest".into());
         }
-        mathesis_verifier::validate_target(source).map_err(|error| {
-            format!("paper targets support the fixed Mathlib proposition language: {error}")
-        })
+        mathesis_verifier::validate_paper_target(source).map(|_| ())
     }
 }
 
@@ -1226,7 +1224,7 @@ pub(crate) fn validate_elaboration(registry: &Registry, record: &Value) -> Resul
         .map(|(id, target)| (id, &target.target_digest))
         .collect();
     if record["schema"] != "mathesis.target-elaboration.v1"
-        || record["closed_prop_guard"] != true
+        || (record["closed_prop_guard"] != true && record["paper_interface_guard"] != true)
         || record["environment"]
             != serde_json::to_value(&registry.environment).map_err(|e| e.to_string())?
         || record["environment_files"]
@@ -1237,8 +1235,7 @@ pub(crate) fn validate_elaboration(registry: &Registry, record: &Value) -> Resul
             .is_none_or(|at| chrono::DateTime::parse_from_rfc3339(at).is_err())
     {
         return Err(
-            "elaboration record does not bind exact closed propositions and pinned environment"
-                .into(),
+            "elaboration record does not bind exact paper targets and pinned environment".into(),
         );
     }
     Ok(())

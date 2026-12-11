@@ -211,6 +211,7 @@ pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<Ke
         crate::CI_TIMEOUT,
     )
     .await
+    .map(|(check, _)| check)
     .map_err(|failure| failure.reason)
 }
 
@@ -220,11 +221,12 @@ pub(crate) async fn check_project(
     workspace: &Path,
     scratch: &Path,
     deadline: Duration,
-) -> std::result::Result<KernelCheck, Failure> {
+) -> std::result::Result<(KernelCheck, mathesis_verifier::PaperTargetForm), Failure> {
     if !cfg!(target_os = "linux") {
         return Err("public proof verification requires the Linux Comparator sandbox; local target elaboration remains available".into());
     }
-    mathesis_verifier::validate_target(&request.target)?;
+    use mathesis_verifier::PaperTargetForm;
+    let form = mathesis_verifier::validate_paper_target(&request.target)?;
     let verdict = if environment.libraries.is_empty() {
         mathesis_verifier::preflight_project(&request.solution, &request.modules)?
     } else {
@@ -257,6 +259,12 @@ pub(crate) async fn check_project(
         }
         verdict
     };
+    if form == PaperTargetForm::Answer && verdict != Verdict::Proved {
+        return Err(
+            "an answer target requires its value and a positive proof of the frozen predicate"
+                .into(),
+        );
+    }
     if digest(&request.target) != request.target_digest {
         return Err("target digest mismatch".into());
     }
@@ -291,6 +299,9 @@ pub(crate) async fn check_project(
     let mut lakefile =
         std::fs::read_to_string(project.join("lakefile.toml")).map_err(|e| e.to_string())?;
     let mut roots = BTreeSet::from(["Target", "Challenge", "Solution"]);
+    if form == PaperTargetForm::Answer {
+        roots.insert("Check");
+    }
     for module in request.modules.keys() {
         roots.insert(module.split('.').next().ok_or("invalid helper root")?);
     }
@@ -305,20 +316,35 @@ pub(crate) async fn check_project(
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         std::fs::write(path, source).map_err(|e| e.to_string())?;
     }
-    let (name, ty) = if verdict == Verdict::Proved {
-        ("wishpool_solution", "wishpool_target_prop")
+    let (name, ty, challenge_import, solution_module) = if form == PaperTargetForm::Answer {
+        // Both declarations refer to the concrete value in the digest-bound submission.
+        // The trusted Check module independently ascribes the exact type to its proof.
+        let ty = "_root_.wishpool_answer_spec _root_.wishpool_answer";
+        let name = "mathesis_verified_answer";
+        let value_guard = mathesis_verifier::ANSWER_VALUE_GUARD;
+        std::fs::write(project.join("Check.lean"), format!(
+            "import Lean\nimport Target\nimport Solution\n{value_guard}\ntheorem {name} : {ty} := _root_.wishpool_solution\n"
+        )).map_err(|e| e.to_string())?;
+        (name, ty, "import Solution", "Check")
+    } else if verdict == Verdict::Proved {
+        ("wishpool_solution", "wishpool_target_prop", "", "Solution")
     } else {
-        ("wishpool_disproof", "¬ wishpool_target_prop")
+        (
+            "wishpool_disproof",
+            "¬ wishpool_target_prop",
+            "",
+            "Solution",
+        )
     };
     std::fs::write(
         project.join("Challenge.lean"),
         format!(
-            "import Lean\nimport Target\n{}\ntheorem {name} : {ty} := by sorry\n",
-            crate::TARGET_TYPE_GUARD
+            "import Lean\nimport Target\n{challenge_import}\n{}\ntheorem {name} : {ty} := by sorry\n",
+            crate::target_guard(form)
         ),
     )
     .map_err(|e| e.to_string())?;
-    let configuration = serde_json::json!({"challenge_module":"Challenge","solution_module":"Solution",
+    let configuration = serde_json::json!({"challenge_module":"Challenge","solution_module":solution_module,
         "theorem_names":[name],"permitted_axioms":mathesis_verifier::STANDARD_AXIOMS,
         "enable_nanoda":false,"external_kernels":{"nanoda":[bin.join("nanoda_bin")]}});
     std::fs::write(
@@ -425,20 +451,23 @@ Comparator timing {timing}"
         ));
     }
     stdout.finish_timing("accepted");
-    Ok(KernelCheck {
-        backend: "lean-lake-comparator.v1".into(),
-        sandboxed: true,
-        lean_kernel: true,
-        nanoda: true,
-        target_digest: request.target_digest.clone(),
-        solution_digest: solution_digest(&request.solution, &request.modules),
-        toolchain: environment.label(),
-        permitted_axioms: mathesis_verifier::STANDARD_AXIOMS
-            .map(str::to_owned)
-            .to_vec(),
-        report_digest: digest(&report),
-        report,
-    })
+    Ok((
+        KernelCheck {
+            backend: "lean-lake-comparator.v1".into(),
+            sandboxed: true,
+            lean_kernel: true,
+            nanoda: true,
+            target_digest: request.target_digest.clone(),
+            solution_digest: solution_digest(&request.solution, &request.modules),
+            toolchain: environment.label(),
+            permitted_axioms: mathesis_verifier::STANDARD_AXIOMS
+                .map(str::to_owned)
+                .to_vec(),
+            report_digest: digest(&report),
+            report,
+        },
+        form,
+    ))
 }
 
 #[cfg(test)]
