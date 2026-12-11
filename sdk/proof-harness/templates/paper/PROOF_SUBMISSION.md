@@ -75,6 +75,46 @@ read its linked workflow and original receipt/log, fix the proof in the same PR,
 and read the new head's check. If the base target or policy changed, update from
 the protected branch before retrying. A previous head's green check is insufficient.
 
+## Text rules checked before Lean runs
+
+Before Lean starts, the checker reads `Solution.lean` and every helper as plain
+text. A match fails the proof even when Lean accepts the file. The scan does not
+parse Lean, so comments, doc comments and strings count too. The feedback reads
+`forbidden construct: <word>`, `commands and quoted identifiers are forbidden`
+or `imports must be a single allowed module per line`.
+
+In `Solution.lean`:
+
+- None of these may appear as a whole word: `axiom`, `constant`, `opaque`,
+  `sorry`, `sorryAx`, `admit`, `implemented_by`, `extern`, `unsafe`, `macro`,
+  `macro_rules`, `notation`, `syntax`, `elab`, `elab_rules`, `initialize`,
+  `init`, `builtin_init`, `builtin_initialize`, `set_option`, `run_cmd`,
+  `run_tac`, `run_elab`, `run_meta`, `by_elab`, `eval_expr`, `attribute`,
+  `declare_syntax_cat`, `export`, `namespace`, `section`, `end`. No word may
+  contain `skipKernelTC`. A word is a run of letters, digits and underscores, so
+  `Fin.init` matches `init` and “a constant function” in a comment matches
+  `constant`, while `initial` and `append` match nothing.
+- The characters `#`, `«` and `»` and the text `eval%` may not appear anywhere.
+  A Markdown heading in a doc comment or a mention of `#print axioms` fails.
+- Every line that contains the letters `import` must be exactly
+  `import Module.Name` for an allowed module. The word “important” in a comment
+  fails.
+- The file has `import Target` on its own line, declares exactly one of
+  `theorem wishpool_solution` and `theorem wishpool_disproof`, and is at most
+  1 MB.
+
+Helpers under `Modules/` may use `namespace`, `section` and `end`, and may
+contain `#` inside comments as long as the file has no string literal. The rest
+of the word list, the `«`, `»` and `eval%` rule and the import-line rule apply
+to them, comments included. A helper may not contain the names
+`wishpool_solution`, `wishpool_disproof` or `wishpool_target_prop`.
+
+To keep helper names apart in `Solution.lean`, give them dotted names such as
+`theorem Bounds.upper …`, or move them to a helper module. Because `set_option`
+is rejected, each declaration has to elaborate under Lean's default limits,
+including the default `maxHeartbeats`. Split a heavy computation into smaller
+lemmas.
+
 ## Copy to your own AI
 
 > Work only on TARGET_ID in this paper repository. Read lean/targets.json, its
@@ -112,7 +152,7 @@ Remaining limitations, if any:
 | Exact trusted input | The base registry, original source blob, fixed target bytes/digest, environment and checker pin bind repository, PR, contributor, base/head and input digest. A stale or changed binding fails. |
 | Proof-only scope | One ready target and its proof/helpers. A proof mixed with a target, source, dependency, workflow or other target edit fails planning. A maintenance-only green check has no proof shard and awards no proof credit. |
 | Restricted execution | The trusted base workflow reads candidate Git objects as data. Candidate Lean runs in a credential-free offline, resource-bounded sandbox; candidate scripts and workflows never execute on the host. |
-| Exact theorem and escapes | Comparator requires the exact proposition or negation, Lean kernel and NanoDa acceptance, permitted standard axioms only, and the existing independent compiler checks. Wrong types, `sorry`, new axioms, forbidden syntax/imports or a missing sandbox/checker fail closed. |
+| Exact theorem and escapes | Comparator requires the exact proposition or negation, Lean kernel and NanoDa acceptance, permitted standard axioms only, and the existing independent compiler checks. Wrong types, `sorry`, new axioms, forbidden syntax/imports ([text rules](#text-rules-checked-before-lean-runs)) or a missing sandbox/checker fail closed. |
 | Original evidence | Preserve `plan.json`, `receipt.json`, `kernel.log`, actual workflow/run/attempt and artifact digest. The publisher validates and retains the original assets at `paper-proof-pr-<number>-<head>`; another target/head's receipt cannot substitute. |
 | Contribution and credit | A conforming proof needs no repeated mathematical approval. Mathesis consumes the preserved original evidence, attributes the actual contributor and applies existing eligibility/deduplication rules. A green badge alone is not the evidence or a promise of a ranked point. |
 
