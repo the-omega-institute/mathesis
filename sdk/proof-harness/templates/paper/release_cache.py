@@ -1,5 +1,6 @@
 """Stage published trureturing compiler shards covering the requested Lake modules."""
 from collections import defaultdict
+from functools import cache
 import hashlib
 import json
 from pathlib import Path
@@ -9,6 +10,8 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+from time import monotonic
+from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import urlopen
 
@@ -24,6 +27,11 @@ def download(tag, name, size, digest, path):
             or not SHA256.fullmatch(digest) or size <= 0):
         raise ValueError("invalid published Release asset")
     url = f"{REPO}/releases/download/{tag}/{quote(name)}"
+    fetch_verified(url, size, digest, path)
+
+
+def fetch_verified(url, size, digest, path):
+    started = monotonic()
     actual = hashlib.sha256()
     with urlopen(url, timeout=60) as response, path.open("wb") as output:
         while block := response.read(1024 * 1024):
@@ -33,6 +41,32 @@ def download(tag, name, size, digest, path):
             output.write(block)
         if output.tell() != size or actual.hexdigest() != digest:
             raise ValueError("Release asset differs from its published digest or size")
+    print(f"Downloaded {url.rsplit('/', 1)[-1]}: {size} bytes in {monotonic() - started:.3f}s")
+
+
+def release_metadata(path):
+    try:
+        output = subprocess.check_output(["gh", "api", f"{API}/{path}"], stderr=subprocess.PIPE, timeout=60)
+    except subprocess.CalledProcessError as error:
+        if b"(HTTP 404)" in (error.stderr or b""):
+            return None
+        raise
+    return json.loads(output)
+
+
+def promoted(release, index, source):
+    if index.get("label") == "verified-compiler-index":
+        return True
+    # Older publications record the selected index digest in a promotion asset.
+    marker = next((asset for asset in release["assets"] if asset["name"] == "published.json"
+                   and asset["state"] == "uploaded"), None)
+    if marker:
+        payload = json.dumps({"index_digest": index["digest"], "version": release["tag_name"]},
+                             sort_keys=True, separators=(",", ":")).encode()
+        return marker["digest"] == "sha256:" + hashlib.sha256(payload).hexdigest()
+    ref = release_metadata("git/ref/heads/lean-modules-published")
+    return (ref is not None and ref["ref"] == "refs/heads/lean-modules-published"
+            and ref["object"]["type"] == "commit" and ref["object"]["sha"] == source)
 
 
 def compiler_index(directory, release):
@@ -42,7 +76,7 @@ def compiler_index(directory, release):
         return None
     asset = next((row for row in release["assets"] if row["name"] == "index.json"
                   and row["state"] == "uploaded"), None)
-    if not asset:
+    if not asset or not promoted(release, asset, match[1]):
         return None
     path = directory / "index.json"
     download(tag, "index.json", asset["size"], asset["digest"].removeprefix("sha256:"), path)
@@ -53,49 +87,29 @@ def compiler_index(directory, release):
     return None
 
 
-def latest_index(directory, roots, revision):
-    if not re.fullmatch(r"[0-9a-f]{40}", revision):
-        raise ValueError("expected a locked Trureturing commit")
-    pinned_tag = "lean-modules-" + revision
-    best = None
-    best_coverage = 0
-    try:
-        pinned = json.loads(subprocess.check_output(
-            ["gh", "api", f"{API}/releases/tags/{pinned_tag}"], stderr=subprocess.PIPE, timeout=60))
-    except subprocess.CalledProcessError as error:
-        if b"(HTTP 404)" not in (error.stderr or b""):
-            raise
-    else:
-        if pinned["tag_name"] != pinned_tag:
-            raise ValueError("Release lookup returned a different tag")
-        best = compiler_index(directory, pinned)
-        if best is not None:
-            best_coverage = len(roots.intersection(best["targets"]))
-            if best_coverage == len(roots):
-                return best
-    # A source may lack a publication or include a root that was only cached
-    # by a different version. Prefer the fixed source on equal coverage.
-    page = 1
-    while True:
-        releases = json.loads(subprocess.check_output(
-            ["gh", "api", f"{API}/releases?per_page=20&page={page}"], timeout=60))
-        for release in releases:
-            if release["tag_name"] == pinned_tag:
-                continue
-            data = compiler_index(directory, release)
-            if data is not None:
-                coverage = len(roots.intersection(data["targets"]))
-                if coverage == len(roots):
-                    return data
-                if coverage > best_coverage:
-                    best, best_coverage = data, coverage
-        if len(releases) < 20:
-            break
-        page += 1
-    return best if best_coverage else None
+def compiler_environment(directory, release, index):
+    if "compiler_environment" in index:
+        return index["compiler_environment"]
+    # Compiler publications predating this index field store it in the plan.
+    asset = next((row for row in release["assets"] if row["name"] == "compiler-plan-v2.json"
+                  and row["state"] == "uploaded"), None)
+    if asset is None:
+        return None
+    path = directory / asset["name"]
+    download(index["version"], asset["name"], asset["size"], asset["digest"].removeprefix("sha256:"), path)
+    plan = json.loads(path.read_bytes())
+    if (plan.get("source"), plan.get("version"), plan.get("kind")) != (
+            index["source"], index["version"], "compiler"):
+        raise ValueError("compiler plan differs from the selected index")
+    return plan.get("compiler_dag", {}).get("environment")
 
 
-def selected_shards(index, roots):
+def matching_modules(index, keys):
+    targets = index["targets"]
+    return {name for name, row in keys.items() if name in targets and targets[name]["key"] == row["key"]}
+
+
+def indexed_closure(index, roots):
     targets = index["targets"]
     wanted = set()
     pending = list(roots)
@@ -104,9 +118,105 @@ def selected_shards(index, roots):
         if name in targets and name not in wanted:
             wanted.add(name)
             pending.extend(targets[name]["deps"])
+    return wanted
+
+
+QUERY_TOOLS_RELEASE = (
+    "v0.1.1-dev.g09d5efb593bb2caf72452f51624807792609619d",
+    2732072,
+    "9eb8512c4bc31ca6af5d5f2a0468d9721359e895dd78830e14995c6e1f0fd00f",
+)
+
+
+def paper_key_reader(image, directory, roots):
+    @cache
+    def inputs():
+        tag, size, digest = QUERY_TOOLS_RELEASE
+        archive = directory / "trureturing-tools.tar.gz"
+        fetch_verified(f"{REPO}-tools/releases/download/{tag}/{archive.name}", size, digest, archive)
+        with tarfile.open(archive, "r:gz") as bundle:
+            bundle.extractall(directory, filter="data")
+        dockerfile = Path(__file__).with_name("Dockerfile")
+        started = monotonic()
+        source_image = subprocess.check_output([
+            "docker", "build", "--platform", "linux/amd64", "--target", "sources", "--quiet",
+            "-f", dockerfile, image,
+        ], text=True).strip()
+        print(f"Prepared locked sources for compiler keys in {monotonic() - started:.3f}s")
+        return source_image
+
+    @cache
+    def query(environment):
+        source_image = inputs()
+        started = monotonic()
+        output = subprocess.check_output([
+            "docker", "run", "--rm", "--platform", "linux/amd64", "--network=none", "--read-only",
+            "--mount", f"type=bind,src={directory / 'tools'},dst=/tools,readonly",
+            "--entrypoint", "python3", source_image, "-B", "/tools/scripts/worktree/lean_module_cache.py",
+            "--repository", "/opt/lean-workspace/.lake/packages/trureturing",
+            "paper-inputs", "--environment", environment, *sorted(roots),
+        ], timeout=120)
+        rows = json.loads(output)
+        print(f"Computed {len(rows)} transitive module keys in {monotonic() - started:.3f}s")
+        return rows
+
+    return query
+
+
+def latest_index(directory, roots, revision, query_keys, mathlib_revision):
+    if not re.fullmatch(r"[0-9a-f]{40}", revision):
+        raise ValueError("expected a locked Trureturing commit")
+    pinned_tag = "lean-modules-" + revision
+    best, selected = None, set()
+    pinned = release_metadata(f"releases/tags/{pinned_tag}")
+    if pinned is not None:
+        if pinned["tag_name"] != pinned_tag:
+            raise ValueError("Release lookup returned a different tag")
+        best = compiler_index(directory, pinned)
+        if best is not None:
+            selected = indexed_closure(best, roots)
+            if roots <= selected:
+                return best, selected
+    # A release listing also contains reports, volumes and other products.
+    # Bound both metadata pages and the number of compiler indexes evaluated.
+    candidates = 0
+    failures = (OSError, URLError, ValueError, KeyError, subprocess.SubprocessError)
+    for page in (1, 2):
+        try:
+            releases = release_metadata(f"releases?per_page=20&page={page}") or []
+        except failures as error:
+            print(f"Release listing unavailable: {error}", file=sys.stderr)
+            break
+        for release in releases:
+            if release["tag_name"] == pinned_tag:
+                continue
+            try:
+                index = compiler_index(directory, release)
+                if index is None:
+                    continue
+                candidates += 1
+                if index.get("mathlib") == mathlib_revision:
+                    environment = compiler_environment(directory, release, index)
+                    if environment:
+                        keys = query_keys(json.dumps(environment, separators=(",", ":")))
+                        matched = matching_modules(index, keys)
+                        if len(matched) > len(selected):
+                            best, selected = index, matched
+                        if roots <= matched and len(matched) == len(keys):
+                            return index, matched
+            except failures as error:
+                print(f"Cannot use {release['tag_name']}: {error}", file=sys.stderr)
+            if candidates == 3:
+                return best, selected
+        if len(releases) < 20:
+            break
+    return best, selected
+
+
+def selected_shards(index, modules):
     shards = defaultdict(set)
-    for name in wanted:
-        shards[targets[name]["shard"]].add(name)
+    for name in modules:
+        shards[index["targets"][name]["shard"]].add(name)
     return shards
 
 
@@ -188,20 +298,26 @@ def prepare(image):
     with tempfile.TemporaryDirectory(dir=image.parent) as temporary:
         directory = Path(temporary)
         roots = set((env / "library-module.txt").read_text().splitlines())
-        index = latest_index(directory, roots, official["rev"])
-        if index is None:
+        started = monotonic()
+        query = paper_key_reader(image, directory, roots)
+        index, modules = latest_index(directory, roots, official["rev"], query, packages["mathlib"]["rev"])
+        print(f"Selected {len(modules)} Trureturing modules in {monotonic() - started:.3f}s")
+        if not modules:
             print("No published trureturing compiler index covers the requested modules")
             return
         staging = directory / "stage"
         staging.mkdir()
         count = 0
-        for shard, names in selected_shards(index, roots).items():
+        for shard, names in selected_shards(index, modules).items():
             row = index["shards"][shard]
             if row.get("artifact_kind") != "compiler" or not names <= set(row["members"]):
                 raise ValueError("compiler shard differs from published targets")
             archive = directory / "shard.tar.gz"
             download(row["version"], row["asset"], row["bytes"], row["sha256"], archive)
-            count += stage_shard(archive, names, official_packages, staging)
+            started = monotonic()
+            staged = stage_shard(archive, names, official_packages, staging)
+            print(f"Staged {staged} mappings from {row['asset']} in {monotonic() - started:.3f}s")
+            count += staged
             archive.unlink()
         staging.rename(destination)
         print(f"Staged {count} Lake mappings from {index['version']} for trureturing {official['rev']}")
