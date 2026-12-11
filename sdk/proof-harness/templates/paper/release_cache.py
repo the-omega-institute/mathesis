@@ -122,9 +122,9 @@ def indexed_closure(index, roots):
 
 
 QUERY_TOOLS_RELEASE = (
-    "v0.1.1-dev.g09d5efb593bb2caf72452f51624807792609619d",
-    2732072,
-    "9eb8512c4bc31ca6af5d5f2a0468d9721359e895dd78830e14995c6e1f0fd00f",
+    "v0.3.0",
+    2802556,
+    "b60c0b92d0fa76b874526df06a731ac477ce15081d33823559544ac79ca9c9ad",
 )
 
 
