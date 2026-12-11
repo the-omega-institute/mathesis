@@ -2,6 +2,7 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import sys
 import tarfile
 from tempfile import TemporaryDirectory
@@ -57,7 +58,7 @@ class ReleaseCacheTests(unittest.TestCase):
                 entry.size = len(content)
                 bundle.addfile(entry, io.BytesIO(content))
         cache.prepare(self.image)
-        self.assertEqual(self.latest.call_args.args[1], {"D5.Root", "D5.Unpublished"})
+        self.assertEqual(self.latest.call_args.args[1:], ({"D5.Root", "D5.Unpublished"}, "a" * 40))
         self.assertEqual(self.download.call_count, 1)
         self.assertEqual(self.download.call_args.args[0], "older")
         stage = self.image / "release-cache/trureturing"
@@ -79,6 +80,23 @@ class ReleaseCacheTests(unittest.TestCase):
 
 
 class PublicReleaseTests(unittest.TestCase):
+    def test_prefers_published_index_at_the_locked_source(self):
+        revision = "a" * 40
+        tag = "lean-modules-" + revision
+        index = dict(schema="lean-module-shards-v1", kind="compiler", source=revision,
+                     version=tag, targets={"D5.Root": {"key": "c" * 64, "deps": []}})
+        asset = dict(name="index.json", state="uploaded", size=100, label="verified-compiler-index",
+                     digest="sha256:" + "e" * 64)
+        release = dict(tag_name=tag, draft=False, prerelease=False, assets=[asset])
+        with TemporaryDirectory() as directory, patch.object(
+            cache.subprocess, "check_output", return_value=json.dumps(release)
+        ) as lookup, patch.object(
+            cache, "download", side_effect=lambda *args: args[-1].write_text(json.dumps(index))
+        ):
+            self.assertEqual(cache.latest_index(Path(directory), {"D5.Root"}, revision), index)
+            self.assertEqual([call.args[0][-1] for call in lookup.call_args_list],
+                             [f"{cache.API}/releases/tags/{tag}"])
+
     def test_release_order_skips_other_products_drafts_and_unfinished_indexes(self):
         tag = "lean-modules-" + "a" * 40
         asset = dict(name="index.json", state="uploaded", digest="sha256:" + "e" * 64, size=100)
@@ -87,14 +105,15 @@ class PublicReleaseTests(unittest.TestCase):
                  dict(published, prerelease=True), dict(published, tag_name=tag + "-report"),
                  dict(published, assets=[])] * 4
         other = dict(published, tag_name="lean-modules-" + "b" * 40)
-        data = dict(schema="lean-module-shards-v1", kind="compiler", version=tag, targets={"D5.Root": {}})
+        data = dict(schema="lean-module-shards-v1", kind="compiler", version=tag, source="a" * 40, targets={"D5.Root": {}})
+        missing_pin = subprocess.CalledProcessError(1, "gh", stderr=b"gh: Not Found (HTTP 404)")
         with TemporaryDirectory() as temp, patch.object(
-                cache.subprocess, "check_output", side_effect=[json.dumps(first), json.dumps([published, other])]
+                cache.subprocess, "check_output", side_effect=[missing_pin, json.dumps(first), json.dumps([published, other])]
         ) as listing, patch.object(
                 cache, "download", side_effect=lambda *args: args[-1].write_text(json.dumps(data))
         ) as fetch:
-            self.assertEqual(cache.latest_index(Path(temp), {"D5.Root"}), data)
-            self.assertEqual(listing.call_count, 2)
+            self.assertEqual(cache.latest_index(Path(temp), {"D5.Root"}, "d" * 40), data)
+            self.assertEqual(listing.call_count, 3)
             self.assertEqual(fetch.call_args.args[0], tag)
 
     def test_older_complete_index_beats_newer_partial_index(self):
@@ -105,7 +124,7 @@ class PublicReleaseTests(unittest.TestCase):
         asset = dict(name="index.json", state="uploaded", digest="sha256:" + "e" * 64, size=100)
         releases = [dict(tag_name=tag, draft=False, prerelease=False, assets=[asset]) for tag in tags]
         indexes = {
-            tag: dict(schema="lean-module-shards-v1", kind="compiler", version=tag,
+            tag: dict(schema="lean-module-shards-v1", kind="compiler", version=tag, source=tag.removeprefix("lean-modules-"),
                       targets=dict.fromkeys(roots))
             for tag, roots in zip(tags, history)
         }
@@ -115,15 +134,27 @@ class PublicReleaseTests(unittest.TestCase):
             path.write_text(json.dumps(indexes[tag]))
 
         with TemporaryDirectory() as temp, patch.object(
-                cache.subprocess, "check_output", return_value=json.dumps(releases)
+                cache.subprocess, "check_output", side_effect=[json.dumps(releases[0]), json.dumps(releases)]
         ) as listing, patch.object(cache, "download", side_effect=fetch_index) as fetch:
             directory = Path(temp)
-            selected = cache.latest_index(directory, {root, other_root})
+            selected = cache.latest_index(directory, {root, other_root}, "a" * 40)
             self.assertEqual(selected, indexes[tags[2]])
             self.assertEqual([call.args[0] for call in fetch.call_args_list], tags)
-            listing.assert_called_once_with(
+            listing.assert_called_with(
                 ["gh", "api", f"{cache.API}/releases?per_page=20&page=1"], timeout=60
             )
+
+    def test_rejects_index_from_a_different_source(self):
+        revision = "f" * 40
+        tag = "lean-modules-" + revision
+        release = dict(tag_name=tag, draft=False, prerelease=False, assets=[
+            dict(name="index.json", state="uploaded", size=100, digest="sha256:" + "e" * 64)])
+        wrong = dict(schema="lean-module-shards-v1", kind="compiler", version=tag,
+                     source="a" * 40, targets={"D5.Root": {}})
+        with TemporaryDirectory() as directory, patch.object(
+            cache.subprocess, "check_output", side_effect=[json.dumps(release), "[]"]
+        ), patch.object(cache, "download", side_effect=lambda *args: args[-1].write_text(json.dumps(wrong))):
+            self.assertIsNone(cache.latest_index(Path(directory), {"D5.Root"}, revision))
 
     def test_asset_digest_is_verified_before_use(self):
         with TemporaryDirectory() as temp, patch.object(cache, "urlopen", return_value=io.BytesIO(b"cache")):
