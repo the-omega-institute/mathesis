@@ -75,7 +75,10 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   the designated template, a verified portal App push that changes only
   `problem.json` on main may also prepare the manuscript. The unchanged
   registry must belong to the empty template on creation or contain the
-  topic's sole preparing proposition on correction. These pushes produce no
+  topic's sole preparing proposition on correction. The `lean4human` and
+  `lean4human-staging` owners each require their own GitHub template ID and
+  name. Both copies start with the same unbound proof workspace identity.
+  These pushes produce no
   admission or elaboration receipt. The final maintenance PR and the admitted
   default-branch revision run their own pinned checks. A changed foundation,
   ambiguous transition or manual recovery takes the ordinary verification path.
