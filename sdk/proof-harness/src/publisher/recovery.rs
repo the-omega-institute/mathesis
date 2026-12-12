@@ -1,6 +1,6 @@
 //! Finite archival admission for the two original executions in Mathesis #306.
 use super::{
-    Github, Route, api, authenticate_paper_source, call, list, publish_route, read_original_paper,
+    Github, Route, api, authenticate_paper_source, list, publish_route, read_original_paper,
     require,
 };
 use crate::{Result, paper};
@@ -94,10 +94,12 @@ pub fn run_paper_recovery(
             && (event["ref"] == "refs/heads/main" || event["ref"] == "main")
             && event["workflow_run"].is_null()
             && event["pull_request"].is_null()
-            && ["elaboration_run", "elaboration_attempt"].iter().all(|key| {
-                let input = &event["inputs"][*key];
-                input.is_null() || input == ""
-            }),
+            && ["elaboration_run", "elaboration_attempt"]
+                .iter()
+                .all(|key| {
+                    let input = &event["inputs"][*key];
+                    input.is_null() || input == ""
+                }),
         "historical recovery requires its protected default-branch workflow dispatch",
     )?;
     let input = |key| {
@@ -362,7 +364,10 @@ pub(super) fn check_release(
     let reference = format!("refs/tags/{tag}");
     let tag_path = format!("repos/{repo}/git/ref/tags/{tag}");
     let Some(bytes) = g.call(&["api".into(), tag_path])? else {
-        return require(!published, "historical proof release is missing its Git tag");
+        return require(
+            !published,
+            "historical proof release is missing its Git tag",
+        );
     };
     let tag: Value = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
     require(

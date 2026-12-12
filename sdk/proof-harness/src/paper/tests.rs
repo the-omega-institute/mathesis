@@ -426,7 +426,11 @@ pub(crate) fn recovery_fixture() -> RecoveryFixture {
     select_upstream(&mut original.shards[0], None, fixture_resolve).unwrap();
     original.shards[0].input_digest = input_digest(&original, &original.shards[0]);
     git(repo, &["checkout", "--detach", &base]);
-    save(repo, "unrelated.md", "A change already on the destination branch.\n");
+    save(
+        repo,
+        "unrelated.md",
+        "A change already on the destination branch.\n",
+    );
     commit(repo);
     git(repo, &["cherry-pick", &head]);
     let merge = git(repo, &["rev-parse", "HEAD"]);
@@ -461,7 +465,11 @@ fn registered_recovery_replays_git_inputs_and_compares_the_landed_proof_project(
             .contains("registered digest")
     );
 
-    save(repo, "lean/proofs/add-zero/Modules/New.lean", "-- unchecked helper\n");
+    save(
+        repo,
+        "lean/proofs/add-zero/Modules/New.lean",
+        "-- unchecked helper\n",
+    );
     assert!(
         replay(&commit(repo), &workflow_digest)
             .unwrap_err()

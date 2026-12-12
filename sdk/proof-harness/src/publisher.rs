@@ -495,8 +495,7 @@ fn verify_release(
             continue;
         }
         require(
-            asset["state"] != "starter"
-                && asset["size"].as_u64().is_some_and(|n| n <= CAP as u64),
+            asset["state"] != "starter" && asset["size"].as_u64().is_some_and(|n| n <= CAP as u64),
             "release evidence asset is incomplete or exceeds bound",
         )?;
         let id = asset["id"]
@@ -795,11 +794,17 @@ fn repair_interrupted_upload(
     let asset = matching
         .next()
         .ok_or_else(|| format!("upload of {name} to draft {id} is unconfirmed"))?;
-    require(matching.next().is_none(), "duplicate release evidence asset")?;
+    require(
+        matching.next().is_none(),
+        "duplicate release evidence asset",
+    )?;
     if asset["state"] == "uploaded" {
         return Ok(true);
     }
-    require(empty_starter(asset), "unexpected state of interrupted release asset")?;
+    require(
+        empty_starter(asset),
+        "unexpected state of interrupted release asset",
+    )?;
     let asset_id = asset["id"]
         .as_u64()
         .filter(|id| *id > 0)
@@ -844,7 +849,11 @@ fn publish_assets(
     } else {
         vec![]
     };
-    if route.historical && !existing.as_ref().is_some_and(|saved| saved["draft"] == false) {
+    if route.historical
+        && !existing
+            .as_ref()
+            .is_some_and(|saved| saved["draft"] == false)
+    {
         recovery::require_ordinary_publisher_quiescent(g, repo)?;
     }
     if let Some(saved) = existing.as_ref().filter(|_| missing.is_empty()) {

@@ -776,7 +776,9 @@ fn submission_shard(
             proof_workflow_digest,
         } => {
             if digest(&base.source(PROOF_WORKFLOW, 128 * 1024)?) != proof_workflow_digest {
-                return Err("original protected workflow differs from the registered digest".into());
+                return Err(
+                    "original protected workflow differs from the registered digest".into(),
+                );
             }
             base.source(PUBLISH_WORKFLOW, 128 * 1024)?;
         }

@@ -513,10 +513,18 @@ fn historical_dispatch_rejects_unregistered_execution_or_wrong_protected_entry()
     });
     let mut mock = paper_fixture(false);
     let git_repo = std::path::Path::new(".");
-    let workflow = format!("{repo}/{}@refs/heads/main", paper::install::RECOVERY_WORKFLOW);
+    let workflow = format!(
+        "{repo}/{}@refs/heads/main",
+        paper::install::RECOVERY_WORKFLOW
+    );
     assert!(
         publisher::run_paper_recovery(
-            &mut mock, &event, repo, git_repo, "workflow_dispatch", &workflow,
+            &mut mock,
+            &event,
+            repo,
+            git_repo,
+            "workflow_dispatch",
+            &workflow,
         )
         .unwrap_err()
         .contains("lacks a reviewed recovery registration")
@@ -525,7 +533,12 @@ fn historical_dispatch_rejects_unregistered_execution_or_wrong_protected_entry()
     let ordinary = format!("{repo}/{}@refs/heads/main", paper::PUBLISH_WORKFLOW);
     assert!(
         publisher::run_paper_recovery(
-            &mut mock, &event, repo, git_repo, "workflow_dispatch", &ordinary,
+            &mut mock,
+            &event,
+            repo,
+            git_repo,
+            "workflow_dispatch",
+            &ordinary,
         )
         .unwrap_err()
         .contains("protected default-branch workflow dispatch")
@@ -533,7 +546,12 @@ fn historical_dispatch_rejects_unregistered_execution_or_wrong_protected_entry()
     event["inputs"]["elaboration_run"] = "48995649662".into();
     assert!(
         publisher::run_paper_recovery(
-            &mut mock, &event, repo, git_repo, "workflow_dispatch", &workflow,
+            &mut mock,
+            &event,
+            repo,
+            git_repo,
+            "workflow_dispatch",
+            &workflow,
         )
         .unwrap_err()
         .contains("protected default-branch workflow dispatch")
@@ -643,10 +661,18 @@ fn historical_dispatch_selects_only_the_pinned_provider_artifact() {
             .into_iter()
             .collect(),
         };
-        let workflow_ref = format!("{repo}/{}@refs/heads/main", paper::install::RECOVERY_WORKFLOW);
+        let workflow_ref = format!(
+            "{repo}/{}@refs/heads/main",
+            paper::install::RECOVERY_WORKFLOW
+        );
         let recover = |mock: &mut RecoveryProvider| {
             publisher::run_paper_recovery(
-                mock, &event, repo, std::path::Path::new("."), "workflow_dispatch", &workflow_ref,
+                mock,
+                &event,
+                repo,
+                std::path::Path::new("."),
+                "workflow_dispatch",
+                &workflow_ref,
             )
             .unwrap_err()
         };
@@ -655,17 +681,45 @@ fn historical_dispatch_selects_only_the_pinned_provider_artifact() {
 
         type Failure<'a> = (&'a str, fn(&mut Value), &'static str);
         let changes: [Failure<'_>; 7] = [
-            (&attempt, |row| row["workflow_id"] = 1.into(), "trusted execution"),
-            (&attempt, |row| row["head_sha"] = "1".repeat(40).into(), "registered PR"),
-            (&pr_path, |row| row["merge_commit_sha"] = "2".repeat(40).into(), "actual protected merge"),
-            (&artifact_path, |row| row["artifacts"][0]["digest"] = "sha256:other".into(), "digest conflicts"),
-            (&artifact_path, |row| row["artifacts"][0]["id"] = 1.into(), "upload window"),
-            (&artifact_path, |row| {
-                let copy = row["artifacts"][0].clone();
-                row["artifacts"].as_array_mut().unwrap().push(copy);
-                row["total_count"] = 2.into();
-            }, "artifact name or digest conflicts"),
-            (&check, |row| row["check_suite"]["id"] = 1.into(), "check suite binding"),
+            (
+                &attempt,
+                |row| row["workflow_id"] = 1.into(),
+                "trusted execution",
+            ),
+            (
+                &attempt,
+                |row| row["head_sha"] = "1".repeat(40).into(),
+                "registered PR",
+            ),
+            (
+                &pr_path,
+                |row| row["merge_commit_sha"] = "2".repeat(40).into(),
+                "actual protected merge",
+            ),
+            (
+                &artifact_path,
+                |row| row["artifacts"][0]["digest"] = "sha256:other".into(),
+                "digest conflicts",
+            ),
+            (
+                &artifact_path,
+                |row| row["artifacts"][0]["id"] = 1.into(),
+                "upload window",
+            ),
+            (
+                &artifact_path,
+                |row| {
+                    let copy = row["artifacts"][0].clone();
+                    row["artifacts"].as_array_mut().unwrap().push(copy);
+                    row["total_count"] = 2.into();
+                },
+                "artifact name or digest conflicts",
+            ),
+            (
+                &check,
+                |row| row["check_suite"]["id"] = 1.into(),
+                "check suite binding",
+            ),
         ];
         for (path, change, expected) in changes {
             let mut row = mock.reads[path].clone();
@@ -722,10 +776,13 @@ fn paper_upload_resumes_a_starter_left_by_an_earlier_execution() {
     mock.bad_gateway_result = Some("interrupted starter");
     mock.hide_draft_tag = true;
     let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
-    let run = |mock: &mut Mock| {
-        publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40))
-    };
-    assert!(run(&mut mock).unwrap_err().contains("upload outcome uncertain"));
+    let run =
+        |mock: &mut Mock| publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40));
+    assert!(
+        run(&mut mock)
+            .unwrap_err()
+            .contains("upload outcome uncertain")
+    );
     assert!(mock.starter_id.is_some());
     let original = mock.saved.as_ref().unwrap()["body"].clone();
     run(&mut mock).unwrap();

@@ -1,7 +1,7 @@
 //! Read-only feedback for a fork commit, before a contribution PR exists.
 use super::{
-    Environment, Request, Result, Tree, UpstreamMode, check_workspace_files, file_digests, install,
-    proof_foundation, read_registry, select_upstream, submission_shard, upstream,
+    Environment, Planning, Request, Result, Tree, UpstreamMode, check_workspace_files, file_digests,
+    install, proof_foundation, read_registry, select_upstream, submission_shard, upstream,
 };
 use mathesis_verifier::Checker;
 use serde::{Deserialize, Serialize};
@@ -42,7 +42,7 @@ pub fn input(
         &head,
         ancestor == base_revision,
         registry,
-        false,
+        Planning::Ordinary,
     )?;
     select_upstream(&mut shard, None, upstream::resolve)?;
     Ok(Input {
