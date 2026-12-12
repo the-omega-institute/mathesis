@@ -138,6 +138,132 @@ async fn validates_digest_before_any_workspace_or_process_access() {
     assert_eq!(receipt.reason, "target digest mismatch");
     assert_eq!(receipt.solution_digest, digest(&request.solution));
 }
+
+const SPAN_TARGET: &str = r#"import Mathlib.Data.Nat.Basic
+-- mathesis-named-answer-v1: attainable
+def attainable (n w : Nat) : Prop := w = n
+def wishpool_answer_type : Type := Nat → Nat
+def wishpool_answer_spec : wishpool_answer_type → Prop :=
+  fun span => ∀ n : Nat, attainable n (span n) ∧ ∀ w : Nat, attainable n w → w ≤ span n
+"#;
+
+#[test]
+fn named_answers_use_the_same_source_restrictions() {
+    assert!(validate_target(SPAN_TARGET).is_err());
+    assert!(NamedAnswer::from_target(SPAN_TARGET).unwrap().is_some());
+    let ordinary = "import Mathlib\ndef wishpool_target_prop : Prop := True\n";
+    assert!(NamedAnswer::from_target(ordinary).unwrap().is_none());
+    for invalid in [
+        SPAN_TARGET.replace("v1: attainable", "v1: attainable, attainable"),
+        SPAN_TARGET.replace("v1: attainable", "v1: attainable, A..b"),
+        SPAN_TARGET.replace("import Mathlib.Data.Nat.Basic", "import Target"),
+        format!("{SPAN_TARGET}\naxiom forged : False"),
+        format!("{SPAN_TARGET}\n{ordinary}"),
+    ] {
+        assert!(NamedAnswer::from_target(&invalid).is_err(), "{invalid}");
+    }
+}
+
+#[tokio::test]
+#[ignore = "requires WISHPOOL_TEST_LEAN_WORKSPACE with pinned Lean and built Mathlib"]
+async fn real_lean_named_answer_checks_the_submitted_value_and_dependencies() {
+    let workspace = std::env::var("WISHPOOL_TEST_LEAN_WORKSPACE")
+        .expect("real Lean tests require WISHPOOL_TEST_LEAN_WORKSPACE");
+    let scratch = tempfile::tempdir().unwrap();
+    let limit = Duration::from_secs(600);
+    let checker = Checker {
+        workspace: workspace.into(),
+        scratch: scratch.path().into(),
+        timeout: limit,
+    };
+    let toolchain = Environment::read(&checker.workspace).unwrap().label();
+    let request = |target: &str, solution: &str| Request {
+        required_declaration: None,
+        inspect_constants: vec![],
+        target_digest: digest(target),
+        target: target.into(),
+        modules: BTreeMap::new(),
+        toolchain: toolchain.clone(),
+        solution: solution.into(),
+    };
+    let span = r#"import Target
+def wishpool_answer : wishpool_answer_type := id
+theorem wishpool_solution : wishpool_answer_spec id := by
+  intro n
+  refine ⟨rfl, ?_⟩
+  intro w hw
+  change w = n at hw
+  subst w
+  exact Nat.le_refl n
+"#;
+    let bound = r#"import Target
+def wishpool_answer : wishpool_answer_type := id
+theorem wishpool_solution : ∀ n w : Nat, attainable n w → w ≤ wishpool_answer n := by
+  intro n w hw
+  change w = n at hw
+  subst w
+  exact Nat.le_refl n
+"#;
+    let existence = span.replace(
+        "def wishpool_answer : wishpool_answer_type := id\ntheorem wishpool_solution : wishpool_answer_spec id := by",
+        "theorem wishpool_solution : ∃ span : wishpool_answer_type, wishpool_answer_spec span := by\n  refine ⟨id, ?_⟩",
+    );
+    let wrong = span.replace("answer_type := id", "answer_type := fun n => n + 1");
+    let classification = r#"import Mathlib.Data.Nat.Basic
+-- mathesis-named-answer-v1: represented
+def represented (n : Nat) : Prop := n = 0
+def wishpool_answer_type : Type := Nat → Prop
+def wishpool_answer_spec : wishpool_answer_type → Prop :=
+  fun criterion => ∀ n : Nat, criterion n ↔ represented n
+"#;
+    let criterion = r#"import Target
+def wishpool_answer : wishpool_answer_type := fun n => n = 0
+theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff.rfl
+"#;
+    let direct = criterion.replace("fun n => n = 0", "represented");
+    let indirect = criterion
+        .replace("import Target", "import Target\nimport Research.Bridge")
+        .replace("fun n => n = 0", "research_criterion");
+    let mut indirect = request(classification, &indirect);
+    indirect.modules.insert(
+        "Research.Bridge".into(),
+        "import Target\ndef research_criterion (n : Nat) : Prop := represented n\n".into(),
+    );
+
+    for good in [
+        request(SPAN_TARGET, span),
+        request(classification, criterion),
+    ] {
+        let checked = checker.verify_paper_with_limit(&good, limit).await;
+        assert_eq!(checked.verdict, Verdict::Proved, "{}", checked.reason);
+        assert_eq!(checked.target_digest, good.target_digest);
+        assert_eq!(
+            checked.solution_digest,
+            solution_digest(&good.solution, &good.modules)
+        );
+    }
+    for (bad, diagnostic) in [
+        (request(SPAN_TARGET, &existence), "wishpool_answer"),
+        (
+            request(SPAN_TARGET, &wrong),
+            "must prove the fixed specification of wishpool_answer",
+        ),
+        (
+            request(SPAN_TARGET, bound),
+            "must prove the fixed specification of wishpool_answer",
+        ),
+        (
+            request(classification, &direct),
+            "forbidden answer dependency represented",
+        ),
+        (indirect, "forbidden answer dependency represented"),
+    ] {
+        let checked = checker.verify_paper_with_limit(&bad, limit).await;
+        assert_eq!(checked.verdict, Verdict::Rejected);
+        assert!(checked.reason.contains(diagnostic), "{}", checked.reason);
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn executable_fakes_enforce_exit_status_output_limit_and_axiom_receipts() {
@@ -304,7 +430,7 @@ for suffix in ['ir.sig', 'ir']:
             toolchain: "fake".into(),
             solution: format!("import Target\n{declaration}\n"),
         };
-        let result = checker.check_using(&request, Some(&binary)).await;
+        let result = checker.check_using(&request, Some(&binary), false).await;
         assert_eq!(result.as_ref().ok().map(|r| r.0), expected, "{result:?}");
     }
     assert!(!workspace.join("Target.lean").exists());
@@ -945,7 +1071,7 @@ open(output, 'w').close()
     let plain_helper = "import Mathlib\ntheorem helper : True := True.intro";
     let bound = "import Target\nimport Helper\nimport Demo.Basic\ntheorem wishpool_solution : wishpool_target_prop := Demo.fact";
     let checked = checker
-        .check_using(&request(bound, plain_helper), Some(&binary))
+        .check_using(&request(bound, plain_helper), Some(&binary), false)
         .await
         .unwrap();
     let report = checked.4.expect("an imported library is reported");
@@ -962,20 +1088,21 @@ open(output, 'w').close()
                 "import Demo.Basic\ntheorem helper : True := True.intro",
             ),
             Some(&binary),
+            false,
         )
         .await
         .unwrap();
     assert!(checked.4.is_some());
     // No library import: the receipt keeps its historical shape.
     let checked = checker
-        .check_using(&request(through_helper, plain_helper), Some(&binary))
+        .check_using(&request(through_helper, plain_helper), Some(&binary), false)
         .await
         .unwrap();
     assert_eq!(checked.4, None);
     for missing in ["Demo.Absent", "Demo.Planted"] {
         let solution = bound.replace("Demo.Basic", missing);
         let error = checker
-            .check_using(&request(&solution, plain_helper), Some(&binary))
+            .check_using(&request(&solution, plain_helper), Some(&binary), false)
             .await
             .unwrap_err();
         assert_eq!(error, format!("missing prepared dependency: {missing}"));

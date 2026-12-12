@@ -40,6 +40,12 @@ directly with your editor or AI and use the trusted PR check. The
 explains how to build at the paper's exact `harness_revision`. GitHub's browser
 editor is another optional way to edit these same files.
 
+If line two of `Target.lean` starts with `-- mathesis-named-answer-v1:`, fill
+in `def wishpool_answer : wishpool_answer_type` and
+`theorem wishpool_solution : wishpool_answer_spec wishpool_answer`. The answer
+definition must avoid the listed dependencies, including through helpers.
+See the [named-answer contract](https://github.com/the-omega-institute/mathesis/blob/develop/sdk/proof-harness/README.md#named-answers-to-open-questions).
+
 ```lean
 import Target
 
@@ -141,7 +147,7 @@ Remaining limitations, if any:
 ```
 
 - [ ] Only this target's `Solution.lean` and optional `Modules/**/*.lean` changed.
-- [ ] The declaration has the full fixed proposition or its exact negation.
+- [ ] The theorem proves the fixed proposition, its exact negation, or the fixed specification of the submitted answer as required by the target.
 - [ ] Every helper is included; no target/policy edits, holes or new axioms.
 - [ ] Read the actual head's **Mathesis paper proof** outcome and linked evidence.
 

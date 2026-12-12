@@ -1,5 +1,6 @@
 //! A trusted Git-tree adapter for the existing independent Lean verifier.
 //! Candidate files are data: no checkout, filters, Lake scripts or candidate CI.
+use mathesis_verifier::named_answer::NamedAnswer;
 use mathesis_verifier::{Checker, Environment, Receipt, Request, Verdict, digest, solution_digest};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
@@ -589,6 +590,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         return Err("expected exactly one proof shard".into());
     }
     let shard = &plan.shards[0];
+    mathesis_verifier::validate_target(&shard.verification.target)?;
     if Environment::read(&checker.workspace)? != shard.environment {
         return Err("prepared environment differs from the admitted target environment".into());
     }
@@ -623,7 +625,9 @@ async fn verify_project(
     .await
     {
         Ok(comparison) => (
-            checker.verify_with_limit(verification, CI_TIMEOUT).await,
+            checker
+                .verify_paper_with_limit(verification, CI_TIMEOUT)
+                .await,
             Some(comparison),
             None,
         ),
@@ -660,6 +664,7 @@ pub fn aggregate(plan: &Plan, receipts: &[ContributionReceipt]) -> Result<()> {
             || result.target != shard.id
             || result.request != shard.request
             || result.input_digest != shard.input_digest
+            || mathesis_verifier::validate_target(&shard.verification.target).is_err()
             || !proof_receipt_matches(
                 &shard.verification,
                 &shard.environment,
@@ -837,11 +842,6 @@ async fn elaborate_project(
     }
     let lean_path = std::env::join_paths(import_paths).map_err(|e| e.to_string())?;
     let guard_file = scratch.path().join("CheckTarget.lean");
-    std::fs::write(
-        &guard_file,
-        format!("import Lean\nimport Target\n{TARGET_TYPE_GUARD}"),
-    )
-    .map_err(|e| e.to_string())?;
     let formula_file = scratch.path().join("Formula.lean");
     let formula_output = scratch.path().join("formula.txt");
     if matches!(mode, TargetElaboration::PaperFormulas) {
@@ -860,7 +860,17 @@ async fn elaborate_project(
             return Err("invalid target package".into());
         }
         let source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
-        mathesis_verifier::validate_target(&source)?;
+        let named_answer = if matches!(mode, TargetElaboration::Shared) {
+            mathesis_verifier::validate_target(&source)?;
+            None
+        } else {
+            NamedAnswer::from_target(&source)?
+        };
+        let guard = named_answer
+            .as_ref()
+            .map_or_else(|| TARGET_TYPE_GUARD.to_owned(), NamedAnswer::target_guard);
+        std::fs::write(&guard_file, format!("import Lean\nimport Target\n{guard}"))
+            .map_err(|e| e.to_string())?;
         let target_id = path
             .file_stem()
             .ok_or("invalid target name")?
@@ -870,7 +880,9 @@ async fn elaborate_project(
         let target_file = scratch.path().join("Target.lean");
         std::fs::write(&target_file, &source).map_err(|e| e.to_string())?;
         let mut inputs = vec![&target_file, &guard_file];
-        if matches!(mode, TargetElaboration::PaperFormulas) {
+        let render_formula =
+            matches!(mode, TargetElaboration::PaperFormulas) && named_answer.is_none();
+        if render_formula {
             inputs.push(&formula_file);
         }
         for input in inputs {
@@ -901,13 +913,17 @@ async fn elaborate_project(
             }
         }
         if matches!(mode, TargetElaboration::PaperFormulas) {
-            let mut latex = String::new();
-            // A fresh render always writes a file, including an empty result.
-            std::fs::File::open(&formula_output)
-                .and_then(|file| file.take(8193).read_to_string(&mut latex))
-                .map_err(|e| e.to_string())?;
-            std::fs::remove_file(&formula_output).map_err(|e| e.to_string())?;
-            let latex = (!latex.is_empty() && latex.len() <= 8192).then_some(latex);
+            let latex = if render_formula {
+                let mut latex = String::new();
+                // A fresh render always writes a file, including an empty result.
+                std::fs::File::open(&formula_output)
+                    .and_then(|file| file.take(8193).read_to_string(&mut latex))
+                    .map_err(|e| e.to_string())?;
+                std::fs::remove_file(&formula_output).map_err(|e| e.to_string())?;
+                (!latex.is_empty() && latex.len() <= 8192).then_some(latex)
+            } else {
+                None
+            };
             formulas.insert(
                 target_id,
                 serde_json::json!({ "target_sha256": target_sha256, "latex": latex }),

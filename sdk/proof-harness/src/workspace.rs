@@ -80,16 +80,19 @@ pub(super) fn prepare_project(
     let workspace = ensure_directory(root, &workspace_relative)?;
     let solution = proof.join("Solution.lean");
     if !solution.exists() {
+        let template = if crate::NamedAnswer::from_target(&source)?.is_some() {
+            "import Target\n\ndef wishpool_answer : wishpool_answer_type := by\n  sorry\n\ntheorem wishpool_solution : wishpool_answer_spec wishpool_answer := by\n  sorry\n"
+        } else {
+            "import Target\n\ntheorem wishpool_solution : wishpool_target_prop := by\n  sorry\n"
+        };
         use std::io::Write;
         let mut f = fs::OpenOptions::new()
             .write(true)
             .create_new(true)
             .open(&solution)
             .map_err(|e| e.to_string())?;
-        f.write_all(
-            b"import Target\n\ntheorem wishpool_solution : wishpool_target_prop := by\n  sorry\n",
-        )
-        .map_err(|e| e.to_string())?;
+        f.write_all(template.as_bytes())
+            .map_err(|e| e.to_string())?;
     }
     regular(&solution)?;
     if !solution.is_file() {

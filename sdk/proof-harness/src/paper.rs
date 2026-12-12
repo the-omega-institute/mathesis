@@ -364,9 +364,12 @@ impl Target {
         if digest(source) != self.target_digest {
             return Err("Lean target differs from its recorded digest".into());
         }
-        mathesis_verifier::validate_target(source).map_err(|error| {
-            format!("paper targets support the fixed Mathlib proposition language: {error}")
-        })
+        let named_answer = crate::NamedAnswer::from_target(source)
+            .map_err(|error| format!("invalid fixed Mathlib target: {error}"))?;
+        if named_answer.is_some() && self.kind != Kind::OpenQuestion {
+            return Err("named answers require an open-question target".into());
+        }
+        Ok(())
     }
 }
 
@@ -949,6 +952,11 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         &shard.verification.modules,
         &shard.environment.libraries,
     )?;
+    if crate::NamedAnswer::from_target(&shard.verification.target)?.is_some()
+        && (verdict != Verdict::Proved || result.receipt.verdict != Verdict::Proved)
+    {
+        return Err("a named answer requires a proved correctness theorem".into());
+    }
     if !policy::same_contribution(
         policy::ReceiptOrigin {
             target: &shard.id,
@@ -1396,7 +1404,72 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             ));
         }
     }
+    named_answer_self_test(&checker, &environment, &foundation.files).await?;
     println!("Paper proof sandbox fixtures passed. Fixtures carry no contribution credit.");
+    Ok(())
+}
+
+async fn named_answer_self_test(
+    checker: &Checker,
+    environment: &Environment,
+    files: &BTreeMap<String, String>,
+) -> Result<()> {
+    let target = r#"import Mathlib.Data.Nat.Basic
+-- mathesis-named-answer-v1: originals
+def originals (n : Nat) : Prop := n = 0
+def wishpool_answer_type : Type := Nat → Prop
+def wishpool_answer_spec : wishpool_answer_type → Prop :=
+  fun criterion => ∀ n : Nat, criterion n ↔ originals n
+"#;
+    let statements = tempfile::tempdir_in(&checker.scratch).map_err(|e| e.to_string())?;
+    fs::write(statements.path().join("criterion.lean"), target).map_err(|e| e.to_string())?;
+    let elaboration = crate::elaborate_project(
+        statements.path(),
+        &checker.workspace,
+        environment.clone(),
+        file_digests(files),
+        crate::TargetElaboration::Paper,
+    )
+    .await?;
+    if elaboration["targets"]["criterion"] != digest(target) {
+        return Err("named answer elaboration did not bind the exact specification".into());
+    }
+
+    let mut request = Request {
+        required_declaration: None,
+        inspect_constants: vec![],
+        modules: BTreeMap::new(),
+        target: target.into(),
+        target_digest: digest(target),
+        toolchain: environment.label(),
+        solution: r#"import Target
+def wishpool_answer : wishpool_answer_type := fun n => n = 0
+theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff.rfl
+"#
+        .into(),
+    };
+    let (receipt, comparison, _) = crate::verify_project(&request, environment, checker).await;
+    if receipt.verdict != Verdict::Proved
+        || !crate::proof_receipt_matches(&request, environment, &receipt, comparison.as_ref())
+    {
+        return Err(format!(
+            "paper sandbox rejected a named answer: {}",
+            receipt.reason
+        ));
+    }
+    request.solution = request.solution.replace("fun n => n = 0", "originals");
+    let (receipt, comparison, _) = crate::verify_project(&request, environment, checker).await;
+    if receipt.verdict != Verdict::Rejected
+        || comparison.is_some()
+        || !receipt
+            .reason
+            .contains("forbidden answer dependency originals")
+    {
+        return Err(format!(
+            "paper sandbox circular answer fixture failed: {}",
+            receipt.reason
+        ));
+    }
     Ok(())
 }
 

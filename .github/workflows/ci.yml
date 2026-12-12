@@ -29,6 +29,7 @@ jobs:
       api_image: ${{ github.event_name != 'pull_request' || steps.areas.outputs.api_image == 'true' }}
       web_image: ${{ github.event_name != 'pull_request' || steps.areas.outputs.web_image == 'true' }}
       verifier: ${{ github.event_name != 'pull_request' || steps.areas.outputs.verifier == 'true' }}
+      paper_proof: ${{ github.event_name != 'pull_request' || steps.areas.outputs.paper_proof == 'true' }}
     steps:
       - uses: actions/checkout@v4
         if: github.event_name == 'pull_request'
@@ -40,7 +41,7 @@ jobs:
         env:
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          api=false sdk=false web=false images=false api_image=false web_image=false verifier=false all=false
+          api=false sdk=false web=false images=false api_image=false web_image=false verifier=false paper_proof=false all=false
           # The verifier image compiles only mathesis-verifier. Sources of the
           # other crates are not its inputs while its manifest names no
           # workspace crate.
@@ -56,6 +57,12 @@ jobs:
             files=$(git diff --name-only --no-renames 'HEAD^1' HEAD); then
             sed 's/^/changed: /' <<< "$files"
             while IFS= read -r path; do
+              case "$path" in
+                .github/workflows/ci.yml | sdk/proof-harness/* | sdk/catalog/verifier-pins.json | \
+                api/crates/verifier/* | api/crates/layer2-core/src/model/paper_origin.rs | \
+                api/crates/layer2-core/src/model/shared_proof_origin.rs | infra/verifier/library-proof.json)
+                  paper_proof=true ;;
+              esac
               case "$path" in
                 '' | docs/* | README.md | CLAUDE.md) ;;
                 sdk/*) sdk=true ;;
@@ -90,13 +97,14 @@ jobs:
             done <<< "$files"
           else
             echo "::warning::HEAD is not the merge commit of this pull request; running every gate"
-            all=true
+            all=true paper_proof=true
           fi
           if [ "$all" = true ]; then
             api=true sdk=true web=true images=true api_image=true web_image=true verifier=true
           fi
           printf '%s\n' "api=$api" "sdk=$sdk" "web=$web" "images=$images" \
-            "api_image=$api_image" "web_image=$web_image" "verifier=$verifier" | tee -a "$GITHUB_OUTPUT"
+            "api_image=$api_image" "web_image=$web_image" "verifier=$verifier" \
+            "paper_proof=$paper_proof" | tee -a "$GITHUB_OUTPUT"
 
   structure:
     name: Repository structure and layer rule
@@ -323,3 +331,50 @@ jobs:
         run: docker build --platform linux/amd64 -f infra/verifier/Lean.Dockerfile -t mathesis-lean:ci .
       - name: Build verifier and check real proofs, disproofs and invalid proofs
         run: docker build --build-arg LEAN_IMAGE=mathesis-lean:ci -f infra/verifier/Dockerfile -t mathesis-verifier:ci .
+
+  paper-proof:
+    name: Paper proof fixture matrix (offline Comparator)
+    needs: changes
+    if: needs.changes.outputs.paper_proof == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      HARNESS: sdk/proof-harness
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: docker/setup-buildx-action@v3
+      - name: Build the candidate test binary and resolve the exact Mathlib foundation
+        run: |
+          set -euo pipefail
+          cargo build --release --locked --manifest-path "$HARNESS/Cargo.toml" --bin mathesis-proof-harness
+          cargo test --release --locked --manifest-path "$HARNESS/Cargo.toml" --lib --no-run --message-format=json |
+            jq -er 'select(.reason == "compiler-artifact" and .profile.test and .executable != null) | .executable' > "$RUNNER_TEMP/paper-test-bin"
+          checker="$HARNESS/target/release/mathesis-proof-harness"
+          "$checker" paper-base-context "$RUNNER_TEMP/base" >/dev/null
+          image=$("$checker" paper-base-image "$RUNNER_TEMP/base")
+          if [ -n "$image" ] && docker pull --platform linux/amd64 "$image"; then
+            docker tag "$image" mathesis-paper-fixture:ci
+          else
+            docker build --platform linux/amd64 -f "$HARNESS/templates/Dockerfile" \
+              -t mathesis-paper-fixture:ci "$RUNNER_TEMP/base"
+          fi
+      - name: Configure the proof sandbox on the disposable runner
+        run: bash "$HARNESS/templates/configure-sandbox.sh"
+      - name: Verify and replay registered paper fixtures and read their original artifacts
+        run: |
+          set -euo pipefail
+          mkdir -m 0777 "$RUNNER_TEMP/paper-scratch"
+          test_binary=$(cat "$RUNNER_TEMP/paper-test-bin")
+          test -x "$test_binary"
+          docker run --rm --platform linux/amd64 --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined \
+            --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+            --mount "type=bind,source=$RUNNER_TEMP/paper-scratch,target=/scratch" \
+            --mount "type=bind,source=$test_binary,target=/usr/local/bin/mathesis-proof-harness,readonly" \
+            --env TMPDIR=/scratch --env WISHPOOL_TEST_PAPER_WORKSPACE=/opt/lean-workspace \
+            mathesis-paper-fixture:ci paper::tests::offline_paper_fixture_matrix --ignored --exact |
+            tee "$RUNNER_TEMP/paper-test.log"
+          grep -Fx 'test paper::tests::offline_paper_fixture_matrix ... ok' "$RUNNER_TEMP/paper-test.log"

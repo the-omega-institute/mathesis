@@ -178,6 +178,65 @@ fn checked_zip(raw: &[u8]) -> Result<zip::ZipArchive<Cursor<&[u8]>>> {
     )?;
     Ok(zip)
 }
+
+#[cfg(test)]
+pub(crate) fn check_paper_fixture_archive(
+    plan: &crate::paper::Plan,
+    receipt: &crate::paper::ContributionReceipt,
+    outcome: crate::paper::Outcome,
+) {
+    use std::io::Write;
+
+    let plan_raw = serde_json::to_vec_pretty(plan).unwrap();
+    let receipt_raw = serde_json::to_vec_pretty(receipt).unwrap();
+    let kernel = receipt.comparison.as_ref().unwrap().report.as_bytes();
+    let mut archive = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, bytes) in [
+        ("plan.json", plan_raw.as_slice()),
+        ("proof-output/receipt.json", receipt_raw.as_slice()),
+        ("proof-output/kernel.log", kernel),
+    ] {
+        archive
+            .start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        archive.write_all(bytes).unwrap();
+    }
+    let raw = archive.finish().unwrap().into_inner();
+    let identity = &plan.identity;
+    let route = Route {
+        repo: &identity.repository,
+        paper_revision: Some(&identity.harness_revision),
+    };
+    let run = json!({
+        "id": 1, "run_attempt": 1, "workflow_id": 2, "head_sha": identity.head,
+        "html_url": format!("https://github.com/{}/actions/runs/1", identity.repository),
+    });
+    let artifact = json!({
+        "name": format!("paper-proof-{}-1", identity.pull_request),
+        "expired": false, "size_in_bytes": raw.len(),
+        "digest": format!("sha256:{}", hash(&raw)), "workflow_run": {"id": 1},
+    });
+    let pr = json!({
+        "number": identity.pull_request, "head": {"sha": identity.head},
+        "base": {"ref": plan.branch}, "user": {"id": identity.contributor_id},
+    });
+    let evidence = checked_route_evidence(
+        route,
+        &artifact,
+        &run,
+        identity.pull_request,
+        &pr,
+        &raw,
+        |_, _| panic!("the paper artifact must use paper aggregation"),
+    )
+    .unwrap()
+    .expect("the paper archive should be accepted");
+    assert_eq!(evidence.record["outcome"], outcome.as_str());
+    assert_eq!(evidence.plan_raw, plan_raw);
+    assert_eq!(evidence.receipt_raw, receipt_raw);
+    assert_eq!(evidence.kernel, kernel);
+}
+
 fn artifact_for_attempt(
     route: Route<'_>,
     artifact: &Value,
