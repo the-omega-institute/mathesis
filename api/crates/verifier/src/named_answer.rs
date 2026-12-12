@@ -71,7 +71,7 @@ impl<'a> NamedAnswer<'a> {
 
 const TARGET_GUARD: &str = r#"
 run_cmd _root_.Lean.Elab.Command.liftTermElabM do
-  let env ← _root_.Lean.getEnv
+  let env ← _root_.Lean.MonadEnv.getEnv
   let _root_.Option.some target := _root_.Lean.Environment.getModuleIdx? env `Target
     | _root_.Lean.throwError "missing imported Target module"
   let answerType ← _root_.Lean.getConstInfo `wishpool_answer_type
@@ -101,7 +101,7 @@ run_cmd _root_.Lean.Elab.Command.liftTermElabM do
 
 const SOLUTION_GUARD: &str = r#"
 run_cmd _root_.Lean.Elab.Command.liftTermElabM do
-  let env ← _root_.Lean.getEnv
+  let env ← _root_.Lean.MonadEnv.getEnv
   let _root_.Option.some solution := _root_.Lean.Environment.getModuleIdx? env `Solution
     | _root_.Lean.throwError "missing imported Solution module"
   let answer ← _root_.Lean.getConstInfo `wishpool_answer
@@ -176,6 +176,7 @@ mod tests {
                 "_root_.Lean.Name.anonymous \"Fixture\") \"original\")",
             )));
             assert!(source.contains("run_cmd _root_.Lean.Elab.Command.liftTermElabM"));
+            assert!(source.contains("let env ← _root_.Lean.MonadEnv.getEnv\n"));
             assert!(source.contains("_root_.Lean.Environment.getModuleIdxFor?"));
             assert!(source.contains("_root_.Lean.getConstInfo"));
             assert!(source.contains("_root_.Lean.Meta.isDefEq"));
