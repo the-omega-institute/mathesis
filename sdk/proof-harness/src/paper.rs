@@ -952,6 +952,11 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         &shard.verification.modules,
         &shard.environment.libraries,
     )?;
+    if crate::NamedAnswer::from_target(&shard.verification.target)?.is_some()
+        && (verdict != Verdict::Proved || result.receipt.verdict != Verdict::Proved)
+    {
+        return Err("a named answer requires a proved correctness theorem".into());
+    }
     if !policy::same_contribution(
         policy::ReceiptOrigin {
             target: &shard.id,

@@ -400,23 +400,29 @@ fn source_packet(
     environment: &Environment,
     lean: &str,
 ) {
+    let source = fs::read_to_string(repo.join(&target.source.path)).unwrap();
     let review = target.review.as_ref().unwrap();
+    let fragment = if crate::NamedAnswer::from_target(lean).unwrap().is_some() {
+        "wishpool_answer_spec"
+    } else {
+        "wishpool_target_prop"
+    };
     let mut proposal = json!({"schema":"mathesis.paper-target-proposal.v1", "repository":REPOSITORY,
         "target_id":id,"source_digest":target.source.sha256,"source":target.source,"kind":target.kind,
         "producer_operation":review.preparer,"target":{"state":"preparing","lean":lean,"target_digest":target.target_digest},
-        "environment":environment,"sources":{"source.md":{"sha256":digest(SOURCE)}},
-        "clauses":[{"id":"whole","source":"source.md","excerpt":SOURCE,"lean_fragment":"wishpool_target_prop"}],
+        "environment":environment,"sources":{(target.source.path.clone()):{"sha256":digest(&source)}},
+        "clauses":[{"id":"whole","source":target.source.path,"excerpt":source,"lean_fragment":fragment}],
         "review_scope":source_review::scope(review).unwrap()});
     for locale in ["en", "zh"] {
         for field in ["statement", "motivation", "credit", "contribution"] {
-            proposal["reading"][locale][field] = json!(SOURCE);
+            proposal["reading"][locale][field] = json!(source);
         }
     }
     let proposal_bytes = crate::preparation::packed(&proposal).unwrap();
     let mut audit = json!({"schema":"mathesis.paper-target-audit.v1","repository":REPOSITORY,"target_id":id,
         "source_digest":target.source.sha256,"proposal_digest":digest(&proposal_bytes),
         "reviewer_operation":review.reviewer,"disposition":"supported","omitted_source_clauses":[],
-        "source_completeness_argument":SOURCE.repeat(2),"clauses":[{"clause":"whole","verdict":"matches"}]});
+        "source_completeness_argument":source.repeat(2),"clauses":[{"clause":"whole","verdict":"matches"}]});
     for field in [
         "quantifiers",
         "definitions",
@@ -427,7 +433,7 @@ fn source_packet(
         "dependencies",
         "scope_and_credit",
     ] {
-        audit["clauses"][0][field] = json!(SOURCE);
+        audit["clauses"][0][field] = json!(source);
     }
     let audit_bytes = crate::preparation::packed(&audit).unwrap();
     let (proposal_path, audit_path) = source_review::paths(id);
@@ -792,45 +798,291 @@ fn disproof_and_written_source_conflict_are_distinct() {
     );
 }
 
-#[test]
-fn named_answer_receipts_bind_the_mode_target_and_full_solution() {
+const CRITERION_TARGET: &str = r#"import Mathlib.Data.Nat.Basic
+-- mathesis-named-answer-v1: Fixture.originals
+def Fixture.originals (n : Nat) : Prop := n = 0
+inductive ZeroWitness : Nat → Prop where
+  | zero : ZeroWitness 0
+def wishpool_answer_type : Type := Nat → Prop
+def wishpool_answer_spec : wishpool_answer_type → Prop :=
+  fun criterion => ∀ n : Nat, criterion n ↔ Fixture.originals n
+"#;
+const CRITERION: &str = r#"import Target
+def wishpool_answer : wishpool_answer_type := ZeroWitness
+theorem wishpool_solution : wishpool_answer_spec wishpool_answer := by
+  intro n
+  change ZeroWitness n ↔ n = 0
+  constructor
+  · intro h
+    cases h <;> rfl
+  · intro h
+    subst n
+    exact ZeroWitness.zero
+"#;
+const SPAN_TARGET: &str = r#"import Mathlib.Data.Nat.Basic
+-- mathesis-named-answer-v1: attainable
+def attainable (n w : Nat) : Prop := w = n
+def wishpool_answer_type : Type := Nat → Nat
+def wishpool_answer_spec : wishpool_answer_type → Prop :=
+  fun span => ∀ n : Nat, attainable n (span n) ∧ ∀ w : Nat, attainable n w → w ≤ span n
+"#;
+const SPAN: &str = r#"import Target
+def wishpool_answer : wishpool_answer_type := id
+theorem wishpool_solution : wishpool_answer_spec id := by
+  intro n
+  refine ⟨rfl, ?_⟩
+  intro w hw
+  change w = n at hw
+  subst w
+  exact Nat.le_refl n
+"#;
+const CIRCULAR_CRITERION: &str = r#"import Target
+def wishpool_answer : wishpool_answer_type := Fixture.originals
+theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff.rfl
+"#;
+
+fn named_fixture() -> (tempfile::TempDir, String) {
     let (root, base) = fixture();
     let repo = root.path();
-    save(repo, "lean/proofs/zero-equals-one/Solution.lean", DISPROOF);
-    let mut plan = plan(repo, &event(&base, &commit(repo)), HARNESS).unwrap();
-    let shard = &mut plan.shards[0];
-    shard.verification.target = concat!(
-        "import Mathlib.Data.Nat.Basic\n",
-        "-- mathesis-named-answer-v1:\n",
-        "def wishpool_answer_type : Type := Nat\n",
-        "def wishpool_answer_spec : wishpool_answer_type → Prop := fun n => n = 0\n",
-    )
-    .into();
-    shard.verification.target_digest = digest(&shard.verification.target);
-    shard.target.target_digest = shard.verification.target_digest.clone();
-    shard.target.review.as_mut().unwrap().target_digest = shard.target.target_digest.clone();
-    shard.target.kind = Kind::OpenQuestion;
-    shard.target.request_alias = None;
-    shard.verification.solution = concat!(
-        "import Target\n",
-        "def wishpool_answer : wishpool_answer_type := 0\n",
-        "theorem wishpool_solution : wishpool_answer_spec wishpool_answer := rfl\n",
-    )
-    .into();
-    plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
+    let mut registry = read_registry(&Tree::read(repo, &base).unwrap()).unwrap();
+    let template = registry.targets["zero-equals-one"].clone();
+    for (id, lean, description, zh) in [
+        (
+            "criterion",
+            CRITERION_TARGET,
+            "Give a criterion equivalent to being zero for all natural numbers.",
+            "给出对所有自然数等价于等于零的判据。",
+        ),
+        (
+            "span",
+            SPAN_TARGET,
+            "For each natural number n, find the greatest natural number equal to n and prove attainment and the upper bound.",
+            "对每个自然数 n，求与 n 相等的最大自然数，并证明可达性和上界。",
+        ),
+    ] {
+        save(repo, &format!("{id}.md"), description);
+        let source_revision = commit(repo);
+        let mut target = template.clone();
+        target.source.revision = source_revision;
+        target.source.path = format!("{id}.md");
+        target.source.sha256 = digest(description);
+        target.source.locator = "Synthetic named-answer question".into();
+        target.target_digest = digest(lean);
+        let review = target.review.as_mut().unwrap();
+        review.source_sha256 = target.source.sha256.clone();
+        review.target_digest = target.target_digest.clone();
+        review.domains = "The inputs and ordered values range over the natural numbers.".into();
+        review.boundary_cases = "The universal statement includes zero.".into();
+        review.nonvacuity = "The specified predicate or set has a value at zero.".into();
+        review.dependencies = "Mathlib.Data.Nat.Basic and the fixed definitions in Target.".into();
+        review.correspondence.source_statement = description.into();
+        review.correspondence.definitions =
+            "The fixed specification uses natural-number equality.".into();
+        review.correspondence.hypotheses =
+            "The specification applies at every natural number.".into();
+        review.correspondence.conclusion = description.into();
+        review.correspondence.correspondence =
+            "The fixed specification encodes the whole synthetic question.".into();
+        review.correspondence.scope = "Synthetic named-answer protocol case.".into();
+        for (locale, statement) in [("en", description), ("zh", zh)] {
+            let reading = target.reading.get_mut(locale).unwrap();
+            reading.title = statement.into();
+            reading.statement = statement.into();
+            reading.value = statement.into();
+        }
+        source_packet(repo, id, &mut target, &registry.environment, lean);
+        save(repo, &target_path(id), lean);
+        registry.targets.insert(id.into(), target);
+    }
+    save(
+        repo,
+        REGISTRY,
+        &serde_json::to_string_pretty(&registry).unwrap(),
+    );
+    let base = commit(repo);
+    (root, base)
+}
 
-    let mut receipt = result(&plan, Verdict::Proved);
-    assert!(aggregate(&plan, &receipt).is_err());
+fn fixture_submission(
+    repo: &Path,
+    base: &str,
+    id: &str,
+    solution: &str,
+    helper: Option<(&str, &str)>,
+) -> Value {
+    git(repo, &["checkout", "--detach", base]);
+    let prefix = format!("{PROOF_PREFIX}{id}");
+    save(repo, &format!("{prefix}/Solution.lean"), solution);
+    if let Some((path, source)) = helper {
+        save(repo, &format!("{prefix}/Modules/{path}.lean"), source);
+    }
+    event(base, &commit(repo))
+}
+
+#[test]
+fn named_answer_receipts_bind_the_mode_target_and_full_solution() {
+    let (root, base) = named_fixture();
+    let repo = root.path();
+    let event = fixture_submission(repo, &base, "criterion", CRITERION, None);
+    let planned = plan(repo, &event, HARNESS).unwrap();
+
+    let mut receipt = result(&planned, Verdict::Proved);
+    assert!(aggregate(&planned, &receipt).is_err());
     receipt.comparison.as_mut().unwrap().backend = "lean-lake-comparator.named-answer.v1".into();
-    assert_eq!(aggregate(&plan, &receipt).unwrap(), Outcome::Proved);
+    assert_eq!(aggregate(&planned, &receipt).unwrap(), Outcome::Proved);
+    receipt.receipt.verdict = Verdict::Disproved;
+    assert_eq!(
+        aggregate(&planned, &receipt).unwrap_err(),
+        "a named answer requires a proved correctness theorem"
+    );
+    let disproof = fixture_submission(
+        repo,
+        &base,
+        "criterion",
+        "import Target\ntheorem wishpool_disproof : ¬ False := fun h => h\n",
+        None,
+    );
+    let disproof = plan(repo, &disproof, HARNESS).unwrap();
+    let mut disproof_receipt = result(&disproof, Verdict::Disproved);
+    disproof_receipt.comparison.as_mut().unwrap().backend =
+        "lean-lake-comparator.named-answer.v1".into();
+    assert_eq!(
+        aggregate(&disproof, &disproof_receipt).unwrap_err(),
+        "a named answer requires a proved correctness theorem"
+    );
 
-    plan.shards[0]
-        .verification
-        .modules
-        .insert("Extra".into(), "def extra : Nat := 0\n".into());
-    plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
-    receipt.input_digest = plan.shards[0].input_digest.clone();
-    assert!(aggregate(&plan, &receipt).is_err());
+    let with_helper = fixture_submission(
+        repo,
+        &base,
+        "criterion",
+        CRITERION,
+        Some(("Extra", "def extra : Nat := 0\n")),
+    );
+    let with_helper = plan(repo, &with_helper, HARNESS).unwrap();
+    receipt.receipt.verdict = Verdict::Proved;
+    receipt.identity = with_helper.identity.clone();
+    receipt.input_digest = with_helper.shards[0].input_digest.clone();
+    assert!(aggregate(&with_helper, &receipt).is_err());
+}
+
+#[tokio::test]
+#[ignore = "requires the hosted Linux paper proof sandbox and pinned Mathlib"]
+async fn offline_paper_fixture_matrix() {
+    let workspace = std::env::var("WISHPOOL_TEST_PAPER_WORKSPACE")
+        .expect("offline paper fixtures require WISHPOOL_TEST_PAPER_WORKSPACE");
+    let checker = crate::ci_checker(Path::new(&workspace));
+    mathesis_verifier::workspace_ready(&checker.workspace).unwrap();
+    let (root, base) = named_fixture();
+    let repo = root.path();
+    for (id, solution, outcome, backend) in [
+        (
+            "criterion",
+            CRITERION,
+            Outcome::Proved,
+            "lean-lake-comparator.named-answer.v1",
+        ),
+        (
+            "span",
+            SPAN,
+            Outcome::Proved,
+            "lean-lake-comparator.named-answer.v1",
+        ),
+        (
+            "add-zero",
+            PROOF,
+            Outcome::Proved,
+            "lean-lake-comparator.v1",
+        ),
+        (
+            "zero-equals-one",
+            DISPROOF,
+            Outcome::Disproved,
+            "lean-lake-comparator.v1",
+        ),
+    ] {
+        let event = fixture_submission(repo, &base, id, solution, None);
+        let planned = if id == "zero-equals-one" {
+            // Exercise the v1 archive shape from before per-proof upstream selection.
+            let original = historical_plan(repo, &event, HARNESS).unwrap();
+            assert!(original.shards[0].upstream_mode.is_none());
+            original
+        } else {
+            plan(repo, &event, HARNESS).unwrap()
+        };
+        let receipt = verify(&planned, &checker).await.unwrap();
+        assert_eq!(
+            receipt.comparison.as_ref().map(|c| c.backend.as_str()),
+            Some(backend),
+            "{id}: {}",
+            receipt.receipt.reason
+        );
+        assert_eq!(
+            aggregate(&planned, &receipt)
+                .unwrap_or_else(|error| panic!("{id}: {error}: {}", receipt.receipt.reason)),
+            outcome
+        );
+        let replayed = replay_plan(repo, &event, HARNESS, &planned).unwrap();
+        crate::publisher::check_paper_fixture_archive(&replayed, &receipt, outcome);
+    }
+
+    let wrong = SPAN.replace("answer_type := id", "answer_type := fun n => n + 1");
+    let existence = SPAN.replace(
+        "def wishpool_answer : wishpool_answer_type := id\ntheorem wishpool_solution : wishpool_answer_spec id := by",
+        "theorem wishpool_solution : ∃ span : wishpool_answer_type, wishpool_answer_spec span := by\n  refine ⟨id, ?_⟩",
+    );
+    let bound = r#"import Target
+def wishpool_answer : wishpool_answer_type := id
+theorem wishpool_solution : ∀ n w : Nat, attainable n w → w ≤ wishpool_answer n := by
+  intro n w hw
+  change w = n at hw
+  subst w
+  exact Nat.le_refl n
+"#;
+    let indirect = CIRCULAR_CRITERION
+        .replace("import Target", "import Target\nimport Research.Bridge")
+        .replace(":= Fixture.originals", ":= research_criterion");
+    for (id, solution, helper, diagnostic) in [
+        (
+            "span",
+            wrong.as_str(),
+            None,
+            "must prove the fixed specification of wishpool_answer",
+        ),
+        ("span", existence.as_str(), None, "wishpool_answer"),
+        (
+            "span",
+            bound,
+            None,
+            "must prove the fixed specification of wishpool_answer",
+        ),
+        (
+            "criterion",
+            CIRCULAR_CRITERION,
+            None,
+            "forbidden answer dependency Fixture.originals",
+        ),
+        (
+            "criterion",
+            indirect.as_str(),
+            Some((
+                "Research/Bridge",
+                "import Target\ndef research_criterion (n : Nat) : Prop := Fixture.originals n\n",
+            )),
+            "forbidden answer dependency Fixture.originals",
+        ),
+    ] {
+        let event = fixture_submission(repo, &base, id, solution, helper);
+        let planned = plan(repo, &event, HARNESS).unwrap();
+        let receipt = verify(&planned, &checker).await.unwrap();
+        assert_eq!(receipt.receipt.verdict, Verdict::Rejected, "{diagnostic}");
+        assert!(receipt.comparison.is_none(), "{diagnostic}");
+        assert!(
+            receipt.receipt.reason.contains(diagnostic),
+            "expected {diagnostic}: {}",
+            receipt.receipt.reason
+        );
+        assert!(aggregate(&planned, &receipt).is_err(), "{diagnostic}");
+    }
 }
 
 #[test]

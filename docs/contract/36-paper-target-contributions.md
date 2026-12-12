@@ -105,10 +105,12 @@ the forbidden declaration names listed on that line. The solution defines
 `wishpool_answer` and proves `wishpool_answer_spec wishpool_answer` as
 `wishpool_solution`. Trusted Lean code checks both declarations in the
 submitted module and compares their elaborated types with the fixed target.
-The answer dependency check follows recorded declaration types and values
-transitively. Comparator replays the trusted witness built from the exact
-answer and proof. Both checks and the original source digests enter the
-existing compiler and Comparator receipts.
+The answer dependency check follows declaration types, values, inductive
+constructors and recursor dependencies transitively within a fixed limit.
+The generated checks use fully qualified Lean references. Aggregation requires a
+proved verdict for this frozen target mode. Comparator replays the trusted
+witness built from the exact answer and proof. Both checks and the original
+source digests enter the existing compiler and Comparator receipts.
 
 By default, a target with a preserved `Solution.lean` is closed to new proof
 contributions. A host that controls who may revise its proofs can enable
