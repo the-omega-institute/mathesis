@@ -223,13 +223,24 @@ async fn run() -> Result<()> {
                 &mut mathesis_proof_harness::publisher::Gh, &read(event)?, repository, revision,
             )?;
         },
+        ["paper-recovery-workflow", publisher_revision] => {
+            print!("{}", paper::install::recovery_workflow(publisher_revision)?);
+        },
+        ["paper-publish", event, repository, "--recover-proof", git_repo] => {
+            let event_name = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
+            let workflow_ref = std::env::var("GITHUB_WORKFLOW_REF").unwrap_or_default();
+            mathesis_proof_harness::publisher::run_paper_recovery(
+                &mut mathesis_proof_harness::publisher::Gh, &read(event)?, repository, Path::new(git_repo),
+                &event_name, &workflow_ref,
+            )?;
+        },
         ["paper-location", repository, revision, output] => {
             let location = mathesis_proof_harness::publisher::authenticate_paper_location(
                 &mut mathesis_proof_harness::publisher::Gh, repository, revision)?;
             write(output, &location)?;
         },
         ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing] [--fork-precheck], paper-fork-input, paper-fork-verify, paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
+        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing] [--fork-precheck], paper-fork-input, paper-fork-verify, paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-recovery-workflow, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
     }
     Ok(())
 }

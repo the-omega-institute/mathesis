@@ -247,6 +247,43 @@ for arbitrary environments or checker protocols. Current source/proposition
 and kind must still match. Original evidence remains visible and the exact
 target stays checked even when current environment readiness differs.
 
+Mathesis #306 registers two merged proof executions for recovery. The topic
+repository owner renders the workflow with
+`paper-recovery-workflow <reviewed-publisher-sha>` and installs its output at
+`.github/workflows/paper-proof-recovery.yml` through protected maintenance on
+`main`. This separate workflow preserves the installed proof/publish pair and
+pins the Mathesis publisher independently. Dispatch it on protected `main` with
+string inputs `pull_request`, `proof_run` and `proof_attempt`. The registered
+coordinates are 768B PR 2, run 48995649662, attempt 1 and 16B6 PR 4, run
+48999178651, attempt 1. Elaboration inputs belong to the ordinary publisher.
+
+The registration records the reviewed Git inputs, repository and PR identities,
+checker and proof-workflow digest, actual merge, original workflow ID, run,
+attempt, check suite and job, and the provider artifact ID and ZIP digest.
+GitHub omits the PR association for these attempts. The registration supplies
+the base and workflow binding for these exact archives. A supplied provider PR
+association must agree with it. Run creation time does not establish an
+execution base. Executions outside the registration fail closed.
+
+Recovery fetches the original Git objects into a bare repository. It replays the
+original plan from the registered base and head, checks the regular workflow blob
+and verifies the original receipt, kernel log and source admission. The successful
+GitHub Actions job and upload window corroborate the unique, unexpired artifact.
+The actual provider merge must be in protected `main` history. Its target proof
+directory must preserve the verified file set and contents, and the target,
+source, correspondence packets, pinned workflows and foundation must agree
+with the checked inputs. Other paths may advance. Recovery performs no merge.
+
+The recovery workflow serializes its dispatches in the repository. Before writing,
+it requires the legacy publisher to be manually disabled and its active runs to
+have finished. Keep it disabled through the recovery write, then re-enable it.
+This maintenance window serializes writes with the legacy completion, PR close
+and manual publish triggers while retaining their installed workflow bytes.
+A matching draft can resume missing assets and remove a zero-byte GitHub upload
+starter through the ordinary repair path. The publisher reads back all four
+assets before making it public. Repeating a complete public recovery checks the
+original record, assets and tag without requiring a publisher pause.
+
 The producer supplies actual `github_user` facts and original registry,
 checker and environment references on each proof. Display names, review
 labels, repository owner names and GitHub `OWNER`/`MEMBER` associations do not
