@@ -2,6 +2,27 @@ def frozen_file:
   . == "lean/targets.json" or . == "README.md" or . == ".chrono-harness/FILEMAP.json" or
   . == ".chrono-harness/template-answers.yml" or . == "lean/engineering/.chrono-harness/template-answers.yml" or
   startswith("lean/preparation/") or test("^lean/targets/[^/]+/Target\\.lean$");
+def portal_bot:
+  .id == 363727369 and .login == "lean4human[bot]" and .type == "Bot";
+def problem_input($current; $previous; $repo; $commit; $event):
+  $repo.template_repository as $template |
+  $template.id == 1479728351 and $template.full_name == "the-omega-institute/lean4human-prover-template" and
+  ($repo.id | type == "number" and . > 0) and $repo.fork == false and $repo.default_branch == "main" and
+  ($repo.full_name | test("^lean4human(-staging)?/L4H-[0-9]{8}-[0-9]{6}-[0-9A-F]{4,16}-[A-Za-z0-9-]+$")) and
+  $event.created == false and $event.forced == false and $event.deleted == false and
+  ($event.sender | portal_bot) and ($commit.author | portal_bot) and
+  $commit.commit.message == "Publish Lean4Human problem.json" and $commit.commit.verification.verified == true and
+  ([$event.before, $event.after] | all(.[]; type == "string" and test("^[0-9a-f]{40}$"))) and
+  $event.before != $event.after and [$commit.parents[].sha] == [$event.before] and
+  $current == $previous and $current.auto_merge == false and ($current | has("primary") | not) and
+  (if $commit.files[0].status == "added" then
+     $current.repository == $template.full_name and $current.targets == {}
+   else
+     $commit.files[0].status == "modified" and $current.repository == $repo.full_name and
+     ($current.targets | keys == ["proposition"]) and $current.targets.proposition.state == "preparing" and
+     ($current.targets.proposition.source.revision | type == "string" and test("^[0-9a-f]{40}$")) and
+     ($current.targets.proposition.target_digest | type == "string" and test("^[0-9a-f]{64}$"))
+   end);
 def initial_publication($current; $previous; $repo; $commit; $event; $revision):
   $repo.template_repository as $template |
   $repo.id == $event.repository.id and $repo.full_name == $event.repository.full_name and
@@ -11,6 +32,8 @@ def initial_publication($current; $previous; $repo; $commit; $event; $revision):
   $current.harness_revision == $revision and $commit.sha == $event.after and
   (if $event.created == true then
      $commit.parents == [] and $current.repository == $template.full_name and $current.targets == {}
+   elif [$commit.files[].filename] == ["problem.json"] then
+     problem_input($current; $previous; $repo; $commit; $event)
    else
      $event.created == false and $event.forced == false and [$commit.parents[].sha] == [$event.before] and $current.repository == $repo.full_name and
      $previous.targets == {} and ($previous | del(.repository,.targets)) == ($current | del(.repository,.targets)) and
