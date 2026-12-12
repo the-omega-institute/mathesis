@@ -43,8 +43,18 @@ check("first preparing target"; true) |
             files:[{filename:"problem.json",status:"added"}]} |
  .current = ($template + {repository:$origin.full_name,auto_merge:false}) | .previous = .current) as $input |
 ($input | check("signed input"; true)) |
+{id:1494331159, full_name:"the-omega-institute/lean4human-prover-template-staging", is_template:true} as $stage_template |
 ($input | .repo.full_name = "lean4human-staging/L4H-20261212-012345-6789-Topic" |
- .event.repository = .repo | check("staging input"; true)) |
+ .repo.template_repository = $stage_template | .event.repository = .repo) as $stage |
+($stage | check("staging input"; true)) |
+($stage | .repo.template_repository = $origin | check("production template in staging"; false)) |
+($input | .repo.template_repository = $stage_template | check("staging template in production"; false)) |
+($stage | .repo.template_repository.id = $origin.id | check("staging with wrong template ID"; false)) |
+($stage | .repo.template_repository.full_name = $origin.full_name | check("staging with wrong template name"; false)) |
+($stage | .current.repository = $stage_template.full_name | .previous = .current | check("relabeled workspace"; false)) |
+($stage | .event.created = true | .commit.parents = [] | .previous = null) as $root |
+($root | check("unbound staging root"; true)) |
+($root | .repo.template_repository = $origin | check("cross-environment root"; false)) |
 ($input | .repo.template_repository.id += 1 | check("other template"; false)) |
 ($input | del(.repo.id,.event.repository.id) | check("missing repository id"; false)) |
 ($input | del(.event.after,.commit.sha) | check("missing commit id"; false)) |
@@ -64,6 +74,10 @@ check("first preparing target"; true) |
  .current.targets.proposition = {state:"preparing",source:{revision:("e"*40)},target_digest:("d"*64)} |
  .previous = .current | .commit.files[0].status = "modified") as $edit |
 ($edit | check("signed correction"; true)) |
+($edit | .repo = $stage.repo | .event.repository = .repo | .current.repository = .repo.full_name |
+ .previous = .current) as $stage_edit |
+($stage_edit | check("signed staging correction"; true)) |
+($stage_edit | .repo.template_repository = $origin | check("cross-environment correction"; false)) |
 ($edit | .previous.environment = {} | check("changed registry"; false)) |
 ($edit | .current.targets.proposition.state = "ready" | .previous = .current | check("ready input"; false)) |
 ($edit | .current.targets.second = .current.targets.proposition | .previous = .current | check("multiple targets"; false)) |
