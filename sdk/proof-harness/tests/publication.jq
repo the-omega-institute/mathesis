@@ -31,6 +31,43 @@ check("first preparing target"; true) |
 ($registered | .current.targets.topic.state = "ready" | check("ready target"; false)) |
 ($registered | .previous.targets.topic = .current.targets.topic | check("existing registration"; false)) |
 ($registered | .repo.template_repository = null | check("unknown template"; false)) |
+# Only the portal can submit a signed, single-file input on the generated main.
+{id:363727369, login:"lean4human[bot]", type:"Bot"} as $app |
+{id:1479728351, full_name:"the-omega-institute/lean4human-prover-template", is_template:true} as $origin |
+(.repo.full_name = "lean4human/L4H-20261212-012345-6789-Topic" |
+ .repo.template_repository = $origin | .repo.fork = false |
+ .event.repository = .repo | .event.deleted = false | .event.sender = $app |
+ .event.before = ("a"*40) | .event.after = ("b"*40) |
+ .commit = {sha:.event.after, author:$app, parents:[{sha:.event.before}],
+            commit:{verification:{verified:true}, message:"Publish Lean4Human problem.json"},
+            files:[{filename:"problem.json",status:"added"}]} |
+ .current = ($template + {repository:$origin.full_name,auto_merge:false}) | .previous = .current) as $input |
+($input | check("signed input"; true)) |
+($input | .repo.full_name = "lean4human-staging/L4H-20261212-012345-6789-Topic" |
+ .event.repository = .repo | check("staging input"; true)) |
+($input | .repo.template_repository.id += 1 | check("other template"; false)) |
+($input | del(.repo.id,.event.repository.id) | check("missing repository id"; false)) |
+($input | del(.event.after,.commit.sha) | check("missing commit id"; false)) |
+($input | .repo.fork = true | check("forked input"; false)) |
+($input | .repo.full_name = "other/L4H-20261212-012345-6789-Topic" |
+ .event.repository = .repo | check("other owner"; false)) |
+($input | .event.sender.id += 1 | check("another sender"; false)) |
+($input | .commit.author.login = "someone[bot]" | check("another author"; false)) |
+($input | del(.commit.commit.verification) | check("unknown signature"; false)) |
+($input | .commit.commit.message = "maintenance" | check("other portal action"; false)) |
+($input | .commit.parents[0].sha = ("c"*40) | check("wrong base"; false)) |
+($input | .event.forced = true | check("forced input"; false)) |
+($input | .commit.files += [{filename:"README.md",status:"modified"}] | check("mixed input"; false)) |
+($input | .commit.files[0].filename = "sub/problem.json" | check("other path"; false)) |
+($input | .commit.files[0].status = "modified" | check("unbound edit"; false)) |
+($input | .current.repository = .repo.full_name |
+ .current.targets.proposition = {state:"preparing",source:{revision:("e"*40)},target_digest:("d"*64)} |
+ .previous = .current | .commit.files[0].status = "modified") as $edit |
+($edit | check("signed correction"; true)) |
+($edit | .previous.environment = {} | check("changed registry"; false)) |
+($edit | .current.targets.proposition.state = "ready" | .previous = .current | check("ready input"; false)) |
+($edit | .current.targets.second = .current.targets.proposition | .previous = .current | check("multiple targets"; false)) |
+($edit | .commit.files[0].status = "added" | check("bound addition"; false)) |
 # GitHub may finalize the run and job before indexing the actual step outcomes.
 "Extract target statements for maintenance validation" as $step |
 {jobs:[{name:"Paper contribution checks",conclusion:"success",steps:[

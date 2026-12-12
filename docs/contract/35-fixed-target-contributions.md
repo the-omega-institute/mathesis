@@ -71,7 +71,11 @@ Part of [CLAUDE.md](../../CLAUDE.md); equally binding.
   They elaborate target statements but issue no proof receipt or credit.
   For a generated paper, the opted-in verifier recognizes the empty template
   copy, its first frozen-source binding and its first preparing registration
-  by the push commits, registry and changed files. These pushes produce no
+  by the push commits, registry and changed files. For Lean4Human topics from
+  the designated template, a verified portal App push that changes only
+  `problem.json` on main may also prepare the manuscript. The unchanged
+  registry must belong to the empty template on creation or contain the
+  topic's sole preparing proposition on correction. These pushes produce no
   admission or elaboration receipt. The final maintenance PR and the admitted
   default-branch revision run their own pinned checks. A changed foundation,
   ambiguous transition or manual recovery takes the ordinary verification path.
