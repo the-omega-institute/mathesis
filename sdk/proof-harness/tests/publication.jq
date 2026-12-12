@@ -44,9 +44,18 @@ check("first preparing target"; true) |
  .current = ($template + {repository:$origin.full_name,auto_merge:false}) | .previous = .current) as $input |
 ($input | check("signed input"; true)) |
 {id:1494331159, full_name:"the-omega-institute/lean4human-prover-template-staging", is_template:true} as $stage_template |
+{id:366727284, login:"lean4human-staging[bot]", type:"Bot"} as $stage_app |
 ($input | .repo.full_name = "lean4human-staging/L4H-20261212-012345-6789-Topic" |
+ .event.sender = $stage_app | .commit.author = $stage_app |
  .repo.template_repository = $stage_template | .event.repository = .repo) as $stage |
 ($stage | check("staging input"; true)) |
+($stage | .event.sender = $app | check("production sender in staging"; false)) |
+($stage | .commit.author = $app | check("production signature in staging"; false)) |
+($input | .event.sender = $stage_app | check("staging sender in production"; false)) |
+($input | .commit.author = $stage_app | check("staging signature in production"; false)) |
+($stage | .event.sender.id = $app.id | check("staging sender with wrong ID"; false)) |
+($stage | .commit.author.login = $app.login | check("staging author with wrong login"; false)) |
+($stage | .commit.commit.verification.verified = false | check("unsigned staging input"; false)) |
 ($stage | .repo.template_repository = $origin | check("production template in staging"; false)) |
 ($input | .repo.template_repository = $stage_template | check("staging template in production"; false)) |
 ($stage | .repo.template_repository.id = $origin.id | check("staging with wrong template ID"; false)) |
@@ -75,6 +84,7 @@ check("first preparing target"; true) |
  .previous = .current | .commit.files[0].status = "modified") as $edit |
 ($edit | check("signed correction"; true)) |
 ($edit | .repo = $stage.repo | .event.repository = .repo | .current.repository = .repo.full_name |
+ .event.sender = $stage_app | .commit.author = $stage_app |
  .previous = .current) as $stage_edit |
 ($stage_edit | check("signed staging correction"; true)) |
 ($stage_edit | .repo.template_repository = $origin | check("cross-environment correction"; false)) |
