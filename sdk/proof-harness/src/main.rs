@@ -223,6 +223,14 @@ async fn run() -> Result<()> {
                 &mut mathesis_proof_harness::publisher::Gh, &read(event)?, repository, revision,
             )?;
         },
+        ["paper-publish", event, repository, revision, "--recover-proof"] => {
+            let event_name = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
+            let workflow_ref = std::env::var("GITHUB_WORKFLOW_REF").unwrap_or_default();
+            mathesis_proof_harness::publisher::run_paper_recovery(
+                &mut mathesis_proof_harness::publisher::Gh, &read(event)?, repository, revision,
+                &event_name, &workflow_ref,
+            )?;
+        },
         ["paper-location", repository, revision, output] => {
             let location = mathesis_proof_harness::publisher::authenticate_paper_location(
                 &mut mathesis_proof_harness::publisher::Gh, repository, revision)?;

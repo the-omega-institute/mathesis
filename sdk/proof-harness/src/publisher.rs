@@ -11,6 +11,9 @@ use std::{
     io::{Cursor, Read},
     process::{Command, Stdio},
 };
+mod recovery;
+pub use recovery::run_paper_recovery;
+
 pub const REPO: &str = PROOF_REPOSITORY;
 const CAP: usize = 64 * 1024 * 1024;
 const UPLOAD_BAD_GATEWAY: &str = "release asset upload returned HTTP 502";
@@ -81,10 +84,12 @@ pub(crate) fn api(g: &mut impl Github, path: &str) -> Result<Value> {
 struct Route<'a> {
     repo: &'a str,
     paper_revision: Option<&'a str>,
+    historical: bool,
 }
 const LEGACY: Route<'static> = Route {
     repo: REPO,
     paper_revision: None,
+    historical: false,
 };
 
 impl Route<'_> {
@@ -206,6 +211,7 @@ pub(crate) fn check_paper_fixture_archive(
     let route = Route {
         repo: &identity.repository,
         paper_revision: Some(&identity.harness_revision),
+        historical: false,
     };
     let run = json!({
         "id": 1, "run_attempt": 1, "workflow_id": 2, "head_sha": identity.head,
@@ -277,7 +283,9 @@ fn checked_route_evidence(
         "missing result artifact checksum",
     )?;
     require(
-        raw.len() <= CAP && expected == format!("sha256:{}", hash(raw)),
+        raw.len() <= CAP
+            && (!route.historical || artifact["size_in_bytes"].as_u64() == Some(raw.len() as u64))
+            && expected == format!("sha256:{}", hash(raw)),
         "result artifact size or checksum mismatch",
     )?;
     let mut zip = checked_zip(raw)?;
@@ -508,7 +516,7 @@ fn finish_release(
     record: &Value,
     files: &[(&str, &[u8])],
     record_name: &str,
-    tag: &str,
+    (tag, anchor): (&str, &str),
 ) -> Result<()> {
     let repo = route.repo;
     require(
@@ -516,6 +524,9 @@ fn finish_release(
         "release lacks original evidence assets; recover under the same tag",
     )?;
     if saved["draft"] == true {
+        if route.historical {
+            recovery::check_release(g, repo, tag, anchor, Some(&saved))?;
+        }
         if route.paper() {
             let id = saved["id"].as_u64().ok_or("missing draft release ID")?;
             call(
@@ -548,6 +559,9 @@ fn finish_release(
             verify_release(g, repo, &saved, record, files, record_name)?.is_empty(),
             "published release lost original evidence assets",
         )?;
+        if route.historical {
+            recovery::check_release(g, repo, tag, anchor, Some(&saved))?;
+        }
     }
     require(
         saved["draft"] == false,
@@ -774,13 +788,24 @@ fn publish_assets(
 ) -> Result<()> {
     let repo = route.repo;
     let existing = find_release(g, route, tag)?;
+    if route.historical {
+        recovery::check_release(g, repo, tag, anchor, existing.as_ref())?;
+    }
     let missing = if let Some(saved) = &existing {
         verify_release(g, repo, saved, record, files, record_name)?
     } else {
         vec![]
     };
     if let Some(saved) = existing.as_ref().filter(|_| missing.is_empty()) {
-        return finish_release(g, route, saved.clone(), record, files, record_name, tag);
+        return finish_release(
+            g,
+            route,
+            saved.clone(),
+            record,
+            files,
+            record_name,
+            (tag, anchor),
+        );
     }
     let folder = tempfile::tempdir().map_err(|e| e.to_string())?;
     for (name, bytes) in files {
@@ -808,6 +833,9 @@ fn publish_assets(
                     title,
                     &folder.path().join(record_name),
                 )?;
+                if route.historical {
+                    recovery::check_release(g, repo, tag, anchor, Some(&saved))?;
+                }
                 let missing = verify_release(g, repo, &saved, record, files, record_name)?;
                 (saved, missing)
             }
@@ -819,7 +847,7 @@ fn publish_assets(
                     release["id"]
                 )
             })?;
-        return finish_release(g, route, saved, record, files, record_name, tag);
+        return finish_release(g, route, saved, record, files, record_name, (tag, anchor));
     }
     if existing.is_some() {
         let mut args = vec!["release".into(), "upload".into(), tag.into()];
@@ -830,7 +858,7 @@ fn publish_assets(
         g.call(&args)?
             .ok_or("release recovery upload not confirmed")?;
         let saved = find_release(g, route, tag)?.ok_or("missing release after recovery")?;
-        return finish_release(g, route, saved, record, files, record_name, tag);
+        return finish_release(g, route, saved, record, files, record_name, (tag, anchor));
     }
     let mut args = vec!["release".into(), "create".into(), tag.into()];
     // Keep the historical proof asset order.
@@ -871,7 +899,7 @@ fn publish_assets(
     ]);
     g.call(&args)?.ok_or("release publication not confirmed")?;
     let saved = find_release(g, route, tag)?.ok_or("missing release after creation")?;
-    finish_release(g, route, saved, record, files, record_name, tag)
+    finish_release(g, route, saved, record, files, record_name, (tag, anchor))
 }
 fn list<'a>(value: &'a Value, key: &str) -> Result<&'a Vec<Value>> {
     value[key]
@@ -912,11 +940,19 @@ pub fn run_paper(g: &mut impl Github, event: &Value, repo: &str, revision: &str)
             && branch.as_str().is_some_and(crate::paper::branch_name),
         "invalid paper publisher repository, branch or checker identity",
     )?;
+    require(
+        !["proof_run", "proof_attempt"].iter().any(|key| {
+            let input = &event["inputs"][*key];
+            !input.is_null() && input != ""
+        }),
+        "exact historical proof inputs require --recover-proof",
+    )?;
     run_route(
         g,
         Route {
             repo,
             paper_revision: Some(revision),
+            historical: false,
         },
         event,
         branch,

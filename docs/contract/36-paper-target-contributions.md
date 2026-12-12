@@ -247,6 +247,29 @@ for arbitrary environments or checker protocols. Current source/proposition
 and kind must still match. Original evidence remains visible and the exact
 target stays checked even when current environment readiness differs.
 
+The official paper publisher may explicitly recover a merged proof with
+`paper-publish <event.json> <owner/repo> <publisher-sha> --recover-proof`.
+The protected default-branch `paper-publish.yml` workflow selects this mode
+on manual dispatch with positive `pull_request`, `proof_run` and `proof_attempt`
+inputs. The workflow pins its Mathesis checkout and supplies ordinary GitHub
+Actions context and credentials. Recovery and ordinary publishing serialize
+writes to the same proof tag. This dispatch cannot also select elaboration.
+
+The publisher checks the protected default branch, the original attempt's
+branch history, the original base registry and regular workflow Git blob.
+The SDK registers exact historical checker and workflow digests. Dispatch
+inputs select the execution only. The original GitHub Actions proof job,
+check suite and upload window bind the unique artifact to that attempt.
+The upload must precede the PR's actual merge, which must be in protected
+default-branch history and preserve the checked Git tree. The original plan,
+receipt, kernel and source-admission checks apply before publishing. Recovery
+performs no merge.
+Missing or conflicting evidence fails before release creation. An existing
+release must match the original execution, anchor and evidence bytes. The
+publisher can complete a matching draft when assets are missing and must
+read back all four assets before making it public. A public retry checks
+the complete release and its tag.
+
 The producer supplies actual `github_user` facts and original registry,
 checker and environment references on each proof. Display names, review
 labels, repository owner names and GitHub `OWNER`/`MEMBER` associations do not
