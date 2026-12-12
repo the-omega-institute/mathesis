@@ -2,13 +2,16 @@ def frozen_file:
   . == "lean/targets.json" or . == "README.md" or . == ".chrono-harness/FILEMAP.json" or
   . == ".chrono-harness/template-answers.yml" or . == "lean/engineering/.chrono-harness/template-answers.yml" or
   startswith("lean/preparation/") or test("^lean/targets/[^/]+/Target\\.lean$");
-def portal_bot:
-  .id == 363727369 and .login == "lean4human[bot]" and .type == "Bot";
+def portal_bot($owner):
+  .type == "Bot" and
+  (($owner == "lean4human" and .id == 363727369 and .login == "lean4human[bot]") or
+   ($owner == "lean4human-staging" and .id == 366727284 and .login == "lean4human-staging[bot]"));
 def problem_input($current; $previous; $repo; $commit; $event; $workspace):
+  ($repo.full_name | split("/")[0]) as $owner |
   ($repo.id | type == "number" and . > 0) and $repo.fork == false and $repo.default_branch == "main" and
   ($repo.full_name | test("^lean4human(-staging)?/L4H-[0-9]{8}-[0-9]{6}-[0-9A-F]{4,16}-[A-Za-z0-9-]+$")) and
   $event.created == false and $event.forced == false and $event.deleted == false and
-  ($event.sender | portal_bot) and ($commit.author | portal_bot) and
+  ($event.sender | portal_bot($owner)) and ($commit.author | portal_bot($owner)) and
   $commit.commit.message == "Publish Lean4Human problem.json" and $commit.commit.verification.verified == true and
   ([$event.before, $event.after] | all(.[]; type == "string" and test("^[0-9a-f]{40}$"))) and
   $event.before != $event.after and [$commit.parents[].sha] == [$event.before] and
