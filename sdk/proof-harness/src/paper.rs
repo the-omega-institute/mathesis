@@ -430,6 +430,13 @@ pub fn plan_with_precheck(
 
 type ResolveUpstream = fn(&str, Option<&str>, &[String]) -> Result<upstream::Selection>;
 
+#[derive(Clone, Copy)]
+enum Planning<'a> {
+    Ordinary,
+    Historical,
+    RegisteredRecovery { proof_workflow_digest: &'a str },
+}
+
 fn plan_with_resolver(
     repo: &Path,
     event: &Value,
@@ -437,7 +444,7 @@ fn plan_with_resolver(
     prechecked: Option<&str>,
     resolve: ResolveUpstream,
 ) -> Result<Plan> {
-    let mut plan = plan_inner(repo, event, harness, false)?;
+    let mut plan = plan_inner(repo, event, harness, Planning::Ordinary)?;
     if let [shard] = plan.shards.as_mut_slice() {
         select_upstream(shard, prechecked, resolve)?;
         plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
@@ -448,7 +455,7 @@ fn plan_with_resolver(
 /// Reconstruct an original v1 receipt input, including pre-artifact-admission
 /// registries. This grants no new readiness or proof acceptance.
 pub fn historical_plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan> {
-    let plan = plan_inner(repo, event, harness, true)?;
+    let plan = plan_inner(repo, event, harness, Planning::Historical)?;
     if let [shard] = plan.shards.as_slice()
         && upstream_request(&shard.verification)?.is_some()
     {
@@ -462,7 +469,17 @@ pub fn historical_plan(repo: &Path, event: &Value, harness: &str) -> Result<Plan
 
 /// Reconstruct the historical Git input using the exact archived library selection.
 pub fn replay_plan(repo: &Path, event: &Value, harness: &str, original: &Plan) -> Result<Plan> {
-    let mut plan = plan_inner(repo, event, harness, true)?;
+    replay_plan_inner(repo, event, harness, original, Planning::Historical)
+}
+
+fn replay_plan_inner(
+    repo: &Path,
+    event: &Value,
+    harness: &str,
+    original: &Plan,
+    planning: Planning<'_>,
+) -> Result<Plan> {
+    let mut plan = plan_inner(repo, event, harness, planning)?;
     if let ([candidate], [saved]) = (plan.shards.as_mut_slice(), original.shards.as_slice()) {
         let profile = proof_foundation(
             &candidate.verification,
@@ -482,6 +499,62 @@ pub fn replay_plan(repo: &Path, event: &Value, harness: &str, original: &Plan) -
         return Err("archived plan does not match the historical proof input".into());
     }
     Ok(plan)
+}
+
+pub(crate) fn replay_recovery_plan(
+    repo: &Path,
+    event: &Value,
+    checker: &str,
+    workflow_digest: &str,
+    merge: &str,
+    original: &Plan,
+) -> Result<()> {
+    let planning = Planning::RegisteredRecovery {
+        proof_workflow_digest: workflow_digest,
+    };
+    let plan = replay_plan_inner(repo, event, checker, original, planning)?;
+    let [shard] = plan.shards.as_slice() else {
+        return Err("registered recovery requires one original proof shard".into());
+    };
+    let base = Tree::read(repo, &plan.identity.base)?;
+    let head = Tree::read(repo, &plan.identity.head)?;
+    let landed = Tree::read(repo, merge)?;
+    let base_registry = read_registry(&base)?;
+    let landed_registry = read_registry(&landed)?;
+    let prefix = format!("{PROOF_PREFIX}{}/", shard.id);
+    if crate::changed_paths(&head, &landed)
+        .iter()
+        .any(|path| path.starts_with(&prefix))
+    {
+        return Err("landed proof project differs from the verified head".into());
+    }
+    let (proposal, audit) = source_review::paths(&shard.id);
+    let protected = [
+        target_path(&shard.id),
+        proposal,
+        audit,
+        PROOF_WORKFLOW.into(),
+        PUBLISH_WORKFLOW.into(),
+    ];
+    if landed_registry.repository != base_registry.repository
+        || landed_registry.branch != base_registry.branch
+        || !policy::compatible_base(
+            base_registry.execution_policy(),
+            landed_registry.execution_policy(),
+            landed_registry.targets.get(&shard.id) == Some(&shard.target),
+            base.entries.get(origin::PAPER_CONTINUITY_PATH)
+                == landed.entries.get(origin::PAPER_CONTINUITY_PATH),
+            base_registry.environment == landed_registry.environment,
+        )
+        || protected
+            .iter()
+            .any(|path| base.entries.get(path) != landed.entries.get(path))
+        || foundation_files(&base, &base_registry.environment)?
+            != foundation_files(&landed, &landed_registry.environment)?
+    {
+        return Err("landed protected inputs differ from the verified proof inputs".into());
+    }
+    check_source(repo, merge, &shard.target.source)
 }
 
 fn read_continuity(tree: &Tree<'_>) -> Result<Option<origin::PaperRepositoryContinuity>> {
@@ -523,7 +596,7 @@ fn check_continuity_anchor(
     Ok(())
 }
 
-fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Result<Plan> {
+fn plan_inner(repo: &Path, event: &Value, harness: &str, planning: Planning<'_>) -> Result<Plan> {
     let identity = crate::event_identity(event, harness);
     let base = Tree::read(repo, &identity.base)?;
     let registry = read_registry(&base)?;
@@ -634,7 +707,7 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, historical: bool) -> Re
         &head,
         ancestor == plan.identity.base,
         registry,
-        historical,
+        planning,
     )?;
     plan.maintenance = false;
     shard.input_digest = input_digest(&plan, &shard);
@@ -649,7 +722,7 @@ fn submission_shard(
     head: &Tree<'_>,
     based_on_current: bool,
     registry: Registry,
-    historical: bool,
+    planning: Planning<'_>,
 ) -> Result<Shard> {
     let changed = crate::changed_paths(original, head);
     let id = changed
@@ -698,17 +771,25 @@ fn submission_shard(
             "paper target or trusted policy changed; update from the protected base".into(),
         );
     }
-    install::check_workflows(base, &registry)?;
+    match planning {
+        Planning::RegisteredRecovery {
+            proof_workflow_digest,
+        } => {
+            if digest(&base.source(PROOF_WORKFLOW, 128 * 1024)?) != proof_workflow_digest {
+                return Err("original protected workflow differs from the registered digest".into());
+            }
+            base.source(PUBLISH_WORKFLOW, 128 * 1024)?;
+        }
+        _ => install::check_workflows(base, &registry)?,
+    }
     check_source(base.repo, base_revision, &target.source)?;
     let lean = base.source(&target_path(id), 800_000)?;
     target.check_lean(&lean)?;
-    if !historical
-        || target
-            .review
-            .as_ref()
-            .and_then(|r| r.evidence.as_ref())
-            .is_some()
-    {
+    let admission = target.review.as_ref().and_then(|r| r.evidence.as_ref());
+    if matches!(planning, Planning::RegisteredRecovery { .. }) && admission.is_none() {
+        return Err("registered recovery requires an original source-review admission".into());
+    }
+    if matches!(planning, Planning::Ordinary) || admission.is_some() {
         source_review::check(base, &registry, id, target, &lean)?;
     }
     let verification = crate::proof_project(

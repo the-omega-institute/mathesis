@@ -137,6 +137,26 @@ impl Mock {
             .filter(|a| a.get(2).is_some_and(|s| s == "PUT"))
             .count()
     }
+
+    fn release_data(&self) -> Option<Value> {
+        self.saved.as_ref().map(|saved| {
+            let mut value = saved.clone();
+            value["assets"] = Value::Array(
+                self.assets
+                    .iter()
+                    .map(|(id, (name, bytes))| {
+                        let state = if self.starter_id == Some(*id) {
+                            "starter"
+                        } else {
+                            "uploaded"
+                        };
+                        json!({"id":id,"name":name,"size":bytes.len(),"state":state})
+                    })
+                    .collect(),
+            );
+            value
+        })
+    }
 }
 impl Github for Mock {
     fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
@@ -181,6 +201,11 @@ impl Github for Mock {
                     "starter" => {
                         self.assets.insert(id, (name.to_owned(), vec![]));
                         self.starter_id = Some(id);
+                    }
+                    "interrupted starter" => {
+                        self.assets.insert(id, (name.to_owned(), vec![]));
+                        self.starter_id = Some(id);
+                        return Err("upload outcome uncertain".into());
                     }
                     "uploaded" => {
                         self.assets
@@ -309,16 +334,7 @@ impl Github for Mock {
             if self.fail_lookup {
                 return Err("lookup uncertain".into());
             }
-            return Ok(self.saved.as_ref().map(|v| {
-                let mut v = v.clone();
-                v["assets"] = json!(
-                    self.assets
-                        .iter()
-                        .map(|(id, (name, bytes))| json!({"id":id,"name":name,"size":bytes.len(),"state":if self.starter_id == Some(*id) {"starter"} else {"uploaded"}}))
-                        .collect::<Vec<_>>()
-                );
-                serde_json::to_vec(&v).unwrap()
-            }));
+            return Ok(self.release_data().map(|v| serde_json::to_vec(&v).unwrap()));
         }
         if let Some(relative) = path.split("/contents/").nth(1) {
             let (name, _) = relative.split_once('?').unwrap();
@@ -351,7 +367,14 @@ impl Github for Mock {
         } else if path.ends_with("/pulls/7") {
             self.pr.clone()
         } else if path.contains("/pulls/7/files?") {
-            json!([{"filename":if self.maintenance{"README.md"}else{"proofs/request-97/Solution.lean"}}])
+            let file = if self.maintenance {
+                "README.md"
+            } else if self.paper() {
+                "lean/proofs/add-zero/Solution.lean"
+            } else {
+                "proofs/request-97/Solution.lean"
+            };
+            json!([{"filename":file}])
         } else if path.ends_with("/workflows/proof.yml")
             || path.ends_with("/workflows/paper-proof.yml")
         {
@@ -362,7 +385,7 @@ impl Github for Mock {
         {
             self.run.clone()
         } else if path.contains("/releases?") {
-            json!([])
+            Value::Array(self.release_data().into_iter().collect())
         } else if path.ends_with("/branches/main") && !path.contains("/rules/") {
             json!({"protected":true,"commit":{"sha":self.pr["base"]["sha"]}})
         } else if path.ends_with("/rules/branches/main") {
@@ -457,536 +480,204 @@ fn bind_fixture_shard(plan: &mut paper::Plan) -> String {
     shard.input_digest.clone()
 }
 
-const HISTORICAL_CHECKER: &str = "7c4d354f939d2feac97eac7fb0ee0a1ef09fe091";
-const PAPER_REPO: &str = "fixture/paper";
-const PUBLISHER_REF: &str = "fixture/paper/.github/workflows/paper-publish.yml@refs/heads/main";
-const ATTEMPT: &str = "actions/runs/8/attempts/2";
-const ARTIFACTS: &str = "actions/runs/8/artifacts?per_page=100";
-const BASE_REGISTRY_BLOB: &str = "5555555555555555555555555555555555555555";
-const BASE_WORKFLOW_BLOB: &str = "6666666666666666666666666666666666666666";
-
-struct HistoricalMock {
-    inner: Mock,
-    event: Value,
-    reads: std::collections::BTreeMap<String, Vec<u8>>,
+struct RecoveryProvider {
+    reads: std::collections::BTreeMap<String, Value>,
+    zip: String,
+    calls: Vec<String>,
 }
 
-impl Github for HistoricalMock {
+impl Github for RecoveryProvider {
     fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
-        let path = args[1].strip_prefix("repos/fixture/paper/");
-        if let Some(bytes) = path.and_then(|path| self.reads.get(path)) {
-            self.inner.calls.push(args.to_vec());
-            return Ok(Some(bytes.clone()));
+        assert_eq!(args.len(), 2);
+        assert_eq!(args[0], "api");
+        let path = &args[1];
+        self.calls.push(path.clone());
+        if path == &self.zip {
+            return Ok(Some(b"wrong ZIP bytes".to_vec()));
         }
-        if let Some(tag) = path.and_then(|path| path.strip_prefix("git/ref/tags/")) {
-            self.inner.calls.push(args.to_vec());
-            return Ok(self
-                .inner
-                .saved
-                .as_ref()
-                .filter(|saved| saved["draft"] == false)
-                .map(|saved| {
-                    serde_json::to_vec(&json!({
-                        "ref":format!("refs/tags/{tag}"),
-                        "object":{"type":"commit","sha":saved["target_commitish"]}
-                    }))
-                    .unwrap()
-                }));
-        }
-        self.inner.call(args)
+        let response = self
+            .reads
+            .get(path)
+            .unwrap_or_else(|| panic!("unexpected recovery API read {path}"));
+        Ok(Some(serde_json::to_vec(response).unwrap()))
     }
 }
 
-impl HistoricalMock {
-    fn new() -> Self {
-        let mut inner = paper_fixture(false);
-        let mut plan: paper::Plan = serde_json::from_slice(&inner.plan_raw).unwrap();
-        let mut receipt: Value = serde_json::from_slice(&inner.receipt_raw).unwrap();
-        let mut registry: Value =
-            serde_json::from_str(include_str!("fixtures/paper/targets.json")).unwrap();
-        let proposal = "{}";
-        let audit = "{\n}";
-        let admission = json!({
-            "owner_pull_request":1, "proposal_sha256":digest(proposal), "audit_sha256":digest(audit)
-        });
-        plan.identity.harness_revision = HISTORICAL_CHECKER.into();
-        receipt["identity"]["harness_revision"] = HISTORICAL_CHECKER.into();
-        registry["harness_revision"] = HISTORICAL_CHECKER.into();
-        registry["targets"]["add-zero"]["review"]["evidence"] = admission;
-        let frozen = "e".repeat(40);
-        registry["targets"]["add-zero"]["source"]["revision"] = json!(frozen);
-        receipt["source"] = registry["targets"]["add-zero"]["source"].clone();
-        plan.shards[0].target =
-            serde_json::from_value(registry["targets"]["add-zero"].clone()).unwrap();
-        receipt["input_digest"] = bind_fixture_shard(&mut plan).into();
-        inner.plan_raw = serde_json::to_vec_pretty(&plan).unwrap();
-        inner.receipt_raw = serde_json::to_vec_pretty(&receipt).unwrap();
-
-        let base = &plan.identity.base;
-        let head = &plan.identity.head;
-        let merge = "d".repeat(40);
-        let tip = "f".repeat(40);
-        let admission_merge = "1".repeat(40);
-        let admission_head = "2".repeat(40);
-        let tree = "3".repeat(40);
-        let repo = json!({"id":42,"full_name":PAPER_REPO,"default_branch":"main"});
-        inner.provider = repo.clone();
-        inner.pr["base"]["repo"] = repo.clone();
-        inner.pr["base"]["sha"] = json!(tip);
-        inner.pr["head"]["repo"] = repo.clone();
-        inner.pr["head"]["ref"] = "proof".into();
-        inner.pr["merged"] = true.into();
-        inner.pr["state"] = "closed".into();
-        inner.pr["merged_at"] = "2026-12-12T16:24:13Z".into();
-        inner.pr["id"] = 700.into();
-        inner.run["repository"] = repo.clone();
-        inner.run["head_repository"] = repo.clone();
-        inner.run["head_branch"] = "proof".into();
-        inner.run["run_attempt"] = 2.into();
-        inner.run["check_suite_id"] = 80.into();
-        inner.run["created_at"] = "2026-12-12T16:08:00Z".into();
-        inner.run["pull_requests"] = json!([{
-            "id":700,"number":7,"base":{"repo":repo,"ref":"main"},
-            "head":{"repo":repo,"ref":"proof","sha":head}
-        }]);
-        inner.artifact["name"] = "paper-proof-7-2".into();
-        inner.artifact["created_at"] = "2026-12-12T16:23:55Z".into();
-        inner.artifact["workflow_run"] =
-            json!({"id":8,"repository_id":42,"head_repository_id":42,"head_sha":head});
-        inner.repack(false);
-
-        let event = json!({
-            "ref":"main", "repository":repo,
-            "inputs":{"pull_request":"7","proof_run":"8","proof_attempt":"2"}
-        });
-        let mut reads = std::collections::BTreeMap::new();
-        let mut put = |key: &str, value: Value| {
-            reads.insert(key.to_owned(), serde_json::to_vec(&value).unwrap());
-        };
-        put(
-            "branches/main",
-            json!({"protected":true,"commit":{"sha":tip}}),
-        );
-        for (older, newer) in [(merge.as_str(), tip.as_str()), (base, merge.as_str())] {
-            put(
-                &format!("compare/{older}...{newer}?per_page=1"),
-                json!({"base_commit":{"sha":older},"merge_base_commit":{"sha":older}}),
-            );
-        }
-        put(
-            &format!("compare/{admission_merge}...{base}"),
-            json!({"merge_base_commit":{"sha":admission_merge}}),
-        );
-        put(
-            "actions/workflows/paper-proof.yml",
-            json!({"id":9,"path":paper::PROOF_WORKFLOW}),
-        );
-        put(ATTEMPT, inner.run.clone());
-        put(
-            &format!("{ATTEMPT}/jobs?per_page=100"),
-            json!({"total_count":1,"jobs":[{
-                "name":"Paper contribution checks","id":81,"run_id":8,"run_attempt":2,
-                "head_sha":head,"status":"completed","conclusion":"success","steps":[
-                    {"name":"Check the exact proof in the offline sandbox","number":16,
-                     "status":"completed","conclusion":"success"},
-                    {"name":"Preserve actual inputs and receipts","number":18,
-                     "status":"completed","conclusion":"success",
-                     "started_at":"2026-12-12T16:23:54Z","completed_at":"2026-12-12T16:23:56Z"}
-                ]
-            }]}),
-        );
-        put(
-            "check-runs/81",
-            json!({"id":81,"head_sha":head,"check_suite":{"id":80},"app":{"id":15368}}),
-        );
-        let mut previous = inner.artifact.clone();
-        previous["name"] = "paper-proof-7-1".into();
-        previous["id"] = 10.into();
-        put(
-            ARTIFACTS,
-            json!({"total_count":2,"artifacts":[previous,inner.artifact]}),
-        );
-        put(
-            &format!("git/commits/{head}"),
-            json!({"sha":head,"tree":{"sha":tree}}),
-        );
-        put(
-            &format!("git/commits/{merge}"),
-            json!({"sha":merge,"tree":{"sha":tree}}),
-        );
-        let actor = json!({"id":87,"login":"release-app[bot]","type":"Bot"});
-        put(
-            "pulls/1",
-            json!({
-                "number":1,"merged":true,"merge_commit_sha":admission_merge,"user":actor,
-                "merged_by":actor,"base":{"repo":repo,"ref":"main"},
-                "head":{"repo":repo,"sha":admission_head}
-            }),
-        );
-        let (proposal_path, audit_path) = paper::source_review::paths("add-zero");
-        put(
-            "pulls/1/files?per_page=100&page=1",
-            json!([
-                {"filename":proposal_path,"status":"added"}, {"filename":audit_path,"status":"added"}
-            ]),
-        );
-        let root = "4".repeat(40);
-        put(
-            &format!("commits/{frozen}"),
-            json!({
-                "sha":frozen,"author":actor,"commit":{"verification":{"verified":true}},
-                "parents":[{"sha":root}]
-            }),
-        );
-        let base_tree = "7".repeat(40);
-        let lean_tree = "8".repeat(40);
-        let github_tree = "9".repeat(40);
-        let workflows_tree = "0".repeat(39) + "1";
-        put(
-            &format!("git/commits/{base}"),
-            json!({"sha":base,"tree":{"sha":base_tree}}),
-        );
-        for (tree, entries) in [
-            (
-                &base_tree,
-                json!([
-                    {"path":"lean","type":"tree","mode":"040000","sha":lean_tree},
-                    {"path":".github","type":"tree","mode":"040000","sha":github_tree}
-                ]),
-            ),
-            (
-                &lean_tree,
-                json!([
-                    {"path":"targets.json","type":"blob","mode":"100644","sha":BASE_REGISTRY_BLOB}
-                ]),
-            ),
-            (
-                &github_tree,
-                json!([
-                    {"path":"workflows","type":"tree","mode":"040000","sha":workflows_tree}
-                ]),
-            ),
-            (
-                &workflows_tree,
-                json!([
-                    {"path":"paper-proof.yml","type":"blob","mode":"100644","sha":BASE_WORKFLOW_BLOB}
-                ]),
-            ),
-        ] {
-            put(
-                &format!("git/trees/{tree}"),
-                json!({"sha":tree,"truncated":false,"tree":entries}),
-            );
-        }
-        put(&format!("git/blobs/{BASE_REGISTRY_BLOB}"), registry.clone());
-        put(
-            &format!("contents/{}?ref={admission_head}", paper::REGISTRY),
-            registry,
-        );
-        for (path, contents) in [(proposal_path, proposal), (audit_path, audit)] {
-            reads.insert(
-                format!("contents/{path}?ref={admission_head}"),
-                contents.as_bytes().to_vec(),
-            );
-        }
-        let activities = [
-            (
-                "desc",
-                100,
-                json!([
-                    {"ref":"refs/heads/main","after":merge,"timestamp":"2026-12-12T16:24:13Z"},
-                    {"ref":"refs/heads/main","after":base,"timestamp":"2026-12-12T15:55:40Z"}
-                ]),
-            ),
-            (
-                "asc",
-                30,
-                json!([
-                    {"ref":"refs/heads/main","before":"0".repeat(40),"after":root,
-                     "activity_type":"branch_creation","actor":actor},
-                    {"ref":"refs/heads/main","before":root,"after":frozen,
-                     "activity_type":"push","actor":actor}
-                ]),
-            ),
-        ];
-        for (direction, size, rows) in activities {
-            reads.insert(
-                format!("activity?ref=refs/heads/main&direction={direction}&per_page={size}"),
-                format!("HTTP/2.0 200 OK\r\n\r\n{rows}").into_bytes(),
-            );
-        }
-        // The recorded template's two jobs had a 50-minute budget. The
-        // production digest check also fences all other bytes in this fixture.
-        let (_, formal) = include_str!("../templates/paper/proof.yml")
-            .split_once("    runs-on: ubuntu-24.04\n")
-            .unwrap();
-        let gated = format!(
-            "{}    runs-on: ubuntu-24.04\n{formal}{}",
-            include_str!("../templates/paper/fork-admission.yml").replace(
-                "__PUBLICATION_FILTER__",
-                &include_str!("../templates/paper/publication.jq")
-                    .trim_end()
-                    .replace('\n', "\n              "),
-            ),
-            include_str!("../templates/paper/fork-precheck.yml"),
-        )
-        .replace("timeout-minutes: 360", "timeout-minutes: 50")
-        .replace("__HARNESS_REVISION__", HISTORICAL_CHECKER);
-        reads.insert(
-            format!("git/blobs/{BASE_WORKFLOW_BLOB}"),
-            gated.into_bytes(),
-        );
-        Self {
-            inner,
-            event,
-            reads,
-        }
-    }
-
-    fn change(&mut self, path: &str, change: impl FnOnce(&mut Value)) {
-        let bytes = self.reads.get_mut(path).unwrap();
-        let mut value = serde_json::from_slice(bytes).unwrap();
-        change(&mut value);
-        *bytes = serde_json::to_vec(&value).unwrap();
-    }
-
-    fn publish(&mut self) -> Result<()> {
-        let event = self.event.clone();
+#[test]
+fn historical_dispatch_rejects_unregistered_execution_or_wrong_protected_entry() {
+    let repo = "lean4human/L4H-20261209-181838-768B-ZhangQubitIncompatibilityProbability";
+    let mut event = json!({
+        "repository":{"full_name":repo,"default_branch":"main","id":1490286082},
+        "ref":"refs/heads/main",
+        "inputs":{"pull_request":"2","proof_run":"48995649662","proof_attempt":"2"}
+    });
+    let mut mock = paper_fixture(false);
+    let git_repo = std::path::Path::new(".");
+    let workflow = format!("{repo}/{}@refs/heads/main", paper::install::RECOVERY_WORKFLOW);
+    assert!(
         publisher::run_paper_recovery(
-            self,
-            &event,
-            PAPER_REPO,
-            &"c".repeat(40),
-            "workflow_dispatch",
-            PUBLISHER_REF,
+            &mut mock, &event, repo, git_repo, "workflow_dispatch", &workflow,
         )
-    }
-
-    fn writes(&self) -> usize {
-        self.inner
-            .calls
-            .iter()
-            .filter(|args| args.get(1).is_some_and(|a| a == "--method"))
-            .count()
-    }
-}
-
-#[test]
-fn historical_recovery_publishes_exact_bytes_and_rechecks_existing_assets() {
-    let mut mock = HistoricalMock::new();
-    mock.inner.interrupt_upload = true;
+        .unwrap_err()
+        .contains("lacks a reviewed recovery registration")
+    );
+    event["inputs"]["proof_attempt"] = "1".into();
+    let ordinary = format!("{repo}/{}@refs/heads/main", paper::PUBLISH_WORKFLOW);
     assert!(
-        mock.publish()
-            .unwrap_err()
-            .contains("upload outcome uncertain")
+        publisher::run_paper_recovery(
+            &mut mock, &event, repo, git_repo, "workflow_dispatch", &ordinary,
+        )
+        .unwrap_err()
+        .contains("protected default-branch workflow dispatch")
     );
-    assert_eq!(mock.inner.saved.as_ref().unwrap()["draft"], true);
-    mock.publish().unwrap();
-    let saved = mock.inner.saved.as_ref().unwrap();
-    assert_eq!(saved["draft"], false);
-    assert_eq!(saved["target_commitish"], "b".repeat(40));
-    let record: Value = serde_json::from_str(saved["body"].as_str().unwrap()).unwrap();
-    assert_eq!(record["execution"]["run_id"], 8);
-    assert_eq!(record["execution"]["run_attempt"], 2);
-    assert_eq!(
-        record["execution"]["artifact_digest"],
-        mock.inner.artifact["digest"]
-    );
-    assert_eq!(
-        record["contribution"]["identity"]["harness_revision"],
-        HISTORICAL_CHECKER
-    );
-    let assets: std::collections::BTreeMap<_, _> = mock
-        .inner
-        .assets
-        .values()
-        .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
-        .collect();
-    assert_eq!(assets.len(), 4);
-    assert_eq!(assets["plan.json"], mock.inner.plan_raw.as_slice());
-    assert_eq!(assets["receipt.json"], mock.inner.receipt_raw.as_slice());
-    assert_eq!(assets["kernel.log"], b"fixture kernel log");
-    assert_eq!(
-        serde_json::from_slice::<Value>(assets["record.json"]).unwrap(),
-        record
-    );
-    assert_eq!(mock.inner.creates(), 1);
-    assert_eq!(mock.inner.merges(), 0);
-
-    let writes = mock.writes();
-    mock.publish().unwrap();
-    assert_eq!(mock.writes(), writes);
-    let (_, kernel) = mock
-        .inner
-        .assets
-        .values_mut()
-        .find(|(name, _)| name == "kernel.log")
-        .unwrap();
-    kernel.push(b'\n');
+    event["inputs"]["elaboration_run"] = "48995649662".into();
     assert!(
-        mock.publish()
-            .unwrap_err()
-            .contains("original release evidence bytes differ")
+        publisher::run_paper_recovery(
+            &mut mock, &event, repo, git_repo, "workflow_dispatch", &workflow,
+        )
+        .unwrap_err()
+        .contains("protected default-branch workflow dispatch")
     );
-    assert_eq!(mock.writes(), writes);
-    let mut conflict = record;
-    conflict["execution"]["run_attempt"] = 1.into();
-    mock.inner.saved.as_mut().unwrap()["body"] = json!(conflict.to_string());
     assert!(
-        mock.publish()
-            .unwrap_err()
-            .contains("existing proof record differs")
-    );
-    assert_eq!(mock.writes(), writes);
-}
-
-#[test]
-fn historical_recovery_rejects_untrusted_or_incomplete_evidence_before_writes() {
-    type Failure = (&'static str, fn(&mut Value), &'static str);
-    let changes: [Failure; 10] = [
-        (
-            ATTEMPT,
-            |v| v["run_attempt"] = 1.into(),
-            "requested attempt",
-        ),
-        (
-            "branches/main",
-            |v| v["protected"] = false.into(),
-            "provider-confirmed as protected",
-        ),
-        (
-            "pulls/7",
-            |v| v["merged"] = false.into(),
-            "already be merged",
-        ),
-        (
-            "pulls/7",
-            |v| v["merged_at"] = "2026-12-12T16:23:50Z".into(),
-            "before the PR merged",
-        ),
-        (
-            "check-runs/81",
-            |v| v["check_suite"]["id"] = 1.into(),
-            "check suite",
-        ),
-        (
-            ARTIFACTS,
-            |v| v["artifacts"][0] = v["artifacts"][1].clone(),
-            "exactly one original",
-        ),
-        (
-            ARTIFACTS,
-            |v| v["artifacts"][1]["expired"] = true.into(),
-            "expired",
-        ),
-        (
-            ARTIFACTS,
-            |v| v["artifacts"][1]["created_at"] = "2026-12-12T16:24:00Z".into(),
-            "attempt upload",
-        ),
-        (
-            ARTIFACTS,
-            |v| v["artifacts"][1]["size_in_bytes"] = 1.into(),
-            "size or checksum",
-        ),
-        (
-            "merge",
-            |v| v["tree"]["sha"] = json!("5".repeat(40)),
-            "landed Git tree",
-        ),
-    ];
-    for (path, change, error) in changes {
-        let mut mock = HistoricalMock::new();
-        match path {
-            "pulls/7" => {
-                change(&mut mock.inner.pr);
-            }
-            "merge" => mock.change(&format!("git/commits/{}", "d".repeat(40)), change),
-            _ => mock.change(path, change),
-        }
-        let result = mock.publish().unwrap_err();
-        assert!(result.contains(error), "{result}");
-        assert_eq!(mock.writes(), 0);
-    }
-
-    let mut mock = HistoricalMock::new();
-    mock.change(&format!("git/blobs/{BASE_REGISTRY_BLOB}"), |v| {
-        v["harness_revision"] = json!("c".repeat(40));
-    });
-    assert!(
-        mock.publish()
-            .unwrap_err()
-            .contains("no registered historical checker")
-    );
-    assert_eq!(mock.writes(), 0);
-
-    let mut mock = HistoricalMock::new();
-    mock.reads
-        .get_mut(&format!("git/blobs/{BASE_WORKFLOW_BLOB}"))
-        .unwrap()
-        .push(b'\n');
-    assert!(
-        mock.publish()
-            .unwrap_err()
-            .contains("registered historical workflow")
-    );
-    assert_eq!(mock.writes(), 0);
-
-    let mut mock = HistoricalMock::new();
-    let mut plan: Value = serde_json::from_slice(&mock.inner.plan_raw).unwrap();
-    plan["identity"]["harness_revision"] = json!("c".repeat(40));
-    mock.inner.plan_raw = serde_json::to_vec(&plan).unwrap();
-    mock.inner.repack(false);
-    let artifact = mock.inner.artifact.clone();
-    mock.change(ARTIFACTS, |v| v["artifacts"][1] = artifact);
-    assert!(
-        mock.publish()
-            .unwrap_err()
-            .contains("checker and run identity")
-    );
-    assert_eq!(mock.writes(), 0);
-
-    let mut mock = HistoricalMock::new();
-    mock.change(&format!("commits/{}", "e".repeat(40)), |v| {
-        v["commit"]["verification"]["verified"] = false.into();
-    });
-    assert!(
-        mock.publish()
-            .unwrap_err()
-            .contains("original source admission")
-    );
-    assert_eq!(mock.writes(), 0);
-}
-
-#[test]
-fn recovery_coordinates_cannot_switch_the_ordinary_publisher_or_use_a_different_workflow() {
-    let mut mock = HistoricalMock::new();
-    let event = mock.event.clone();
-    let revision = "c".repeat(40);
-    assert!(
-        publisher::run_paper(&mut mock, &event, PAPER_REPO, &revision)
+        publisher::run_paper(&mut mock, &event, repo, &"c".repeat(40))
             .unwrap_err()
             .contains("--recover-proof")
     );
-    assert!(
-        publisher::run_paper_recovery(
-            &mut mock,
-            &event,
-            PAPER_REPO,
-            &revision,
-            "workflow_dispatch",
-            "fixture/paper/.github/workflows/paper-publish.yml@refs/heads/proof"
-        )
-        .unwrap_err()
-        .contains("protected default-branch paper publisher dispatch")
-    );
-    mock.event["inputs"]["proof_attempt"] = Value::Null;
-    assert!(
-        mock.publish()
+    assert!(mock.calls.is_empty());
+}
+
+#[test]
+fn historical_dispatch_selects_only_the_pinned_provider_artifact() {
+    let cases = [
+        (
+            "lean4human/L4H-20261209-181838-768B-ZhangQubitIncompatibilityProbability",
+            1490286082_u64,
+            2,
+            5793976464_u64,
+            48995649662_u64,
+            447320115,
+            132456624189_u64,
+            150700076666_u64,
+            "d830658596c3c79959aad3a3813730b87cf3d823",
+            "b8dd30d459bbc421ce09ad64ff57e4a9fb8f756b",
+            "b1ee45d43505759c1f39535599ea7571e402cad1",
+            16626032815_u64,
+            "sha256:ee751209578a0f8f59f189bbb34677ccd57edae408e60899484934d1cec2b0b3",
+        ),
+        (
+            "lean4human/L4H-20261209-130900-16B6-TaHoangNguyenFerrersStability",
+            1489909462,
+            4,
+            5794057137,
+            48999178651,
+            446937806,
+            132466227956,
+            150711517013,
+            "ba412b3e45c1d2ad8cdbb5c6505dd2ce27828a56",
+            "dc254640d1d7985e58db3afcf2b8e1be89df3bc7",
+            "b8055628fe67b645a262595f353565d67fd97cba",
+            16627852254,
+            "sha256:f3f37e2b8bccf984a2789215cebc9d4a1c34248c12dbaf643d419a69b9cdf710",
+        ),
+    ];
+    for (repo, id, number, pr_id, run, workflow, suite, job, base, head, merge, asset, digest) in
+        cases
+    {
+        let root = format!("repos/{repo}");
+        let repository = json!({"id":id,"full_name":repo,"default_branch":"main"});
+        let event = json!({"repository":repository,"ref":"refs/heads/main","inputs":{
+            "pull_request":number.to_string(),"proof_run":run.to_string(),"proof_attempt":"1"
+        }});
+        let tip = "3".repeat(40);
+        let pr = json!({
+            "number":number,"id":pr_id,"user":{"id":1593871},"state":"closed",
+            "draft":false,"merged":true,"merged_at":"2026-12-12T16:58:04Z","merge_commit_sha":merge,
+            "head":{"sha":head,"ref":"proof","repo":repository},
+            "base":{"sha":tip,"ref":"main","repo":repository}
+        });
+        let attempt = format!("{root}/actions/runs/{run}/attempts/1");
+        let runs = json!({
+            "id":run,"run_attempt":1,"workflow_id":workflow,"path":paper::PROOF_WORKFLOW,
+            "event":"pull_request_target","status":"completed","conclusion":"success",
+            "head_sha":head,"head_branch":"proof","repository":repository,"head_repository":repository,
+            "check_suite_id":suite,"pull_requests":[]
+        });
+        let artifact = json!({
+            "id":asset,"digest":digest,"name":format!("paper-proof-{number}-1"),
+            "expired":false,"size_in_bytes":15,"created_at":"2026-12-12T16:57:47Z",
+            "workflow_run":{"id":run,"repository_id":id,"head_repository_id":id,
+                            "head_sha":head,"head_branch":"proof"}
+        });
+        let artifact_path = format!("{root}/actions/runs/{run}/artifacts?per_page=100");
+        let pr_path = format!("{root}/pulls/{number}");
+        let zip = format!("{root}/actions/artifacts/{asset}/zip");
+        let jobs = format!("{attempt}/jobs?per_page=100");
+        let check = format!("{root}/check-runs/{job}");
+        let mut mock = RecoveryProvider {
+            zip,
+            calls: vec![],
+            reads: [
+                (root.clone(), repository),
+                (format!("{root}/branches/main"), json!({"protected":true,"commit":{"sha":tip}})),
+                (pr_path.clone(), pr),
+                (format!("{root}/compare/{merge}...{tip}?per_page=1"),
+                 json!({"base_commit":{"sha":merge},"merge_base_commit":{"sha":merge}})),
+                (format!("{root}/compare/{base}...{merge}?per_page=1"),
+                 json!({"base_commit":{"sha":base},"merge_base_commit":{"sha":base}})),
+                (attempt.clone(), runs),
+                (format!("{root}/actions/workflows/paper-proof.yml"),
+                 json!({"id":workflow,"path":paper::PROOF_WORKFLOW})),
+                (artifact_path.clone(), json!({"total_count":1,"artifacts":[artifact]})),
+                (jobs, json!({"total_count":1,"jobs":[{
+                    "name":"Paper contribution checks","id":job,"run_id":run,"run_attempt":1,
+                    "head_sha":head,"status":"completed","conclusion":"success","steps":[
+                        {"name":"Check the exact proof in the offline sandbox","number":16,
+                         "status":"completed","conclusion":"success"},
+                        {"name":"Preserve actual inputs and receipts","number":18,
+                         "status":"completed","conclusion":"success",
+                         "started_at":"2026-12-12T16:57:46Z","completed_at":"2026-12-12T16:57:47Z"}
+                    ]
+                }]})),
+                (check.clone(), json!({"id":job,"head_sha":head,"check_suite":{"id":suite},"app":{"id":15368}})),
+            ]
+            .into_iter()
+            .collect(),
+        };
+        let workflow_ref = format!("{repo}/{}@refs/heads/main", paper::install::RECOVERY_WORKFLOW);
+        let recover = |mock: &mut RecoveryProvider| {
+            publisher::run_paper_recovery(
+                mock, &event, repo, std::path::Path::new("."), "workflow_dispatch", &workflow_ref,
+            )
             .unwrap_err()
-            .contains("positive proof_attempt")
-    );
-    assert!(mock.inner.calls.is_empty());
+        };
+        assert!(recover(&mut mock).contains("size or checksum"));
+        assert_eq!(mock.calls.last(), Some(&mock.zip));
+
+        type Failure<'a> = (&'a str, fn(&mut Value), &'static str);
+        let changes: [Failure<'_>; 7] = [
+            (&attempt, |row| row["workflow_id"] = 1.into(), "trusted execution"),
+            (&attempt, |row| row["head_sha"] = "1".repeat(40).into(), "registered PR"),
+            (&pr_path, |row| row["merge_commit_sha"] = "2".repeat(40).into(), "actual protected merge"),
+            (&artifact_path, |row| row["artifacts"][0]["digest"] = "sha256:other".into(), "digest conflicts"),
+            (&artifact_path, |row| row["artifacts"][0]["id"] = 1.into(), "upload window"),
+            (&artifact_path, |row| {
+                let copy = row["artifacts"][0].clone();
+                row["artifacts"].as_array_mut().unwrap().push(copy);
+                row["total_count"] = 2.into();
+            }, "artifact name or digest conflicts"),
+            (&check, |row| row["check_suite"]["id"] = 1.into(), "check suite binding"),
+        ];
+        for (path, change, expected) in changes {
+            let mut row = mock.reads[path].clone();
+            change(&mut row);
+            let original = mock.reads.insert(path.into(), row).unwrap();
+            mock.calls.clear();
+            let error = recover(&mut mock);
+            assert!(error.contains(expected), "{error}");
+            assert!(!mock.calls.contains(&mock.zip));
+            mock.reads.insert(path.into(), original);
+        }
+    }
 }
 
 #[test]
@@ -1023,6 +714,57 @@ fn paper_upload_reads_back_bad_gateway_outcomes_before_retry_or_publish() {
             assert!(mock.assets.is_empty());
         }
     }
+}
+
+#[test]
+fn paper_upload_resumes_a_starter_left_by_an_earlier_execution() {
+    let mut mock = paper_fixture(false);
+    mock.bad_gateway_result = Some("interrupted starter");
+    mock.hide_draft_tag = true;
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    let run = |mock: &mut Mock| {
+        publisher::run_paper(mock, &event, "fixture/paper", &"c".repeat(40))
+    };
+    assert!(run(&mut mock).unwrap_err().contains("upload outcome uncertain"));
+    assert!(mock.starter_id.is_some());
+    let original = mock.saved.as_ref().unwrap()["body"].clone();
+    run(&mut mock).unwrap();
+    assert_eq!(mock.creates(), 1);
+    assert!(mock.starter_id.is_none());
+    assert_eq!(mock.saved.as_ref().unwrap()["body"], original);
+    assert_eq!(mock.saved.as_ref().unwrap()["draft"], false);
+    assert_eq!(mock.assets.len(), 4);
+    let writes = |mock: &Mock| {
+        mock.calls
+            .iter()
+            .filter(|args| args.get(1).is_some_and(|arg| arg == "--method"))
+            .count()
+    };
+    let published_writes = writes(&mock);
+    run(&mut mock).unwrap();
+    assert_eq!(writes(&mock), published_writes);
+    let (_, bytes) = mock.assets.get_mut(&1).unwrap();
+    bytes.clear();
+    mock.starter_id = Some(1);
+    assert!(run(&mut mock).unwrap_err().contains("asset is incomplete"));
+    assert_eq!(writes(&mock), published_writes);
+}
+
+#[test]
+fn ordinary_paper_manual_and_closed_events_archive_the_same_evidence() {
+    let repo = "fixture/paper";
+    let repository = json!({"full_name":repo,"default_branch":"main"});
+    let mut mock = paper_fixture(false);
+    let manual = json!({"repository":repository,"inputs":{"pull_request":"7"}});
+    publisher::run_paper(&mut mock, &manual, repo, &"c".repeat(40)).unwrap();
+    let original = mock.saved.as_ref().unwrap()["body"].clone();
+    mock.pr["merged"] = true.into();
+    mock.pr["state"] = "closed".into();
+    let closed = json!({"repository":repository,"number":7,"pull_request":mock.pr});
+    publisher::run_paper(&mut mock, &closed, repo, &"c".repeat(40)).unwrap();
+    assert_eq!(mock.creates(), 1);
+    assert_eq!(mock.merges(), 0);
+    assert_eq!(mock.saved.as_ref().unwrap()["body"], original);
 }
 
 #[test]

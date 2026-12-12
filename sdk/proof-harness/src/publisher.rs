@@ -16,6 +16,7 @@ pub use recovery::run_paper_recovery;
 
 pub const REPO: &str = PROOF_REPOSITORY;
 const CAP: usize = 64 * 1024 * 1024;
+const PROOF_RECORD: &str = "record.json";
 const UPLOAD_BAD_GATEWAY: &str = "release asset upload returned HTTP 502";
 fn hash(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
@@ -448,7 +449,7 @@ fn evidence(
 }
 fn verify_release(
     g: &mut impl Github,
-    repo: &str,
+    route: Route<'_>,
     saved: &Value,
     record: &Value,
     files: &[(&str, &[u8])],
@@ -464,6 +465,15 @@ fn verify_release(
     let assets = saved["assets"]
         .as_array()
         .ok_or("missing release asset inventory")?;
+    if route.historical {
+        require(
+            assets.iter().all(|asset| {
+                asset["name"] == record_name || files.iter().any(|(name, _)| asset["name"] == *name)
+            }),
+            "historical proof release contains unexpected assets",
+        )?;
+    }
+    let repo = route.repo;
     let mut missing = vec![];
     for &(name, expected) in files.iter().chain(std::iter::once(&(record_name, &[][..]))) {
         let matching = assets
@@ -476,9 +486,18 @@ fn verify_release(
         }
         require(matching.len() == 1, "duplicate release evidence asset")?;
         let asset = matching[0];
+        if route.paper()
+            && saved["draft"] == true
+            && saved["author"]["login"] == "github-actions[bot]"
+            && empty_starter(asset)
+        {
+            missing.push(name.to_owned());
+            continue;
+        }
         require(
-            asset["size"].as_u64().is_some_and(|n| n <= CAP as u64),
-            "release evidence asset exceeds bound",
+            asset["state"] != "starter"
+                && asset["size"].as_u64().is_some_and(|n| n <= CAP as u64),
+            "release evidence asset is incomplete or exceeds bound",
         )?;
         let id = asset["id"]
             .as_u64()
@@ -520,7 +539,7 @@ fn finish_release(
 ) -> Result<()> {
     let repo = route.repo;
     require(
-        verify_release(g, repo, &saved, record, files, record_name)?.is_empty(),
+        verify_release(g, route, &saved, record, files, record_name)?.is_empty(),
         "release lacks original evidence assets; recover under the same tag",
     )?;
     if saved["draft"] == true {
@@ -556,7 +575,7 @@ fn finish_release(
             saved = api(g, &format!("repos/{repo}/releases/tags/{tag}"))?;
         }
         require(
-            verify_release(g, repo, &saved, record, files, record_name)?.is_empty(),
+            verify_release(g, route, &saved, record, files, record_name)?.is_empty(),
             "published release lost original evidence assets",
         )?;
         if route.historical {
@@ -573,6 +592,16 @@ fn finish_release(
 
 pub fn publish(g: &mut impl Github, number: u64, pr: &Value, e: &Evidence) -> Result<()> {
     publish_route(g, LEGACY, number, pr, e)
+}
+
+impl Evidence {
+    fn release_files(&self) -> [(&'static str, &[u8]); 3] {
+        [
+            ("receipt.json", &self.receipt_raw),
+            ("plan.json", &self.plan_raw),
+            ("kernel.log", &self.kernel),
+        ]
+    }
 }
 
 fn find_release(g: &mut impl Github, route: Route<'_>, tag: &str) -> Result<Option<Value>> {
@@ -619,11 +648,7 @@ fn publish_route(
         .ok_or("missing proof head")?;
     require(crate::sha(head), "invalid proof head")?;
     let tag = route.tag(number, head);
-    let files = [
-        ("receipt.json", e.receipt_raw.as_slice()),
-        ("plan.json", e.plan_raw.as_slice()),
-        ("kernel.log", e.kernel.as_slice()),
-    ];
+    let files = e.release_files();
     // Paper evidence is tied to the exact checked PR revision in the assets.
     // Anchor its release to the trusted base, which exists even for a fork PR.
     let anchor = if route.paper() {
@@ -648,7 +673,7 @@ fn publish_route(
         anchor,
         &title,
         &e.record,
-        "record.json",
+        PROOF_RECORD,
         &files,
     )
 }
@@ -722,55 +747,73 @@ fn upload_paper_assets(
             "--input",
             path.to_str().ok_or("invalid evidence path")?,
         ];
+        if list(release, "assets")?
+            .iter()
+            .any(|asset| asset["name"] == *name && empty_starter(asset))
+            && repair_interrupted_upload(g, repo, release, id, name)?
+        {
+            continue;
+        }
         match call(g, &upload) {
             Ok(_) => {}
             Err(error) if error == UPLOAD_BAD_GATEWAY => {
-                // GitHub documents that a 502 can leave an empty starter. A
-                // completed upload must still pass the ordinary byte comparison.
-                let current = api(g, &format!("repos/{repo}/releases/{id}"))?;
-                require(
-                    current["id"] == id
-                        && current["draft"] == true
-                        && current["tag_name"] == release["tag_name"]
-                        && current["body"] == release["body"],
-                    "draft changed during asset upload",
-                )?;
-                let mut matching = list(&current, "assets")?
-                    .iter()
-                    .filter(|asset| asset["name"] == *name);
-                let asset = matching
-                    .next()
-                    .ok_or_else(|| format!("upload of {name} to draft {id} is unconfirmed"))?;
-                require(
-                    matching.next().is_none(),
-                    "duplicate release evidence asset",
-                )?;
-                if asset["state"] == "uploaded" {
-                    continue;
+                if !repair_interrupted_upload(g, repo, release, id, name)? {
+                    call(g, &upload)?;
                 }
-                require(
-                    asset["state"] == "starter" && asset["size"].as_u64() == Some(0),
-                    "unexpected state of interrupted release asset",
-                )?;
-                let asset_id = asset["id"]
-                    .as_u64()
-                    .filter(|id| *id > 0)
-                    .ok_or("invalid release asset identity")?;
-                call(
-                    g,
-                    &[
-                        "api",
-                        "--method",
-                        "DELETE",
-                        &format!("repos/{repo}/releases/assets/{asset_id}"),
-                    ],
-                )?;
-                call(g, &upload)?;
             }
             Err(error) => return Err(error),
         }
     }
     api(g, &format!("repos/{repo}/releases/{id}"))
+}
+
+fn empty_starter(asset: &Value) -> bool {
+    asset["state"] == "starter" && asset["size"].as_u64() == Some(0)
+}
+
+// Return true for an already uploaded asset. The final readback checks its bytes.
+fn repair_interrupted_upload(
+    g: &mut impl Github,
+    repo: &str,
+    release: &Value,
+    id: u64,
+    name: &str,
+) -> Result<bool> {
+    let current = api(g, &format!("repos/{repo}/releases/{id}"))?;
+    require(
+        current["id"] == id
+            && current["draft"] == true
+            && current["author"]["login"] == "github-actions[bot]"
+            && current["tag_name"] == release["tag_name"]
+            && current["target_commitish"] == release["target_commitish"]
+            && current["body"] == release["body"],
+        "draft changed during asset upload",
+    )?;
+    let mut matching = list(&current, "assets")?
+        .iter()
+        .filter(|asset| asset["name"] == name);
+    let asset = matching
+        .next()
+        .ok_or_else(|| format!("upload of {name} to draft {id} is unconfirmed"))?;
+    require(matching.next().is_none(), "duplicate release evidence asset")?;
+    if asset["state"] == "uploaded" {
+        return Ok(true);
+    }
+    require(empty_starter(asset), "unexpected state of interrupted release asset")?;
+    let asset_id = asset["id"]
+        .as_u64()
+        .filter(|id| *id > 0)
+        .ok_or("invalid release asset identity")?;
+    call(
+        g,
+        &[
+            "api",
+            "--method",
+            "DELETE",
+            &format!("repos/{repo}/releases/assets/{asset_id}"),
+        ],
+    )?;
+    Ok(false)
 }
 
 // The same immutable release and partial-upload recovery path preserves both
@@ -792,10 +835,18 @@ fn publish_assets(
         recovery::check_release(g, repo, tag, anchor, existing.as_ref())?;
     }
     let missing = if let Some(saved) = &existing {
-        verify_release(g, repo, saved, record, files, record_name)?
+        let missing = verify_release(g, route, saved, record, files, record_name)?;
+        require(
+            !route.paper() || saved["draft"] == true || missing.is_empty(),
+            "public paper release lacks original evidence assets",
+        )?;
+        missing
     } else {
         vec![]
     };
+    if route.historical && !existing.as_ref().is_some_and(|saved| saved["draft"] == false) {
+        recovery::require_ordinary_publisher_quiescent(g, repo)?;
+    }
     if let Some(saved) = existing.as_ref().filter(|_| missing.is_empty()) {
         return finish_release(
             g,
@@ -836,7 +887,7 @@ fn publish_assets(
                 if route.historical {
                     recovery::check_release(g, repo, tag, anchor, Some(&saved))?;
                 }
-                let missing = verify_release(g, repo, &saved, record, files, record_name)?;
+                let missing = verify_release(g, route, &saved, record, files, record_name)?;
                 (saved, missing)
             }
         };
@@ -1184,7 +1235,7 @@ fn preserve_elaboration(
                 )?;
                 if verify_release(
                     g,
-                    repo,
+                    route,
                     &saved,
                     &original,
                     &[("elaboration.json", &bytes)],
@@ -1485,9 +1536,12 @@ fn preserve_paper(
         let execution = original.execution;
         let complete = saved["draft"] == false
             && saved["assets"].as_array().is_some_and(|assets| {
-                ["record.json", "plan.json", "receipt.json", "kernel.log"]
-                    .iter()
-                    .all(|name| assets.iter().filter(|asset| asset["name"] == *name).count() == 1)
+                evidence
+                    .release_files()
+                    .into_iter()
+                    .map(|(name, _)| name)
+                    .chain(std::iter::once(PROOF_RECORD))
+                    .all(|name| assets.iter().filter(|asset| asset["name"] == name).count() == 1)
             });
         use crate::paper::policy::{Publication, existing_publication};
         match existing_publication(
@@ -1500,7 +1554,7 @@ fn preserve_paper(
             Publication::PublishAttempt => publish_route(g, route, number, pr, &evidence)?,
             Publication::KeepOriginal => {}
             Publication::RecoverOriginal => {
-                let original = read_original_paper(g, route, number, pr, execution)?;
+                let original = read_original_paper(g, route, number, pr, &execution, None)?;
                 publish_route(g, route, number, pr, &original)?;
             }
         }
@@ -1885,7 +1939,8 @@ fn read_original_paper(
     route: Route<'_>,
     number: u64,
     pr: &Value,
-    execution: crate::paper::Execution,
+    execution: &crate::paper::Execution,
+    registration: Option<&recovery::Registration>,
 ) -> Result<Evidence> {
     let repo = route.repo;
     let run_id = execution.run_id;
@@ -1899,7 +1954,11 @@ fn read_original_paper(
         &format!("repos/{repo}/actions/workflows/paper-proof.yml"),
     )?;
     require(
-        trusted_producer(route, &run, &workflow["id"]),
+        trusted_producer(route, &run, &workflow["id"])
+            && run["id"] == run_id
+            && run["run_attempt"] == attempt
+            && run["workflow_id"] == execution.workflow_id
+            && (registration.is_none() || workflow["path"] == crate::paper::PROOF_WORKFLOW),
         "original proof run is not a successful trusted execution",
     )?;
     let artifacts = api(
@@ -1907,12 +1966,27 @@ fn read_original_paper(
         &format!("repos/{repo}/actions/runs/{run_id}/artifacts?per_page=100"),
     )?;
     let name = format!("paper-proof-{number}-{attempt}");
-    let original = list(&artifacts, "artifacts")?
-        .iter()
-        .find(|artifact| {
-            artifact["name"] == name && artifact["digest"] == execution.artifact_digest
-        })
+    let rows = list(&artifacts, "artifacts")?;
+    if registration.is_some() {
+        require(
+            artifacts["total_count"].as_u64() == Some(rows.len() as u64),
+            "incomplete original artifact inventory",
+        )?;
+    }
+    let mut matching = rows.iter().filter(|artifact| {
+        artifact["name"] == name
+            && (registration.is_some() || artifact["digest"] == execution.artifact_digest)
+    });
+    let original = matching
+        .next()
         .ok_or("original proof artifact is unavailable; preserve the existing release identity")?;
+    require(
+        matching.next().is_none() && original["digest"] == execution.artifact_digest,
+        "original proof artifact name or digest conflicts with its registered identity",
+    )?;
+    if let Some(registration) = registration {
+        registration.check_artifact(g, &run, pr, original)?;
+    }
     evidence(g, route, original, &run, number, pr)?.ok_or_else(|| {
         "original proof evidence is unavailable; preserve the existing release identity".into()
     })

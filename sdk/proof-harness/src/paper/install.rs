@@ -110,6 +110,17 @@ pub(crate) fn workflows(revision: &str) -> [(&'static str, String); 2] {
     ]
 }
 
+pub const RECOVERY_WORKFLOW: &str = ".github/workflows/paper-proof-recovery.yml";
+
+/// Render the opt-in owner workflow without replacing either checker-pinned file.
+pub fn recovery_workflow(publisher_revision: &str) -> Result<String> {
+    if !crate::sha(publisher_revision) {
+        return Err("paper recovery requires a full Mathesis publisher commit".into());
+    }
+    Ok(include_str!("../../templates/paper/recovery.yml")
+        .replace("__PUBLISHER_REVISION__", publisher_revision))
+}
+
 /// Opted-in papers share the formal job steps with ordinary paper installations.
 pub(crate) fn gated_workflow(revision: &str) -> String {
     const RUNNER: &str = "    runs-on: ubuntu-24.04\n";

@@ -393,6 +393,62 @@ fn fixture() -> (tempfile::TempDir, String) {
     (root, base)
 }
 
+#[test]
+fn registered_recovery_replays_git_inputs_and_compares_the_landed_proof_project() {
+    let (root, _) = fixture();
+    let repo = root.path();
+    let workflow_source = fs::read_to_string(repo.join(PROOF_WORKFLOW)).unwrap();
+    let reviewed = format!("{workflow_source}\n# Historical fixture revision\n");
+    save(repo, PROOF_WORKFLOW, &reviewed);
+    let base = commit(repo);
+    let solution = "lean/proofs/add-zero/Solution.lean";
+    save(repo, solution, PROOF);
+    let head = commit(repo);
+    let original_event = event(&base, &head);
+    assert!(plan(repo, &original_event, HARNESS).is_err());
+    let workflow = digest(&reviewed);
+    let mut original = plan_inner(
+        repo,
+        &original_event,
+        HARNESS,
+        Planning::RegisteredRecovery {
+            proof_workflow_digest: &workflow,
+        },
+    )
+    .unwrap();
+    select_upstream(&mut original.shards[0], None, fixture_resolve).unwrap();
+    original.shards[0].input_digest = input_digest(&original, &original.shards[0]);
+    let replay = |merge: &str, workflow: &str| {
+        replay_recovery_plan(repo, &original_event, HARNESS, workflow, merge, &original)
+    };
+
+    git(repo, &["checkout", "--detach", &base]);
+    save(repo, "unrelated.md", "A change already on the destination branch.\n");
+    commit(repo);
+    git(repo, &["cherry-pick", &head]);
+    let merge = git(repo, &["rev-parse", "HEAD"]);
+    replay(&merge, &workflow).unwrap();
+    assert!(
+        replay(&merge, &"a".repeat(64))
+            .unwrap_err()
+            .contains("registered digest")
+    );
+
+    save(repo, "lean/proofs/add-zero/Modules/New.lean", "-- unchecked helper\n");
+    assert!(
+        replay(&commit(repo), &workflow)
+            .unwrap_err()
+            .contains("landed proof project differs")
+    );
+    git(repo, &["checkout", "--detach", &merge]);
+    save(repo, &target_path("add-zero"), &format!("{ADD_ZERO}\n"));
+    assert!(
+        replay(&commit(repo), &workflow)
+            .unwrap_err()
+            .contains("landed protected inputs differ")
+    );
+}
+
 fn source_packet(
     repo: &Path,
     id: &str,
