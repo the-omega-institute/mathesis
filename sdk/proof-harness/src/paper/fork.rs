@@ -1,7 +1,8 @@
 //! Read-only feedback for a fork commit, before a contribution PR exists.
 use super::{
-    Environment, Planning, Request, Result, Tree, UpstreamMode, check_workspace_files, file_digests,
-    install, proof_foundation, read_registry, select_upstream, submission_shard, upstream,
+    Environment, Planning, Request, Result, Tree, UpstreamMode, check_workspace_files,
+    file_digests, install, proof_foundation, read_registry, select_upstream, submission_shard,
+    upstream,
 };
 use mathesis_verifier::Checker;
 use serde::{Deserialize, Serialize};
