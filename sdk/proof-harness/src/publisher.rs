@@ -1940,7 +1940,7 @@ fn read_original_paper(
     number: u64,
     pr: &Value,
     execution: &crate::paper::Execution,
-    registration: Option<&recovery::Registration>,
+    registration: Option<&recovery::Registration<'_>>,
 ) -> Result<Evidence> {
     let repo = route.repo;
     let run_id = execution.run_id;

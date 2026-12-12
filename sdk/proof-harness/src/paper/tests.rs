@@ -11,6 +11,7 @@ const ADD_ZERO: &str = include_str!("../../tests/fixtures/paper/add-zero.lean");
 const ZERO_EQUALS_ONE: &str = include_str!("../../tests/fixtures/paper/zero-equals-one.lean");
 const PROOF: &str = include_str!("../../tests/fixtures/paper/proof.lean");
 const DISPROOF: &str = include_str!("../../tests/fixtures/paper/disproof.lean");
+pub(crate) const FIXTURE_KERNEL_REPORT: &str = "fixture kernel report";
 
 // Supply the immutable GitHub result at the resolution boundary.
 fn fixture_resolve(
@@ -393,9 +394,16 @@ fn fixture() -> (tempfile::TempDir, String) {
     (root, base)
 }
 
-#[test]
-fn registered_recovery_replays_git_inputs_and_compares_the_landed_proof_project() {
-    let (root, _) = fixture();
+pub(crate) struct RecoveryFixture {
+    pub(crate) root: tempfile::TempDir,
+    pub(crate) admission: String,
+    pub(crate) original: Plan,
+    pub(crate) workflow_digest: String,
+    pub(crate) merge: String,
+}
+
+pub(crate) fn recovery_fixture() -> RecoveryFixture {
+    let (root, admission) = fixture();
     let repo = root.path();
     let workflow_source = fs::read_to_string(repo.join(PROOF_WORKFLOW)).unwrap();
     let reviewed = format!("{workflow_source}\n# Historical fixture revision\n");
@@ -405,29 +413,48 @@ fn registered_recovery_replays_git_inputs_and_compares_the_landed_proof_project(
     save(repo, solution, PROOF);
     let head = commit(repo);
     let original_event = event(&base, &head);
-    assert!(plan(repo, &original_event, HARNESS).is_err());
-    let workflow = digest(&reviewed);
+    let workflow_digest = digest(&reviewed);
     let mut original = plan_inner(
         repo,
         &original_event,
         HARNESS,
         Planning::RegisteredRecovery {
-            proof_workflow_digest: &workflow,
+            proof_workflow_digest: &workflow_digest,
         },
     )
     .unwrap();
     select_upstream(&mut original.shards[0], None, fixture_resolve).unwrap();
     original.shards[0].input_digest = input_digest(&original, &original.shards[0]);
-    let replay = |merge: &str, workflow: &str| {
-        replay_recovery_plan(repo, &original_event, HARNESS, workflow, merge, &original)
-    };
-
     git(repo, &["checkout", "--detach", &base]);
     save(repo, "unrelated.md", "A change already on the destination branch.\n");
     commit(repo);
     git(repo, &["cherry-pick", &head]);
     let merge = git(repo, &["rev-parse", "HEAD"]);
-    replay(&merge, &workflow).unwrap();
+    RecoveryFixture {
+        root,
+        admission,
+        original,
+        workflow_digest,
+        merge,
+    }
+}
+
+#[test]
+fn registered_recovery_replays_git_inputs_and_compares_the_landed_proof_project() {
+    let RecoveryFixture {
+        root,
+        original,
+        workflow_digest,
+        merge,
+        ..
+    } = recovery_fixture();
+    let repo = root.path();
+    let original_event = event(&original.identity.base, &original.identity.head);
+    assert!(plan(repo, &original_event, HARNESS).is_err());
+    let replay = |merge: &str, workflow: &str| {
+        replay_recovery_plan(repo, &original_event, HARNESS, workflow, merge, &original)
+    };
+    replay(&merge, &workflow_digest).unwrap();
     assert!(
         replay(&merge, &"a".repeat(64))
             .unwrap_err()
@@ -436,14 +463,14 @@ fn registered_recovery_replays_git_inputs_and_compares_the_landed_proof_project(
 
     save(repo, "lean/proofs/add-zero/Modules/New.lean", "-- unchecked helper\n");
     assert!(
-        replay(&commit(repo), &workflow)
+        replay(&commit(repo), &workflow_digest)
             .unwrap_err()
             .contains("landed proof project differs")
     );
     git(repo, &["checkout", "--detach", &merge]);
     save(repo, &target_path("add-zero"), &format!("{ADD_ZERO}\n"));
     assert!(
-        replay(&commit(repo), &workflow)
+        replay(&commit(repo), &workflow_digest)
             .unwrap_err()
             .contains("landed protected inputs differ")
     );
@@ -609,7 +636,7 @@ fn a_preserved_solution_allows_reading_maintenance_but_keeps_its_exact_statement
     assert!(plan(repo, &event(&maintenance, &changed), HARNESS).is_err());
 }
 
-fn result(plan: &Plan, verdict: Verdict) -> ContributionReceipt {
+pub(crate) fn result(plan: &Plan, verdict: Verdict) -> ContributionReceipt {
     let shard = &plan.shards[0];
     let target_digest = shard.target.target_digest.clone();
     let solution_digest =
@@ -645,7 +672,7 @@ fn result(plan: &Plan, verdict: Verdict) -> ContributionReceipt {
             solution_digest,
             toolchain,
             permitted_axioms: STANDARD_AXIOMS.map(str::to_owned).to_vec(),
-            report_digest: digest("fixture kernel report"),
+            report_digest: digest(FIXTURE_KERNEL_REPORT),
             report: String::new(),
         }),
     }

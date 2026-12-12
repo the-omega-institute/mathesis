@@ -1555,4 +1555,4 @@ theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

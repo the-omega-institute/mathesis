@@ -11,8 +11,8 @@ use std::path::Path;
 const PROOF_STEP: &str = "Check the exact proof in the offline sandbox";
 const UPLOAD_STEP: &str = "Preserve actual inputs and receipts";
 
-pub(super) struct Registration {
-    repo: &'static str,
+pub(super) struct Registration<'a> {
+    repo: &'a str,
     repo_id: u64,
     number: u64,
     pr_id: u64,
@@ -22,18 +22,18 @@ pub(super) struct Registration {
     workflow: u64,
     suite: u64,
     job: u64,
-    base: &'static str,
-    head: &'static str,
-    merge: &'static str,
-    checker: &'static str,
-    workflow_digest: &'static str,
+    base: &'a str,
+    head: &'a str,
+    merge: &'a str,
+    checker: &'a str,
+    workflow_digest: &'a str,
     artifact: u64,
-    zip_digest: &'static str,
+    zip_digest: &'a str,
 }
 
 // Reviewed PR, exact attempt, original protected Git inputs and provider ZIP.
 // GitHub's exact-attempt response for these runs has an empty PR association.
-const REGISTERED: [Registration; 2] = [
+const REGISTERED: [Registration<'static>; 2] = [
     Registration {
         repo: "lean4human/L4H-20261209-181838-768B-ZhangQubitIncompatibilityProbability",
         repo_id: 1490286082,
@@ -130,7 +130,7 @@ pub fn run_paper_recovery(
     })
 }
 
-fn recover(g: &mut impl Github, git_repo: &Path, pin: &Registration) -> Result<()> {
+fn recover(g: &mut impl Github, git_repo: &Path, pin: &Registration<'_>) -> Result<()> {
     let repo = pin.repo;
     let repository = api(g, &format!("repos/{repo}"))?;
     require(
@@ -234,7 +234,7 @@ pub(super) fn require_ordinary_publisher_quiescent(g: &mut impl Github, repo: &s
     Ok(())
 }
 
-impl Registration {
+impl Registration<'_> {
     pub(super) fn check_artifact(
         &self,
         g: &mut impl Github,
@@ -376,49 +376,440 @@ pub(super) fn check_release(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::paper::tests::{FIXTURE_KERNEL_REPORT, RecoveryFixture, recovery_fixture, result};
+    use mathesis_verifier::Verdict;
+    use std::{
+        collections::{BTreeMap, BTreeSet},
+        fs,
+        io::{Cursor, Write},
+    };
 
-    struct OrdinaryPublisher {
-        state: &'static str,
-        active: bool,
+    const RELEASE_ID: u64 = 11;
+    const ORDINARY_WORKFLOW: &str = "actions/workflows/paper-publish.yml";
+
+    // Persist the provider state between independent recovery calls. A missing
+    // asset body represents GitHub's zero-byte upload starter.
+    struct RecoveryProvider {
+        root: String,
+        reads: BTreeMap<String, Vec<u8>>,
+        tag: String,
+        tag_anchor: Option<String>,
+        release: Option<Value>,
+        assets: BTreeMap<u64, (String, Option<Vec<u8>>)>,
+        downloaded_assets: BTreeSet<u64>,
+        next_asset_id: u64,
+        interrupt_plan_upload: bool,
+        ordinary_state: &'static str,
+        ordinary_run_active: bool,
+        writes: Vec<(String, String)>,
     }
 
-    impl Github for OrdinaryPublisher {
+    impl RecoveryProvider {
+        fn new(fixture: &RecoveryFixture, pin: &Registration<'_>, zip: Vec<u8>) -> Self {
+            let Registration {
+                repo,
+                repo_id,
+                number,
+                pr_id,
+                contributor_id,
+                run,
+                attempt,
+                workflow,
+                suite,
+                job,
+                base,
+                head,
+                merge,
+                artifact,
+                zip_digest,
+                ..
+            } = *pin;
+            let repository = json!({"id":repo_id,"full_name":repo,"default_branch":"main"});
+            let run_path = format!("actions/runs/{run}");
+            let attempt_path = format!("{run_path}/attempts/{attempt}");
+            let admission = &fixture.admission;
+            let owner = json!({"id":87,"login":"fixture-maintainer","type":"User"});
+            let mut reads = [
+                (String::new(), repository.clone()),
+                ("branches/main".into(), json!({"protected":true,"commit":{"sha":merge}})),
+                (format!("pulls/{number}"), json!({
+                    "number":number,"id":pr_id,"state":"closed","draft":false,"merged":true,
+                    "merged_at":"2026-12-12T16:58:04Z","merge_commit_sha":merge,
+                    "user":{"id":contributor_id,"login":"renamed-contributor"},
+                    "head":{"repo":repository,"ref":"proof","sha":head},
+                    "base":{"repo":repository,"ref":"main","sha":merge}
+                })),
+                (format!("compare/{base}...{merge}?per_page=1"),
+                 json!({"base_commit":{"sha":base},"merge_base_commit":{"sha":base}})),
+                (attempt_path.clone(), json!({
+                    "id":run,"run_attempt":attempt,"workflow_id":workflow,"path":paper::PROOF_WORKFLOW,
+                    "event":"pull_request_target","status":"completed","conclusion":"success",
+                    "html_url":format!("https://github.com/{repo}/actions/runs/{run}"),
+                    "head_sha":head,"head_branch":"proof","check_suite_id":suite,"pull_requests":[],
+                    "repository":repository,"head_repository":repository
+                })),
+                ("actions/workflows/paper-proof.yml".into(),
+                 json!({"id":workflow,"path":paper::PROOF_WORKFLOW})),
+                (format!("{run_path}/artifacts?per_page=100"), json!({"total_count":1,"artifacts":[{
+                    "name":format!("paper-proof-{number}-{attempt}"),"id":artifact,"expired":false,
+                    "digest":zip_digest,"size_in_bytes":zip.len(),"created_at":"2026-12-12T16:57:47Z",
+                    "workflow_run":{"id":run,"repository_id":repo_id,"head_repository_id":repo_id,
+                                    "head_sha":head,"head_branch":"proof"}
+                }]})),
+                (format!("{attempt_path}/jobs?per_page=100"), json!({"total_count":1,"jobs":[{
+                    "name":"Paper contribution checks","id":job,"run_id":run,"run_attempt":attempt,
+                    "head_sha":head,"status":"completed","conclusion":"success","steps":[
+                        {"name":PROOF_STEP,"number":16,"status":"completed","conclusion":"success"},
+                        {"name":UPLOAD_STEP,"number":18,"status":"completed","conclusion":"success",
+                         "started_at":"2026-12-12T16:57:46Z","completed_at":"2026-12-12T16:57:48Z"}
+                    ]
+                }]})),
+                (format!("check-runs/{job}"),
+                 json!({"id":job,"head_sha":head,"check_suite":{"id":suite},"app":{"id":15368}})),
+                ("pulls/3".into(), json!({
+                    "number":3,"merged":true,"merged_by":owner,"merge_commit_sha":admission,
+                    "base":{"repo":repository,"ref":"main"},"head":{"sha":admission}
+                })),
+                ("collaborators/fixture-maintainer/permission".into(),
+                 json!({"user":owner,"permission":"maintain"})),
+                (format!("compare/{admission}...{base}"), json!({"merge_base_commit":{"sha":admission}})),
+            ]
+            .into_iter()
+            .map(|(path, row)| (path, serde_json::to_vec(&row).unwrap()))
+            .collect::<BTreeMap<_, _>>();
+            let (proposal, audit) = paper::source_review::paths("add-zero");
+            reads.insert(
+                "pulls/3/files?per_page=100&page=1".into(),
+                serde_json::to_vec(&json!([
+                    {"filename":proposal,"status":"added"},
+                    {"filename":audit,"status":"added"}
+                ]))
+                .unwrap(),
+            );
+            for path in [paper::REGISTRY, &proposal, &audit] {
+                let blob = format!("{admission}:{path}");
+                let raw = crate::git(fixture.root.path(), &["cat-file", "blob", &blob], 64 * 1024)
+                    .unwrap();
+                reads.insert(format!("contents/{path}?ref={admission}"), raw);
+            }
+            reads.insert(format!("actions/artifacts/{artifact}/zip"), zip);
+            Self {
+                root: format!("repos/{repo}"),
+                reads,
+                tag: format!("paper-proof-pr-{number}-{head}"),
+                tag_anchor: None,
+                release: None,
+                assets: BTreeMap::new(),
+                downloaded_assets: BTreeSet::new(),
+                next_asset_id: 1,
+                interrupt_plan_upload: true,
+                ordinary_state: "active",
+                ordinary_run_active: false,
+                writes: vec![],
+            }
+        }
+
+        fn release_data(&self) -> Option<Value> {
+            self.release.clone().map(|mut release| {
+                release["assets"] = json!(
+                    self.assets
+                        .iter()
+                        .map(|(id, (name, bytes))| {
+                            let (state, size) = bytes
+                                .as_ref()
+                                .map_or(("starter", 0), |bytes| ("uploaded", bytes.len()));
+                            json!({"id":id,"name":name,"state":state,"size":size})
+                        })
+                        .collect::<Vec<_>>()
+                );
+                release
+            })
+        }
+
+        fn write_release(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
+            let (method, path) = (args[2].as_str(), args[3].as_str());
+            self.writes.push((method.into(), path.into()));
+            match method {
+                "POST" if path == format!("{}/releases", self.root) => {
+                    assert!(self.release.is_none(), "duplicate draft creation");
+                    let field = |prefix: &str| {
+                        args.iter()
+                            .find_map(|arg| arg.strip_prefix(prefix))
+                            .unwrap()
+                    };
+                    assert!(args.iter().any(|arg| arg == "draft=true"));
+                    self.release = Some(json!({
+                        "id":RELEASE_ID,"draft":true,"tag_name":field("tag_name="),
+                        "target_commitish":field("target_commitish="),
+                        "body":fs::read_to_string(field("body=@")).unwrap(),
+                        "author":{"login":"github-actions[bot]"},"html_url":"https://github.com/fixture"
+                    }));
+                    Ok(self
+                        .release_data()
+                        .map(|release| serde_json::to_vec(&release).unwrap()))
+                }
+                "POST" => {
+                    let prefix = format!(
+                        "https://uploads.github.com/{}/releases/{RELEASE_ID}/assets?name=",
+                        self.root
+                    );
+                    let name = path
+                        .strip_prefix(&prefix)
+                        .expect("upload to the original draft");
+                    assert_eq!(self.release.as_ref().unwrap()["draft"], true);
+                    assert!(self.assets.values().all(|(existing, _)| existing != name));
+                    assert_eq!(args[6], "--input");
+                    let id = self.next_asset_id;
+                    self.next_asset_id += 1;
+                    if self.interrupt_plan_upload && name == "plan.json" {
+                        self.interrupt_plan_upload = false;
+                        self.assets.insert(id, (name.into(), None));
+                        return Err("upload outcome uncertain".into());
+                    }
+                    self.assets
+                        .insert(id, (name.into(), Some(fs::read(&args[7]).unwrap())));
+                    Ok(Some(vec![]))
+                }
+                "DELETE" => {
+                    let id = path
+                        .strip_prefix(&format!("{}/releases/assets/", self.root))
+                        .unwrap()
+                        .parse::<u64>()
+                        .unwrap();
+                    assert!(self.assets.remove(&id).unwrap().1.is_none());
+                    Ok(Some(vec![]))
+                }
+                "PATCH" => {
+                    assert_eq!(path, format!("{}/releases/{RELEASE_ID}", self.root));
+                    assert!(args.iter().any(|arg| arg == "draft=false"));
+                    assert_eq!(self.assets.len(), 4);
+                    assert!(
+                        self.assets
+                            .keys()
+                            .all(|id| self.downloaded_assets.contains(id))
+                    );
+                    let draft = self.release.as_mut().unwrap();
+                    assert_eq!(draft["draft"], true);
+                    draft["draft"] = json!(false);
+                    self.tag_anchor = Some(draft["target_commitish"].as_str().unwrap().into());
+                    Ok(Some(vec![]))
+                }
+                _ => panic!("unexpected recovery write: {args:?}"),
+            }
+        }
+
+        fn reject_without_writes(
+            &mut self,
+            fixture: &RecoveryFixture,
+            pin: &Registration<'_>,
+            reason: &str,
+        ) {
+            let previous = self.writes.len();
+            let error = recover(self, fixture.root.path(), pin).unwrap_err();
+            assert!(error.contains(reason), "{error}");
+            assert_eq!(self.writes.len(), previous);
+        }
+    }
+
+    impl Github for RecoveryProvider {
         fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
             assert_eq!(args[0], "api");
-            let path = "repos/fixture/paper/actions/workflows/paper-publish.yml";
-            let response = if args[1] == path {
-                json!({"path":paper::PUBLISH_WORKFLOW,"state":self.state})
-            } else {
-                let runs = args[1].strip_prefix(path).unwrap();
-                if self.active && runs == "/runs?status=in_progress&per_page=1" {
-                    json!({"total_count":1,"workflow_runs":[{"id":1}]})
+            if args[1] == "--method" {
+                return self.write_release(args);
+            }
+            let path = args[1].strip_prefix(&self.root).unwrap();
+            let path = path.strip_prefix('/').unwrap_or(path);
+            let response = if path == format!("releases/{RELEASE_ID}") {
+                self.release_data()
+            } else if let Some(tag) = path.strip_prefix("releases/tags/") {
+                assert_eq!(tag, self.tag);
+                self.release_data()
+                    .filter(|release| release["draft"] == false)
+            } else if path == "releases?per_page=100&page=1" {
+                Some(Value::Array(self.release_data().into_iter().collect()))
+            } else if let Some(tag) = path.strip_prefix("git/ref/tags/") {
+                assert_eq!(tag, self.tag);
+                self.tag_anchor.as_ref().map(|anchor| {
+                    json!({
+                        "ref":format!("refs/tags/{tag}"), "object":{"type":"commit","sha":anchor}
+                    })
+                })
+            } else if let Some(id) = path.strip_prefix("releases/assets/") {
+                let id = id.parse::<u64>().unwrap();
+                self.downloaded_assets.insert(id);
+                return Ok(self.assets.get(&id).map(|(_, bytes)| {
+                    bytes
+                        .as_ref()
+                        .expect("starter must not be downloaded")
+                        .clone()
+                }));
+            } else if path == ORDINARY_WORKFLOW {
+                Some(json!({"path":paper::PUBLISH_WORKFLOW,"state":self.ordinary_state}))
+            } else if let Some(query) =
+                path.strip_prefix("actions/workflows/paper-publish.yml/runs?")
+            {
+                let runs = if self.ordinary_run_active && query == "status=in_progress&per_page=1" {
+                    vec![json!({"id":1})]
                 } else {
-                    json!({"total_count":0,"workflow_runs":[]})
-                }
+                    vec![]
+                };
+                Some(json!({"total_count":runs.len(),"workflow_runs":runs}))
+            } else {
+                let bytes = self
+                    .reads
+                    .get(path)
+                    .unwrap_or_else(|| panic!("unexpected read: {args:?}"));
+                return Ok(Some(bytes.clone()));
             };
-            Ok(Some(serde_json::to_vec(&response).unwrap()))
+            Ok(response.map(|value| serde_json::to_vec(&value).unwrap()))
         }
     }
 
     #[test]
-    fn historical_writes_require_disabled_and_drained_ordinary_publisher() {
-        let mut provider = OrdinaryPublisher {
-            state: "active",
-            active: false,
+    fn historical_recovery_resumes_the_original_draft_and_replays_read_only() {
+        let fixture = recovery_fixture();
+        let identity = &fixture.original.identity;
+        let plan = serde_json::to_vec_pretty(&fixture.original).unwrap();
+        let mut receipt = result(&fixture.original, Verdict::Proved);
+        receipt.receipt.checked_at = "2026-12-12T16:57:45Z".parse().unwrap();
+        let receipt = serde_json::to_vec_pretty(&receipt).unwrap();
+        let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
+        for (name, bytes) in [
+            ("plan.json", plan.as_slice()),
+            ("proof-output/receipt.json", receipt.as_slice()),
+            ("proof-output/kernel.log", FIXTURE_KERNEL_REPORT.as_bytes()),
+        ] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(bytes).unwrap();
+        }
+        let zip = zip.finish().unwrap().into_inner();
+        let digest = format!("sha256:{}", super::super::hash(&zip));
+        // This registration selects only the immutable synthetic archive.
+        let pin = Registration {
+            repo: &identity.repository,
+            repo_id: 123,
+            number: identity.pull_request,
+            pr_id: 70,
+            contributor_id: identity.contributor_id,
+            run: 8,
+            attempt: 2,
+            workflow: 9,
+            suite: 80,
+            job: 81,
+            base: &identity.base,
+            head: &identity.head,
+            merge: &fixture.merge,
+            checker: &identity.harness_revision,
+            workflow_digest: &fixture.workflow_digest,
+            artifact: 10,
+            zip_digest: &digest,
         };
+        let mut provider = RecoveryProvider::new(&fixture, &pin, zip);
+        provider.reject_without_writes(&fixture, &pin, "disable the ordinary paper publisher");
+
+        provider.ordinary_state = "disabled_manually";
+        let run = |provider: &mut RecoveryProvider| recover(provider, fixture.root.path(), &pin);
         assert!(
-            require_ordinary_publisher_quiescent(&mut provider, "fixture/paper")
+            run(&mut provider)
                 .unwrap_err()
-                .contains("disable the ordinary paper publisher")
+                .contains("upload outcome uncertain")
         );
-        provider.state = "disabled_manually";
-        provider.active = true;
-        assert!(
-            require_ordinary_publisher_quiescent(&mut provider, "fixture/paper")
-                .unwrap_err()
-                .contains("still has active executions")
+        let draft = provider.release.clone().unwrap();
+        assert_eq!(draft["id"], RELEASE_ID);
+        assert_eq!(draft["draft"], true);
+        assert_eq!(
+            draft["tag_name"],
+            format!("paper-proof-pr-7-{}", identity.head)
         );
-        provider.active = false;
-        require_ordinary_publisher_quiescent(&mut provider, "fixture/paper").unwrap();
+        assert_eq!(draft["target_commitish"], identity.base);
+        assert_ne!(draft["target_commitish"], fixture.merge);
+        assert_eq!(provider.assets.len(), 2);
+        assert_eq!(
+            provider.assets[&1],
+            ("receipt.json".to_owned(), Some(receipt.clone()))
+        );
+        assert_eq!(provider.assets[&2], ("plan.json".to_owned(), None));
+
+        provider.ordinary_run_active = true;
+        provider.reject_without_writes(&fixture, &pin, "still has active executions");
+        provider.ordinary_run_active = false;
+        provider.tag_anchor = Some(identity.head.clone());
+        provider.reject_without_writes(
+            &fixture,
+            &pin,
+            "tag differs from its original protected base",
+        );
+        provider.tag_anchor = None;
+
+        let writes_before_resume = provider.writes.len();
+        provider.downloaded_assets.clear();
+        run(&mut provider).unwrap();
+        let root = &provider.root;
+        let upload = |name| {
+            format!("https://uploads.github.com/{root}/releases/{RELEASE_ID}/assets?name={name}")
+        };
+        assert_eq!(
+            &provider.writes[writes_before_resume..],
+            [
+                ("DELETE".to_owned(), format!("{root}/releases/assets/2")),
+                ("POST".to_owned(), upload("plan.json")),
+                ("POST".to_owned(), upload("kernel.log")),
+                ("POST".to_owned(), upload("record.json")),
+                ("PATCH".to_owned(), format!("{root}/releases/{RELEASE_ID}")),
+            ]
+        );
+        let published = provider.release.clone().unwrap();
+        let mut expected = draft;
+        expected["draft"] = json!(false);
+        assert_eq!(published, expected);
+        assert_eq!(provider.tag_anchor.as_deref(), Some(identity.base.as_str()));
+        assert_eq!(provider.assets.len(), 4);
+        assert_eq!(
+            provider.assets[&1],
+            ("receipt.json".to_owned(), Some(receipt.clone()))
+        );
+        let assets: BTreeMap<_, _> = provider
+            .assets
+            .values()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_deref().unwrap()))
+            .collect();
+        assert_eq!(assets["plan.json"], plan.as_slice());
+        assert_eq!(assets["kernel.log"], FIXTURE_KERNEL_REPORT.as_bytes());
+        let record_bytes = published["body"].as_str().unwrap().as_bytes();
+        assert_eq!(assets["record.json"], record_bytes);
+        let record: Value = serde_json::from_slice(record_bytes).unwrap();
+        assert_eq!(record["schema"], paper::RECORD_SCHEMA);
+        assert_eq!(record["outcome"], "proved");
+        assert_eq!(
+            record["contribution"],
+            serde_json::from_slice::<Value>(&receipt).unwrap()
+        );
+        assert_eq!(
+            record["execution"],
+            json!({
+                "run_id":8,"run_attempt":2,"workflow_id":9,"artifact_digest":digest,
+                "run_url":format!("https://github.com/{}/actions/runs/8", identity.repository)
+            })
+        );
+
+        provider.ordinary_state = "active";
+        let published_writes = provider.writes.len();
+        provider.downloaded_assets.clear();
+        run(&mut provider).unwrap();
+        assert_eq!(provider.writes.len(), published_writes);
+        assert_eq!(provider.downloaded_assets.len(), 4);
+        let mut wrong_record = record;
+        wrong_record["execution"]["artifact_digest"] = json!("sha256:other");
+        provider.release.as_mut().unwrap()["body"] = json!(wrong_record.to_string());
+        provider.reject_without_writes(&fixture, &pin, "existing proof record differs");
+        provider.release = Some(published);
+        let (_, kernel) = provider
+            .assets
+            .values_mut()
+            .find(|(name, _)| name == "kernel.log")
+            .unwrap();
+        kernel.as_mut().unwrap().push(b'\n');
+        provider.reject_without_writes(&fixture, &pin, "original release evidence bytes differ");
     }
 }
