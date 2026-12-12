@@ -793,6 +793,47 @@ fn disproof_and_written_source_conflict_are_distinct() {
 }
 
 #[test]
+fn named_answer_receipts_bind_the_mode_target_and_full_solution() {
+    let (root, base) = fixture();
+    let repo = root.path();
+    save(repo, "lean/proofs/zero-equals-one/Solution.lean", DISPROOF);
+    let mut plan = plan(repo, &event(&base, &commit(repo)), HARNESS).unwrap();
+    let shard = &mut plan.shards[0];
+    shard.verification.target = concat!(
+        "import Mathlib.Data.Nat.Basic\n",
+        "-- mathesis-named-answer-v1:\n",
+        "def wishpool_answer_type : Type := Nat\n",
+        "def wishpool_answer_spec : wishpool_answer_type → Prop := fun n => n = 0\n",
+    )
+    .into();
+    shard.verification.target_digest = digest(&shard.verification.target);
+    shard.target.target_digest = shard.verification.target_digest.clone();
+    shard.target.review.as_mut().unwrap().target_digest = shard.target.target_digest.clone();
+    shard.target.kind = Kind::OpenQuestion;
+    shard.target.request_alias = None;
+    shard.verification.solution = concat!(
+        "import Target\n",
+        "def wishpool_answer : wishpool_answer_type := 0\n",
+        "theorem wishpool_solution : wishpool_answer_spec wishpool_answer := rfl\n",
+    )
+    .into();
+    plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
+
+    let mut receipt = result(&plan, Verdict::Proved);
+    assert!(aggregate(&plan, &receipt).is_err());
+    receipt.comparison.as_mut().unwrap().backend = "lean-lake-comparator.named-answer.v1".into();
+    assert_eq!(aggregate(&plan, &receipt).unwrap(), Outcome::Proved);
+
+    plan.shards[0]
+        .verification
+        .modules
+        .insert("Extra".into(), "def extra : Nat := 0\n".into());
+    plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
+    receipt.input_digest = plan.shards[0].input_digest.clone();
+    assert!(aggregate(&plan, &receipt).is_err());
+}
+
+#[test]
 fn optional_profile_binds_proof_helpers_and_excludes_library_targets() {
     let profile = install::profile(install::Profile::Trureturing).unwrap();
     let library_fixture: Value = json(include_str!(

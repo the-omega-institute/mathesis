@@ -1,6 +1,7 @@
 //! Native Lean Comparator: source compilation stays inside its sandbox;
 //! exported proof terms are compared and replayed by Lean and NanoDa.
 use crate::{Result, Shard};
+use mathesis_verifier::named_answer::{CHECKED_THEOREM, CHECKED_TYPE, NamedAnswer};
 use mathesis_verifier::{Environment, Request, Verdict, digest, solution_digest};
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeSet, path::Path, process::Stdio, time::Duration};
@@ -80,14 +81,16 @@ impl Output {
         self.phase = match line {
             "Resolving dependencies" => Some("dependency resolution"),
             "Building Challenge" => Some("challenge build"),
-            "Building Solution" => Some("solution build"),
+            "Building Solution" | "Building Check" => Some("solution build"),
             "Running nanoda kernel on solution" => Some("NanoDa"),
             "Running Lean default kernel on solution" => Some("Lean kernel"),
             _ if line.starts_with("Exporting #[") && line.ends_with(" from Challenge") => {
                 Some("challenge export")
             }
             // Declaration comparison follows the solution export without a marker of its own.
-            _ if line.starts_with("Exporting #[") && line.ends_with(" from Solution") => {
+            _ if line.starts_with("Exporting #[")
+                && (line.ends_with(" from Solution") || line.ends_with(" from Check")) =>
+            {
                 Some("solution export or declaration comparison")
             }
             _ => self.phase,
@@ -183,13 +186,26 @@ pub struct KernelCheck {
     #[serde(skip)]
     pub report: String,
 }
+
+fn backend(named_answer: bool) -> &'static str {
+    if named_answer {
+        "lean-lake-comparator.named-answer.v1"
+    } else {
+        "lean-lake-comparator.v1"
+    }
+}
+
 impl KernelCheck {
     pub fn matches(&self, shard: &Shard) -> bool {
-        self.matches_project(&shard.verification, &shard.environment)
+        mathesis_verifier::validate_target(&shard.verification.target).is_ok()
+            && self.matches_project(&shard.verification, &shard.environment)
     }
 
     pub(crate) fn matches_project(&self, request: &Request, environment: &Environment) -> bool {
-        self.backend == "lean-lake-comparator.v1"
+        let Ok(named_answer) = NamedAnswer::from_target(&request.target) else {
+            return false;
+        };
+        self.backend == backend(named_answer.is_some())
             && self.sandboxed
             && self.lean_kernel
             && self.nanoda
@@ -203,6 +219,7 @@ impl KernelCheck {
 }
 
 pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<KernelCheck> {
+    mathesis_verifier::validate_target(&shard.verification.target)?;
     check_project(
         &shard.verification,
         &shard.environment,
@@ -224,7 +241,7 @@ pub(crate) async fn check_project(
     if !cfg!(target_os = "linux") {
         return Err("public proof verification requires the Linux Comparator sandbox; local target elaboration remains available".into());
     }
-    mathesis_verifier::validate_target(&request.target)?;
+    let named_answer = NamedAnswer::from_target(&request.target)?;
     let verdict = if environment.libraries.is_empty() {
         mathesis_verifier::preflight_project(&request.solution, &request.modules)?
     } else {
@@ -260,6 +277,9 @@ pub(crate) async fn check_project(
     if digest(&request.target) != request.target_digest {
         return Err("target digest mismatch".into());
     }
+    if named_answer.is_some() && verdict != Verdict::Proved {
+        return Err("a named answer requires a correctness theorem".into());
+    }
     let home = std::env::var_os("HOME").ok_or("missing pinned Lean installation")?;
     let sysroot = std::path::PathBuf::from(home)
         .join(".elan/toolchains")
@@ -291,6 +311,9 @@ pub(crate) async fn check_project(
     let mut lakefile =
         std::fs::read_to_string(project.join("lakefile.toml")).map_err(|e| e.to_string())?;
     let mut roots = BTreeSet::from(["Target", "Challenge", "Solution"]);
+    if named_answer.is_some() {
+        roots.insert("Check");
+    }
     for module in request.modules.keys() {
         roots.insert(module.split('.').next().ok_or("invalid helper root")?);
     }
@@ -305,20 +328,31 @@ pub(crate) async fn check_project(
         std::fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
         std::fs::write(path, source).map_err(|e| e.to_string())?;
     }
-    let (name, ty) = if verdict == Verdict::Proved {
-        ("wishpool_solution", "wishpool_target_prop")
+    let (name, ty, solution_module, target_guard) = if let Some(named) = &named_answer {
+        std::fs::write(project.join("Check.lean"), named.solution_check())
+            .map_err(|e| e.to_string())?;
+        (CHECKED_THEOREM, CHECKED_TYPE, "Check", named.target_guard())
+    } else if verdict == Verdict::Proved {
+        (
+            "wishpool_solution",
+            "wishpool_target_prop",
+            "Solution",
+            crate::TARGET_TYPE_GUARD.to_owned(),
+        )
     } else {
-        ("wishpool_disproof", "¬ wishpool_target_prop")
+        (
+            "wishpool_disproof",
+            "¬ wishpool_target_prop",
+            "Solution",
+            crate::TARGET_TYPE_GUARD.to_owned(),
+        )
     };
     std::fs::write(
         project.join("Challenge.lean"),
-        format!(
-            "import Lean\nimport Target\n{}\ntheorem {name} : {ty} := by sorry\n",
-            crate::TARGET_TYPE_GUARD
-        ),
+        format!("import Lean\nimport Target\n{target_guard}\ntheorem {name} : {ty} := by sorry\n"),
     )
     .map_err(|e| e.to_string())?;
-    let configuration = serde_json::json!({"challenge_module":"Challenge","solution_module":"Solution",
+    let configuration = serde_json::json!({"challenge_module":"Challenge","solution_module":solution_module,
         "theorem_names":[name],"permitted_axioms":mathesis_verifier::STANDARD_AXIOMS,
         "enable_nanoda":false,"external_kernels":{"nanoda":[bin.join("nanoda_bin")]}});
     std::fs::write(
@@ -426,7 +460,7 @@ Comparator timing {timing}"
     }
     stdout.finish_timing("accepted");
     Ok(KernelCheck {
-        backend: "lean-lake-comparator.v1".into(),
+        backend: backend(named_answer.is_some()).into(),
         sandboxed: true,
         lean_kernel: true,
         nanoda: true,
@@ -522,14 +556,16 @@ mod timing {
             match line {
                 b"Resolving dependencies" => Some(Self::Resolve),
                 b"Building Challenge" => Some(Self::BuildChallenge),
-                b"Building Solution" => Some(Self::BuildSolution),
+                b"Building Solution" | b"Building Check" => Some(Self::BuildSolution),
                 b"Running nanoda kernel on solution" => Some(Self::Nanoda),
                 b"Running Lean default kernel on solution" => Some(Self::LeanKernel),
                 b"Your solution is okay!" => Some(Self::Complete),
                 line if line.starts_with(b"Exporting #[") && line.ends_with(b" from Challenge") => {
                     Some(Self::ExportChallenge)
                 }
-                line if line.starts_with(b"Exporting #[") && line.ends_with(b" from Solution") => {
+                line if line.starts_with(b"Exporting #[")
+                    && (line.ends_with(b" from Solution") || line.ends_with(b" from Check")) =>
+                {
                     Some(Self::ExportSolution)
                 }
                 _ => None,

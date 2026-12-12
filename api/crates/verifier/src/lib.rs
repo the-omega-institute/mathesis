@@ -1,5 +1,6 @@
 //! Independent Lean verification. No database, identity, model, or credentials.
 use chrono::{DateTime, Utc};
+use named_answer::NamedAnswer;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
@@ -10,6 +11,7 @@ use std::{
 };
 use tokio::{io::AsyncReadExt, process::Command};
 
+pub mod named_answer;
 pub mod priority;
 pub mod source_binding;
 
@@ -489,6 +491,19 @@ pub fn validate_target(text: &str) -> Result<(), String> {
     validate_target_imports(text, &["Mathlib"])
 }
 fn validate_target_imports(text: &str, allowed: &[&str]) -> Result<(), String> {
+    validate_target_source(text, allowed)?;
+    let marker = "def wishpool_target_prop : Prop :=";
+    if text.matches(marker).count() != 1 {
+        return Err("declare exactly one def wishpool_target_prop : Prop".into());
+    }
+    let (_, statement) = text.split_once(marker).unwrap();
+    if statement.trim().is_empty() {
+        return Err("empty target proposition".into());
+    }
+    Ok(())
+}
+
+fn validate_target_source(text: &str, allowed: &[&str]) -> Result<(), String> {
     if text.len() > 800_000 {
         return Err("target is too large".into());
     }
@@ -504,14 +519,6 @@ fn validate_target_imports(text: &str, allowed: &[&str]) -> Result<(), String> {
             .is_some_and(|name| name.starts_with("Mathlib.") && allowed_import(name, &[], &[]))
     {
         return Err("Target.lean must first import Mathlib or a specific Mathlib module".into());
-    }
-    let marker = "def wishpool_target_prop : Prop :=";
-    if text.matches(marker).count() != 1 {
-        return Err("declare exactly one def wishpool_target_prop : Prop".into());
-    }
-    let (_, statement) = text.split_once(marker).unwrap();
-    if statement.trim().is_empty() {
-        return Err("empty target proposition".into());
     }
     Ok(())
 }
@@ -720,6 +727,15 @@ impl Checker {
 
     /// Supply the ceiling for a trusted execution context such as a hosted CI job.
     pub async fn verify_with_limit(&self, request: &Request, limit: Duration) -> Receipt {
+        self.verify_using(request, limit, false).await
+    }
+
+    /// Corroboration for the paper harness after its independent kernel check.
+    pub async fn verify_paper_with_limit(&self, request: &Request, limit: Duration) -> Receipt {
+        self.verify_using(request, limit, true).await
+    }
+
+    async fn verify_using(&self, request: &Request, limit: Duration, paper: bool) -> Receipt {
         let start = Instant::now();
         let mut receipt = Receipt {
             used_constants: vec![],
@@ -733,7 +749,8 @@ impl Checker {
             checked_at: Utc::now(),
             duration: 0,
         };
-        match tokio::time::timeout(self.timeout.min(limit), self.check(request)).await {
+        let check = self.check_using(request, None, paper);
+        match tokio::time::timeout(self.timeout.min(limit), check).await {
             Ok(Ok((verdict, toolchain, axioms, used_constants, library_use))) => {
                 receipt.used_constants = used_constants;
                 receipt.library_use = library_use;
@@ -749,13 +766,11 @@ impl Checker {
         receipt.duration = start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
         receipt
     }
-    async fn check(&self, request: &Request) -> Result<Checked, String> {
-        self.check_using(request, None).await
-    }
     async fn check_using(
         &self,
         request: &Request,
         binary: Option<&Path>,
+        paper: bool,
     ) -> Result<Checked, String> {
         if request
             .required_declaration
@@ -784,7 +799,15 @@ impl Checker {
         let (verdict, modules) =
             validate_project_with(&request.solution, &request.modules, &roots)?;
         let auxiliary = request.required_declaration.is_some();
-        if auxiliary {
+        let named_answer = if paper && !auxiliary {
+            let named = NamedAnswer::from_target(&request.target)?;
+            if named.is_some()
+                && (verdict != Verdict::Proved || !request.inspect_constants.is_empty())
+            {
+                return Err("a named answer requires a standalone correctness theorem".into());
+            }
+            named
+        } else if auxiliary {
             if verdict != Verdict::Proved {
                 return Err("a named proposition requires a proof, not a disproof".into());
             }
@@ -797,9 +820,16 @@ impl Checker {
                 imports(source, &allowed, &roots)?;
             }
             validate_target_imports(&request.target, &allowed)?;
+            None
         } else {
             validate_target(&request.target)?;
-        }
+            None
+        };
+        let (constant, ty) = match (&named_answer, verdict) {
+            (Some(_), _) => (named_answer::CHECKED_THEOREM, named_answer::CHECKED_TYPE),
+            (_, Verdict::Proved) => ("wishpool_solution", "_root_.wishpool_target_prop"),
+            _ => ("wishpool_disproof", "¬ _root_.wishpool_target_prop"),
+        };
         let read = |name: &str| {
             std::fs::read_to_string(self.workspace.join(name))
                 .map_err(|e| format!("workspace: {e}"))
@@ -975,18 +1005,21 @@ impl Checker {
             )
             .map_err(|e| e.to_string())?;
             if name == "Check" {
-                let (constant, ty) = if verdict == Verdict::Proved {
-                    ("wishpool_solution", "_root_.wishpool_target_prop")
+                let mut source = if let Some(named) = &named_answer {
+                    format!(
+                        "{}\n{}\n#print axioms {constant}\n",
+                        named.solution_check(),
+                        named.target_guard()
+                    )
                 } else {
-                    ("wishpool_disproof", "¬ _root_.wishpool_target_prop")
+                    check_source(
+                        constant,
+                        ty,
+                        &request.inspect_constants,
+                        request.required_declaration.as_deref(),
+                        &request.modules,
+                    )
                 };
-                let mut source = check_source(
-                    constant,
-                    ty,
-                    &request.inspect_constants,
-                    request.required_declaration.as_deref(),
-                    &request.modules,
-                );
                 if !imported_libraries.is_empty() {
                     source.push_str(&library_inspection(
                         constant,
@@ -1004,11 +1037,6 @@ impl Checker {
                 .arg(format!("{}.lean", name.replace('.', "/")));
             let text = capture(cmd).await?;
             if name == "Check" {
-                let constant = if verdict == Verdict::Proved {
-                    "wishpool_solution"
-                } else {
-                    "wishpool_disproof"
-                };
                 let mut axioms =
                     axioms_of(&text, constant).ok_or("missing independent axiom receipt")?;
                 if let Some(required) = &request.required_declaration {

@@ -97,6 +97,19 @@ only `lean/proofs/<id>/Solution.lean` and optional
 imports `Target` and declares `wishpool_solution` for the exact proposition
 or `wishpool_disproof` for its negation.
 
+A fixed open-question target may opt in to
+[named answers](../../sdk/proof-harness/README.md#named-answers-to-open-questions)
+with the `-- mathesis-named-answer-v1:` directive on line two of `Target.lean`.
+Source review covers the fixed answer type, correctness specification and
+the forbidden declaration names listed on that line. The solution defines
+`wishpool_answer` and proves `wishpool_answer_spec wishpool_answer` as
+`wishpool_solution`. Trusted Lean code checks both declarations in the
+submitted module and compares their elaborated types with the fixed target.
+The answer dependency check follows recorded declaration types and values
+transitively. Comparator replays the trusted witness built from the exact
+answer and proof. Both checks and the original source digests enter the
+existing compiler and Comparator receipts.
+
 By default, a target with a preserved `Solution.lean` is closed to new proof
 contributions. A host that controls who may revise its proofs can enable
 `allow_solution_updates` in `lean/targets.json` through protected maintenance.

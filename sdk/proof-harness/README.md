@@ -117,6 +117,61 @@ renderer uses a positive natural-number domain for quantified positivity
 guards, combines chained premises, and uses a finite set for disjunctions of
 equalities between the same natural-number expression and numerals.
 
+### Named answers to open questions
+
+Use the existing paper target registry, protected source review and
+contribution workflow. Put the mode directive on line two of
+`lean/targets/<id>/Target.lean`. Its comma-separated list freezes up to 32
+fully qualified declaration names. An empty list is allowed. The answer type
+is closed and monomorphic. The specification is a definition of type
+`wishpool_answer_type → Prop`.
+
+```lean
+import Mathlib.Data.Nat.Basic
+-- mathesis-named-answer-v1: originalProperty
+def originalProperty (n : Nat) : Prop := n = 0
+def wishpool_answer_type : Type := Nat → Prop
+def wishpool_answer_spec : wishpool_answer_type → Prop :=
+  fun criterion => ∀ n : Nat, criterion n ↔ originalProperty n
+```
+
+The contributor supplies `lean/proofs/<id>/Solution.lean`.
+
+```lean
+import Target
+
+def wishpool_answer : wishpool_answer_type := fun n => n = 0
+
+theorem wishpool_solution : wishpool_answer_spec wishpool_answer :=
+  fun _ => Iff.rfl
+```
+
+The answer and theorem must be public root declarations in `Solution`.
+The checker compares the elaborated theorem type with the specification
+applied to that answer. It follows recorded constant dependencies in the
+answer's type and body, recursively through referenced declaration types and
+bodies, including submitted helpers. A forbidden name reached by that walk
+or an incomplete walk rejects the answer. The proof may use the original
+mathematical definitions. The dependency rule detects references to the
+selected names and leaves mathematical equivalence of independently written
+expressions to source review.
+
+`paper-targets` and `paper-elaborate` check the frozen specification in the
+existing maintenance lane. `paper-prepare` scaffolds the answer and theorem.
+`paper-verify` and `paper-aggregate` use the existing receipt format and
+retain the target and full solution project digests. The Comparator backend
+is `lean-lake-comparator.named-answer.v1`. `paper-formulas` returns the target
+digest with null LaTeX for this mode. Ordinary targets keep their existing
+proposition and proof/disproof interface.
+
+For Lin's odd-order question, freeze `Nat → Prop` and use
+`LinOddOrderClassification` as the specification. A source review can forbid
+`LinHasIntervalColoring` in the criterion itself while the theorem can use it.
+For the nondivisible-span question, freeze `Nat → Nat → Nat` and use
+`LinNondivisibleCliqueSpanFormula`. Its `IsGreatest` demands both attainment
+and the upper bound at the submitted function value. The maintainer reviews
+the assumptions and forbidden-name list in each exact target.
+
 The registry requires the original statement and explicit definitions,
 hypotheses, conclusion, correspondence and scope review. State absent
 hypotheses/definitions explicitly. The manifest's `lean` and the corresponding
