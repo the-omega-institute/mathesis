@@ -9,6 +9,47 @@ use tokio::io::{AsyncRead, AsyncReadExt};
 
 const STREAM_LIMIT: usize = 1024 * 1024;
 const LINE_LIMIT: usize = 2048;
+const TAIL_LINES_PER_STREAM: usize = 20;
+const TAIL_LINE_CHARS: usize = 240;
+const TAIL_BYTES: usize = 4 * 1024;
+
+// Some callers print the reason directly, without the CLI's feedback quoting.
+fn feedback_line(line: &str) -> String {
+    let mut chars = line.chars().peekable();
+    let mut clean = String::new();
+    while let Some(c) = chars.next() {
+        if c == '\u{9b}' || (c == '\x1b' && chars.next_if_eq(&'[').is_some()) {
+            // Drop ANSI CSI sequences, including color and cursor controls.
+            chars.find(|c| ('@'..='~').contains(c));
+        } else if c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            clean.push(' ');
+        } else {
+            clean.push(c);
+        }
+    }
+    clean.trim_end().replace("##[", "# #[")
+}
+
+fn append_tail(reason: &mut String, stream: &str, raw: &[u8], mut budget: usize) {
+    let mut tail = Vec::new();
+    for line in String::from_utf8_lossy(raw).lines().rev() {
+        let line = feedback_line(line);
+        if line.is_empty() {
+            continue;
+        }
+        let excerpt: String = line.chars().take(TAIL_LINE_CHARS).collect();
+        let entry = format!("\n{stream}: {excerpt}");
+        if entry.len() > budget {
+            break;
+        }
+        budget -= entry.len();
+        tail.push(entry);
+        if tail.len() == TAIL_LINES_PER_STREAM {
+            break;
+        }
+    }
+    reason.extend(tail.into_iter().rev());
+}
 
 #[derive(Default)]
 struct Output {
@@ -125,24 +166,19 @@ impl Output {
         self.finish_timing("failed");
         let phase = self.phase.unwrap_or("Comparator startup");
         let mut reason = format!("{cause} (last reported phase: {phase}).");
-        let truncated = self.truncated || stderr.truncated;
         if let Some(error) = self.first_error.or(stderr.first_error) {
-            reason.push_str(&format!("\nFirst Lean error: {error}"));
-        } else if !truncated {
-            let last_line = if stderr.raw.is_empty() {
-                &self.raw
-            } else {
-                &stderr.raw
-            };
-            let output = String::from_utf8_lossy(last_line);
-            if let Some(line) = output.lines().rev().find(|line| !line.trim().is_empty()) {
-                let excerpt: String = line.chars().take(512).collect();
-                reason.push_str(&format!("\nFinal output: {excerpt}"));
-            }
+            reason.push_str(&format!("\nFirst Lean error: {}", feedback_line(&error)));
         }
-        if truncated {
-            reason.push_str("\nComparator log truncated at 1 MiB per stream.");
+        if self.truncated || stderr.truncated {
+            reason.push_str(
+                "\nComparator log truncated at 1 MiB per stream. Excerpt from retained output:",
+            );
         }
+        // Share space equally and leave room for the first error and deadline timing
+        // in the CLI's last 6000 characters, even for lossy UTF-8.
+        let budget = (TAIL_BYTES - reason.len().min(LINE_LIMIT)) / 2;
+        append_tail(&mut reason, "stdout", &self.raw, budget);
+        append_tail(&mut reason, "stderr", &stderr.raw, budget);
         self.raw.extend(stderr.raw);
         Failure {
             reason,
@@ -480,12 +516,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shows_both_streams_without_a_located_error() {
+        let mut stdout = Output::default();
+        let mut stderr = Output::default();
+        stdout.capture(b"Building Solution\n\nStack overflow\n  in elaboration\n \t\n");
+        stderr.capture(b"error: build failed\r\nerror: Child exited with 1");
+        assert_eq!(
+            stdout.failed(stderr, "Comparator failed").reason,
+            "Comparator failed (last reported phase: solution build).\n\
+             stdout: Building Solution\nstdout: Stack overflow\nstdout:   in elaboration\n\
+             stderr: error: build failed\nstderr: error: Child exited with 1"
+        );
+    }
+
+    #[test]
     fn preserves_raw_failure_output_beyond_the_summary() {
         let mut stdout = Output::default();
         let mut stderr = Output::default();
         let mut output = b"Building Challenge\nBuilding Solution\n".to_vec();
         output.extend(b"warning: Dep.lean:9:2: unused variable\n".repeat(1000));
         output.extend(b"error: Solution.lean:4:2: Unknown identifier\n");
+        output.extend(b"  missing_name\n");
         output.extend(b"error: Other.lean:3:5: secondary error\n");
         let error_output = b"error: build failed\n";
         for chunk in output.chunks(31) {
@@ -501,12 +552,59 @@ mod tests {
         assert!(
             failure
                 .reason
-                .contains("Solution.lean:4:2: Unknown identifier")
+                .contains("\nFirst Lean error: error: Solution.lean:4:2: Unknown identifier\n")
         );
-        assert!(!failure.reason.contains("secondary error"));
-        assert!(failure.reason.len() < 300);
+        assert!(failure.reason.ends_with(
+            "stdout:   missing_name\nstdout: error: Other.lean:3:5: secondary error\nstderr: error: build failed"
+        ));
+        assert!(!failure.reason.contains("Building Challenge"));
         output.extend(error_output);
         assert_eq!(failure.report.unwrap(), output);
+    }
+
+    #[test]
+    fn quotes_commands_and_cleans_controls_only_in_feedback() {
+        let mut stdout = Output::default();
+        let raw = b"Solution.lean:3:1: error: \x1b[31mred\x1b[0m\r##[error]test\n\
+                    ::warning::test\x00\t\x7f\xe2\x80\xa8::notice::test\xff";
+        stdout.capture(raw);
+        let failure = stdout.failed(Output::default(), "Comparator failed");
+        assert!(
+            failure
+                .reason
+                .contains("First Lean error: Solution.lean:3:1: error: red")
+        );
+        assert!(failure.reason.contains("\nstdout: ::warning::test"));
+        assert!(!failure.reason.contains("##["));
+        for line in failure.reason.lines() {
+            assert!(!line.trim_start().starts_with("::"));
+            assert!(!line.chars().any(|c| c.is_control() || c == '\u{2028}'));
+        }
+        assert_eq!(failure.report.unwrap(), raw);
+    }
+
+    #[test]
+    fn bounds_tail_lines_characters_and_bytes_while_keeping_each_end() {
+        let mut stdout = Output::default();
+        let mut stderr = Output::default();
+        stdout.capture(b"old\n");
+        stdout.capture(&b"short\n\n".repeat(TAIL_LINES_PER_STREAM - 1));
+        stdout.capture(b"last\n");
+        let long = "\u{1d4ab}".repeat(TAIL_LINE_CHARS + 1);
+        stderr.capture(format!("{long}\n").repeat(TAIL_LINES_PER_STREAM).as_bytes());
+        stderr.capture(b"end\n");
+        let reason = stdout.failed(stderr, "Comparator failed").reason;
+        let (_, tail) = reason.split_once('\n').unwrap();
+        assert!(tail.len() < TAIL_BYTES);
+        assert!(tail.starts_with("stdout: short"));
+        assert!(tail.contains("stdout: last\nstderr: "));
+        assert!(tail.ends_with("stderr: end"));
+        assert_eq!(tail.matches("stdout: ").count(), TAIL_LINES_PER_STREAM);
+        let wide = tail
+            .lines()
+            .find_map(|s| s.strip_prefix("stderr: "))
+            .unwrap();
+        assert_eq!(wide.chars().count(), TAIL_LINE_CHARS);
     }
 
     #[test]
@@ -522,6 +620,10 @@ mod tests {
         assert!(failure.reason.contains("solution build"));
         assert!(failure.reason.contains("Modules/Proof.lean:12:5"));
         assert!(failure.reason.contains("log truncated"));
+        assert!(failure.reason.contains("retained output"));
+        assert!(failure.reason.contains("\nstdout: xxx"));
+        assert!(failure.reason.contains("\nstderr: xxx"));
+        assert!(!failure.reason.contains("stdout: Building Solution"));
         assert_eq!(failure.report.unwrap(), vec![b'x'; 2 * STREAM_LIMIT]);
     }
 }
