@@ -204,6 +204,10 @@ is recorded during admission of the exact statement.
 `paper-aggregate <plan.json> <receipt.json>` reports `proved`, `disproved`
 or `source-conflict` for a verified negation of a written result. A source
 conflict flags the precise statement for review.
+Both commands fail when verification rejects the submission. A rejection bound
+to the original contribution, target, solution and toolchain reports the
+verification failure with the checker's bounded diagnostic. Missing or
+mismatched evidence still fails the check. Neither case permits publication.
 
 The trusted workflow publishes the check on the actual PR revision. After
 success the publisher preserves `plan.json`, `receipt.json`, `kernel.log`

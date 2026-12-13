@@ -684,6 +684,16 @@ fn proof_receipt_matches(
     receipt: &Receipt,
     comparison: Option<&kernel::KernelCheck>,
 ) -> bool {
+    proof_receipt_status(request, environment, receipt, comparison)
+        == paper::policy::CompilerReceipt::Verified
+}
+
+fn proof_receipt_status(
+    request: &Request,
+    environment: &Environment,
+    receipt: &Receipt,
+    comparison: Option<&kernel::KernelCheck>,
+) -> paper::policy::CompilerReceipt {
     use paper::policy::{ProofInputs, compiler_receipt};
     compiler_receipt(
         ProofInputs {
