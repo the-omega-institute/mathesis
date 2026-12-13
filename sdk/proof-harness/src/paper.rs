@@ -1026,6 +1026,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
 }
 
 pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
+    const MISMATCH: &str = "missing, stale or mismatched paper proof receipt";
     let shard = proof_shard(plan)?;
     if result.upstream_revision.as_deref() != shard.upstream.as_ref().map(|u| u.revision.as_str()) {
         return Err("proof receipt differs from the selected upstream revision".into());
@@ -1035,11 +1036,6 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         &shard.verification.modules,
         &shard.environment.libraries,
     )?;
-    if crate::NamedAnswer::from_target(&shard.verification.target)?.is_some()
-        && (verdict != Verdict::Proved || result.receipt.verdict != Verdict::Proved)
-    {
-        return Err("a named answer requires a proved correctness theorem".into());
-    }
     if !policy::same_contribution(
         policy::ReceiptOrigin {
             target: &shard.id,
@@ -1054,14 +1050,25 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         result.schema == SCHEMA,
         result.kind == shard.target.kind,
         result.source == shard.target.source,
-        result.receipt.verdict == verdict,
-    ) || !crate::proof_receipt_matches(
+    ) {
+        return Err(MISMATCH.into());
+    }
+    let status = crate::proof_receipt_status(
         &shard.verification,
         &shard.environment,
         &result.receipt,
         result.comparison.as_ref(),
-    ) {
-        return Err("missing, stale or mismatched paper proof receipt".into());
+    );
+    if status == policy::CompilerReceipt::Rejected {
+        return Err("paper proof verification rejected this submission".into());
+    }
+    if crate::NamedAnswer::from_target(&shard.verification.target)?.is_some()
+        && (verdict != Verdict::Proved || result.receipt.verdict != Verdict::Proved)
+    {
+        return Err("a named answer requires a proved correctness theorem".into());
+    }
+    if !policy::confirms_direction(status, result.receipt.verdict == verdict) {
+        return Err(MISMATCH.into());
     }
     let imports: BTreeSet<_> = std::iter::once(&shard.verification.solution)
         .chain(shard.verification.modules.values())

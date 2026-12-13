@@ -156,8 +156,26 @@ pub(crate) struct ProofInputs<'a> {
     pub toolchain: &'a String,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) enum CompilerReceipt {
+    Mismatched,
+    Rejected,
+    Verified,
+}
+
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures
-    r == (expected.target@ == reported.target@ && expected.solution@ == reported.solution@
+    r == (status is Verified && same_direction),
+))]
+pub(crate) fn confirms_direction(status: CompilerReceipt, same_direction: bool) -> bool {
+    matches!(status, CompilerReceipt::Verified) && same_direction
+}
+
+// A failed Comparator can issue a bound rejection without a successful kernel check.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures
+    (r is Rejected) == (expected.target@ == reported.target@ && expected.solution@ == reported.solution@
+        && expected.toolchain@ == reported.toolchain@ && !conclusive),
+    (r is Verified) == (expected.target@ == reported.target@ && expected.solution@ == reported.solution@
         && expected.toolchain@ == reported.toolchain@ && conclusive && standard_axioms && kernel),
 ))]
 pub(crate) fn compiler_receipt(
@@ -166,13 +184,19 @@ pub(crate) fn compiler_receipt(
     conclusive: bool,
     standard_axioms: bool,
     kernel: bool,
-) -> bool {
-    expected.target.eq(reported.target)
-        && expected.solution.eq(reported.solution)
-        && expected.toolchain.eq(reported.toolchain)
-        && conclusive
-        && standard_axioms
-        && kernel
+) -> CompilerReceipt {
+    if !expected.target.eq(reported.target)
+        || !expected.solution.eq(reported.solution)
+        || !expected.toolchain.eq(reported.toolchain)
+    {
+        CompilerReceipt::Mismatched
+    } else if !conclusive {
+        CompilerReceipt::Rejected
+    } else if standard_axioms && kernel {
+        CompilerReceipt::Verified
+    } else {
+        CompilerReceipt::Mismatched
+    }
 }
 
 /// Ordered pins in the formal compiler receipt must match every imported registry library.
@@ -349,7 +373,7 @@ pub(crate) struct ReceiptOrigin<'a> {
 #[cfg_attr(verus_keep_ghost, verus_spec(r => ensures
     r == (schema && expected.target@ == received.target@
         && expected.identity_digest@ == received.identity_digest@
-        && expected.input_digest@ == received.input_digest@ && kind && source && direction),
+        && expected.input_digest@ == received.input_digest@ && kind && source),
 ))]
 pub(crate) fn same_contribution(
     expected: ReceiptOrigin<'_>,
@@ -357,7 +381,6 @@ pub(crate) fn same_contribution(
     schema: bool,
     kind: bool,
     source: bool,
-    direction: bool,
 ) -> bool {
     schema
         && expected.target.eq(received.target)
@@ -365,7 +388,6 @@ pub(crate) fn same_contribution(
         && expected.identity_digest.eq(received.identity_digest)
         && kind
         && source
-        && direction
 }
 
 /// Both live publication and replay use this filter before trusting ZIP bytes.

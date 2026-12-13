@@ -750,6 +750,59 @@ fn alias_binds_the_original_target_and_has_truthful_audit_operation_ids() {
 }
 
 #[test]
+fn rejected_paper_proof_is_distinct_from_stale_or_incomplete_evidence() {
+    let registry: Registry = json(REGISTRY_BYTES).unwrap();
+    let target = registry.targets["add-zero"].clone();
+    let profile = install::profile_for(&registry.environment).unwrap();
+    let mut plan = Plan {
+        schema: SCHEMA.into(),
+        identity: crate::event_identity(&event(&"a".repeat(40), &"b".repeat(40)), HARNESS),
+        branch: registry.branch,
+        auto_merge: false,
+        maintenance: false,
+        repository_continuity: None,
+        shards: vec![Shard {
+            id: "add-zero".into(),
+            title: target.reading["en"].title.clone(),
+            verification: Request {
+                target_digest: target.target_digest.clone(),
+                target: ADD_ZERO.into(),
+                solution: PROOF.into(),
+                modules: BTreeMap::new(),
+                toolchain: registry.environment.label(),
+                required_declaration: None,
+                inspect_constants: vec![],
+            },
+            target,
+            environment: registry.environment,
+            environment_files: file_digests(&profile.files),
+            input_digest: String::new(),
+            upstream_mode: Some(UpstreamMode::Disabled),
+            upstream: None,
+        }],
+    };
+    plan.shards[0].input_digest = input_digest(&plan, &plan.shards[0]);
+    let mut receipt = result(&plan, Verdict::Rejected);
+    receipt.comparison = None;
+    assert_eq!(
+        aggregate(&plan, &receipt).unwrap_err(),
+        "paper proof verification rejected this submission"
+    );
+    let mismatch = "missing, stale or mismatched paper proof receipt";
+    receipt.identity.head = "f".repeat(40);
+    assert_eq!(aggregate(&plan, &receipt).unwrap_err(), mismatch);
+    receipt.identity = plan.identity.clone();
+    receipt.receipt.solution_digest = "f".repeat(64);
+    assert_eq!(aggregate(&plan, &receipt).unwrap_err(), mismatch);
+    let mut receipt = result(&plan, Verdict::Disproved);
+    assert_eq!(aggregate(&plan, &receipt).unwrap_err(), mismatch);
+    receipt.receipt.verdict = Verdict::Proved;
+    assert_eq!(aggregate(&plan, &receipt).unwrap(), Outcome::Proved);
+    receipt.comparison = None;
+    assert_eq!(aggregate(&plan, &receipt).unwrap_err(), mismatch);
+}
+
+#[test]
 fn plan_preserves_exact_proof_and_rejects_tampering() {
     let (root, base) = fixture();
     let repo = root.path();
