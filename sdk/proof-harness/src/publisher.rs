@@ -1655,6 +1655,150 @@ fn next_activity_cursor(headers: &str) -> Option<&str> {
         .filter(|cursor| !cursor.is_empty())
 }
 
+const ACTIONS_BOT: u64 = 41898282;
+const INPUT_MESSAGE: &str = "Publish Lean4Human problem.json";
+
+// Only the publication App may start a generation. Its signed input authorizes
+// one manuscript and, before any correction, one registry-only commit.
+enum Publication {
+    Initial,
+    Direct,
+    Generate { correction: bool, digest: String },
+    Register { digest: String },
+    Correct { manuscript: String },
+}
+
+impl Publication {
+    fn actor(&self, app: u64) -> u64 {
+        match self {
+            Self::Generate { .. } | Self::Register { .. } => ACTIONS_BOT,
+            _ => app,
+        }
+    }
+
+    fn advance(
+        &self,
+        g: &mut impl Github,
+        repo: &str,
+        app: u64,
+        commit: &Value,
+        parent: &str,
+    ) -> Result<Self> {
+        let message = &commit["commit"]["message"];
+        let sha = commit["sha"].as_str().ok_or("missing commit")?;
+        let only = |name: &str, status: &str| {
+            matches!(commit["files"].as_array().map(Vec::as_slice),
+            Some([file]) if file["filename"] == name && file["status"] == status)
+        };
+        match self {
+            Self::Initial | Self::Direct if message != INPUT_MESSAGE => Ok(Self::Direct),
+            Self::Initial | Self::Correct { .. } => {
+                let correction = matches!(self, Self::Correct { .. });
+                require(
+                    matches!(
+                        (repo.split_once('/'), app),
+                        (Some(("lean4human", _)), 363727369)
+                            | (Some(("lean4human-staging", _)), 366727284)
+                    ) && message == INPUT_MESSAGE
+                        && only(
+                            "problem.json",
+                            if correction { "modified" } else { "added" },
+                        ),
+                    "unbound problem input push",
+                )?;
+                let bytes = call(
+                    g,
+                    &[
+                        "api",
+                        &format!("repos/{repo}/contents/problem.json?ref={sha}"),
+                        "-H",
+                        "Accept: application/vnd.github.raw+json",
+                    ],
+                )?;
+                let input: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+                let lean = input["lean"]
+                    .as_str()
+                    .filter(|s| !s.trim().is_empty())
+                    .ok_or("missing signed target")?;
+                require(
+                    input["schema"] == "lean4human.problem.v1"
+                        && input["repository"] == repo
+                        && input["base"] == parent
+                        && input["registration"].is_object()
+                        && match self {
+                            Self::Correct { manuscript } => {
+                                input["manuscript"]["previousRevision"] == *manuscript
+                            }
+                            _ => input.get("manuscript") == Some(&Value::Null),
+                        },
+                    "wrong signed manuscript input",
+                )?;
+                Ok(Self::Generate {
+                    correction,
+                    digest: hash(lean.as_bytes()),
+                })
+            }
+            Self::Generate { correction, digest } => {
+                require(
+                    message == "Generate Lean4Human manuscript"
+                        && manuscript_files(&commit["files"], *correction),
+                    "unexpected generated manuscript files",
+                )?;
+                Ok(Self::Register {
+                    digest: digest.clone(),
+                })
+            }
+            Self::Register { .. } => {
+                require(
+                    message == "Register Lean4Human manuscript"
+                        && only("lean/targets.json", "modified"),
+                    "unexpected manuscript registration",
+                )?;
+                Ok(Self::Correct {
+                    manuscript: parent.to_owned(),
+                })
+            }
+            Self::Direct => Err("cannot start a generation after an unrelated App push".into()),
+        }
+    }
+}
+
+fn manuscript_files(files: &Value, correction: bool) -> bool {
+    let Some(files) = files.as_array() else {
+        return false;
+    };
+    let mut seen = std::collections::HashSet::new();
+    for file in files {
+        let Some(path) = file["filename"].as_str() else {
+            return false;
+        };
+        let status = match path {
+            "README.md" => "modified",
+            "lean/targets.json"
+            | ".chrono-harness/template-answers.yml"
+            | "lean/engineering/.chrono-harness/template-answers.yml"
+                if !correction =>
+            {
+                "modified"
+            }
+            "lean/preparation/portal-publication/README.md"
+            | "lean/preparation/portal-publication/Target.lean"
+            | "lean/targets/proposition/Target.lean" => {
+                if correction {
+                    "modified"
+                } else {
+                    "added"
+                }
+            }
+            _ => return false,
+        };
+        if file["status"] != status || !seen.insert(path) {
+            return false;
+        }
+    }
+    seen.contains("README.md") && (correction || seen.len() == 7)
+}
+
 /// Repository-scoped provider activity binds an installed App to the generated
 /// topic. Copied Git history or a bot name in the review packet cannot bind it.
 fn authenticate_review_merger(
@@ -1663,6 +1807,7 @@ fn authenticate_review_merger(
     pr: &Value,
     branch: &str,
     source_revision: &str,
+    target_digest: &str,
 ) -> Result<()> {
     let actor = &pr["merged_by"];
     let login = actor["login"]
@@ -1701,6 +1846,7 @@ fn authenticate_review_merger(
     let activities = format!("repos/{repo}/activity?ref={reference}&direction=asc&per_page=30");
     let mut page = activities.clone();
     let mut parent: Option<String> = None;
+    let mut publication = Publication::Initial;
     loop {
         let response = String::from_utf8(call(g, &["api", &page, "--include"])?)
             .map_err(|_| "invalid branch activity response")?;
@@ -1718,9 +1864,10 @@ fn authenticate_review_merger(
                 .as_str()
                 .filter(|sha| crate::sha(sha))
                 .ok_or("invalid publication activity commit")?;
-            let same_app = row["ref"] == reference
+            let publisher = publication.actor(id);
+            let expected_actor = row["ref"] == reference
                 && row["actor"]["type"] == "Bot"
-                && row["actor"]["id"] == id;
+                && row["actor"]["id"] == publisher;
             let creation =
                 row["activity_type"] == "branch_creation" && row["before"] == "0".repeat(40);
             let push =
@@ -1728,7 +1875,7 @@ fn authenticate_review_merger(
             require(
                 crate::paper::policy::source_publication_activity(
                     parent.is_none(),
-                    same_app,
+                    expected_actor,
                     creation,
                     push,
                 ),
@@ -1738,7 +1885,7 @@ fn authenticate_review_merger(
                 let commit = api(g, &format!("repos/{repo}/commits/{after}"))?;
                 require(
                     crate::paper::policy::source_publication_commit(
-                        id,
+                        publisher,
                         commit["author"]["id"].as_u64(),
                         commit["author"]["type"] == "Bot",
                         commit["commit"]["verification"]["verified"] == true,
@@ -1747,10 +1894,18 @@ fn authenticate_review_merger(
                             parents.len() == 1 && parents[0]["sha"] == *before
                         }),
                     ),
-                    "source-review App does not own the verified frozen publication commit",
+                    "unverified commit or wrong publisher in frozen publication chain",
                 )?;
+                publication = publication.advance(g, repo, id, &commit, before)?;
                 if after == source_revision {
-                    return Ok(());
+                    return require(
+                        match &publication {
+                            Publication::Direct => true,
+                            Publication::Register { digest } => digest == target_digest,
+                            _ => false,
+                        },
+                        "source revision must be a manuscript",
+                    );
                 }
             }
             parent = Some(after.to_owned());
@@ -1792,6 +1947,7 @@ fn authenticate_paper_source(g: &mut impl Github, route: Route<'_>, plan: &Value
         &pr,
         branch,
         target["source"]["revision"].as_str().unwrap_or_default(),
+        target["target_digest"].as_str().unwrap_or_default(),
     )?;
     let merge = pr["merge_commit_sha"]
         .as_str()
@@ -2069,7 +2225,158 @@ mod review_publication_tests {
     }
 
     fn check(provider: &mut Provider, pr: &Value) -> Result<()> {
-        authenticate_review_merger(provider, "example/paper", pr, "main", &"a".repeat(40))
+        authenticate_review_merger(provider, "example/paper", pr, "main", &"a".repeat(40), "")
+    }
+
+    #[derive(Clone)]
+    struct Generated {
+        repo: String,
+        app: Value,
+        rows: Vec<Value>,
+        commits: Vec<Value>,
+        inputs: Vec<Value>,
+    }
+
+    impl Github for Generated {
+        fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
+            assert_eq!(args[0], "api");
+            let path = args[1]
+                .strip_prefix(&format!("repos/{}/", self.repo))
+                .unwrap();
+            if path == "activity?ref=refs/heads/main&direction=asc&per_page=30" {
+                assert_eq!(args[2..], ["--include"]);
+                return Ok(Some(
+                    format!("HTTP/2.0 200 OK\r\n\r\n{}", json!(self.rows)).into_bytes(),
+                ));
+            }
+            let data = if let Some(rev) = path.strip_prefix("commits/") {
+                self.commits.iter().find(|c| c["sha"] == rev)
+            } else {
+                let rev = path.strip_prefix("contents/problem.json?ref=").unwrap();
+                assert_eq!(args[2..], ["-H", "Accept: application/vnd.github.raw+json"]);
+                self.inputs.iter().find(|i| i["base"] == self.commits.iter()
+                    .find(|c| c["sha"] == rev).unwrap()["parents"][0]["sha"])
+            };
+            Ok(data.map(|v| serde_json::to_vec(v).unwrap()))
+        }
+    }
+
+    impl Generated {
+        fn new(owner: &str, id: u64) -> Self {
+            let app = json!({"id":id,"type":"Bot","login":format!("{owner}[bot]")});
+            let first = json!({"activity_type":"branch_creation","ref":"refs/heads/main","before":"0".repeat(40),"after":"a".repeat(40),"actor":app});
+            Self {
+                repo: format!("{owner}/L4H-20261213-064013-4C39-Somos"),
+                app,
+                rows: vec![first],
+                commits: vec![],
+                inputs: vec![],
+            }
+        }
+        fn push(&mut self, app: bool, message: &str, files: &[(&str, &str)]) {
+            let actor = if app {
+                self.app.clone()
+            } else {
+                json!({"id":41898282,"type":"Bot","login":"github-actions[bot]"})
+            };
+            let before = &self.rows.last().unwrap()["after"];
+            let after = format!("{:040x}", self.rows.len());
+            let files = files
+                .iter()
+                .map(|(path, status)| json!({"filename":path,"status":status}))
+                .collect::<Vec<_>>();
+            self.commits.push(json!({"sha":after,"author":actor,"parents":[{"sha":before}],"commit":{"message":message,"verification":{"verified":true}},"files":files}));
+            self.rows.push(json!({"actor":actor,"ref":"refs/heads/main","activity_type":"push","before":before,"after":after}));
+        }
+        fn generate(&mut self, correction: bool) {
+            let previous = self.rows.last().unwrap()["after"].clone();
+            if correction {
+                self.push(
+                    false,
+                    "Register Lean4Human manuscript",
+                    &[("lean/targets.json", "modified")],
+                );
+            }
+            self.inputs.push(json!({"schema":"lean4human.problem.v1","repository":self.repo,
+                "base":self.rows.last().unwrap()["after"],"templateTree":"c".repeat(40),
+                "lean":"import Mathlib","registration":{},"manuscript":if correction {json!({"previousRevision":previous})} else {Value::Null}}));
+            self.push(
+                true,
+                "Publish Lean4Human problem.json",
+                &[(
+                    "problem.json",
+                    if correction { "modified" } else { "added" },
+                )],
+            );
+            let mut files = vec![("README.md", "modified")];
+            if !correction {
+                files.extend([
+                    ("lean/targets.json", "modified"),
+                    (".chrono-harness/template-answers.yml", "modified"),
+                    (
+                        "lean/engineering/.chrono-harness/template-answers.yml",
+                        "modified",
+                    ),
+                    ("lean/preparation/portal-publication/README.md", "added"),
+                    ("lean/preparation/portal-publication/Target.lean", "added"),
+                    ("lean/targets/proposition/Target.lean", "added"),
+                ]);
+            }
+            self.push(false, "Generate Lean4Human manuscript", &files);
+        }
+        fn verify(&self) -> Result<()> {
+            let topic = json!({"full_name":self.repo,"id":42});
+            let pr = json!({"user":self.app,"merged_by":self.app,"head":{"repo":topic},"base":{"repo":topic}});
+            authenticate_review_merger(
+                &mut self.clone(),
+                &self.repo,
+                &pr,
+                "main",
+                self.rows.last().unwrap()["after"].as_str().unwrap(),
+                &hash(b"import Mathlib"),
+            )
+        }
+    }
+
+    #[test]
+    fn verifies_signed_generated_manuscripts_and_corrections() {
+        for (owner, id) in [("lean4human", 363727369), ("lean4human-staging", 366727284)] {
+            let mut p = Generated::new(owner, id);
+            p.generate(false);
+            p.verify().unwrap();
+            let mut tampered = p.clone();
+            tampered.inputs[0]["lean"] = json!("changed");
+            assert!(tampered.verify().is_err());
+            p.generate(true);
+            p.verify().unwrap();
+            p.inputs[1]["manuscript"]["previousRevision"] = json!("b".repeat(40));
+            assert!(p.verify().is_err());
+        }
+    }
+
+    #[test]
+    fn rejects_unbound_generated_publications() {
+        for (owner, id) in [("lean4human-staging", 363727369), ("example", 363727369)] {
+            let mut wrong = Generated::new(owner, id);
+            wrong.generate(false);
+            assert!(wrong.verify().is_err());
+        }
+        let mut p = Generated::new("lean4human", 363727369);
+        p.generate(false);
+        for (index, path, value) in [
+            (0, "/commit/verification/verified", json!(false)),
+            (0, "/files/0/filename", json!("other")),
+            (1, "/author/id", json!(1)),
+            (1, "/files/0/filename", json!(".github/workflows/other.yml")),
+            (1, "/commit/verification/verified", json!(false)),
+            (1, "/parents/0/sha", json!("b".repeat(40))),
+        ] {
+            let mut bad = p.clone();
+            *bad.commits[index].pointer_mut(path).unwrap() = value;
+            assert!(bad.verify().is_err(), "{path}");
+        }
+        p.rows[2]["actor"]["id"] = json!(1);
+        assert!(p.verify().is_err());
     }
 
     #[test]
