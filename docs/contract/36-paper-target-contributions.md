@@ -51,9 +51,16 @@ permission in that paper repository. For a publication App, the publisher
 checks that its numeric GitHub account both submitted and merged the
 same-repository admission PR. GitHub activity must bind the same App to the
 default branch from its creation through the exact frozen source revision.
-Each intervening push must introduce a verified commit authored by that App
-whose sole parent is the preceding tip. Later activity is outside the frozen
-source. Catalog can also establish a personal repository owner's exact
+Each push must introduce one verified commit whose sole parent is the preceding
+tip. Direct publication requires the App as author and actor throughout.
+For Lean4Human generated topics, the organization-specific App pushes only
+`problem.json`, bound to the repository and previous tip. GitHub Actions
+then signs the manuscript with only the template's publication paths.
+Only a registry-only Actions push followed by an App input referencing
+that manuscript may start a correction. The frozen revision must be a
+manuscript and the signed input's Lean bytes must match the admitted digest.
+Later activity is outside the frozen source.
+Catalog can also establish a personal repository owner's exact
 provider account ID from public repository metadata; comparing owner names
 does not suffice. The merge must precede the original proof base (or current
 discovery base). This is authenticated owner acceptance of the preserved

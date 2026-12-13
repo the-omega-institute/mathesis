@@ -49,7 +49,7 @@ pub(crate) fn base_image_pin(duplicate: bool, suffix: Option<&[u8]>) -> bool {
     }
 }
 
-/// A source revision follows the same App from branch creation through each push.
+/// Each activity must match the actor authorized for this publication step.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures
     accepted == (same_app_and_branch && if first { creation_from_zero } else { push_from_previous }),
 ))]
@@ -67,7 +67,7 @@ pub(crate) fn source_publication_activity(
         }
 }
 
-/// Each push must introduce exactly the commit signed by the publishing App.
+/// Each push must introduce exactly the commit signed by the expected publisher.
 #[cfg_attr(verus_keep_ghost, verus_spec(accepted => ensures
     accepted == (exact_sha && single_parent_matches && verified && bot_author
         && publisher_id > 0 && author_id == Some(publisher_id)),
