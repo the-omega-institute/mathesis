@@ -54,6 +54,11 @@ fn tools() -> Value {
         {"name":"research-problems","description":"List lasting original problems and accepted public related research. Associations alone do not establish settlement or Lean verification.","inputSchema":{"type":"object","properties":{"limit":{"type":"integer","minimum":1,"maximum":100},"before":string("next_before cursor")}}},
         {"name":"research-problem","description":"Read an original problem, poser credit, accepted notes and scoped formal evidence. Page related notes using next_before.","inputSchema":{"type":"object","properties":{"id":string("Stable problem id"),"before":string("Related-note next_before cursor")},"required":["id"]}},
         {"name":"review", "description":"Download your private Orchestra review dossier, bound to source version and statement revision. Includes available reports, audits and delivered letters. Requires author/staff identity.","inputSchema":{"type":"object","properties":{"id":string("Submission id")},"required":["id"]}},
+        {"name":"review-summary","description":"Read the private review summary as an author or staff member.","inputSchema":{"type":"object","properties":{"id":string("Submission id")},"required":["id"]}},
+        {"name":"review-markdown","description":"Read the private author-facing review as Markdown.","inputSchema":{"type":"object","properties":{"id":string("Submission id")},"required":["id"]}},
+        {"name":"check-lean-target","description":"Check Target.lean text rules and compute its SHA-256. No Lean execution or proof receipt.","inputSchema":{"type":"object","properties":{"target":string("Exact Target.lean text up to 800000 bytes")},"required":["target"],"additionalProperties":false}},
+        {"name":"check-lean-solution","description":"Check Solution.lean text rules. The verdict identifies the theorem name only. No Lean execution or proof receipt.","inputSchema":{"type":"object","properties":{"solution":string("Solution.lean text up to 1 MiB"),"modules":{"type":"object","maxProperties":512,"additionalProperties":{"type":"string"},"description":"Dotted module names to Lean text, up to 8 MiB including Solution.lean"}},"required":["solution"],"additionalProperties":false}},
+        {"name":"search-knowledge","description":"Search one admitted public Trureturing index by lexical rank. Results establish neither equivalence nor novelty.","inputSchema":{"type":"object","properties":{"query":string("Search text up to 30000 bytes"),"limit":{"type":"integer","minimum":1,"maximum":20,"default":6}},"required":["query"],"additionalProperties":false}},
         {"name":"knowledge-response", "description":"Read the exact saved, checksummed source-query response for your private review. The receipt id comes from the review dossier. Requires author/staff identity; candidate matches are not entailment certificates.","inputSchema":{"type":"object","properties":{"id":string("Submission id"),"receipt":string("Exact saved query receipt id")},"required":["id","receipt"]}},
         {"name":"respond-review", "description":"Reply to an immutable audited finding and request a private re-review. Does not resolve it. Current confirmed version and claims revision are required.", "inputSchema":{"type":"object","properties":{"id":string("Submission id"),"response":{"type":"object","properties":{"round":{"type":"integer","minimum":1},"concern":{"type":"integer","minimum":0,"description":"Zero-based index in that round's audit concerns"},"version":{"type":"integer","minimum":1},"claims_revision":{"type":"integer","minimum":0},"body":{"type":"string","minLength":1,"maxLength":10000}},"required":["round","concern","version","claims_revision","body"],"additionalProperties":false}},"required":["id","response"]}},
         {"name":"verification-bundle", "description":"Download public verified sources, confirmed target, pinned toolchain, attribution and receipt for reuse. Requires a current public target. When the receipt has library_use the proof imports prepared libraries: rechecking needs a workspace containing them at the recorded revisions; their sources are not in the bundle.", "inputSchema":{"type":"object","properties":{"record":string("WP record"),"claim":string("Claim id"),"attempt":string("Verified attempt id")},"required":["record","claim","attempt"]}},
@@ -217,6 +222,14 @@ fn call(client: &Client, name: &str, args: &Value) -> Result<Value, String> {
         "research-problem" => client.research_problem(required("id")?, args["before"].as_str()),
         "paper" => client.paper(required("record")?),
         "review" => client.review(required("id")?),
+        "review-summary" => client.review_summary(required("id")?),
+        "review-markdown" => client.review_markdown(required("id")?),
+        "check-lean-target" => client.check_lean_target(required("target")?),
+        "check-lean-solution" => client.check_lean_solution(required("solution")?, args.get("modules")),
+        "search-knowledge" => {
+            let limit = args.get("limit").map(|value| value.as_u64().filter(|n| (1..=20).contains(n)).ok_or("limit must be an integer from 1 to 20")).transpose()?;
+            client.search_knowledge(required("query")?,limit)
+        },
         "feedback-observation"=>client.feedback_observation(required("id")?,required("key")?,required("request")?),
         "feedbacks"=>client.feedbacks(required("id")?),
         "feedback"=>client.feedback(required("id")?,required("key")?),
@@ -339,6 +352,9 @@ pub fn handle(client: &Client, message: &Value) -> Option<Value> {
             let name = message["params"]["name"].as_str().unwrap_or_default();
             let args = &message["params"]["arguments"];
             Ok(match call(client, name, args) {
+                Ok(Value::String(text)) if name == "review-markdown" => {
+                    json!({ "content": [{ "type": "text", "text": text }], "isError": false })
+                }
                 Ok(value) => {
                     json!({ "content": [{ "type": "text", "text": serde_json::to_string_pretty(&value).unwrap_or_default() }], "isError": false })
                 }

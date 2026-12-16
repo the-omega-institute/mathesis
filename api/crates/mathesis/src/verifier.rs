@@ -9,6 +9,48 @@ use std::{path::PathBuf, process::Stdio, time::Duration};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 /// Bound the HTTP environment response for the public API adapter.
 const ENVIRONMENT_CAP: usize = 16 * 1024;
+pub(crate) struct TextRules;
+
+// Only the skipKernelTC diagnostic can echo an unbounded input token.
+fn short_reason(reason: String) -> String {
+    if reason
+        .split_once("forbidden construct: ")
+        .is_some_and(|(_, token)| token.contains(mathesis_verifier::LEAN_TOKEN_FRAGMENT))
+    {
+        "forbidden construct: skipKernelTC".into()
+    } else {
+        reason
+    }
+}
+
+impl mathesis_core::ports::LeanTextRules for TextRules {
+    fn target(&self, text: &str) -> (String, Result<(), String>) {
+        (
+            mathesis_verifier::digest(text),
+            mathesis_verifier::validate_target(text).map_err(short_reason),
+        )
+    }
+
+    fn solution(
+        &self,
+        text: &str,
+        modules: &std::collections::BTreeMap<String, String>,
+    ) -> Result<mathesis_core::app::DeclaredTheorem, String> {
+        use mathesis_core::app::DeclaredTheorem;
+        use mathesis_verifier::{Verdict, preflight_project, validate_solution};
+        let result = if modules.is_empty() {
+            validate_solution(text)
+        } else {
+            preflight_project(text, modules)
+        };
+        match result.map_err(short_reason)? {
+            Verdict::Proved => Ok(DeclaredTheorem::Proved),
+            Verdict::Disproved => Ok(DeclaredTheorem::Disproved),
+            Verdict::Rejected => Err("solution rejected".into()),
+        }
+    }
+}
+
 fn prepared(libraries: Vec<mathesis_verifier::Library>) -> Vec<PreparedLibrary> {
     libraries
         .into_iter()
@@ -184,6 +226,34 @@ impl Verifier for HttpVerifier {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn refusals_bound_variable_tokens_and_preserve_the_rule() {
+        let token = format!("{}skipKernelTC", "x".repeat(1024));
+        assert_eq!(
+            short_reason(mathesis_verifier::forbidden(&token).unwrap()),
+            "forbidden construct: skipKernelTC"
+        );
+        let reason = "skipKernelTC: forbidden construct: sorry";
+        assert_eq!(short_reason(reason.into()), reason);
+    }
+
+    #[test]
+    fn deposit_and_verifier_restrictions_match() {
+        use mathesis_core::model as deposit;
+        use mathesis_verifier as verifier;
+        assert_eq!(
+            deposit::LEAN_FORBIDDEN_TOKENS,
+            verifier::LEAN_FORBIDDEN_TOKENS
+        );
+        assert_eq!(deposit::LEAN_ROOT_ONLY_BANS, verifier::LEAN_ROOT_ONLY_BANS);
+        assert_eq!(deposit::LEAN_TOKEN_FRAGMENT, verifier::LEAN_TOKEN_FRAGMENT);
+        assert_eq!(
+            deposit::LEAN_FORBIDDEN_FRAGMENTS,
+            verifier::LEAN_FORBIDDEN_FRAGMENTS
+        );
+        assert_eq!(deposit::LEAN_COMMAND_MARKER, verifier::LEAN_COMMAND_MARKER);
+    }
+
     use super::*;
     use axum::{
         Json, Router,

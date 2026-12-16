@@ -1,6 +1,8 @@
 //! Application services: the complete set of operations any interface may
 //! project. Authorization is decided here, never in an interface.
 
+mod callable;
+pub use callable::*;
 mod cma;
 mod deposits;
 mod explanations;

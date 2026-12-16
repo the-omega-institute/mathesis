@@ -56,6 +56,8 @@ impl Composition {
                 let store = MongoStore::connect(uri, database).await?;
                 let shared = Arc::new(store.clone());
                 let ports = Ports {
+                    lean_text: None,
+                    knowledge_search: None,
                     exploration: shared.clone(),
                     materials: shared.clone(),
                     archives: Arc::new(mathesis_core::ports::UnavailableArchiveRegistry),
@@ -95,6 +97,22 @@ impl Composition {
             }
         };
 
+        let knowledge =
+            config
+                .knowledge_index
+                .as_ref()
+                .zip(mongo.as_ref())
+                .map(|(revision, store)| {
+                    Arc::new(crate::knowledge::Knowledge::new(
+                        store.clone(),
+                        revision.clone(),
+                    ))
+                });
+        ports.knowledge_search = knowledge
+            .clone()
+            .filter(|_| config.knowledge_search)
+            .map(|source| source as Arc<dyn mathesis_core::ports::KnowledgeSearch>);
+        ports.lean_text = Some(Arc::new(crate::verifier::TextRules));
         ports.archives = Arc::new(crate::archives::ZenodoArchive);
         let timeout = Duration::from_secs(config.verifier_timeout_secs);
         if let Some(url) = &config.verifier_url {
@@ -362,14 +380,7 @@ impl Composition {
             };
         let worker = Worker {
             literature: Arc::new(mathesis_review::exploration::Crossref),
-            knowledge: config.knowledge_index.as_ref().zip(mongo.as_ref()).map(
-                |(revision, store)| {
-                    Arc::new(crate::knowledge::Knowledge::new(
-                        store.clone(),
-                        revision.clone(),
-                    )) as Arc<dyn crate::knowledge::KnowledgeSource>
-                },
-            ),
+            knowledge: knowledge.map(|source| source as Arc<dyn crate::knowledge::KnowledgeSource>),
             review_concurrency: config.review_concurrency,
             collection_concurrency: config.collection_concurrency,
             collection_advisor,

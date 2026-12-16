@@ -350,6 +350,42 @@ pub fn digest(text: &str) -> String {
     format!("{:x}", Sha256::digest(text.as_bytes()))
 }
 
+pub const LEAN_FORBIDDEN_TOKENS: &[&str] = &[
+    "axiom",
+    "constant",
+    "opaque",
+    "sorry",
+    "sorryAx",
+    "admit",
+    "implemented_by",
+    "extern",
+    "unsafe",
+    "macro",
+    "macro_rules",
+    "notation",
+    "syntax",
+    "elab",
+    "elab_rules",
+    "initialize",
+    "init",
+    "builtin_init",
+    "builtin_initialize",
+    "set_option",
+    "run_cmd",
+    "run_tac",
+    "run_elab",
+    "run_meta",
+    "by_elab",
+    "eval_expr",
+    "attribute",
+    "declare_syntax_cat",
+    "export",
+];
+pub const LEAN_ROOT_ONLY_BANS: &[&str] = &["namespace", "section", "end"];
+pub const LEAN_TOKEN_FRAGMENT: &str = "skipKernelTC";
+pub const LEAN_FORBIDDEN_FRAGMENTS: &[&str] = &["eval%", "«", "»", "\u{202e}"];
+pub const LEAN_COMMAND_MARKER: char = '#';
+
 /// Ignore inert comments only when locating hash commands in supporting modules.
 /// Quoted literals retain the old conservative hash rule: Lean interpolation
 /// and quote characters must not disguise commands as comments.
@@ -396,39 +432,9 @@ pub fn forbidden(text: &str) -> Option<String> {
 }
 fn forbidden_in(text: &str, library: bool) -> Option<String> {
     for token in text.split(|c: char| !c.is_alphanumeric() && c != '_') {
-        if matches!(
-            token,
-            "axiom"
-                | "constant"
-                | "opaque"
-                | "sorry"
-                | "sorryAx"
-                | "admit"
-                | "implemented_by"
-                | "extern"
-                | "unsafe"
-                | "macro"
-                | "macro_rules"
-                | "notation"
-                | "syntax"
-                | "elab"
-                | "elab_rules"
-                | "initialize"
-                | "init"
-                | "builtin_init"
-                | "builtin_initialize"
-                | "set_option"
-                | "run_cmd"
-                | "run_tac"
-                | "run_elab"
-                | "run_meta"
-                | "by_elab"
-                | "eval_expr"
-                | "attribute"
-                | "declare_syntax_cat"
-                | "export"
-        ) || token.contains("skipKernelTC")
-            || (!library && matches!(token, "namespace" | "section" | "end"))
+        if LEAN_FORBIDDEN_TOKENS.contains(&token)
+            || token.contains(LEAN_TOKEN_FRAGMENT)
+            || (!library && LEAN_ROOT_ONLY_BANS.contains(&token))
         {
             return Some(format!("forbidden construct: {token}"));
         }
@@ -436,11 +442,10 @@ fn forbidden_in(text: &str, library: bool) -> Option<String> {
     if (if library {
         has_hash_command(text)
     } else {
-        text.contains('#')
-    }) || text.contains("eval%")
-        || text.contains('«')
-        || text.contains('»')
-        || text.contains('\u{202e}')
+        text.contains(LEAN_COMMAND_MARKER)
+    }) || LEAN_FORBIDDEN_FRAGMENTS
+        .iter()
+        .any(|fragment| text.contains(fragment))
     {
         return Some("commands and quoted identifiers are forbidden".into());
     }
