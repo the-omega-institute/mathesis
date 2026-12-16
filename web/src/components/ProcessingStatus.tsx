@@ -3,6 +3,76 @@ import { useApi } from '../api/context';
 import { useAsync } from '../api/useAsync';
 import { Async, DateText } from './ui';
 import { t } from '../i18n/locale';
+import { SUBMISSION_KIND_LABELS, SUBMISSION_STATE_LABELS } from '../lib/labels';
+import { Link } from '../routing/router';
+
+const STAGE_LABELS = { referee: 'Referee', audit: 'Audit', advice: 'Advice', letter: 'Letter' };
+
+export function InterruptedReviews() {
+  const api = useApi();
+  const load = useCallback((signal: AbortSignal) => api.interruptedReviews({ signal }), [api]);
+  const reviews = useAsync(load);
+  return (
+    <section className="section" aria-labelledby="interrupted-reviews">
+      <h2 id="interrupted-reviews">{t('Interrupted reviews')}</h2>
+      <Async state={reviews.state} onRetry={reviews.reload}>
+        {(rows) =>
+          rows.length ? (
+            <div className="table-wrap">
+              <table className="data-table">
+                <thead>
+                  <tr>
+                    <th>{t('Submission')}</th>
+                    <th>{t('Status')}</th>
+                    <th>{t('Round')}</th>
+                    <th>{t('Failed stage')}</th>
+                    <th>{t('Failed at')}</th>
+                    <th>{t('Step retryable')}</th>
+                    <th>{t('Review restartable')}</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((row) => (
+                    <tr key={row.submission}>
+                      <th scope="row">
+                        <Link to={{ kind: 'submission', id: row.submission, staff: true }}>
+                          {row.submission}
+                        </Link>
+                        <p className="small">
+                          {t(SUBMISSION_KIND_LABELS[row.kind])} ·{' '}
+                          {t(row.purpose === 'review_only' ? 'Private review' : 'Publication')}
+                        </p>
+                      </th>
+                      <td>
+                        {t(
+                          row.status === 'review_complete'
+                            ? 'Review complete'
+                            : SUBMISSION_STATE_LABELS[row.status],
+                        )}
+                      </td>
+                      <td>{row.round}</td>
+                      <td>{t(STAGE_LABELS[row.stage])}</td>
+                      <td>
+                        <DateText iso={row.failed_at} withTime />
+                      </td>
+                      <td>{t(row.retryable ? 'Yes' : 'No')}</td>
+                      <td>{t(row.restartable ? 'Yes' : 'No')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          ) : (
+            <p className="muted">{t('No interrupted reviews.')}</p>
+          )
+        }
+      </Async>
+      <button type="button" className="button button-quiet button-small" onClick={reviews.reload}>
+        {t('Refresh interrupted reviews')}
+      </button>
+    </section>
+  );
+}
 
 /** Mounted only in the administrator queue, never the author interface. */
 export function ProcessingStatus() {

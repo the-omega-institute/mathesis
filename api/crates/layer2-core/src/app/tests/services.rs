@@ -1,16 +1,91 @@
 use super::*;
 use crate::ports::BlobStore;
 
+fn skipped<T>() -> Step<T> {
+    Step {
+        state: StepState::Skipped {
+            reason: "No further step in this test round".into(),
+        },
+        ..Step::pending()
+    }
+}
+
+#[tokio::test]
+async fn staff_list_only_current_interruptions_until_restart_or_delivery() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let editor = w.person("editor", &[Role::Editor]).await;
+    let mut papers = Vec::new();
+    let now = chrono::Utc::now();
+    for days in [0, 10] {
+        let draft = w.submit(&author, "t", false).await;
+        let paper = w.review_paper(&author, &draft).await;
+        w.app
+            .begin_referee_round(&reviewer, &paper.id)
+            .await
+            .unwrap();
+        for update in [
+            RoundUpdate::Referee(Step {
+                engine: Some("private engine".into()),
+                state: StepState::Failed {
+                    reason: "CMA step deadline exceeded".into(),
+                    detail: Some("private detail".into()),
+                    retryable: days == 0,
+                    at: now - chrono::Duration::days(days),
+                },
+                ..Step::pending()
+            }),
+            RoundUpdate::Audit(skipped()),
+            RoundUpdate::Advice(skipped()),
+            RoundUpdate::Letter(skipped()),
+            RoundUpdate::Formal(skipped()),
+        ] {
+            w.app
+                .update_referee_round(&reviewer, &paper.id, 1, update)
+                .await
+                .unwrap();
+        }
+        papers.push(paper);
+    }
+    assert!(matches!(
+        w.app.interrupted_reviews(&author).await,
+        Err(CoreError::Forbidden(_))
+    ));
+    let rows = w.app.interrupted_reviews(&editor).await.unwrap();
+    assert_eq!(rows.len(), 2);
+    assert_eq!(
+        serde_json::to_value(&rows[0]).unwrap(),
+        serde_json::json!({
+            "submission": papers[1].id, "kind": "paper", "purpose": "publication",
+            "status": "in_review", "round": 1, "stage": "referee",
+            "failed_at": now - chrono::Duration::days(10), "retryable": false, "restartable": true,
+        })
+    );
+    assert!(rows[1].retryable);
+    let visible = w.app.interrupted_reviews(&reviewer).await.unwrap();
+    assert_eq!(visible.len(), 2);
+    assert!(visible.iter().all(|row| !row.restartable));
+    w.app.restart_referee(&editor, &papers[1].id).await.unwrap();
+    assert_eq!(w.app.interrupted_reviews(&editor).await.unwrap(), rows[1..]);
+    w.app
+        .send_feedback(
+            &editor,
+            &papers[0].id,
+            NewLetter {
+                assessment: None,
+                subject: "Review update".into(),
+                body: "Feedback from the editor.".into(),
+                note: String::new(),
+            },
+        )
+        .await
+        .unwrap();
+    assert!(w.app.interrupted_reviews(&editor).await.unwrap().is_empty());
+}
+
 #[tokio::test]
 async fn staff_can_retry_only_a_settled_failed_recheck_of_a_rejected_submission() {
-    fn skipped<T>() -> Step<T> {
-        Step {
-            state: StepState::Skipped {
-                reason: "No further step in this test round".into(),
-            },
-            ..Step::pending()
-        }
-    }
     let w = World::new().await;
     let author = w.person("author", &[]).await;
     let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
@@ -97,6 +172,7 @@ async fn staff_can_retry_only_a_settled_failed_recheck_of_a_rejected_submission(
         .await
         .unwrap();
     assert!(w.app.restart_referee(&editor, &paper.id).await.is_err());
+    assert!(!w.app.interrupted_reviews(&editor).await.unwrap()[0].restartable);
     for update in [
         RoundUpdate::Audit(skipped()),
         RoundUpdate::Advice(skipped()),
@@ -109,6 +185,7 @@ async fn staff_can_retry_only_a_settled_failed_recheck_of_a_rejected_submission(
             .unwrap();
     }
     let before = w.app.referee_file(&paper.id).await.unwrap().0;
+    assert!(w.app.interrupted_reviews(&editor).await.unwrap()[0].restartable);
     let before_paper = w.app.submission(&author, &paper.id).await.unwrap();
     for caller in [&author, &reviewer] {
         assert!(matches!(
@@ -239,6 +316,13 @@ async fn staff_can_retry_a_settled_failed_private_review_without_rewriting_histo
     }
     let before = w.app.referee_file(&paper.id).await.unwrap().0;
     assert!(before.current().unwrap().is_settled());
+    let rows = w.app.interrupted_reviews(&editor).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].submission, paper.id);
+    assert_eq!(rows[0].purpose, SubmissionPurpose::ReviewOnly);
+    assert_eq!(rows[0].status, "review_complete");
+    assert_eq!(rows[0].stage, "advice");
+    assert!(rows[0].restartable);
     for caller in [&author, &reviewer] {
         assert!(matches!(
             w.app.restart_referee(caller, &paper.id).await,
@@ -247,6 +331,7 @@ async fn staff_can_retry_a_settled_failed_private_review_without_rewriting_histo
     }
     let retried = w.app.restart_referee(&editor, &paper.id).await.unwrap();
     assert_eq!(retried.rounds.len(), 2);
+    assert!(w.app.interrupted_reviews(&editor).await.unwrap().is_empty());
     assert_eq!(retried.rounds[0], before.rounds[0]);
     assert_eq!(retried.letters, before.letters);
     assert_eq!(

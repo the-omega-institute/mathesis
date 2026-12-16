@@ -77,6 +77,7 @@ pub(crate) fn routes() -> Router<Arc<App>> {
         .route("/knowledge/capabilities", get(knowledge_capabilities))
         .route("/policy", get(policy))
         .route("/staff/processing", get(processing_status))
+        .route("/staff/interrupted-reviews", get(interrupted_reviews))
         .route("/me", get(me))
         .route("/people", get(list_people))
         .route("/people/{id}/roles", put(set_roles))
@@ -144,6 +145,13 @@ async fn processing_status(
     AuthenticatedCaller(caller): AuthenticatedCaller,
 ) -> ApiResult<Json<Vec<mathesis_core::ports::ProcessingLane>>> {
     Ok(Json(app.processing_status(&caller).await?))
+}
+
+async fn interrupted_reviews(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+) -> ApiResult<Json<Vec<mathesis_core::app::InterruptedReview>>> {
+    Ok(Json(app.interrupted_reviews(&caller).await?))
 }
 
 async fn policy(State(app): AppState) -> impl IntoResponse {

@@ -2180,6 +2180,10 @@ async fn review_summary_index_backfills_legacy_histories_and_fences_new_rounds()
             .unwrap()
             .unwrap();
         assert!(before.contains_key("review_status_v1"));
+        assert_eq!(
+            store.interrupted_candidates(1).await.unwrap(),
+            [file.id.clone()]
+        );
         // Legacy read derives only the new index, retaining revision and exact history.
         store
             .raw(REFEREE_FILES)
@@ -2191,6 +2195,10 @@ async fn review_summary_index_backfills_legacy_histories_and_fences_new_rounds()
             .unwrap();
         let expected = file.summary_for(Some(1), 2);
         assert!(expected.interrupted);
+        assert_eq!(
+            store.interrupted_candidates(1).await.unwrap(),
+            [file.id.clone()]
+        );
         assert_eq!(
             RefereeStore::summary(store, &file.id, Some(1), 2)
                 .await
@@ -2217,6 +2225,7 @@ async fn review_summary_index_backfills_legacy_histories_and_fences_new_rounds()
         file.revision = 1;
         let current = file.summary_for(Some(1), 2);
         assert!(current.in_progress && !current.interrupted);
+        assert!(store.interrupted_candidates(1).await.unwrap().is_empty());
         assert_eq!(
             RefereeStore::summary(store, &file.id, Some(1), 2)
                 .await

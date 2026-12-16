@@ -50,6 +50,7 @@ use std::{collections::BTreeSet, sync::Arc};
 
 pub use papers::{MAX_UPLOAD_BYTES, PaperFile, SubmissionScope, Upload};
 pub use records::{ConjectureSummary, PaperSummary, PublicClaim, PublicPaper};
+pub use referee::InterruptedReview;
 pub use review::FiledBy;
 pub use tasks::{MAX_ACTIVE_LEASES, Reconciliation, TaskContext, TaskGeneration};
 

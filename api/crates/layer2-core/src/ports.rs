@@ -406,6 +406,9 @@ pub trait RefereeStore: Send + Sync {
         limit: u32,
         before: Option<String>,
     ) -> CoreResult<Listing<SubmissionId>>;
+    /// Bounded candidates in submission ID order, including histories without a
+    /// current index. The application checks the exact source and claims revision.
+    async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>>;
     /// Small read projection; stores may derive and persist it under the history revision.
     async fn summary(
         &self,

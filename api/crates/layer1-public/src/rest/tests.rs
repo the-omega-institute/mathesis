@@ -2761,6 +2761,29 @@ async fn processing_observations_require_admin_before_storage_is_read() {
 }
 
 #[tokio::test]
+async fn interrupted_reviews_require_staff() {
+    let stores = Arc::new(MemoryStores::default());
+    let app = App::new(
+        stores.ports(Arc::new(SystemClock), Arc::new(OneTheorem)),
+        Policy::default(),
+        BTreeSet::from(["admin".into()]),
+    );
+    let router = crate::router(app.clone()).layer(middleware::from_fn_with_state(app, test_auth));
+    let path = "/staff/interrupted-reviews";
+    assert_eq!(
+        call(&router, "GET", path, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert_eq!(
+        call(&router, "GET", path, Some("author"), None).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, rows, _) = call(&router, "GET", path, Some("admin"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rows, serde_json::json!([]));
+}
+
+#[tokio::test]
 async fn public_priority_route_orders_ready_targets_and_withholds_stale_guidance_without_credit() {
     use mathesis_core::model::SharedRequestsSnapshot;
     let stores = Arc::new(MemoryStores::default());
