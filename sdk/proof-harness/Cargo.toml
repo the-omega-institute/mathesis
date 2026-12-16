@@ -20,7 +20,7 @@ tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "proces
 tempfile = "3"
 toml = { version = "0.9", default-features = false, features = ["parse", "serde"] }
 sha2 = "0.10"
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9.9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 rustix = { version = "1", features = ["fs"] }

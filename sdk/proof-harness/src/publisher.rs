@@ -163,8 +163,7 @@ pub fn checked_evidence(
 }
 fn checked_zip(raw: &[u8]) -> Result<zip::ZipArchive<Cursor<&[u8]>>> {
     let zip = zip::ZipArchive::new(Cursor::new(raw)).map_err(|e| e.to_string())?;
-    // zip 2 indexes by filename and coalesces duplicate central entries.
-    // Compare the original directory count before trusting by_name().
+    // Check the original directory count independently of the filename index.
     let footer = raw
         .windows(4)
         .enumerate()
@@ -296,8 +295,13 @@ fn checked_route_evidence(
         "proof-output/kernel.log",
     ];
     let mut sizes = 0u64;
+    let inventory = zip
+        .file_names()
+        .map(|entry| entry.map(|name| name.into_owned()))
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?;
     for name in names {
-        let count = zip.file_names().filter(|s| *s == name).count();
+        let count = inventory.iter().filter(|s| s.as_str() == name).count();
         if count == 0 {
             return Ok(None);
         }
@@ -1166,8 +1170,16 @@ fn elaboration_asset(
     let mut zip = checked_zip(&raw)?;
     let names: Vec<_> = zip
         .file_names()
-        .filter(|name| matches!(*name, "elaboration.json" | "proof-output/elaboration.json"))
-        .map(str::to_owned)
+        .collect::<std::result::Result<Vec<_>, _>>()
+        .map_err(|e| e.to_string())?
+        .into_iter()
+        .filter(|name| {
+            matches!(
+                name.as_ref(),
+                "elaboration.json" | "proof-output/elaboration.json"
+            )
+        })
+        .map(|name| name.into_owned())
         .collect();
     let [name] = names.as_slice() else {
         return Err("missing unique original elaboration record".into());
