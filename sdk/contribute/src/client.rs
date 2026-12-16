@@ -7,6 +7,8 @@ pub struct Client {
     base: String,
     token: String,
     nyxid_service: Option<String>,
+    #[cfg(test)]
+    pub request_handler: Option<fn(reqwest::blocking::Request, bool) -> Value>,
 }
 
 #[derive(Debug)]
@@ -49,6 +51,8 @@ impl Client {
             base: format!("{}/api/v1", base.trim_end_matches('/')),
             token: token.to_owned(),
             nyxid_service: None,
+            #[cfg(test)]
+            request_handler: None,
         }
     }
 
@@ -59,6 +63,18 @@ impl Client {
     }
 
     fn send(&self, request: reqwest::blocking::RequestBuilder) -> ApiResult<Value> {
+        self.send_response(request, false)
+    }
+
+    fn send_response(
+        &self,
+        request: reqwest::blocking::RequestBuilder,
+        markdown: bool,
+    ) -> ApiResult<Value> {
+        #[cfg(test)]
+        if let Some(handler) = self.request_handler {
+            return Ok(handler(request.build().unwrap(), markdown));
+        }
         if let Some(service) = &self.nyxid_service {
             use std::{
                 io::Write,
@@ -126,6 +142,14 @@ impl Client {
             if !output.status.success() {
                 return Err(ApiError { status: 0, detail: "NyxID proxy request failed. Check your sign-in and connected Mathesis service with nyxid proxy discover.".into() });
             }
+            if markdown {
+                return String::from_utf8(output.stdout)
+                    .map(Value::String)
+                    .map_err(|_| ApiError {
+                        status: 0,
+                        detail: "NyxID returned invalid UTF-8 Markdown".into(),
+                    });
+            }
             return serde_json::from_slice(&output.stdout).map_err(|_| ApiError {
                 status: 0,
                 detail: "NyxID returned a non-JSON response".into(),
@@ -142,6 +166,12 @@ impl Client {
             detail: e.to_string(),
         })?;
         let status = response.status().as_u16();
+        if markdown && response.status().is_success() {
+            return response.text().map(Value::String).map_err(|e| ApiError {
+                status,
+                detail: e.to_string(),
+            });
+        }
         let text = response.text().unwrap_or_default();
         let body: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
         if (200..300).contains(&status) {
@@ -269,6 +299,41 @@ impl Client {
     }
     pub fn review(&self, id: &str) -> ApiResult<Value> {
         self.get(&format!("/submissions/{}/review", segment(id)))
+    }
+
+    pub fn review_summary(&self, id: &str) -> ApiResult<Value> {
+        self.get(&format!("/submissions/{}/review-summary", segment(id)))
+    }
+
+    pub fn review_markdown(&self, id: &str) -> ApiResult<Value> {
+        self.send_response(
+            self.http.get(format!(
+                "{}/submissions/{}/review.md",
+                self.base,
+                segment(id)
+            )),
+            true,
+        )
+    }
+
+    pub fn check_lean_target(&self, target: &str) -> ApiResult<Value> {
+        self.post("/lean/target-check", &json!({"target":target}))
+    }
+
+    pub fn check_lean_solution(&self, solution: &str, modules: Option<&Value>) -> ApiResult<Value> {
+        let mut body = json!({"solution":solution});
+        if let Some(modules) = modules {
+            body["modules"] = modules.clone();
+        }
+        self.post("/lean/solution-check", &body)
+    }
+
+    pub fn search_knowledge(&self, query: &str, limit: Option<u64>) -> ApiResult<Value> {
+        let mut body = json!({"query":query});
+        if let Some(limit) = limit {
+            body["limit"] = json!(limit);
+        }
+        self.post("/knowledge/search", &body)
     }
 
     /// Upload-first intake requests compilation only; final submission remains separate.

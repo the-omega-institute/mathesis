@@ -12,6 +12,42 @@ pub struct LeanPreflight {
     pub requires_adapter: bool,
 }
 
+pub const LEAN_FORBIDDEN_TOKENS: &[&str] = &[
+    "axiom",
+    "constant",
+    "opaque",
+    "sorry",
+    "sorryAx",
+    "admit",
+    "implemented_by",
+    "extern",
+    "unsafe",
+    "macro",
+    "macro_rules",
+    "notation",
+    "syntax",
+    "elab",
+    "elab_rules",
+    "initialize",
+    "init",
+    "builtin_init",
+    "builtin_initialize",
+    "set_option",
+    "run_cmd",
+    "run_tac",
+    "run_elab",
+    "run_meta",
+    "by_elab",
+    "eval_expr",
+    "attribute",
+    "declare_syntax_cat",
+    "export",
+];
+pub const LEAN_ROOT_ONLY_BANS: &[&str] = &["namespace", "section", "end"];
+pub const LEAN_TOKEN_FRAGMENT: &str = "skipKernelTC";
+pub const LEAN_FORBIDDEN_FRAGMENTS: &[&str] = &["eval%", "«", "»", "\u{202e}"];
+pub const LEAN_COMMAND_MARKER: char = '#';
+
 /// Ignore inert comments only when locating hash commands in supporting modules.
 /// Quoted literals retain the old conservative hash rule: Lean interpolation
 /// and quote characters must not disguise commands as comments.
@@ -189,49 +225,20 @@ pub fn lean_project_preflight_with(
         if let Some(token) = text
             .split(|c: char| !c.is_alphanumeric() && c != '_')
             .find(|token| {
-                [
-                    "axiom",
-                    "constant",
-                    "opaque",
-                    "sorry",
-                    "sorryAx",
-                    "admit",
-                    "implemented_by",
-                    "extern",
-                    "unsafe",
-                    "macro",
-                    "macro_rules",
-                    "notation",
-                    "syntax",
-                    "elab",
-                    "elab_rules",
-                    "initialize",
-                    "init",
-                    "builtin_init",
-                    "builtin_initialize",
-                    "set_option",
-                    "run_cmd",
-                    "run_tac",
-                    "run_elab",
-                    "run_meta",
-                    "attribute",
-                    "declare_syntax_cat",
-                    "export",
-                ]
-                .contains(token)
-                    || token.contains("skipKernelTC")
-                    || (name == "Solution" && ["namespace", "section", "end"].contains(token))
+                LEAN_FORBIDDEN_TOKENS.contains(token)
+                    || token.contains(LEAN_TOKEN_FRAGMENT)
+                    || (name == "Solution" && LEAN_ROOT_ONLY_BANS.contains(token))
             })
         {
             report.errors.push(format!("{name}: construct {token} is outside the independent checker's restricted profile (comments are scanned too). Source can still be deposited."));
         }
         if (if name == "Solution" {
-            text.contains('#')
+            text.contains(LEAN_COMMAND_MARKER)
         } else {
             has_hash_command(text)
-        }) || text.contains('«')
-            || text.contains('»')
-            || text.contains('\u{202e}')
+        }) || LEAN_FORBIDDEN_FRAGMENTS
+            .iter()
+            .any(|fragment| text.contains(fragment))
         {
             report.errors.push(format!(
                 "{name}: commands or quoted identifiers are outside the checker profile."

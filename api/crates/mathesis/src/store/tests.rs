@@ -590,6 +590,8 @@ async fn paper_flow_against_mongo() {
     };
     let shared = Arc::new(db.store.clone());
     let ports = Ports {
+        lean_text: Some(Arc::new(crate::verifier::TextRules)),
+        knowledge_search: None,
         exploration: shared.clone(),
         materials: Arc::new(db.store.clone()),
         archives: Arc::new(mathesis_core::ports::UnavailableArchiveRegistry),

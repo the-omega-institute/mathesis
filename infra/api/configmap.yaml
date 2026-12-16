@@ -17,6 +17,9 @@ data:
   WISHPOOL_COLLECTION_CONCURRENCY: "1"
   # Immutable downstream index revision, imported into this deployment's MongoDB.
   WISHPOOL_KNOWLEDGE_INDEX: ""
+  # Serve /knowledge/search from this process. The first search loads the whole
+  # ranked index into memory; enable only where the memory limit allows it.
+  WISHPOOL_KNOWLEDGE_SEARCH_ENABLED: "false"
   WISHPOOL_STORAGE: "mongo"
   WISHPOOL_MONGODB_DATABASE: "wishpool"
   WISHPOOL_AUTH_MODE: "nyxid"

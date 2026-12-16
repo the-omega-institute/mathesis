@@ -177,6 +177,8 @@ impl std::fmt::Debug for CmaByokConfig {
 #[derive(Debug, Clone)]
 pub struct Config {
     pub knowledge_index: Option<String>,
+    /// Serve `/knowledge/search` from this process; it holds the ranked index.
+    pub knowledge_search: bool,
     /// Public, credential-free archive DOI index committed by the publisher.
     pub archive_index_url: Option<String>,
     /// Separate author-consented preprint archive index; never accepted-WP authority.
@@ -324,6 +326,16 @@ impl Config {
         {
             bail!("WISHPOOL_KNOWLEDGE_INDEX requires MongoDB and an exact sha256 index revision");
         }
+        // The callable search loads the whole ranked index into the serving
+        // process, so a deployment opts in only where its memory allows.
+        let knowledge_search = match get("WISHPOOL_KNOWLEDGE_SEARCH_ENABLED").as_deref() {
+            None | Some("false") => false,
+            Some("true") if knowledge_index.is_some() => true,
+            Some("true") => {
+                bail!("WISHPOOL_KNOWLEDGE_SEARCH_ENABLED requires WISHPOOL_KNOWLEDGE_INDEX")
+            }
+            Some(_) => bail!("WISHPOOL_KNOWLEDGE_SEARCH_ENABLED must be true or false"),
+        };
 
         let auth = match get("WISHPOOL_AUTH_MODE").as_deref().unwrap_or("nyxid") {
             "nyxid" => AuthMode::NyxId {
@@ -769,6 +781,7 @@ impl Config {
         };
         Ok(Self {
             knowledge_index,
+            knowledge_search,
             archive_index_url,
             preprint_archive_index_url: public_index_url("WISHPOOL_PREPRINT_ARCHIVE_INDEX_URL")?,
             materials_index_url: public_index_url("WISHPOOL_MATERIALS_INDEX_URL")?,
@@ -1539,6 +1552,37 @@ mod audit_config_tests {
             assert!(Config::from_lookup(|key| values.get(key).map(|v| v.to_string())).is_err());
         }
     }
+    #[test]
+    fn knowledge_search_is_opt_in_and_needs_an_index() {
+        let secret = crate::auth::random_token();
+        let index = format!("sha256:{}", "a".repeat(64));
+        let load = |search: Option<&str>, with_index: bool| {
+            let mut pairs = vec![
+                ("WISHPOOL_PUBLIC_URL", "https://wishpool.example"),
+                ("WISHPOOL_MONGODB_URI", "mongodb://localhost:27017"),
+                ("CHRONO_NYXID_CLIENT_ID", "test"),
+                ("CHRONO_NYXID_CLIENT_SECRET", secret.as_str()),
+            ];
+            if with_index {
+                pairs.push(("WISHPOOL_KNOWLEDGE_INDEX", index.as_str()));
+            }
+            if let Some(search) = search {
+                pairs.push(("WISHPOOL_KNOWLEDGE_SEARCH_ENABLED", search));
+            }
+            super::Config::from_lookup(|key| {
+                pairs
+                    .iter()
+                    .find(|(k, _)| *k == key)
+                    .map(|(_, v)| v.to_string())
+            })
+        };
+        assert!(!load(None, true).unwrap().knowledge_search);
+        assert!(!load(Some("false"), true).unwrap().knowledge_search);
+        assert!(load(Some("true"), true).unwrap().knowledge_search);
+        assert!(load(Some("true"), false).is_err());
+        assert!(load(Some("yes"), true).is_err());
+    }
+
     #[test]
     fn cma_byok_is_opt_in_and_independent_of_hosted_donations() {
         let secret = crate::auth::random_token();

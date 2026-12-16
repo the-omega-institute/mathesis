@@ -82,15 +82,46 @@ remain distinct. Use `expected_target` on `verify-formalization` to bind the
 request to the target you inspected. Sources become public only through the
 existing independently verified attempt path.
 
+## Check Lean text and search public sources
+
+Any signed-in account can use these commands or the identically named MCP tools.
+
+```sh
+mathesis-contribute check-lean-target Target.lean
+mathesis-contribute check-lean-solution Solution.lean
+mathesis-contribute check-lean-solution Solution.lean modules.json
+mathesis-contribute search-knowledge 'prime gaps' 5
+```
+
+MCP takes the exact file text in `target` or `solution`. The optional `modules`
+object has the same format as `modules.json`, for example
+`{"Research.Helper":"import Mathlib\n"}`. Targets can contain 800,000 UTF-8
+bytes, solutions 1 MiB, and up to 512 supporting modules can bring the total
+solution source to 8 MiB. A refusal returns `ok: false` and a reason. Check
+`ok` even when the command exits successfully. Target results include the
+exact SHA-256 digest and byte count. A solution verdict of `proved` or
+`disproved` identifies only the declared theorem name. Neither check runs Lean.
+
+Search takes `query` (up to 30,000 bytes) and optional `limit` (1 to 20 ranked
+modules, default 6). Inspect the index revision, ranker, module excerpts,
+declarations, omissions and truncation flags. Lexical matches cannot establish
+equivalence or novelty. Retry a busy search after a few seconds. These three
+calls store nothing and earn no verification receipt or credit.
+
 ## Review responses and verified evidence
 
 ```sh
 mathesis-contribute review SUBMISSION_ID > review.json
+mathesis-contribute review-summary SUBMISSION_ID
+mathesis-contribute review-markdown SUBMISSION_ID > review.md
 mathesis-contribute respond-review SUBMISSION_ID response.json
 mathesis-contribute verification-bundle WP-2026-0001 C1 ATTEMPT_ID > bundle.json
 jq '.verification_request' bundle.json > verification-request.json
 WISHPOOL_LEAN_WORKSPACE=/path/to/prepared-workspace mathesis-verifier < verification-request.json
 ```
+
+`review-summary` returns JSON and `review-markdown` returns plain Markdown.
+Both MCP tools take `id` and follow the submission's private review permissions.
 
 `response.json` contains `round`, zero-based `concern`, current confirmed `version`,
 `claims_revision`, and `body` (1–10,000 characters). Responses request a new private

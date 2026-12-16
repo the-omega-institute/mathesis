@@ -1,5 +1,6 @@
 use std::{collections::BTreeSet, sync::Arc};
 
+mod callable;
 mod collected;
 mod collected_problem_intake;
 mod collected_problems;

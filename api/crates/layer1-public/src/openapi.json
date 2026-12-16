@@ -11,6 +11,199 @@
     }
   ],
   "paths": {
+    "/api/v1/lean/target-check": {
+      "post": {
+        "operationId": "checkLeanTarget",
+        "summary": "Check Target.lean text and compute its SHA-256",
+        "description": "A pass is a text-rule pass only. It is not an elaboration or kernel receipt. A refused rule returns HTTP 200 with ok false.",
+        "security": [
+          {
+            "nyxid": []
+          },
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeanTargetInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Text check result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeanTargetCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "422": {
+            "description": "Invalid or oversized input"
+          }
+        }
+      }
+    },
+    "/api/v1/lean/solution-check": {
+      "post": {
+        "operationId": "checkLeanSolution",
+        "summary": "Check Solution.lean and optional supporting modules",
+        "description": "A pass is a text-rule pass only. It is not an elaboration or kernel receipt. A refused rule returns HTTP 200 with ok false.",
+        "security": [
+          {
+            "nyxid": []
+          },
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LeanSolutionInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Text check result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LeanSolutionCheck"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "422": {
+            "description": "Invalid or oversized input"
+          }
+        }
+      }
+    },
+    "/api/v1/knowledge/search": {
+      "post": {
+        "operationId": "searchKnowledge",
+        "summary": "Search one admitted public Trureturing revision",
+        "description": "Lexical candidate discovery only. A hit does not establish semantic equivalence. No hit does not establish novelty. The entire response is bounded to 800000 JSON bytes. No receipt is created.",
+        "security": [
+          {
+            "nyxid": []
+          },
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/KnowledgeSearchInput"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Ranked modules and declarations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KnowledgeSearchResults"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Sign-in required"
+          },
+          "422": {
+            "description": "Invalid or oversized input"
+          },
+          "503": {
+            "description": "Index unavailable or two searches already in flight. Retry a busy search in a few seconds."
+          }
+        }
+      }
+    },
+    "/api/v1/submissions/{id}/lean-statement/response": {
+      "post": {
+        "summary": "Confirm or reject the exact Lean statement",
+        "description": "Requires the signed-in author's browser cookie session. Only the submitting author can respond. Bearer and proxy callers are refused.",
+        "security": [
+          {
+            "ownerCookieSession": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "digest": {
+                    "type": "string"
+                  },
+                  "confirm": {
+                    "type": "boolean"
+                  },
+                  "comment": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "digest",
+                  "confirm"
+                ],
+                "additionalProperties": false
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated statement response"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Submitting author's browser session required"
+          },
+          "422": {
+            "description": "Invalid input"
+          }
+        }
+      }
+    },
     "/api/v1/projects/{id}/workspace/artifacts/{artifact}/content": {
       "get": {
         "operationId": "workspace_file_content",
@@ -2094,7 +2287,7 @@
     "/submissions/{id}/research/{key}/target/response": {
       "post": {
         "summary": "Submitting author confirms or rejects the exact target in a cookie session",
-        "description": "Private to authors and staff. Mutations require the submitting author. Checked research never grants public credit or automatically changes coverage/publication.",
+        "description": "Requires the signed-in author's browser cookie session. Bearer and proxy callers are refused. Private to authors and staff. Mutations require the submitting author. Checked research never grants public credit or automatically changes coverage/publication.",
         "parameters": [
           {
             "name": "id",
@@ -2162,7 +2355,12 @@
               }
             }
           }
-        }
+        },
+        "security": [
+          {
+            "ownerCookieSession": []
+          }
+        ]
       }
     },
     "/submissions/{id}/research/{key}/attempts": {
@@ -6402,9 +6600,10 @@
         },
         "security": [
           {
-            "nyxid": []
+            "ownerCookieSession": []
           }
-        ]
+        ],
+        "description": "Requires the signed-in author's browser cookie session. Bearer and proxy callers are refused."
       }
     },
     "/api/v1/preprints": {
@@ -6813,7 +7012,8 @@
               }
             }
           }
-        }
+        },
+        "description": "Requires the signed-in author's browser cookie session. Bearer and proxy callers are refused."
       }
     },
     "/api/v1/preprints/{id}/archive/prepare": {
@@ -6945,9 +7145,10 @@
         },
         "security": [
           {
-            "nyxid": []
+            "ownerCookieSession": []
           }
-        ]
+        ],
+        "description": "Requires the signed-in author's browser cookie session. Bearer and proxy callers are refused."
       },
       "put": {
         "summary": "Owner cookie withdraws/restores eligibility; original bytes stay frozen",
@@ -6989,9 +7190,10 @@
         },
         "security": [
           {
-            "nyxid": []
+            "ownerCookieSession": []
           }
-        ]
+        ],
+        "description": "Requires the signed-in author's browser cookie session. Bearer and proxy callers are refused."
       }
     },
     "/api/v1/preprints/{id}/preparation/source": {
@@ -7250,6 +7452,282 @@
       }
     },
     "schemas": {
+      "LeanTargetInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "target": {
+            "type": "string",
+            "description": "Exact Target.lean text, up to 800000 UTF-8 bytes."
+          }
+        },
+        "required": [
+          "target"
+        ]
+      },
+      "LeanTargetCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Refused rule, present on failure."
+          },
+          "digest": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "SHA-256 of the exact UTF-8 bytes."
+          },
+          "bytes": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "checked": {
+            "type": "array",
+            "const": [
+              "text_rules",
+              "imports",
+              "target_shape"
+            ]
+          },
+          "not_checked": {
+            "type": "array",
+            "const": [
+              "elaboration",
+              "kernel",
+              "axioms"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "checked",
+          "not_checked",
+          "digest",
+          "bytes"
+        ]
+      },
+      "LeanSolutionInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "solution": {
+            "type": "string",
+            "description": "Solution.lean text, up to 1 MiB."
+          },
+          "modules": {
+            "type": "object",
+            "maxProperties": 512,
+            "additionalProperties": {
+              "type": "string"
+            },
+            "description": "Dotted module names to Lean source. All source including Solution.lean is limited to 8 MiB."
+          }
+        },
+        "required": [
+          "solution"
+        ]
+      },
+      "LeanSolutionCheck": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "description": "Refused rule, present on failure."
+          },
+          "verdict": {
+            "type": "string",
+            "enum": [
+              "proved",
+              "disproved"
+            ],
+            "description": "Declared theorem name only, present on success."
+          },
+          "checked": {
+            "type": "array",
+            "const": [
+              "text_rules",
+              "imports",
+              "solution_shape"
+            ]
+          },
+          "not_checked": {
+            "type": "array",
+            "const": [
+              "elaboration",
+              "kernel",
+              "axioms"
+            ]
+          }
+        },
+        "required": [
+          "ok",
+          "checked",
+          "not_checked"
+        ]
+      },
+      "KnowledgeSearchInput": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "query": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Nonblank text of at most 30000 UTF-8 bytes."
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20,
+            "default": 6
+          }
+        },
+        "required": [
+          "query"
+        ]
+      },
+      "KnowledgeSearchDeclaration": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "statement_id": {
+            "type": "string"
+          },
+          "type_sha256": {
+            "type": "string"
+          },
+          "freeze_status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "statement_id",
+          "type_sha256",
+          "freeze_status"
+        ]
+      },
+      "KnowledgeSearchHit": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "module_path": {
+            "type": "string"
+          },
+          "source_sha256": {
+            "type": "string"
+          },
+          "source_excerpt": {
+            "type": "string",
+            "description": "Module prefix up to 80000 bytes, subject to the combined 256000-byte source budget."
+          },
+          "excerpt_truncated": {
+            "type": "boolean"
+          },
+          "declarations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSearchDeclaration"
+            }
+          },
+          "declarations_truncated": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "module_path",
+          "source_sha256",
+          "source_excerpt",
+          "excerpt_truncated",
+          "declarations",
+          "declarations_truncated"
+        ]
+      },
+      "KnowledgeSearchResults": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "snapshot": {
+            "type": "string"
+          },
+          "index_revision": {
+            "type": "string"
+          },
+          "ranker": {
+            "type": "string"
+          },
+          "searched_modules": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "omitted_modules": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "matching_modules": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "result_truncated": {
+            "type": "boolean"
+          },
+          "hits": {
+            "type": "array",
+            "maxItems": 20,
+            "items": {
+              "$ref": "#/components/schemas/KnowledgeSearchHit"
+            }
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "scope": {
+                "type": "string",
+                "const": "Lexical ranking on one admitted index revision."
+              },
+              "hit": {
+                "type": "string",
+                "const": "A hit does not establish semantic equivalence."
+              },
+              "no_hit": {
+                "type": "string",
+                "const": "No hit does not establish novelty."
+              }
+            },
+            "required": [
+              "scope",
+              "hit",
+              "no_hit"
+            ]
+          }
+        },
+        "required": [
+          "snapshot",
+          "index_revision",
+          "ranker",
+          "searched_modules",
+          "omitted_modules",
+          "matching_modules",
+          "result_truncated",
+          "hits",
+          "limits"
+        ]
+      },
       "WorkspaceFile": {
         "type": "object",
         "properties": {

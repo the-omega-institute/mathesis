@@ -31,10 +31,10 @@ Upload only the intended manuscript and its dependencies. Do not upload agent se
    }
    ```
 
-   Use `kind: "methodology"` for methodology work and `purpose: "review_only"` when requested. Preparation saves a private draft and queues compilation; it starts no review and creates no public record.
+   Use `kind: "methodology"` for methodology work and `purpose: "review_only"` when requested. Preparation saves a private draft and queues compilation; it starts no review and creates no public record. For a private review, see the dedicated guide at `/skills/mathesis-review/SKILL.md`.
 
 4. Retain the returned submission ID. Read `GET /api/v1/submissions/{id}` until compilation finishes, using bounded backoff and the same ID. Inspect the exact compiled PDF at `/api/v1/submissions/{id}/files/pdf?version=N`. Check title, abstract, author order, mathematical symbols, figures and references. If compilation fails, fix the source and upload a version through `/api/v1/submissions/{id}/versions`; do not repeatedly create drafts.
-5. Check extracted metadata and statements against the manuscript. Read the current API schema at `/api/v1/openapi.json`. Final `metadata` uses `NewPaper`: title, abstract_text, authors, msc, optional doi, kind, purpose, make_public_after_acceptance, ai_disclosure, processing_consent and open_to_contributors. Default accepted work is public; honour an author's review-only preference. Supply a factual AI disclosure. Use `archive_consent: "public-archive-2026-11-12"` only when the author has authorized that public archival licence. Consent is not implied by receiving this skill.
+5. Check extracted metadata and statements against the manuscript. Read the current API schema at `/api/v1/openapi.json`. Final `metadata` uses `NewPaper`: title, abstract_text, authors, msc, optional doi, kind, purpose, optional review_scope (the author's own requested focus, at most 5,000 characters), make_public_after_acceptance, ai_disclosure, processing_consent and open_to_contributors. Default accepted work is public; honour an author's review-only preference. Supply a factual AI disclosure. Use `archive_consent: "public-archive-2026-11-12"` only when the author has authorized that public archival licence. Consent is not implied by receiving this skill.
 6. Submit the inspected exact draft with `POST /api/v1/submissions/{id}/submit`:
 
    ```json
@@ -73,7 +73,7 @@ MCP uses the same installed binary:
 claude mcp add mathesis -e MATHESIS_NYXID_SERVICE=mathesis -- mathesis-contribute mcp
 ```
 
-Use tools `account`, `prepare-submission` (metadata, filename, source_base64), `submission` (id), and `submit-prepared` (id, confirmation). MCP does not add permissions. Inspect the returned draft and PDF before final submission, as above.
+Use tools `account`, `prepare-submission` (metadata, filename, source_base64), `submission` (id), and `submit-prepared` (id, confirmation). Follow a review with `review-summary` (id) and read it with `review` or `review-markdown` (id). MCP does not add permissions. Inspect the returned draft and PDF before final submission, as above.
 
 ## Continue existing research
 

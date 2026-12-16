@@ -105,6 +105,8 @@ pub struct MemoryStores {
 impl MemoryStores {
     pub fn ports(self: &Arc<Self>, clock: Arc<dyn Clock>, reader: Arc<dyn PaperReader>) -> Ports {
         Ports {
+            lean_text: None,
+            knowledge_search: None,
             exploration: self.clone(),
             materials: self.clone(),
             archives: Arc::new(UnavailableArchiveRegistry),

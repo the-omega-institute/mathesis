@@ -19,6 +19,7 @@ use serde::{Deserialize, Serialize};
 use crate::{auth::AuthenticatedCaller, problems::Problem};
 
 mod bindings;
+mod callable;
 mod cma;
 mod collected;
 mod deposits;
@@ -51,6 +52,7 @@ pub(crate) struct Query<T>(pub(crate) T);
 pub(crate) fn routes() -> Router<Arc<App>> {
     Router::new()
         .merge(solving::routes())
+        .merge(callable::routes())
         .merge(exploration::routes())
         .merge(workspace::routes())
         .merge(shared_requests::routes())

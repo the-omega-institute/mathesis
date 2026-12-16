@@ -362,9 +362,97 @@ impl KnowledgeSource for Knowledge {
     }
 }
 
+// Limit only the callable service. A cancelled HTTP request must not free a
+// slot while its blocking search is still running.
+static SEARCH_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
+fn search_slot() -> CoreResult<tokio::sync::SemaphorePermit<'static>> {
+    SEARCH_SLOTS.try_acquire().map_err(|_| {
+        CoreError::Unavailable("knowledge search is busy, retry in a few seconds".into())
+    })
+}
+
+#[async_trait::async_trait]
+impl mathesis_core::ports::KnowledgeSearch for Knowledge {
+    async fn search(
+        &self,
+        query: &str,
+        limit: usize,
+    ) -> CoreResult<mathesis_core::app::KnowledgeMatches> {
+        let slot = search_slot()?;
+        let index = self
+            .ranked_index(&self.configured_revision, SourceRanking::IdentifierPaths)
+            .await
+            .map_err(|_| CoreError::Unavailable("admitted knowledge index unavailable".into()))?;
+        let query = query.to_owned();
+        tokio::task::spawn_blocking(move || {
+            let _slot = slot;
+            public_matches(&index, &query, limit)
+        })
+        .await
+        .map_err(|_| CoreError::Unavailable("knowledge search worker failed".into()))?
+    }
+}
+
+fn public_matches(
+    index: &SearchIndex,
+    query: &str,
+    limit: usize,
+) -> CoreResult<mathesis_core::app::KnowledgeMatches> {
+    use mathesis_core::app::{KnowledgeDeclaration, KnowledgeHit, KnowledgeMatches};
+    let result = index
+        .search(query, None, limit)
+        .map_err(|_| CoreError::Unavailable("knowledge search failed".into()))?;
+    Ok(KnowledgeMatches {
+        snapshot: result.snapshot,
+        index_revision: result.index_revision,
+        ranker: result
+            .ranking_protocol
+            .ok_or_else(|| CoreError::Unavailable("knowledge ranker unavailable".into()))?,
+        searched_modules: result.searched_modules,
+        omitted_modules: result.omitted_modules,
+        matching_modules: result.matching_modules,
+        result_truncated: result.result_truncated,
+        hits: result
+            .hits
+            .into_iter()
+            .map(|hit| KnowledgeHit {
+                module_path: hit.module_path,
+                source_sha256: hit.source_sha256,
+                source_excerpt: hit.source_excerpt,
+                excerpt_truncated: hit.excerpt_truncated,
+                declarations_truncated: hit.declarations_truncated,
+                declarations: hit
+                    .declarations
+                    .into_iter()
+                    .map(|declaration| KnowledgeDeclaration {
+                        name: declaration.name,
+                        kind: declaration.kind,
+                        statement_id: declaration.identity.statement_id,
+                        type_sha256: declaration.identity.type_sha256,
+                        freeze_status: declaration.freeze_status,
+                    })
+                    .collect(),
+            })
+            .collect(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    mod callable;
+
+    #[test]
+    fn third_public_search_is_refused_without_queueing() {
+        let first = search_slot().unwrap();
+        let _second = search_slot().unwrap();
+        assert!(
+            matches!(search_slot(), Err(CoreError::Unavailable(message)) if message.contains("retry"))
+        );
+        drop(first);
+        assert!(search_slot().is_ok());
+    }
 
     #[tokio::test]
     async fn interrupted_reader_resumes_the_original_index_load() {

@@ -494,7 +494,25 @@ pub trait MaterialsStore: Send + Sync {
     ) -> CoreResult<()>;
 }
 
+/// Synchronous source diagnostics. Implementations never invoke Lean.
+pub trait LeanTextRules: Send + Sync {
+    fn target(&self, text: &str) -> (String, Result<(), String>);
+    fn solution(
+        &self,
+        text: &str,
+        modules: &std::collections::BTreeMap<String, String>,
+    ) -> Result<crate::app::DeclaredTheorem, String>;
+}
+
+/// Read-only access to a single admitted public source index.
+#[async_trait]
+pub trait KnowledgeSearch: Send + Sync {
+    async fn search(&self, query: &str, limit: usize) -> CoreResult<crate::app::KnowledgeMatches>;
+}
+
 pub struct Ports {
+    pub lean_text: Option<Arc<dyn LeanTextRules>>,
+    pub knowledge_search: Option<Arc<dyn KnowledgeSearch>>,
     pub exploration: Arc<dyn ExplorationStore>,
     pub materials: Arc<dyn MaterialsStore>,
     pub archives: Arc<dyn ArchiveRegistry>,

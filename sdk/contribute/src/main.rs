@@ -163,6 +163,37 @@ fn main() -> ExitCode {
         ["research-problem", id] => print(client.research_problem(id, None)),
         ["research-problem", id, cursor] => print(client.research_problem(id, Some(cursor))),
         ["review", id] => print(client.review(id)),
+        ["review-summary", id] => print(client.review_summary(id)),
+        ["review-markdown", id] => match client.review_markdown(id) {
+            Ok(serde_json::Value::String(text)) => {
+                print!("{text}");
+                ExitCode::SUCCESS
+            }
+            result => print(result),
+        },
+        ["check-lean-target", file] => {
+            print(read_lean(file).and_then(|target| client.check_lean_target(&target)))
+        }
+        ["check-lean-solution", file, rest @ ..] if rest.len() <= 1 => print((|| {
+            let solution = read_lean(file)?;
+            let modules = rest
+                .first()
+                .map(|path| read_json(path))
+                .transpose()
+                .map_err(|detail| client::ApiError {
+                    status: 422,
+                    detail,
+                })?;
+            client.check_lean_solution(&solution, modules.as_ref())
+        })()),
+        ["search-knowledge", query] => print(client.search_knowledge(query, None)),
+        ["search-knowledge", query, limit] => match limit.parse::<u64>() {
+            Ok(n @ 1..=20) => print(client.search_knowledge(query, Some(n))),
+            _ => {
+                eprintln!("limit must be an integer from 1 to 20");
+                ExitCode::from(2)
+            }
+        },
         ["feedback-observation", id, key, request] => {
             print(client.feedback_observation(id, key, request))
         }
@@ -491,7 +522,7 @@ fn main() -> ExitCode {
         },
         _ => {
             eprintln!(
-                "usage: mathesis-contribute account | prepare-paper <source> [--review-only] | paper-research <record> [version] | formalization-requests | prepare-submission <preparation.json> <source> | submission <id> | submit-prepared <id> <confirmation.json> | deliver-manuscript <metadata.json> <source> [--confirm claims.json] | manuscript-status <id> | find-manuscript <producer> <work-id> <publication|review_only> | confirm-manuscript <id> <confirmation.json> | formalization-opportunities [query] | formalizations | formalization-project <id> | papers [query] | paper <record> | research-problems [cursor] | research-problem <id> [cursor] | review <submission-id> | feedbacks <submission> | feedback <submission> <proposal> | preview-feedback <submission> <route.json> | prepare-feedback <submission> <proposal.json> | authorize-feedback <submission> <proposal> <authorization.json> | revoke-feedback <submission> <proposal> <reason> | export-feedback <submission> <proposal> | feedback-readback <submission> <proposal> <observation.json> | feedback-observation <submission> <proposal> <request> | knowledge-capabilities | binding-profile <person> [cursor] | bindings [cursor] | private-bindings <submission-id> | binding <submission-id> <board-id> | publish-binding <submission-id> <summary.json> | revoke-binding <submission-id> <board-id> <reason> | contribute-binding <submission-id> <board-id> <binding.json> | challenge-binding <submission-id> <board-id> <challenge.json> | research <submission-id> | adopt-research <submission-id> <obligation.json> | research-attempt <submission-id> <obligation-id> <attempt.json> | research-attempt-status <submission-id> <obligation-id> <attempt-id> | recheck-research <submission-id> <obligation-id> <attempt-id> | stop-research <submission-id> <obligation-id> <reason> | knowledge-response <submission-id> <receipt-id> | respond-review <submission-id> <response.json> | verification-bundle <record> <claim> <attempt> | proof-work <record> <claim> | control-proof-work <record> <claim> <authorization.json> | checked-propositions <record> <claim> | contribute-proposition <record> <claim> <proposition.json> | reuse-proof <record> <claim> <attempt.json> | result-uses <record> <claim> | contribution-bundle <attempt> | preflight-formalization <deposit.json> | submit-formalization <deposit.json> | formalization <id> | verify-formalization <id> <record> <claim> [Solution.lean] | conjectures | target <record> <claim> | attempt <record> <claim> <file> [--as-agent NAME] | attempt-status <id> | report <record> <report.json> | report-status <id> | tasks [kind] | show <task> | lease <task> | release <task> | submit <task> <result.json> | mcp"
+                "usage: mathesis-contribute account | prepare-paper <source> [--review-only] | paper-research <record> [version] | formalization-requests | prepare-submission <preparation.json> <source> | submission <id> | submit-prepared <id> <confirmation.json> | deliver-manuscript <metadata.json> <source> [--confirm claims.json] | manuscript-status <id> | find-manuscript <producer> <work-id> <publication|review_only> | confirm-manuscript <id> <confirmation.json> | formalization-opportunities [query] | formalizations | formalization-project <id> | papers [query] | paper <record> | research-problems [cursor] | research-problem <id> [cursor] | review <submission-id> | review-summary <id> | review-markdown <id> | check-lean-target <Target.lean> | check-lean-solution <Solution.lean> [modules.json] | search-knowledge <query> [limit] | feedbacks <submission> | feedback <submission> <proposal> | preview-feedback <submission> <route.json> | prepare-feedback <submission> <proposal.json> | authorize-feedback <submission> <proposal> <authorization.json> | revoke-feedback <submission> <proposal> <reason> | export-feedback <submission> <proposal> | feedback-readback <submission> <proposal> <observation.json> | feedback-observation <submission> <proposal> <request> | knowledge-capabilities | binding-profile <person> [cursor] | bindings [cursor] | private-bindings <submission-id> | binding <submission-id> <board-id> | publish-binding <submission-id> <summary.json> | revoke-binding <submission-id> <board-id> <reason> | contribute-binding <submission-id> <board-id> <binding.json> | challenge-binding <submission-id> <board-id> <challenge.json> | research <submission-id> | adopt-research <submission-id> <obligation.json> | research-attempt <submission-id> <obligation-id> <attempt.json> | research-attempt-status <submission-id> <obligation-id> <attempt-id> | recheck-research <submission-id> <obligation-id> <attempt-id> | stop-research <submission-id> <obligation-id> <reason> | knowledge-response <submission-id> <receipt-id> | respond-review <submission-id> <response.json> | verification-bundle <record> <claim> <attempt> | proof-work <record> <claim> | control-proof-work <record> <claim> <authorization.json> | checked-propositions <record> <claim> | contribute-proposition <record> <claim> <proposition.json> | reuse-proof <record> <claim> <attempt.json> | result-uses <record> <claim> | contribution-bundle <attempt> | preflight-formalization <deposit.json> | submit-formalization <deposit.json> | formalization <id> | verify-formalization <id> <record> <claim> [Solution.lean] | conjectures | target <record> <claim> | attempt <record> <claim> <file> [--as-agent NAME] | attempt-status <id> | report <record> <report.json> | report-status <id> | tasks [kind] | show <task> | lease <task> | release <task> | submit <task> <result.json> | mcp"
             );
             ExitCode::from(2)
         }
@@ -559,6 +590,13 @@ fn submit_attempt(
     }
 }
 
+fn read_lean(file: &str) -> client::ApiResult<String> {
+    std::fs::read_to_string(file).map_err(|e| client::ApiError {
+        status: 0,
+        detail: e.to_string(),
+    })
+}
+
 fn read_json(file: &str) -> Result<serde_json::Value, String> {
     std::fs::read_to_string(file)
         .map_err(|e| e.to_string())
@@ -604,6 +642,71 @@ mod tests {
     use super::*;
 
     #[test]
+    fn callable_tools_map_arguments_without_network_io() {
+        let mut client = Client::new("https://mathesis.invalid", "");
+        client.request_handler = Some(|request, markdown| {
+            let path = request.url().path();
+            if markdown {
+                assert_eq!(request.method(), "GET");
+                assert_eq!(path, "/api/v1/submissions/a%2Fb/review.md");
+                return json!("# Review\n\nText\n");
+            }
+            let body = request.body().map(|body| {
+                serde_json::from_slice::<serde_json::Value>(body.as_bytes().unwrap()).unwrap()
+            });
+            json!([request.method().as_str(), path, body])
+        });
+        let invoke = |name, args| {
+            let response = mcp::handle(&client, &json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":name,"arguments":args}})).unwrap();
+            assert_eq!(response["result"]["isError"], false, "{response}");
+            response["result"]["content"][0]["text"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        };
+        for (tool, path, args) in [
+            (
+                "check-lean-target",
+                "lean/target-check",
+                json!({"target":"import Mathlib\n"}),
+            ),
+            (
+                "check-lean-solution",
+                "lean/solution-check",
+                json!({"solution":"import Target"}),
+            ),
+            (
+                "check-lean-solution",
+                "lean/solution-check",
+                json!({"solution":"import Target","modules":{"A.B":"import Mathlib"}}),
+            ),
+            (
+                "search-knowledge",
+                "knowledge/search",
+                json!({"query":"Box"}),
+            ),
+            (
+                "search-knowledge",
+                "knowledge/search",
+                json!({"query":"Box","limit":3}),
+            ),
+        ] {
+            let got: serde_json::Value = serde_json::from_str(&invoke(tool, args.clone())).unwrap();
+            assert_eq!(got, json!(["POST", format!("/api/v1/{path}"), args]));
+        }
+        let summary: serde_json::Value =
+            serde_json::from_str(&invoke("review-summary", json!({"id":"a/b"}))).unwrap();
+        assert_eq!(
+            summary,
+            json!(["GET", "/api/v1/submissions/a%2Fb/review-summary", null])
+        );
+        assert_eq!(
+            invoke("review-markdown", json!({"id":"a/b"})),
+            "# Review\n\nText\n"
+        );
+    }
+
+    #[test]
     fn mcp_lists_tools_and_rejects_unknown_methods() {
         let client = Client::new("http://127.0.0.1:9", "dev:test");
         let init = mcp::handle(
@@ -647,6 +750,11 @@ mod tests {
                 "research-problems",
                 "research-problem",
                 "review",
+                "review-summary",
+                "review-markdown",
+                "check-lean-target",
+                "check-lean-solution",
+                "search-knowledge",
                 "knowledge-response",
                 "respond-review",
                 "verification-bundle",
