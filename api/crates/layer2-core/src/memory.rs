@@ -676,6 +676,18 @@ impl RefereeStore for MemoryStores {
         Ok(Listing { items, next_before })
     }
 
+    async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>> {
+        Ok(self
+            .referees
+            .lock()
+            .await
+            .values()
+            .filter(|file| file.summary_index().iter().any(|s| s.interrupted))
+            .take(limit as usize)
+            .map(|file| file.id.clone())
+            .collect())
+    }
+
     async fn get(&self, submission: &SubmissionId) -> CoreResult<Option<RefereeFile>> {
         Ok(self.referees.lock().await.get(submission).cloned())
     }

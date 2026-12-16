@@ -2387,6 +2387,17 @@ async fn failed_referee_cannot_produce_audit_advice_or_letter() {
             .await
             .is_err()
     );
+    assert_eq!(w.app.interrupted_reviews(&reviewer).await.unwrap().len(), 1);
+    let mut revised = paper;
+    revised.claims_revision += 1;
+    w.app.save(&mut revised).await.unwrap();
+    assert!(
+        w.app
+            .interrupted_reviews(&reviewer)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 }
 
 #[tokio::test]
@@ -3811,6 +3822,10 @@ struct BarrierReferees {
 }
 #[async_trait::async_trait]
 impl crate::ports::RefereeStore for BarrierReferees {
+    async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>> {
+        self.stores.interrupted_candidates(limit).await
+    }
+
     async fn admit_binding_submission(
         &self,
         person: &PersonId,
@@ -3984,6 +3999,10 @@ struct AdmissionReadBarrier {
 }
 #[async_trait::async_trait]
 impl crate::ports::RefereeStore for AdmissionReadBarrier {
+    async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>> {
+        self.stores.interrupted_candidates(limit).await
+    }
+
     async fn admit_binding_submission(
         &self,
         person: &PersonId,

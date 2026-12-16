@@ -364,6 +364,18 @@ export const zh: Record<string, string> = {
   'Leaderboard filters': '排行榜筛选',
   'No contributions match these filters.': '当前筛选条件下暂无贡献记录。',
 
+  'Interrupted reviews': '已中断的审稿',
+  'No interrupted reviews.': '暂无中断的审稿。',
+  'Refresh interrupted reviews': '刷新中断的审稿',
+  'Failed stage': '失败阶段',
+  'Failed at': '失败时间',
+  'Step retryable': '步骤可重试',
+  'Review restartable': '审稿可重启',
+  Publication: '投稿发表',
+  Referee: '初审',
+  Audit: '核查',
+  Advice: '修改建议',
+  Letter: '审稿信',
   'Processing queues': '处理队列',
   'Internal paper production and external submissions have separate capacity. Waiting for a service does not change a paper’s decision.':
     '内部论文材料生产与外部投稿使用独立容量。等待服务不会改变论文的接收决定。',

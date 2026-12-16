@@ -137,6 +137,44 @@ it('removes only the submitter’s withdrawn work and lets them restore it', asy
   expect(api.restoreSubmission).toHaveBeenCalledWith(submission.id);
 });
 
+it('shows interrupted reviews to staff and links to recovery without starting it', async () => {
+  const api = fakeApi({}, editor);
+  const failedAt = '2026-11-19T01:00:00Z';
+  vi.mocked(api.interruptedReviews).mockResolvedValueOnce([
+    {
+      submission: 's-42',
+      kind: 'paper',
+      purpose: 'review_only',
+      status: 'review_complete',
+      round: 3,
+      stage: 'advice',
+      failed_at: failedAt,
+      retryable: false,
+      restartable: true,
+    },
+  ]);
+  renderWithApp(<SubmissionsPage scope="queue" />, api);
+  const section = await screen.findByRole('region', { name: 'Interrupted reviews' });
+  const link = await within(section).findByRole('link', { name: 's-42' });
+  expect(link).toHaveAttribute('href', '/staff/submissions/s-42');
+  const row = link.closest('tr')!;
+  expect(row).toHaveTextContent('Private review');
+  expect(row).toHaveTextContent('Review complete');
+  expect(row.querySelector('time')).toHaveAttribute('datetime', failedAt);
+  const cells = within(row)
+    .getAllByRole('cell')
+    .map((cell) => cell.textContent);
+  expect(cells.slice(1, 3)).toEqual(['3', 'Advice']);
+  expect(cells.slice(-2)).toEqual(['No', 'Yes']);
+  await userEvent.click(
+    within(section).getByRole('button', { name: 'Refresh interrupted reviews' }),
+  );
+  expect(await within(section).findByText('No interrupted reviews.')).toBeVisible();
+  expect(api.interruptedReviews).toHaveBeenCalledTimes(2);
+  expect(api.processingStatus).not.toHaveBeenCalled();
+  expect(api.restartReferee).not.toHaveBeenCalled();
+});
+
 it('shows independent internal capacity only to administrators', async () => {
   const processingStatus = vi.fn(async () => [
     {
@@ -178,4 +216,5 @@ it('does not request processing observations for authors', async () => {
   expect(await screen.findByText('Research submissions')).toBeVisible();
   expect(screen.queryByText('Processing queues')).toBeNull();
   expect(api.processingStatus).not.toHaveBeenCalled();
+  expect(api.interruptedReviews).not.toHaveBeenCalled();
 });

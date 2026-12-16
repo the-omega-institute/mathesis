@@ -15,6 +15,11 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   records a new operational re-review round without changing the source, prior
   readings/letters, visibility or publication state; successful private reviews
   and live rounds cannot use this recovery path.
+- Staff can list interrupted current reviews awaiting recovery. Each read checks
+  up to 500 candidate histories in submission ID order and lists the oldest
+  failures first. Rows contain only submission ID, kind, purpose, status, round,
+  first failed stage, failure time, step retryability and whether the caller can
+  restart the review. This observation starts no work.
 - For conjectures, the referee supplies well-posedness reasons, open/known/unclear
   status, reported work names, content/bind-only escape reasons and sharpening
   suggestions. CMA Codex checks missing symbols/quantifiers and small cases, and

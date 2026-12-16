@@ -2121,6 +2121,19 @@ export type CollectedProblemNote = {
   lean?: { url: string; revision: string };
 };
 
+/** Staff-only operational details of a current interrupted review. */
+export interface InterruptedReview {
+  submission: string;
+  kind: SubmissionKind;
+  purpose: NonNullable<Submission['purpose']>;
+  status: SubmissionStatus['state'];
+  round: number;
+  stage: 'referee' | 'audit' | 'advice' | 'letter';
+  failed_at: string;
+  retryable: boolean;
+  restartable: boolean;
+}
+
 /** Private operational observations, available only to administrators. */
 export interface ProcessingLane {
   lane: 'compile' | 'review' | 'collection' | 'verify';

@@ -256,6 +256,30 @@ impl RefereeStore for MongoStore {
         Ok(Listing { items, next_before })
     }
 
+    async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>> {
+        use futures::TryStreamExt;
+        // A missing or stale index must go through summary's checked, fenced backfill.
+        self.raw(REFEREE_FILES)
+            .find(doc! {"$or": [
+                {"review_status_v1.items.interrupted": true},
+                {"review_status_v1.items": {"$exists": false}},
+                {"$expr": {"$ne": ["$review_status_v1.revision", "$revision"]}},
+            ]})
+            .projection(doc! {"id": 1, "_id": 0})
+            .sort(doc! {"id": 1})
+            .limit(i64::from(limit))
+            .await
+            .map_err(unavailable)?
+            .map_err(unavailable)
+            .and_then(|doc| async move {
+                doc.get_str("id")
+                    .map(|id| SubmissionId(id.into()))
+                    .map_err(|_| CoreError::Unavailable("invalid review history identity".into()))
+            })
+            .try_collect()
+            .await
+    }
+
     async fn summary(
         &self,
         id: &SubmissionId,

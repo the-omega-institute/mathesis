@@ -5099,6 +5099,39 @@
         }
       }
     },
+    "/staff/interrupted-reviews": {
+      "get": {
+        "summary": "List interrupted reviews awaiting recovery",
+        "description": "Staff only. Checks up to 500 candidate histories in submission ID order and returns current interruptions oldest failure first. This observation starts no work.",
+        "tags": [
+          "Staff"
+        ],
+        "responses": {
+          "200": {
+            "description": "Current interrupted rounds without manuscript or provider data",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/InterruptedReview"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Staff required"
+          },
+          "503": {
+            "description": "Observations unavailable"
+          }
+        }
+      }
+    },
     "/api/v1/formalization-requests": {
       "get": {
         "operationId": "shared_formalization_requests",
@@ -11121,6 +11154,58 @@
           "proposal_markdown"
         ],
         "additionalProperties": false
+      },
+      "InterruptedReview": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "submission",
+          "kind",
+          "purpose",
+          "status",
+          "round",
+          "stage",
+          "failed_at",
+          "retryable",
+          "restartable"
+        ],
+        "properties": {
+          "submission": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": ["paper", "note", "conjecture", "methodology"]
+          },
+          "purpose": {
+            "type": "string",
+            "enum": ["publication", "review_only"]
+          },
+          "status": {
+            "type": "string",
+            "enum": ["draft", "in_review", "review_complete", "accepted", "not_accepted", "withdrawn"]
+          },
+          "round": {
+            "type": "integer"
+          },
+          "stage": {
+            "type": "string",
+            "enum": ["referee", "audit", "advice", "letter"],
+            "description": "First failed step in review order"
+          },
+          "failed_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "retryable": {
+            "type": "boolean",
+            "description": "Retry flag recorded on the failed step"
+          },
+          "restartable": {
+            "type": "boolean",
+            "description": "Whether the caller may currently restart the review"
+          }
+        }
       },
       "ReviewSummary": {
         "type": "object",

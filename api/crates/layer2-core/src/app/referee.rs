@@ -1,5 +1,7 @@
 use std::collections::BTreeSet;
 
+use chrono::{DateTime, Utc};
+
 use super::App;
 use crate::{
     CoreError, CoreResult,
@@ -8,10 +10,39 @@ use crate::{
         Caller, Correctness, EscapeAssessment, FeedbackLetter, MAX_LETTER_CHARS, NewLetter,
         Outcome, PriorRelation, PriorWork, ProofShape, RefereeBackend, RefereeFile, RefereeRound,
         RefereeView, ReviewerIdentity, Role, RoundUpdate, Source, SourceKind, Stage, StagePayload,
-        StageReport, Step, StepState, Submission, SubmissionPurpose, SubmissionStatus,
+        StageProgress, StageReport, Step, StepState, Submission, SubmissionKind, SubmissionPurpose,
+        SubmissionStatus,
     },
     ports::JobKind,
 };
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct InterruptedReview {
+    pub submission: SubmissionId,
+    pub kind: SubmissionKind,
+    pub purpose: SubmissionPurpose,
+    pub status: &'static str,
+    pub round: u32,
+    pub stage: &'static str,
+    pub failed_at: DateTime<Utc>,
+    pub retryable: bool,
+    pub restartable: bool,
+}
+
+// When more than one step failed, report the first failure in review order.
+fn failed_stage(round: &RefereeRound) -> Option<(&'static str, DateTime<Utc>, bool)> {
+    [
+        ("referee", StageProgress::from(&round.referee)),
+        ("audit", StageProgress::from(&round.audit)),
+        ("advice", StageProgress::from(&round.advice)),
+        ("letter", StageProgress::from(&round.letter)),
+    ]
+    .into_iter()
+    .find_map(|(stage, progress)| match progress {
+        StageProgress::Failed { at, retryable } => Some((stage, at, retryable)),
+        _ => None,
+    })
+}
 
 impl App {
     pub(crate) async fn request_recheck(&self, id: &SubmissionId, trigger: &str) -> CoreResult<()> {
@@ -263,6 +294,59 @@ impl App {
             .await
     }
 
+    /// Inspect at most 500 candidate histories in submission ID order. Only
+    /// current interruptions need the full round for failure and restart details.
+    pub async fn interrupted_reviews(&self, caller: &Caller) -> CoreResult<Vec<InterruptedReview>> {
+        if !Self::is_staff(caller) {
+            return Err(CoreError::forbidden(
+                "the review queue is for editors and reviewers",
+            ));
+        }
+        let mut rows = Vec::new();
+        let referees = &self.ports.referees;
+        for id in referees.interrupted_candidates(500).await? {
+            let Some(submission) = self.ports.submissions.get(&id).await? else {
+                continue;
+            };
+            let version = submission.current_version().map(|v| v.number);
+            if !referees
+                .summary(&id, version, submission.claims_revision)
+                .await?
+                .interrupted
+            {
+                continue;
+            }
+            let Some(file) = referees.get(&id).await? else {
+                continue;
+            };
+            // A restart or delivery may have superseded the index read.
+            let summary = file.summary(&submission);
+            if !summary.interrupted {
+                continue;
+            }
+            let Some(round) = file.rounds.iter().find(|r| Some(r.number) == summary.round) else {
+                continue;
+            };
+            let Some((stage, failed_at, retryable)) = failed_stage(round) else {
+                continue;
+            };
+            rows.push(InterruptedReview {
+                submission: id,
+                kind: submission.kind,
+                purpose: submission.purpose,
+                status: submission.status.name(),
+                round: round.number,
+                stage,
+                failed_at,
+                retryable,
+                restartable: caller.require(Role::Editor).is_ok()
+                    && Self::restart_plan(&submission, &file).is_ok(),
+            });
+        }
+        rows.sort_by_key(|row| row.failed_at);
+        Ok(rows)
+    }
+
     /// Resolve a saved backend before starting work; historical rounds keep
     /// their provider even if the preparation allowlist changes.
     pub async fn referee_backend(
@@ -363,9 +447,27 @@ impl App {
     ) -> CoreResult<RefereeFile> {
         caller.require(Role::Editor)?;
         let submission = self.submission(caller, id).await?;
+        let (mut file, stored) = self.referee_file(id).await?;
+        let (version, retry_round) = Self::restart_plan(&submission, &file)?;
+        if let Some(number) = retry_round {
+            // Recover a failed private review or an already-authorized recheck.
+            // Persist its intent and the fresh round atomically; previous
+            // readings, letters, source and publication decision remain intact.
+            let trigger = format!("operational-retry:r{number}");
+            if !file.recheck_requests.contains(&trigger) {
+                file.recheck_requests.push(trigger);
+            }
+        }
+        self.push_round(&mut file, &submission, version);
+        self.store_referee_file(&mut file, stored).await?;
+        self.ports.queue.enqueue(id, JobKind::Referee).await?;
+        Ok(file)
+    }
+
+    /// The source version to restart and any failed round requiring a recheck trigger.
+    fn restart_plan(submission: &Submission, file: &RefereeFile) -> CoreResult<(u32, Option<u32>)> {
         let failed_private_review = submission.purpose == SubmissionPurpose::ReviewOnly
             && submission.status == SubmissionStatus::ReviewComplete;
-        let (mut file, stored) = self.referee_file(id).await?;
         let failed_recheck = submission.status == SubmissionStatus::NotAccepted
             && file
                 .current()
@@ -376,7 +478,7 @@ impl App {
                 submission.status.name()
             )));
         }
-        let version = Self::version_number(&submission)?;
+        let version = Self::version_number(submission)?;
         if file.current().is_some_and(|r| !r.is_settled()) {
             return Err(CoreError::conflict("the current round is still running"));
         }
@@ -384,28 +486,15 @@ impl App {
             let previous = file
                 .current()
                 .ok_or_else(|| CoreError::conflict("no review to retry"))?;
-            let failed = matches!(previous.referee.state, StepState::Failed { .. })
-                || matches!(previous.audit.state, StepState::Failed { .. })
-                || matches!(previous.advice.state, StepState::Failed { .. })
-                || matches!(previous.letter.state, StepState::Failed { .. });
-            if !failed
+            if failed_stage(previous).is_none()
                 || previous.version != version
                 || previous.claims_revision != submission.claims_revision
             {
                 return Err(CoreError::conflict("no failed current review to retry"));
             }
-            // Recover a failed private review or an already-authorized recheck.
-            // Persist its intent and the fresh round atomically; previous
-            // readings, letters, source and publication decision remain intact.
-            let trigger = format!("operational-retry:r{}", previous.number);
-            if !file.recheck_requests.contains(&trigger) {
-                file.recheck_requests.push(trigger);
-            }
+            return Ok((version, Some(previous.number)));
         }
-        self.push_round(&mut file, &submission, version);
-        self.store_referee_file(&mut file, stored).await?;
-        self.ports.queue.enqueue(id, JobKind::Referee).await?;
-        Ok(file)
+        Ok((version, None))
     }
 
     /// Record one step of round `number`. Reviewer accounts only. Results
