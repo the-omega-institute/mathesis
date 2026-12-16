@@ -223,6 +223,18 @@ impl Transport for HttpTransport {
             .await
             .map_err(|_| ReviewError::Transport("CMA HTTP request failed".into()))?;
         let status = response.status().as_u16();
+        if status >= 400 {
+            // The saved failure keeps only the status and code. Record which
+            // request was refused; the path carries identifiers, never content.
+            let route: String = path
+                .split('?')
+                .next()
+                .unwrap_or_default()
+                .chars()
+                .take(160)
+                .collect();
+            tracing::info!(method, route, status, "CMA request refused");
+        }
         let id = response
             .headers()
             .get("x-cma-response-id")
