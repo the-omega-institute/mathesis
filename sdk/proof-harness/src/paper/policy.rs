@@ -3,6 +3,21 @@
 #[cfg(verus_keep_ghost)]
 use vstd::prelude::*;
 
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (matches || (!supported && gap))))]
+pub(crate) fn audit_verdict(supported: bool, matches: bool, gap: bool) -> bool {
+    matches || (!supported && gap)
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (trimmed_bytes >= 30 && reviewed)))]
+pub(crate) fn audit_reason(trimmed_bytes: usize, reviewed: bool) -> bool {
+    trimmed_bytes >= 30 && reviewed
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures r == (bytes >= 100)))]
+pub(crate) fn audit_completeness(bytes: usize) -> bool {
+    bytes >= 100
+}
+
 #[cfg(verus_keep_ghost)]
 verus! {
 pub(crate) open spec fn lower_hex(byte: u8) -> bool {
