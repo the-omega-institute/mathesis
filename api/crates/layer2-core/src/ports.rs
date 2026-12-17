@@ -287,6 +287,10 @@ pub trait JobLease: Send + Sync {
         self.claim_in(None).await
     }
     async fn claim_in(&self, lane: Option<JobLane>) -> CoreResult<Option<LeasedJob>>;
+    /// Without collection capacity, lease only guides that need no provider work.
+    async fn claim_delivered_explanation(&self) -> CoreResult<Option<LeasedJob>> {
+        Ok(None)
+    }
     /// Renew the lease for another lease length. `false` means the token no
     /// longer owns the job and the worker must discard any pending result.
     async fn renew(&self, job: &LeasedJob) -> CoreResult<bool>;

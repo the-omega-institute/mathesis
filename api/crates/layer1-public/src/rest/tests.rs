@@ -2177,6 +2177,28 @@ async fn collected_work_links_its_named_problem_to_the_documented_problem_page()
     let (status, paper, _) = call(&router, "GET", "/collected-papers/a-note", None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(paper["problem_links"].as_array().unwrap().len(), 1);
+    let path = "/collected-papers/a-note/versions/1/plain-language";
+    let input = serde_json::json!({
+        "text": {"en": "A guide to gaps.", "zh": "间隔问题导读。"},
+        "source_sha256": paper["source"]["sha256"], "generator": "local model"
+    });
+    for (subject, expected) in [
+        (None, StatusCode::UNAUTHORIZED),
+        (Some("reader"), StatusCode::FORBIDDEN),
+        (Some("publisher"), StatusCode::OK),
+    ] {
+        let (status, response, _) = call(&router, "PUT", path, subject, Some(input.clone())).await;
+        assert_eq!(status, expected);
+        if status == StatusCode::OK {
+            assert_eq!(response["plain_language"], input["text"]);
+            assert!(response.get("generator").is_none());
+        }
+    }
+    let (_, spec, _) = call(&router, "GET", "/openapi.json", None, None).await;
+    assert_eq!(
+        spec["paths"]["/api/v1/collected-papers/{work}/versions/{version}/plain-language"]["put"]["operationId"],
+        "record_collected_explanation"
+    );
     let id = paper["problem_links"][0]["id"].as_str().unwrap();
     assert_eq!(
         paper["problem_links"][0]["title"],

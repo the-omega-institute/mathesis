@@ -94,6 +94,8 @@ impl Oracle for FakeOracle {
 #[derive(Default)]
 struct FakeAdvisor {
     explanations: AtomicUsize,
+    explanation_pause: Option<(tokio::sync::Notify, tokio::sync::Notify)>,
+    fail_explanation: bool,
     referee_prompts: Mutex<Vec<String>>,
     referee_keys: Mutex<Vec<String>>,
     referee_failures: AtomicUsize,
@@ -227,6 +229,13 @@ impl Advisor for FakeAdvisor {
         assert!(!input.text.as_ref().unwrap().contains("Re-review evidence"));
         assert!(input.text.as_ref().unwrap().contains("Every gap is finite"));
         self.explanations.fetch_add(1, Ordering::SeqCst);
+        if let Some((started, resume)) = &self.explanation_pause {
+            started.notify_one();
+            resume.notified().await;
+        }
+        if self.fail_explanation {
+            return Err(ReviewError::Output("unusable answer".into()));
+        }
         Ok(mathesis_review::explanation::ExplanationOut {
             en: "The authors study gaps.".into(),
             zh: "作者研究间隔。".into(),
@@ -6310,14 +6319,12 @@ async fn queued_exposition_for_an_unaccepted_paper_does_not_call_a_model() {
     assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 0);
 }
 
-#[tokio::test]
-async fn collected_exposition_is_version_bound_and_never_runs_referee_or_formalizer() {
+async fn queue_collected_guide(w: &World) -> mathesis_core::model::CollectedVersion {
     use base64::Engine;
     use mathesis_core::{
-        model::{CollectedExplanation, CollectedVersion},
+        model::CollectedVersion,
         ports::{BlobStore, CollectedPaperStore, ReviewQueue},
     };
-    let w = World::new(vec![], true).await;
     let bytes = base64::engine::general_purpose::STANDARD.decode("UEsDBBQAAAAIABBmZV3X65kGPQAAAEkAAAAIAAAAbWFpbi50ZXiLSclPLs1NzStJzkksLq5OLCrJTM5JrY1JSk3PzKuGSda6lqUWVSqkJxYoZBYrpGXmZZak6sWk5qUgVAAAUEsBAhQDFAAAAAgAEGZlXdfrmQY9AAAASQAAAAgAAAAAAAAAAAAAAIABAAAAAG1haW4udGV4UEsFBgAAAAABAAEANgAAAGMAAAAAAA==").unwrap();
     let source = w.stores.put(&bytes, "application/zip").await.unwrap();
     let pdf = w
@@ -6343,6 +6350,138 @@ async fn collected_exposition_is_version_bound_and_never_runs_referee_or_formali
     )
     .await
     .unwrap();
+    paper
+}
+
+#[tokio::test(start_paused = true)]
+async fn delivered_collection_job_drains_without_an_advisor_only_after_cleanup() {
+    use mathesis_core::{model::PlainLanguageText, ports::CollectedPaperStore};
+    let mut w = World::new(vec![], true).await;
+    w.worker.collection_advisor = None;
+    let mut guide = queue_collected_guide(&w).await.explanation;
+    assert!(
+        w.jobs
+            .claim_delivered_explanation()
+            .await
+            .unwrap()
+            .is_none()
+    );
+    guide.text = Some(PlainLanguageText {
+        en: "A guide.".into(),
+        zh: "论文导读。".into(),
+    });
+    for progress in [
+        serde_json::json!({"agent_id":"active"}),
+        serde_json::json!({"create_intent":["original",{}]}),
+    ] {
+        guide.revision += 1;
+        guide.progress = progress;
+        w.stores
+            .save_explanation("a-note", 1, &guide, guide.revision - 1)
+            .await
+            .unwrap();
+        assert!(
+            w.jobs
+                .claim_delivered_explanation()
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let job = w.jobs.claim().await.unwrap().unwrap();
+        assert_eq!(job.attempts, 1);
+        assert!(matches!(
+            w.worker.collected_explanation_job(&job).await,
+            Err(Failure::Transient(_))
+        ));
+        w.jobs.defer(&job, Duration::ZERO).await.unwrap();
+    }
+    guide.revision += 1;
+    guide.progress = serde_json::json!({"agent_id":"past", "deleted":true});
+    w.stores
+        .save_explanation("a-note", 1, &guide, guide.revision - 1)
+        .await
+        .unwrap();
+    let (shutdown, receiver) = tokio::sync::watch::channel(false);
+    let running = tokio::spawn(w.worker.run(receiver));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    shutdown.send(true).unwrap();
+    running.await.unwrap();
+    assert!(w.jobs.claim().await.unwrap().is_none());
+    assert_eq!(w.advisor.explanations.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        w.stores
+            .get("a-note", Some(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .explanation,
+        guide
+    );
+}
+
+#[tokio::test]
+async fn operator_guide_wins_over_a_late_answer_or_model_error() {
+    use mathesis_core::{
+        model::{NewCollectedExplanation, PlainLanguageText},
+        ports::CollectedPaperStore,
+    };
+    for fail_explanation in [false, true] {
+        let mut w = World::new(vec![], true).await;
+        let paper = queue_collected_guide(&w).await;
+        let admin = w
+            .worker
+            .app
+            .ensure_service_account(&"admin".into(), "Admin", Role::Admin)
+            .await
+            .unwrap();
+        let advisor = Arc::new(FakeAdvisor {
+            explanation_pause: Some(Default::default()),
+            fail_explanation,
+            ..Default::default()
+        });
+        w.worker.collection_advisor = Some(advisor.clone());
+        let job = w.jobs.claim().await.unwrap().unwrap();
+        let task = w.worker.collected_explanation_job(&job);
+        tokio::pin!(task);
+        let (started, resume) = advisor.explanation_pause.as_ref().unwrap();
+        tokio::select! {
+            result = &mut task => panic!("job finished before the answer: {result:?}"),
+            _ = started.notified() => {}
+        }
+        assert_eq!(advisor.explanations.load(Ordering::SeqCst), 1);
+        let input = NewCollectedExplanation {
+            text: PlainLanguageText {
+                en: "Operator guide.".into(),
+                zh: "运营方导读。".into(),
+            },
+            generator: "operator".into(),
+            source_sha256: paper.source.sha256,
+        };
+        w.worker
+            .app
+            .record_collected_explanation(&admin, "a-note", 1, input.clone())
+            .await
+            .unwrap();
+        resume.notify_one();
+        assert!(!task.await.unwrap());
+        let saved = w
+            .stores
+            .get("a-note", Some(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .explanation;
+        assert_eq!(saved.text, Some(input.text));
+        assert_eq!(saved.generator, Some(input.generator));
+        assert_eq!(saved.revision, 1);
+    }
+}
+
+#[tokio::test]
+async fn collected_exposition_is_version_bound_and_never_runs_referee_or_formalizer() {
+    use mathesis_core::{model::CollectedExplanation, ports::CollectedPaperStore};
+    let w = World::new(vec![], true).await;
+    let paper = queue_collected_guide(&w).await;
     let job = w.jobs.claim().await.unwrap().unwrap();
     assert!(!w.worker.collected_explanation_job(&job).await.unwrap());
     assert!(!w.worker.collected_explanation_job(&job).await.unwrap());

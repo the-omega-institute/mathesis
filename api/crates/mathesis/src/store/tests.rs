@@ -2843,6 +2843,17 @@ async fn collected_exposition_cas_upgrades_legacy_records_without_touching_deliv
         .insert_one(legacy)
         .await
         .unwrap();
+    let job_id = SubmissionId::from("collected:a-note:1");
+    ReviewQueue::enqueue(&db.store, &job_id, JobKind::CollectedExplanation)
+        .await
+        .unwrap();
+    assert!(
+        db.store
+            .claim_delivered_explanation()
+            .await
+            .unwrap()
+            .is_none()
+    );
     let value = CollectedExplanation {
         revision: 1,
         text: Some(PlainLanguageText {
@@ -2850,6 +2861,8 @@ async fn collected_exposition_cas_upgrades_legacy_records_without_touching_deliv
             zh: "论文解读。".into(),
         }),
         progress: serde_json::json!({"answer":"saved"}),
+        generator: Some("operator".into()),
+        prepared_at: Some(Utc::now()),
     };
     db.store
         .save_explanation("a-note", 1, &value, 0)
@@ -2864,6 +2877,15 @@ async fn collected_exposition_cas_upgrades_legacy_records_without_touching_deliv
         .unwrap()
         .unwrap();
     assert_eq!(saved.explanation, value);
+    let job = db
+        .store
+        .claim_delivered_explanation()
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(job.submission, job_id);
+    assert_eq!(job.attempts, 1);
+    db.store.complete(&job).await.unwrap();
     let index = CollectedSourceIndex {
         results: Some(CollectedResults {
             statements: vec![CollectedStatement {

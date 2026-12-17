@@ -3,12 +3,17 @@
 Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding.
 
 Pre-reviewed collection intake retains the reviewed scientific delivery and its
-receipt unchanged. It queues only an independent venue-funded CMA reading guide,
-not a Mathesis referee, audit, admission or Lean attempt. The exact-version
-explanation sidecar uses optimistic revision fencing and owns the same durable
-CMA conversation through cleanup/restart. Public projections expose only bilingual
-text; private review evidence and execution state never enter the explanation
-prompt. New reading guides explain the problem, definitions, result, proof idea
+receipt unchanged. It queues an independent venue-funded CMA reading guide without
+starting a Mathesis referee, audit, admission or Lean attempt. The owning trusted
+collection operator or an administrator may instead supply the guide through
+`PUT /collected-papers/{id}/versions/{version}/plain-language`, bound to the exact
+source SHA-256. Identical retries succeed. Only administrators may replace text.
+Delivery lets the queued job finish without a model call. The revision-fenced
+sidecar retains any existing CMA conversation through cleanup and restart.
+
+Both paths use only the manuscript. Private review evidence and execution state
+never enter the prompt. Public projections expose only bilingual text. New
+reading guides explain the problem, definitions, result, proof idea
 and limitations in five to eight connected paragraphs, assuming school algebra
 and no university mathematics. Story and plain-language explanation name the
 same bilingual content; slides and video reuse that story. Already admitted

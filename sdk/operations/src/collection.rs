@@ -2,7 +2,7 @@
 use super::*;
 use mathesis_core::model::PreReviewedDelivery;
 const MAX_FILE: usize = 30 * 1024 * 1024;
-fn api_base(raw: &str) -> Result<String> {
+pub(super) fn api_base(raw: &str) -> Result<String> {
     let u = reqwest::Url::parse(raw)
         .map_err(|_| msg("MATHESIS_URL requires HTTPS (HTTP only on loopback)"))?;
     let local = matches!(
@@ -24,6 +24,15 @@ fn api_base(raw: &str) -> Result<String> {
     } else {
         format!("{base}/api/v1")
     })
+}
+pub(super) fn operator_token() -> Result<String> {
+    let token =
+        std::env::var("MATHESIS_TOKEN").map_err(|_| msg("set trusted operator MATHESIS_TOKEN"))?;
+    require(
+        !token.is_empty() && !token.chars().any(char::is_whitespace),
+        "invalid collection credential",
+    )?;
+    Ok(token)
 }
 pub fn validate(value: &Value) -> Result<()> {
     let delivery: PreReviewedDelivery = serde_json::from_value(value.clone())?;
@@ -275,12 +284,7 @@ pub fn run(a: &Args) -> Result<()> {
         println!("{}", serde_json::to_string_pretty(&value)?);
         return Ok(());
     }
-    let token =
-        std::env::var("MATHESIS_TOKEN").map_err(|_| msg("set trusted operator MATHESIS_TOKEN"))?;
-    require(
-        !token.is_empty() && !token.chars().any(char::is_whitespace),
-        "invalid collection credential",
-    )?;
+    let token = operator_token()?;
     let (body, kind) = multipart(&value, &pdf, &source)?;
     // No retry after POST: an uncertain result must recover with the same work/version.
     let response=http()?.post(format!("{}/pre-reviewed-deliveries",base.ok_or_else(||msg("missing API base"))?)).bearer_auth(token).header("User-Agent","mathesis-collection/1").header("Content-Type",kind).body(body).send().map_err(|_|msg("delivery outcome uncertain; preserve exact work/version and recover before retrying"))?;
