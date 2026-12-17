@@ -15,7 +15,8 @@ Both paths use only the manuscript. Private review evidence and execution state
 never enter the prompt. Public projections expose only bilingual text. New
 reading guides explain the problem, definitions, result, proof idea
 and limitations in five to eight connected paragraphs, assuming school algebra
-and no university mathematics. Story and plain-language explanation name the
+and no university mathematics. They call the manuscript's own authors
+“the authors” and keep every other personal name as the manuscript spells it. Story and plain-language explanation name the
 same bilingual content; slides and video reuse that story. Already admitted
 short and fuller reading-guide conversations retain their original prompt bytes;
 this audience refinement does not restart them.
