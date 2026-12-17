@@ -1,6 +1,7 @@
 //! Shared bounded preparation evidence contract for producer preflight and
 //! protected admission. These checks fence evidence; they never prove semantics.
 use super::{Result, reviewed_text};
+use crate::paper::policy::{audit_completeness, audit_reason, audit_verdict};
 use mathesis_verifier::digest;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
@@ -60,6 +61,13 @@ pub fn reading(proposal: &Value) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Field errors start with a JSON Pointer relative to the submitted packet.
+/// Other preparation failures have no corresponding request field.
+pub fn diagnostic_path(diagnostic: &str) -> Option<&str> {
+    let (path, _) = diagnostic.split_once(": ")?;
+    path.starts_with("/audit/").then_some(path)
 }
 
 pub fn validate(
@@ -147,7 +155,7 @@ pub fn validate(
     let rows = audit["clauses"]
         .as_array()
         .filter(|c| c.len() == clauses.len())
-        .ok_or("incomplete source audit")?;
+        .ok_or("/audit/clauses: provide one finding per proposal clause")?;
     let ids: BTreeSet<_> = clauses.iter().filter_map(|c| c["id"].as_str()).collect();
     if ids.len() != clauses.len()
         || ids.iter().any(|s| s.trim().is_empty())
@@ -158,11 +166,15 @@ pub fn validate(
             != ids
         || (audit["disposition"] == "supported"
             && audit["omitted_source_clauses"] != serde_json::json!([]))
-        || audit["source_completeness_argument"]
-            .as_str()
-            .is_none_or(|s| s.len() < 100)
     {
         return Err("source audit must account for the complete requested statement".into());
+    }
+    if !audit_completeness(
+        audit["source_completeness_argument"]
+            .as_str()
+            .map_or(0, str::len),
+    ) {
+        return Err("/audit/source_completeness_argument: explain coverage of the complete statement in a string of at least 100 UTF-8 bytes".into());
     }
     let sources = proposal["sources"]
         .as_object()
@@ -192,27 +204,37 @@ pub fn validate(
             return Err("source clause is not anchored to source and Lean bytes".into());
         }
     }
-    for row in rows {
-        if !["matches", "gap"].contains(&row["verdict"].as_str().unwrap_or_default())
-            || (audit["disposition"] == "supported" && row["verdict"] != "matches")
-            || [
-                "quantifiers",
-                "definitions",
-                "hypotheses",
-                "conclusion",
-                "boundary_cases",
-                "nonvacuity",
-                "dependencies",
-                "scope_and_credit",
-            ]
-            .iter()
-            .any(|key| {
-                row[key]
-                    .as_str()
-                    .is_none_or(|s| s.trim().len() < 30 || !reviewed_text(s))
-            })
-        {
-            return Err("source audit lacks clause-level mathematical reasoning".into());
+    let supported = audit["disposition"] == "supported";
+    for (index, row) in rows.iter().enumerate() {
+        if !audit_verdict(
+            supported,
+            row["verdict"] == "matches",
+            row["verdict"] == "gap",
+        ) {
+            return Err(format!(
+                "/audit/clauses/{index}/verdict: expected matches for supported, matches or gap for revise"
+            ));
+        }
+        for key in [
+            "quantifiers",
+            "definitions",
+            "hypotheses",
+            "conclusion",
+            "boundary_cases",
+            "nonvacuity",
+            "dependencies",
+            "scope_and_credit",
+        ] {
+            let Some(reason) = row[key].as_str() else {
+                return Err(format!(
+                    "/audit/clauses/{index}/{key}: expected a string explaining the mathematical reasoning"
+                ));
+            };
+            if !audit_reason(reason.trim().len(), reviewed_text(reason)) {
+                return Err(format!(
+                    "/audit/clauses/{index}/{key}: provide mathematical reasoning with at least 30 UTF-8 bytes after trimming, at most 30000 bytes before trimming and no NUL"
+                ));
+            }
         }
     }
     Ok(
@@ -414,6 +436,65 @@ mod tests {
             BTreeMap::from([("source.txt".into(), source.into())]),
         )
     }
+    #[test]
+    fn audit_diagnostics_identify_the_submitted_field() {
+        let (mut p, mut a, s) = fixture();
+        let mut second = p["clauses"][0].clone();
+        second["id"] = json!("second");
+        p["clauses"].as_array_mut().unwrap().push(second);
+        a["proposal_digest"] = digest(&packed(&p).unwrap()).into();
+        a["clauses"][0]["clause"] = json!("second");
+        let mut original = a["clauses"][0].clone();
+        original["clause"] = json!("all");
+        a["clauses"].as_array_mut().unwrap().push(original);
+        for field in [
+            "nonvacuity",
+            "quantifiers",
+            "definitions",
+            "hypotheses",
+            "conclusion",
+            "boundary_cases",
+            "dependencies",
+            "scope_and_credit",
+        ] {
+            let mut bad = a.clone();
+            let path = format!("/audit/clauses/1/{field}");
+            bad["clauses"][1][field] = json!(format!("  {}ab ", "数".repeat(9)));
+            let diagnostic = validate(&p, &bad, &s).unwrap_err();
+            assert_eq!(
+                diagnostic_path(&diagnostic),
+                Some(path.as_str()),
+                "{diagnostic}"
+            );
+            assert!(diagnostic.contains("30 UTF-8 bytes"));
+            bad["clauses"][1][field] = json!("数".repeat(10));
+            validate(&p, &bad, &s).unwrap();
+            for invalid in ["x".repeat(30_001), format!("{}\0", "x".repeat(30))] {
+                bad["clauses"][1][field] = json!(invalid);
+                assert!(validate(&p, &bad, &s).unwrap_err().starts_with(&path));
+            }
+            bad["clauses"][1][field] = json!(42);
+            assert!(validate(&p, &bad, &s).unwrap_err().starts_with(&path));
+            bad["clauses"][1].as_object_mut().unwrap().remove(field);
+            assert!(validate(&p, &bad, &s).unwrap_err().starts_with(&path));
+        }
+        a["source_completeness_argument"] = json!("x".repeat(99));
+        assert!(
+            validate(&p, &a, &s)
+                .unwrap_err()
+                .starts_with("/audit/source_completeness_argument")
+        );
+        a["source_completeness_argument"] = json!("x".repeat(100));
+        validate(&p, &a, &s).unwrap();
+        a["clauses"][0]["verdict"] = json!("gap");
+        assert!(
+            validate(&p, &a, &s)
+                .unwrap_err()
+                .starts_with("/audit/clauses/0/verdict")
+        );
+        assert_eq!(diagnostic_path("stale canonical input"), None);
+    }
+
     #[test]
     fn producer_and_protected_admission_share_exact_source_and_audit_fences() {
         let (p, a, s) = fixture();
