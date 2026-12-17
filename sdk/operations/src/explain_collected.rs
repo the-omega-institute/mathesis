@@ -159,6 +159,20 @@ fn answer(raw: &str) -> Result<PlainLanguageText> {
     Ok(text)
 }
 
+/// An author the English text names in full must be named the same way in the
+/// Chinese text. Models otherwise guess Chinese characters for romanized names.
+/// Only full names are compared: a bare family name can also be an ordinary word.
+fn names_kept(paper: &Value, text: &PlainLanguageText) -> Result<()> {
+    for author in array(&paper["authors"])? {
+        let name = strval(&author["name"])?;
+        require(
+            !text.en.contains(name) || text.zh.contains(name),
+            "Chinese text rewrites an author name",
+        )?;
+    }
+    Ok(())
+}
+
 fn bounded_file(path: &Path) -> Result<Vec<u8>> {
     require(
         fs::symlink_metadata(path)?.is_file(),
@@ -246,16 +260,38 @@ struct Batch<'a> {
     send: &'a dyn Fn(Request) -> Result<Vec<u8>>,
     done: usize,
     failed: usize,
+    streak: std::cell::Cell<usize>,
 }
 
+/// Consecutive failed requests or model runs. An outage would otherwise spend
+/// the whole list; a rejected guide is not an outage and does not count.
+const MAX_STREAK: usize = 5;
+
 impl Batch<'_> {
+    fn tracked<T>(&self, result: Result<T>) -> Result<T> {
+        self.streak.set(if result.is_ok() {
+            0
+        } else {
+            self.streak.get() + 1
+        });
+        result
+    }
+
+    fn send(&self, request: Request) -> Result<Vec<u8>> {
+        self.tracked((self.send)(request))
+    }
+
+    fn stop(&self) -> bool {
+        self.done >= self.options.limit || self.streak.get() >= MAX_STREAK
+    }
+
     fn get(&self, path: &str) -> Result<Vec<u8>> {
         let request = self
             .client
             .get(format!("{}{path}", self.base))
             .header("User-Agent", "mathesis-collection/1")
             .build()?;
-        (self.send)(request)
+        self.send(request)
     }
 
     fn paper(&self, work: &str, revision: u32) -> Result<Value> {
@@ -283,7 +319,7 @@ impl Batch<'_> {
             )
             .json(&guide.input)
             .build()?;
-        (self.send)(request)?;
+        self.send(request)?;
         Ok(())
     }
 
@@ -308,7 +344,8 @@ impl Batch<'_> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
-        let text = runtime.block_on(codex(&self.options, &prompt))?;
+        let text = self.tracked(runtime.block_on(codex(&self.options, &prompt)))?;
+        names_kept(paper, &text)?;
         let guide = Guide {
             work_id: work.into(),
             version: revision,
@@ -347,6 +384,7 @@ impl Batch<'_> {
             "reviewed source SHA-256 mismatch",
         )?;
         guide.input.validate().map_err(|e| msg(e.to_string()))?;
+        names_kept(&paper, &guide.input.text)?;
         if !self.options.dry {
             self.upload(guide)?;
         }
@@ -380,7 +418,7 @@ impl Batch<'_> {
             .collect::<std::io::Result<Vec<_>>>()?;
         paths.sort();
         for path in paths {
-            if self.done >= self.options.limit {
+            if self.stop() {
                 break;
             }
             if path.extension().is_none_or(|ext| ext != "json") {
@@ -408,7 +446,7 @@ impl Batch<'_> {
                     self.generate(work, revision, &paper),
                 );
             }
-            if self.done >= self.options.limit || paper["previous_version"].is_null() {
+            if self.stop() || paper["previous_version"].is_null() {
                 return Ok(());
             }
             // The list contains current versions only. Predecessors can skip numbers.
@@ -424,7 +462,7 @@ impl Batch<'_> {
     fn list(&mut self) -> Result<()> {
         let mut before = None;
         let mut seen = BTreeSet::new();
-        while self.done < self.options.limit {
+        while !self.stop() {
             let mut request = self
                 .client
                 .get(format!("{}/collected-papers", self.base))
@@ -433,12 +471,12 @@ impl Batch<'_> {
             if let Some(cursor) = before {
                 request = request.query(&[("before", cursor)]);
             }
-            let mut page: Value = serde_json::from_slice(&(self.send)(request.build()?)?)?;
+            let mut page: Value = serde_json::from_slice(&self.send(request.build()?)?)?;
             for paper in page["items"]
                 .as_array_mut()
                 .ok_or_else(|| msg("invalid collection listing"))?
             {
-                if self.done >= self.options.limit {
+                if self.stop() {
                     return Ok(());
                 }
                 let work = match strval(&paper["id"]).and_then(work_id) {
@@ -472,6 +510,13 @@ impl Batch<'_> {
             self.list()?;
         }
         require(
+            self.streak.get() < MAX_STREAK,
+            &format!(
+                "stopped after {MAX_STREAK} consecutive failed requests or model runs ({} failed)",
+                self.failed
+            ),
+        )?;
+        require(
             self.failed == 0,
             &format!("{} reading guide(s) failed", self.failed),
         )
@@ -500,6 +545,7 @@ pub(super) fn run(args: &Args) -> Result<()> {
         },
         done: 0,
         failed: 0,
+        streak: std::cell::Cell::new(0),
     }
     .execute()
 }
@@ -550,6 +596,7 @@ mod tests {
             token: None,
             done: 0,
             failed: 0,
+            streak: std::cell::Cell::new(0),
         }
     }
 
@@ -604,6 +651,59 @@ mod tests {
         ] {
             assert!(answer(bad).is_err());
         }
+    }
+
+    #[test]
+    fn chinese_text_keeps_authors_the_english_text_names_in_full() {
+        let paper = json!({"authors":[{"name":"Haobo Ma"},{"name":"B. Author"}]});
+        let text = |en: &str, zh: &str| PlainLanguageText {
+            en: en.into(),
+            zh: zh.into(),
+        };
+        let kept = |en, zh| names_kept(&paper, &text(en, zh)).is_ok();
+        assert!(kept("Haobo Ma proves it.", "Haobo Ma证明了它。"));
+        assert!(kept(
+            "B. Author and Haobo Ma prove it.",
+            "B. Author和Haobo Ma证明了它。"
+        ));
+        assert!(!kept("Haobo Ma proves it.", "马浩博证明了它。"));
+        assert!(!kept("B. Author proves it.", "作者证明了它。"));
+        // Words that merely contain a name part are not a mention of the author.
+        assert!(kept(
+            "Many Authors use Markov chains.",
+            "许多作者使用马尔可夫链。"
+        ));
+        assert!(kept("The authors prove it.", "作者证明了它。"));
+    }
+
+    #[test]
+    fn an_outage_stops_the_run_after_five_consecutive_failed_requests() {
+        let a = args(&["--out", "/nonexistent-reading-guides"]);
+        let client = http().unwrap();
+        let calls = Cell::new(0);
+        // The second source download succeeds once, then the service stays down.
+        let send = |r: Request| {
+            calls.set(calls.get() + 1);
+            if r.url().query() == Some("limit=100") {
+                let items: Vec<_> = (0..12)
+                    .map(|i| json!({"id":format!("note-{i}"),"revision":"1"}))
+                    .collect();
+                return Ok(serde_json::to_vec(
+                    &json!({"items":items,"next_before":"more"}),
+                )?);
+            }
+            if calls.get() == 3 {
+                return Ok(b"not the reviewed source".to_vec());
+            }
+            Err(msg("Mathesis request failed"))
+        };
+        let mut b = batch(&a, &client, &send);
+        let error = b.execute().unwrap_err().to_string();
+        assert!(error.contains("5 consecutive failed"), "{error}");
+        assert!(error.contains("(7 failed)"), "{error}");
+        // The successful download reset the count; its paper still failed its
+        // digest check, which is not an outage. The next page is never requested.
+        assert_eq!((b.done, b.failed, calls.get()), (0, 7, 8));
     }
 
     #[test]

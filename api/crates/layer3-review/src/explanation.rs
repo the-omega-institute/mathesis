@@ -68,8 +68,8 @@ fn reading_guide_prompt(input: &AdvisorInput) -> String {
     )
 }
 
-/// The story is the plain-language explanation itself, reused for other media.
-pub fn prompt(input: &AdvisorInput) -> String {
+/// The high-school story as admitted before the personal-name rule.
+fn school_prompt(input: &AdvisorInput) -> String {
     reading_guide_prompt(input).replacen(
         "for a mathematically curious reader outside its specialty.",
         "for a curious high-school student, assuming school algebra but no university mathematics. This is the paper's one plain-language story, not a teaser for a second explanation. Introduce any necessary university-level idea through concrete objects and examples before naming it. Keep the mathematical qualifications accurate: an analogy explains the idea but never proves it.",
@@ -77,12 +77,24 @@ pub fn prompt(input: &AdvisorInput) -> String {
     )
 }
 
+/// Models otherwise guess Chinese characters for romanized names, differently per run.
+const NAME_RULE: &str = " Write every personal name exactly as the manuscript spells it, in both languages; never render a name in Chinese characters unless the manuscript itself gives that form.";
+
+/// The story is the plain-language explanation itself, reused for other media.
+pub fn prompt(input: &AdvisorInput) -> String {
+    school_prompt(input).replacen("\nMANUSCRIPT:\n", &format!("{NAME_RULE}\nMANUSCRIPT:\n"), 1)
+}
+
 /// An already admitted conversation keeps its original input bytes. New runs use
 /// the high-school reading-guide contract; upgrading never cancels healthy old work.
 pub fn admitted_prompt(input: &AdvisorInput, digest: Option<&str>) -> String {
     use sha2::{Digest, Sha256};
     if let Some(digest) = digest {
-        for previous in [legacy_prompt(input), reading_guide_prompt(input)] {
+        for previous in [
+            legacy_prompt(input),
+            reading_guide_prompt(input),
+            school_prompt(input),
+        ] {
             if format!("{:x}", Sha256::digest(previous.as_bytes())) == digest {
                 return previous;
             }
@@ -135,5 +147,12 @@ mod tests {
         let current = prompt(&input);
         let digest = format!("{:x}", Sha256::digest(current.as_bytes()));
         assert_eq!(admitted_prompt(&input, Some(&digest)), current);
+        // Conversations admitted before the personal-name rule keep their bytes.
+        let school = school_prompt(&input);
+        let digest = format!("{:x}", Sha256::digest(school.as_bytes()));
+        assert_eq!(admitted_prompt(&input, Some(&digest)), school);
+        assert_eq!(current.replacen(NAME_RULE, "", 1), school);
+        assert!(current.contains(&format!("{NAME_RULE}\nMANUSCRIPT:\n{{")));
+        assert_eq!(admitted_prompt(&input, None), current);
     }
 }
