@@ -77,8 +77,10 @@ fn school_prompt(input: &AdvisorInput) -> String {
     )
 }
 
-/// Models otherwise guess Chinese characters for romanized names, differently per run.
-const NAME_RULE: &str = " Write every personal name exactly as the manuscript spells it, in both languages; never render a name in Chinese characters unless the manuscript itself gives that form.";
+/// A guide explains the mathematics; a list of author names does not help the
+/// reader. Models also guess Chinese characters for romanized names, differently
+/// per run, so every other name stays as the manuscript spells it.
+const NAME_RULE: &str = " Refer to the manuscript's own authors only as \"the authors\" in English and \"作者\" in Chinese, never by name. Write the name of any other person exactly as the manuscript spells it, in both languages; never render a name in Chinese characters unless the manuscript itself gives that form.";
 
 /// The story is the plain-language explanation itself, reused for other media.
 pub fn prompt(input: &AdvisorInput) -> String {

@@ -42,6 +42,9 @@ struct Options<'a> {
     only: Vec<(&'a str, Option<u32>)>,
     limit: usize,
     dry: bool,
+    /// Regenerate or redeliver versions that already have a guide; only an
+    /// administrator's delivery replaces existing text.
+    replace: bool,
     out: Option<&'a Path>,
     deliver: Option<&'a Path>,
     model: &'a str,
@@ -63,7 +66,7 @@ impl<'a> Options<'a> {
                 "codex-bin",
                 "timeout-secs",
             ],
-            &["dry-run"],
+            &["dry-run", "replace"],
             0,
         )?;
         let out = a.options.get("out").map(Path::new);
@@ -106,6 +109,7 @@ impl<'a> Options<'a> {
             only,
             limit,
             dry: a.flags.contains("dry-run"),
+            replace: a.flags.contains("replace"),
             out,
             deliver,
             model,
@@ -159,15 +163,15 @@ fn answer(raw: &str) -> Result<PlainLanguageText> {
     Ok(text)
 }
 
-/// An author the English text names in full must be named the same way in the
-/// Chinese text. Models otherwise guess Chinese characters for romanized names.
-/// Only full names are compared: a bare family name can also be an ordinary word.
-fn names_kept(paper: &Value, text: &PlainLanguageText) -> Result<()> {
+/// The guide calls the manuscript's own authors "the authors". A full author
+/// name in either language is a guide that ignored that rule. Only full names
+/// are compared: a bare family name can also be an ordinary word.
+fn authors_unnamed(paper: &Value, text: &PlainLanguageText) -> Result<()> {
     for author in array(&paper["authors"])? {
         let name = strval(&author["name"])?;
         require(
-            !text.en.contains(name) || text.zh.contains(name),
-            "Chinese text rewrites an author name",
+            !text.en.contains(name) && !text.zh.contains(name),
+            "reading guide names the manuscript's authors",
         )?;
     }
     Ok(())
@@ -345,7 +349,7 @@ impl Batch<'_> {
             .enable_all()
             .build()?;
         let text = self.tracked(runtime.block_on(codex(&self.options, &prompt)))?;
-        names_kept(paper, &text)?;
+        authors_unnamed(paper, &text)?;
         let guide = Guide {
             work_id: work.into(),
             version: revision,
@@ -376,7 +380,7 @@ impl Batch<'_> {
             return Ok(false);
         }
         let paper = self.paper(work, guide.version)?;
-        if !paper["plain_language"].is_null() {
+        if !self.options.replace && !paper["plain_language"].is_null() {
             return Ok(false);
         }
         require(
@@ -384,7 +388,7 @@ impl Batch<'_> {
             "reviewed source SHA-256 mismatch",
         )?;
         guide.input.validate().map_err(|e| msg(e.to_string()))?;
-        names_kept(&paper, &guide.input.text)?;
+        authors_unnamed(&paper, &guide.input.text)?;
         if !self.options.dry {
             self.upload(guide)?;
         }
@@ -440,7 +444,9 @@ impl Batch<'_> {
         }
         loop {
             let revision = version(strval(&paper["revision"])?)?;
-            if self.options.selected(work, revision) && paper["plain_language"].is_null() {
+            if self.options.selected(work, revision)
+                && (self.options.replace || paper["plain_language"].is_null())
+            {
                 self.report(
                     &format!("{work}:{revision}"),
                     self.generate(work, revision, &paper),
@@ -654,26 +660,43 @@ mod tests {
     }
 
     #[test]
-    fn chinese_text_keeps_authors_the_english_text_names_in_full() {
+    fn a_guide_that_names_the_manuscript_authors_is_rejected() {
         let paper = json!({"authors":[{"name":"Haobo Ma"},{"name":"B. Author"}]});
         let text = |en: &str, zh: &str| PlainLanguageText {
             en: en.into(),
             zh: zh.into(),
         };
-        let kept = |en, zh| names_kept(&paper, &text(en, zh)).is_ok();
-        assert!(kept("Haobo Ma proves it.", "Haobo Ma证明了它。"));
-        assert!(kept(
-            "B. Author and Haobo Ma prove it.",
-            "B. Author和Haobo Ma证明了它。"
+        let unnamed = |en, zh| authors_unnamed(&paper, &text(en, zh)).is_ok();
+        assert!(unnamed("The authors prove it.", "作者证明了它。"));
+        // Words that merely contain a name part, and other people, are fine.
+        assert!(unnamed(
+            "Many Authors use Markov chains, after Ma and Euler.",
+            "许多作者使用 Markov 链。"
         ));
-        assert!(!kept("Haobo Ma proves it.", "马浩博证明了它。"));
-        assert!(!kept("B. Author proves it.", "作者证明了它。"));
-        // Words that merely contain a name part are not a mention of the author.
-        assert!(kept(
-            "Many Authors use Markov chains.",
-            "许多作者使用马尔可夫链。"
-        ));
-        assert!(kept("The authors prove it.", "作者证明了它。"));
+        assert!(!unnamed("Haobo Ma proves it.", "作者证明了它。"));
+        assert!(!unnamed("The authors prove it.", "B. Author证明了它。"));
+    }
+
+    #[test]
+    fn replace_regenerates_a_version_that_already_has_a_guide() {
+        let client = http().unwrap();
+        let send = |r: Request| {
+            let page = match r.url().query().unwrap() {
+                "limit=100" => json!({"items":[
+                    {"id":"a-note","revision":"1","plain_language":{"en":"A","zh":"甲"}}
+                ]}),
+                other => panic!("unexpected query {other}"),
+            };
+            Ok(serde_json::to_vec(&page)?)
+        };
+        let keep = args(&["--dry-run"]);
+        let mut b = batch(&keep, &client, &send);
+        b.execute().unwrap();
+        assert_eq!(b.done, 0);
+        let replace = args(&["--dry-run", "--replace"]);
+        let mut b = batch(&replace, &client, &send);
+        b.execute().unwrap();
+        assert_eq!(b.done, 1);
     }
 
     #[test]

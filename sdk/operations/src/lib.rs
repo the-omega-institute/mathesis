@@ -165,6 +165,7 @@ impl Args {
                     "auto-previous-version",
                     "authorize-publication",
                     "install-tools",
+                    "replace",
                 ]
                 .contains(&key.as_str())
                 {

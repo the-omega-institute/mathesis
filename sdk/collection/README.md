@@ -50,3 +50,7 @@ Defaults are `--codex-bin codex --model gpt-6.1-sol --effort high --timeout-secs
 Each call runs in an empty directory with a read-only sandbox. `--limit N`
 counts successful deliveries, files written or dry-run selections. A failed
 paper is reported, processing continues and the command exits nonzero.
+A guide that names the manuscript's own authors is rejected: guides say "the
+authors". Five consecutive failed requests or model runs stop the run.
+`--replace` also processes versions that already have a guide; replacing
+delivered text requires an administrator.
