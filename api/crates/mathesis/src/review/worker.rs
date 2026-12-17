@@ -171,15 +171,14 @@ impl Worker {
     }
 
     async fn run_lane(&self, lane: JobLane, mut shutdown: watch::Receiver<bool>) {
-        if lane == JobLane::Collection && self.collection_advisor.is_none() {
-            // Capacity is reported as zero. Claiming these jobs anyway spends
-            // attempts and rewrites the same unavailable-provider error every
-            // few seconds. Preserve queued identities until a configured worker
-            // can resume them. Other lanes and capacity heartbeats keep running.
-            tracing::info!("collection worker disabled: no internal CMA advisor configured");
-            let _ = shutdown.wait_for(|requested| *requested).await;
-            return;
-        }
+        // Keep unavailable CMA work queued without spending attempts. Operator
+        // deliveries with no outstanding cleanup can still settle under a lease.
+        let delivered_only = lane == JobLane::Collection && self.collection_advisor.is_none();
+        let idle = if delivered_only {
+            RECONCILE_INTERVAL
+        } else {
+            IDLE_POLL
+        };
         tracing::info!(
             model = self.model.as_ref().map(|m| m.model()),
             "paper worker started"
@@ -188,17 +187,22 @@ impl Worker {
             if *shutdown.borrow() {
                 break;
             }
-            match self.jobs.claim_in(Some(lane)).await {
+            let claim = if delivered_only {
+                self.jobs.claim_delivered_explanation().await
+            } else {
+                self.jobs.claim_in(Some(lane)).await
+            };
+            match claim {
                 Ok(Some(job)) => self.handle_until_shutdown(job, &mut shutdown).await,
                 Ok(None) => {
                     tokio::select! {
-                        _ = tokio::time::sleep(IDLE_POLL) => {}
+                        _ = tokio::time::sleep(idle) => {}
                         _ = shutdown.changed() => {}
                     }
                 }
                 Err(error) => {
                     tracing::warn!(%error, "could not claim a job");
-                    tokio::time::sleep(IDLE_POLL).await;
+                    tokio::time::sleep(idle).await;
                 }
             }
         }

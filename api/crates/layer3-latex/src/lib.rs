@@ -30,6 +30,29 @@ pub enum LatexError {
 
 pub type LatexResult<T> = Result<T, LatexError>;
 
+pub fn reason(error: LatexError) -> String {
+    match error {
+        LatexError::Archive(e) => format!("the upload could not be unpacked: {e}"),
+        LatexError::NoMainFile(e) => format!("no main .tex file: {e}"),
+        LatexError::Compile(e) => e,
+    }
+}
+
+/// The source with inputs inlined and comments removed, for review models.
+pub fn source_text(bytes: &[u8], filename: &str) -> Result<String, String> {
+    let files = archive::unpack(bytes, filename, archive::Limits::default()).map_err(reason)?;
+    if let Some((_, bytes)) = pdf::manuscript(&files)? {
+        return pdf::text(bytes);
+    }
+    let main = parse::main_file(&files).map_err(reason)?;
+    let mut warnings = Vec::new();
+    Ok(parse::strip_comments(&parse::expand(
+        &files,
+        &main,
+        &mut warnings,
+    )))
+}
+
 /// What kind of statement an environment holds, by its printed name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

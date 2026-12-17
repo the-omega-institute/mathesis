@@ -217,20 +217,63 @@ const VERIFY_KINDS: [&str; 3] = [
     "collected_problem_target",
 ];
 
-#[async_trait]
-impl JobLease for MongoStore {
-    async fn claim_in(&self, lane: Option<JobLane>) -> CoreResult<Option<LeasedJob>> {
+impl MongoStore {
+    async fn claim_available(
+        &self,
+        lane: Option<JobLane>,
+        delivered_only: bool,
+    ) -> CoreResult<Option<LeasedJob>> {
         let now = Utc::now();
-        let lease = auth::random_token();
         let mut filter = doc! {
             "$or": [
                 { "state": "queued", "available_at": { "$lte": BsonDateTime::from_chrono(now) } },
                 { "state": "leased", "lease_until": { "$lte": BsonDateTime::from_chrono(now) } },
             ]
         };
-        if let Some(lane) = lane {
+        if delivered_only {
+            // Select without leasing anything that still needs CMA. The atomic
+            // claim below rechecks availability and the worker rechecks the sidecar.
+            filter.insert("kind", kind_key(JobKind::CollectedExplanation));
+            let mut candidates = self.raw(REVIEW_JOBS).aggregate(vec![
+                doc! {"$match": &filter},
+                doc! {"$sort": {"available_at": 1}},
+                doc! {"$lookup": {
+                    "from": super::collected::COLLECTION,
+                    "let": {
+                        "work": {"$arrayElemAt": [{"$split": ["$submission", ":"]}, 1]},
+                        "version": {"$convert": {
+                            "input": {"$arrayElemAt": [{"$split": ["$submission", ":"]}, 2]},
+                            "to": "long", "onError": null
+                        }}
+                    },
+                    "pipeline": [
+                        {"$match": {
+                            "$expr": {"$and": [
+                                {"$eq": ["$delivery.work_id", "$$work"]},
+                                {"$eq": ["$delivery.version", "$$version"]}
+                            ]},
+                            "explanation.text": {"$type": "object"},
+                            "$or": [
+                                {"explanation.progress.deleted": true},
+                                {"explanation.progress.agent_id": null, "explanation.progress.create_intent": null}
+                            ]
+                        }},
+                        {"$project": {"_id": 1}}
+                    ],
+                    "as": "delivered"
+                }},
+                doc! {"$match": {"delivered.0": {"$exists": true}}},
+                doc! {"$limit": 1},
+                doc! {"$project": {"_id": 1}},
+            ]).await.map_err(unavailable)?;
+            let Some(mut row) = candidates.try_next().await.map_err(unavailable)? else {
+                return Ok(None);
+            };
+            filter.insert("_id", row.remove("_id").unwrap_or_default());
+        } else if let Some(lane) = lane {
             filter.extend(lane_filter(lane));
         }
+        let lease = auth::random_token();
         let found = self
             .raw(REVIEW_JOBS)
             .find_one_and_update(
@@ -262,6 +305,17 @@ impl JobLease for MongoStore {
             attempts: document.get_i32("attempts").unwrap_or(1).max(0) as u32,
             lease,
         }))
+    }
+}
+
+#[async_trait]
+impl JobLease for MongoStore {
+    async fn claim_in(&self, lane: Option<JobLane>) -> CoreResult<Option<LeasedJob>> {
+        self.claim_available(lane, false).await
+    }
+
+    async fn claim_delivered_explanation(&self) -> CoreResult<Option<LeasedJob>> {
+        self.claim_available(None, true).await
     }
 
     async fn renew(&self, job: &LeasedJob) -> CoreResult<bool> {

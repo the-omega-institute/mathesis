@@ -26,3 +26,27 @@ It builds/tests the native helper at its existing exact reviewed helper revision
 The helper packages only explicitly staged manuscript inputs, refuses symlinks,
 private/generated paths and oversized archives, and does not create account
 ownership, external verification or venue acceptance.
+
+## Collected reading guides
+
+Set `MATHESIS_URL` for public reads. Only uploads require `MATHESIS_TOKEN` for
+the owning trusted operator or an administrator. To preview, generate for review,
+then deliver the reviewed JSON files, run these commands in order.
+
+```sh
+mathesis-ops explain-collected --dry-run --only a-note --only another-note:3
+mathesis-ops explain-collected --out guides --limit 10
+mathesis-ops explain-collected --deliver guides
+```
+
+Without `--out` or `--deliver`, the command generates and uploads each missing
+guide in turn. It checks current and earlier versions, skips existing guides,
+and binds each English and Simplified Chinese pair to the public source SHA-256.
+Use only the manuscript, never private review material. `--out` preserves existing
+`WORK-vVERSION.json` files. `--deliver` rechecks the version and digest without
+calling a model. `--dry-run` lists selections without generating or uploading.
+
+Defaults are `--codex-bin codex --model gpt-6.1-sol --effort high --timeout-secs 1200`.
+Each call runs in an empty directory with a read-only sandbox. `--limit N`
+counts successful deliveries, files written or dry-run selections. A failed
+paper is reported, processing continues and the command exits nonzero.

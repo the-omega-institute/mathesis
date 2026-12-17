@@ -7,11 +7,12 @@ use mathesis_core::{
     model::ClaimKind,
     ports::{PaperReader, ReadPaper, ReadStatement},
 };
+pub use mathesis_latex::source_text;
 use mathesis_latex::{
-    LatexError, StatementKind,
+    StatementKind,
     archive::{Limits, unpack},
     compile::Compiler,
-    parse, pdf,
+    parse, pdf, reason,
 };
 
 fn kind(kind: StatementKind) -> ClaimKind {
@@ -24,14 +25,6 @@ fn kind(kind: StatementKind) -> ClaimKind {
         StatementKind::Claim => ClaimKind::Claim,
         StatementKind::Conjecture => ClaimKind::Conjecture,
         StatementKind::Question => ClaimKind::Question,
-    }
-}
-
-fn reason(error: LatexError) -> String {
-    match error {
-        LatexError::Archive(e) => format!("the upload could not be unpacked: {e}"),
-        LatexError::NoMainFile(e) => format!("no main .tex file: {e}"),
-        LatexError::Compile(e) => e,
     }
 }
 
@@ -211,21 +204,6 @@ fn prose_contribution(
         section: Some(location.into()),
         references: vec![],
     })
-}
-
-/// The source with inputs inlined and comments removed, for review models.
-pub fn source_text(bytes: &[u8], filename: &str) -> Result<String, String> {
-    let files = unpack(bytes, filename, Limits::default()).map_err(reason)?;
-    if let Some((_, bytes)) = pdf::manuscript(&files)? {
-        return pdf::text(bytes);
-    }
-    let main = parse::main_file(&files).map_err(reason)?;
-    let mut warnings = Vec::new();
-    Ok(parse::strip_comments(&parse::expand(
-        &files,
-        &main,
-        &mut warnings,
-    )))
 }
 
 pub struct Compile {

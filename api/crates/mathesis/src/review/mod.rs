@@ -182,11 +182,13 @@ impl MemoryJobs {
             .filter(|entry| entry.owns(&entry.job))
             .map(|entry| entry.job.clone())
     }
-}
 
-#[async_trait]
-impl JobLease for MemoryJobs {
-    async fn claim_in(&self, lane: Option<JobLane>) -> CoreResult<Option<LeasedJob>> {
+    async fn claim_available(
+        &self,
+        lane: Option<JobLane>,
+        delivered_only: bool,
+    ) -> CoreResult<Option<LeasedJob>> {
+        use mathesis_core::ports::CollectedPaperStore;
         let now = tokio::time::Instant::now();
         let mut jobs = self.jobs.lock().await;
         // Admission still goes through the Layer 2 queue. As in Mongo, an
@@ -213,18 +215,38 @@ impl JobLease for MemoryJobs {
                 },
             );
         }
-        let available = jobs
-            .iter()
-            .filter(|(_, entry)| lane.is_none_or(|lane| entry.job.kind.lane() == lane))
-            .filter_map(|(key, entry)| match entry.state {
-                MemoryJobState::Queued(at) | MemoryJobState::Leased(at) if at <= now => {
-                    Some((key.clone(), at))
+        let mut available = None;
+        for (key, entry) in jobs.iter() {
+            let at = match entry.state {
+                MemoryJobState::Queued(at) | MemoryJobState::Leased(at) if at <= now => at,
+                _ => continue,
+            };
+            if lane.is_some_and(|lane| entry.job.kind.lane() != lane)
+                || available
+                    .as_ref()
+                    .is_some_and(|(_, earliest)| *earliest <= at)
+            {
+                continue;
+            }
+            if delivered_only {
+                let Some((work, version)) =
+                    collected_explanations::identity(entry.job.submission.as_str())
+                else {
+                    continue;
+                };
+                if entry.job.kind != JobKind::CollectedExplanation
+                    || !self
+                        .stores
+                        .get(work, Some(version))
+                        .await?
+                        .is_some_and(|v| collected_explanations::delivered(&v.explanation))
+                {
+                    continue;
                 }
-                _ => None,
-            })
-            .min_by_key(|(_, at)| *at)
-            .map(|(key, _)| key);
-        let Some(key) = available else {
+            }
+            available = Some((key.clone(), at));
+        }
+        let Some((key, _)) = available else {
             return Ok(None);
         };
         let entry = jobs.get_mut(&key).expect("available job exists");
@@ -232,6 +254,17 @@ impl JobLease for MemoryJobs {
         entry.job.lease = crate::auth::random_token();
         entry.state = MemoryJobState::Leased(now + MEMORY_LEASE);
         Ok(Some(entry.job.clone()))
+    }
+}
+
+#[async_trait]
+impl JobLease for MemoryJobs {
+    async fn claim_in(&self, lane: Option<JobLane>) -> CoreResult<Option<LeasedJob>> {
+        self.claim_available(lane, false).await
+    }
+
+    async fn claim_delivered_explanation(&self) -> CoreResult<Option<LeasedJob>> {
+        self.claim_available(Some(JobLane::Collection), true).await
     }
 
     async fn renew(&self, job: &LeasedJob) -> CoreResult<bool> {

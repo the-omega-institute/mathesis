@@ -5,14 +5,14 @@ use axum::{
     Json, Router,
     extract::{DefaultBodyLimit, Multipart, State},
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use mathesis_core::{
     CoreError,
     app::{App, MAX_UPLOAD_BYTES, Upload},
     model::{
-        CollectedArchiveInput, CollectedProblemDelivery, PaperSearch, PreReviewedDelivery,
-        SubmissionKind,
+        CollectedArchiveInput, CollectedProblemDelivery, NewCollectedExplanation, PaperSearch,
+        PreReviewedDelivery, SubmissionKind,
     },
 };
 use serde::Deserialize;
@@ -37,6 +37,10 @@ pub(super) fn routes() -> Router<Arc<App>> {
         .route(
             "/collected-papers/{id}/plain-language/request",
             post(request_explanation),
+        )
+        .route(
+            "/collected-papers/{id}/versions/{version}/plain-language",
+            put(record_explanation),
         )
         .route("/collected-papers/{id}/files/{kind}", get(file))
 }
@@ -84,6 +88,17 @@ async fn index(
         .ok_or_else(|| Problem(CoreError::invalid("name the exact publication version")))?;
     app.index_collected_paper(&caller, &id, version).await?;
     Ok(axum::http::StatusCode::NO_CONTENT)
+}
+async fn record_explanation(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Path((id, version)): Path<(String, u32)>,
+    Body(input): Body<NewCollectedExplanation>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(
+        app.record_collected_explanation(&caller, &id, version, input)
+            .await?,
+    ))
 }
 async fn request_explanation(
     State(app): AppState,

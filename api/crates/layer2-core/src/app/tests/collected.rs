@@ -62,6 +62,7 @@ async fn collection_queues_only_exposition_and_keeps_immutable_receipt_on_retry(
             zh: "完整的论文解读。".into(),
         }),
         progress: serde_json::json!({"private_agent":"not public"}),
+        ..Default::default()
     };
     assert!(
         w.app
@@ -121,6 +122,190 @@ async fn collection_queues_only_exposition_and_keeps_immutable_receipt_on_retry(
             .unwrap()
             .en,
         "A complete reading guide."
+    );
+}
+
+#[tokio::test]
+async fn operator_guides_are_owner_and_source_bound_and_only_admin_can_replace_text() {
+    let mut w = World::new().await;
+    w.app = App::with_internal_accounts(
+        w.stores.ports(Arc::new(SystemClock), Arc::new(FakeReader)),
+        Policy::default(),
+        BTreeSet::from(["admin".into()]),
+        20,
+        BTreeSet::from(["publisher".into(), "other".into()]),
+    );
+    let owner = w.person("publisher", &[]).await;
+    let other = w.person("other", &[]).await;
+    let ordinary = w.person("reader", &[]).await;
+    let admin = w.person("admin", &[]).await;
+    let (mut delivery, pdf, source) = package(1);
+    delivery.paper.plain_language = None;
+    let receipt = w
+        .app
+        .collect_pre_reviewed(&owner, delivery, pdf, source)
+        .await
+        .unwrap();
+    // A legacy conversation still owns an agent when the operator delivers.
+    let pending: CollectedExplanation = serde_json::from_value(serde_json::json!({
+        "revision":1, "text":null, "progress":{"agent_id":"pending-cleanup"}
+    }))
+    .unwrap();
+    assert!(pending.generator.is_none() && pending.prepared_at.is_none());
+    w.stores
+        .save_explanation("a-note", 1, &pending, 0)
+        .await
+        .unwrap();
+    let before = w.stores.get("a-note", Some(1)).await.unwrap().unwrap();
+    let queue = w.stores.queued().await;
+    let mut input = NewCollectedExplanation {
+        text: PlainLanguageText {
+            en: "A guide to gaps.".into(),
+            zh: "间隔问题导读。".into(),
+        },
+        source_sha256: receipt.source_sha256.clone(),
+        generator: "codex gpt-6.1-sol high".into(),
+    };
+    for caller in [&ordinary, &other] {
+        assert!(matches!(
+            w.app
+                .record_collected_explanation(caller, "a-note", 1, input.clone())
+                .await,
+            Err(CoreError::Forbidden(_))
+        ));
+    }
+    let mut wrong = input.clone();
+    wrong.source_sha256 = receipt.pdf_sha256;
+    assert!(matches!(
+        w.app
+            .record_collected_explanation(&admin, "a-note", 1, wrong.clone())
+            .await,
+        Err(CoreError::Conflict(_))
+    ));
+    let public = w
+        .app
+        .record_collected_explanation(&owner, "a-note", 1, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(public.paper.plain_language.as_ref(), Some(&input.text));
+    let stored = w.stores.get("a-note", Some(1)).await.unwrap().unwrap();
+    assert_eq!(stored.explanation.revision, 2);
+    assert_eq!(stored.explanation.progress, pending.progress);
+    assert_eq!(
+        stored.explanation.generator.as_ref(),
+        Some(&input.generator)
+    );
+    assert!(stored.explanation.prepared_at.is_some());
+    let list = w
+        .app
+        .collected_papers(Default::default(), None, None)
+        .await
+        .unwrap();
+    for paper in [&public, &list.items[0]] {
+        let json = serde_json::to_value(paper).unwrap();
+        assert_eq!(
+            json["plain_language"],
+            serde_json::to_value(&input.text).unwrap()
+        );
+        for private in [
+            "generator",
+            "prepared_at",
+            "pending-cleanup",
+            "private_evidence",
+        ] {
+            assert!(!json.to_string().contains(private));
+        }
+    }
+    input.generator = "another generator".into();
+    w.app
+        .record_collected_explanation(&owner, "a-note", 1, input.clone())
+        .await
+        .unwrap();
+    assert_eq!(
+        w.stores.get("a-note", Some(1)).await.unwrap().unwrap(),
+        stored
+    );
+    assert!(matches!(
+        w.app
+            .record_collected_explanation(&owner, "a-note", 1, wrong)
+            .await,
+        Err(CoreError::Conflict(_))
+    ));
+    input.text.en = "A corrected guide.".into();
+    assert!(matches!(
+        w.app
+            .record_collected_explanation(&owner, "a-note", 1, input.clone())
+            .await,
+        Err(CoreError::Conflict(_))
+    ));
+    w.app
+        .record_collected_explanation(&admin, "a-note", 1, input.clone())
+        .await
+        .unwrap();
+    let mut after = w.stores.get("a-note", Some(1)).await.unwrap().unwrap();
+    assert_eq!(after.explanation.revision, 3);
+    assert_eq!(after.explanation.text, Some(input.text));
+    assert_eq!(after.explanation.generator, Some(input.generator));
+    assert_eq!(after.explanation.progress, pending.progress);
+    after.explanation = pending;
+    assert_eq!(after, before);
+    assert_eq!(w.stores.queued().await, queue);
+}
+
+#[tokio::test]
+async fn operator_guide_validates_both_languages_and_preserves_inline_delivery_text() {
+    let mut w = World::new().await;
+    w.app = App::with_internal_accounts(
+        w.stores.ports(Arc::new(SystemClock), Arc::new(FakeReader)),
+        Policy::default(),
+        BTreeSet::new(),
+        20,
+        BTreeSet::from(["publisher".into()]),
+    );
+    let owner = w.person("publisher", &[]).await;
+    let (d, p, s) = package(1);
+    let mut input = NewCollectedExplanation {
+        text: d.paper.plain_language.clone().unwrap(),
+        source_sha256: d.review.source_sha256.clone(),
+        generator: "文".repeat(120),
+    };
+    w.app.collect_pre_reviewed(&owner, d, p, s).await.unwrap();
+    let record = |input| {
+        w.app
+            .record_collected_explanation(&owner, "a-note", 1, input)
+    };
+    record(input.clone()).await.unwrap();
+    for generator in [
+        " ".into(),
+        "a\nb".into(),
+        "a\u{7f}".into(),
+        "文".repeat(121),
+        "a".repeat(120) + " ",
+    ] {
+        assert!(matches!(
+            record(NewCollectedExplanation {
+                generator,
+                ..input.clone()
+            })
+            .await,
+            Err(CoreError::Invalid(_))
+        ));
+    }
+    input.text.zh = "Not translated".into();
+    assert!(matches!(
+        record(input.clone()).await,
+        Err(CoreError::Invalid(_))
+    ));
+    input.text.zh = "不同的导读。".into();
+    assert!(matches!(record(input).await, Err(CoreError::Conflict(_))));
+    assert_eq!(
+        w.stores
+            .get("a-note", Some(1))
+            .await
+            .unwrap()
+            .unwrap()
+            .explanation,
+        CollectedExplanation::default()
     );
 }
 

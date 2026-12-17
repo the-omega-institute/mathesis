@@ -619,6 +619,63 @@ impl App {
             .ok_or_else(|| CoreError::not_found("collected paper", work))
     }
 
+    /// Deliver a reading guide without taking ownership of a pending CMA conversation.
+    pub async fn record_collected_explanation(
+        &self,
+        caller: &Caller,
+        work: &str,
+        version: u32,
+        input: NewCollectedExplanation,
+    ) -> CoreResult<PublicCollectedPaper> {
+        let admin = caller.has(Role::Admin);
+        if !admin && !self.is_internal_account(&caller.person) {
+            return Err(CoreError::forbidden(
+                "trusted collection operator or administrator required",
+            ));
+        }
+        let mut saved = self
+            .ports
+            .collected
+            .get(work, Some(version))
+            .await?
+            .ok_or_else(|| CoreError::not_found("collected paper", work))?;
+        if !admin && saved.owner != caller.person {
+            return Err(CoreError::forbidden(
+                "only this collection's owner can supply a reading guide",
+            ));
+        }
+        if input.source_sha256 != saved.source.sha256 {
+            return Err(CoreError::conflict("the explanation source changed"));
+        }
+        input.validate()?;
+        if let Some(existing) = saved.explanation.text.as_ref().or(saved
+            .delivery
+            .paper
+            .plain_language
+            .as_ref())
+        {
+            if existing == &input.text {
+                return self.public_collected(&saved).await;
+            }
+            if !admin {
+                return Err(CoreError::conflict(
+                    "this version already has an explanation",
+                ));
+            }
+        }
+        let value = &mut saved.explanation;
+        let expected = value.revision;
+        value.revision = expected
+            .checked_add(1)
+            .ok_or_else(|| CoreError::conflict("explanation revision exhausted"))?;
+        value.text = Some(input.text);
+        value.generator = Some(input.generator);
+        value.prepared_at = Some(self.ports.clock.now());
+        self.persist_collected_explanation(work, version, value, expected)
+            .await?;
+        self.public_collected(&saved).await
+    }
+
     /// Only the explanation sidecar changes. File bytes, review, authors and receipt stay immutable.
     pub async fn save_collected_explanation(
         &self,
@@ -632,7 +689,18 @@ impl App {
         if let Some(text) = &value.text {
             text.validate()?;
         }
-        if serde_json::to_vec(&value)
+        self.persist_collected_explanation(work, version, &value, expected)
+            .await
+    }
+
+    async fn persist_collected_explanation(
+        &self,
+        work: &str,
+        version: u32,
+        value: &CollectedExplanation,
+        expected: u64,
+    ) -> CoreResult<()> {
+        if serde_json::to_vec(value)
             .map_err(|_| CoreError::invalid("invalid explanation"))?
             .len()
             > 2_000_000
@@ -641,7 +709,7 @@ impl App {
         }
         self.ports
             .collected
-            .save_explanation(work, version, &value, expected)
+            .save_explanation(work, version, value, expected)
             .await
     }
     pub async fn collected_paper(

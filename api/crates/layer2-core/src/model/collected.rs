@@ -400,10 +400,40 @@ impl CollectedVersion {
     }
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NewCollectedExplanation {
+    pub text: PlainLanguageText,
+    pub source_sha256: String,
+    pub generator: String,
+}
+impl NewCollectedExplanation {
+    pub fn validate(&self) -> CoreResult<()> {
+        self.text.validate()?;
+        if self.generator.trim().is_empty()
+            || self.generator.chars().count() > 120
+            || self
+                .generator
+                .chars()
+                .any(|c| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}'))
+        {
+            return Err(CoreError::invalid(
+                "generator requires 1 to 120 printable characters",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollectedExplanation {
     pub revision: u64,
     pub text: Option<PlainLanguageText>,
+    /// Operator-supplied provenance stays private, including on later CMA cleanup writes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub generator: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prepared_at: Option<DateTime<Utc>>,
     /// Private, durable CMA conversation and cleanup state, omitted from public projections.
     pub progress: serde_json::Value,
 }

@@ -4860,6 +4860,94 @@
         }
       }
     },
+    "/api/v1/collected-papers/{work}/versions/{version}/plain-language": {
+      "put": {
+        "operationId": "record_collected_explanation",
+        "summary": "Supply a bilingual reading guide for an exact collected source. Only administrators can replace different text.",
+        "security": [
+          {
+            "nyxid": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "work",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "version",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "minimum": 1
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "text",
+                  "source_sha256",
+                  "generator"
+                ],
+                "properties": {
+                  "text": {
+                    "$ref": "#/components/schemas/PlainLanguageText"
+                  },
+                  "source_sha256": {
+                    "type": "string",
+                    "pattern": "^[a-f0-9]{64}$"
+                  },
+                  "generator": {
+                    "type": "string",
+                    "description": "Private, printable generator label",
+                    "minLength": 1,
+                    "maxLength": 120
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Public collected paper with its reading guide, including identical retries",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicCollectedPaper"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Owning collection operator or administrator required"
+          },
+          "404": {
+            "description": "Collected version not found"
+          },
+          "409": {
+            "description": "Source digest mismatch, different guide already present or concurrent update"
+          },
+          "422": {
+            "description": "Invalid bilingual text or generator label"
+          }
+        }
+      }
+    },
     "/api/v1/collected-papers/{work}/proofs": {
       "get": {
         "operationId": "collected_proofs",
@@ -14212,9 +14300,32 @@
           "visualizations"
         ]
       },
+      "PlainLanguageText": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "en",
+          "zh"
+        ],
+        "properties": {
+          "en": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12000
+          },
+          "zh": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 12000
+          }
+        }
+      },
       "PublicCollectedPaper": {
         "type": "object",
         "properties": {
+          "plain_language": {
+            "$ref": "#/components/schemas/PlainLanguageText"
+          },
           "id": {
             "type": "string"
           },

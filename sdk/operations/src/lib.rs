@@ -11,6 +11,7 @@ use std::{
 };
 pub mod collection;
 pub mod display;
+mod explain_collected;
 pub mod notes;
 pub mod pins;
 mod registration;
@@ -150,6 +151,7 @@ pub struct Args {
     pub positionals: Vec<String>,
     pub options: BTreeMap<String, String>,
     pub flags: std::collections::BTreeSet<String>,
+    pub only: Vec<String>,
 }
 impl Args {
     fn parse(args: Vec<String>) -> Result<Self> {
@@ -172,7 +174,11 @@ impl Args {
                         .next()
                         .filter(|v| !v.starts_with("--"))
                         .ok_or_else(|| msg("missing option value"))?;
-                    require(out.options.insert(key, value).is_none(), "duplicate option")?;
+                    if key == "only" {
+                        out.only.push(value);
+                    } else {
+                        require(out.options.insert(key, value).is_none(), "duplicate option")?;
+                    }
                 }
             } else {
                 out.positionals.push(s);
@@ -192,6 +198,7 @@ impl Args {
     fn allowed(&self, options: &[&str], flags: &[&str], positionals: usize) -> Result<()> {
         require(
             self.positionals.len() == positionals
+                && (self.only.is_empty() || options.contains(&"only"))
                 && self.options.keys().all(|k| options.contains(&k.as_str()))
                 && self.flags.iter().all(|k| flags.contains(&k.as_str())),
             "unknown argument or wrong positional argument count",
@@ -201,12 +208,13 @@ impl Args {
 pub fn run(mut args: Vec<String>) -> Result<()> {
     require(
         !args.is_empty(),
-        "command required: deliver, import-project-notes, update-theory-catalog, refresh-verifier-pins, image-receipts, display-prepare, display-apply, verify-registration",
+        "command required: deliver, explain-collected, import-project-notes, update-theory-catalog, refresh-verifier-pins, image-receipts, display-prepare, display-apply, verify-registration",
     )?;
     let command = args.remove(0);
     let a = Args::parse(args)?;
     match command.as_str() {
         "deliver" => collection::run(&a),
+        "explain-collected" => explain_collected::run(&a),
         "import-project-notes" => notes::run(&a),
         "update-theory-catalog" => pins::theory(&a),
         "refresh-verifier-pins" => pins::refresh(&a),
