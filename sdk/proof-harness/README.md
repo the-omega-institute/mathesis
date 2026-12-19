@@ -189,9 +189,17 @@ cross-target edits, removed solutions, source drift and stale receipt identity.
 They do not download or build Lean.
 
 Local real-Lean tests check the legacy compiler adapter's type boundary. The
-generated repository's mandatory Linux self-check additionally exercises native
-Comparator, Lean and NanoDa on a proof, disproof and mismatched theorem. macOS
+generated shared-request repository's mandatory Linux self-check additionally
+exercises native Comparator, Lean and NanoDa on a proof, disproof and mismatched theorem. macOS
 does not silently fall back to unsandboxed public-proof acceptance.
+
+For paper repositories, [§36](../../docs/contract/36-paper-target-contributions.md)
+defines which Lean4Human topics and templates use Lean alone. Local
+`paper-verify` and `paper-aggregate` replay the original plan. For a local
+`paper-self-test`, pass the trusted base's `GITHUB_REPOSITORY` into the offline
+container as the paper workflow does. With no repository both kernels are required.
+On a cache miss `paper-foundation` supplies a Dockerfile for Lean-only builds
+that omits the NanoDa executable check. The published image pin is unchanged.
 
 New ready targets use the source-aware proposal and separate clause-level audit
 contract maintained in `mathesis-papers/catalog/docs/REQUEST_CURATION.md`. The

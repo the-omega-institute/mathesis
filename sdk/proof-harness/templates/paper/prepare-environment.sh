@@ -21,7 +21,9 @@ else
     if [[ -n "$published" ]]; then
         echo "Published foundation could not be pulled: $published"
     fi
-    docker build --platform linux/amd64 -f "$checker/templates/Dockerfile" -t "$tag" "$baseline"
+    recipe="$checker/templates/Dockerfile"
+    if [[ -f "$image/Dockerfile" ]]; then recipe="$image/Dockerfile"; fi
+    docker build --platform linux/amd64 -f "$recipe" -t "$tag" "$baseline"
 fi
 printf 'Mathlib foundation %s, %s seconds, %s runner ingress bytes\n' \
     "$outcome" "$((SECONDS - started))" "$(( $(cat "$rx_counter") - rx_start ))" | tee -a "$GITHUB_STEP_SUMMARY"

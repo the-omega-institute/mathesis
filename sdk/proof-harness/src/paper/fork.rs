@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, path::Path};
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Input {
+    pub(super) repository: String,
     upstream_mode: UpstreamMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(super) upstream: Option<upstream::Selection>,
@@ -36,6 +37,7 @@ pub fn input(
     }
     let ancestor = crate::merge_base(repo, base_revision, head_revision)?;
     let original = Tree::read(repo, &ancestor)?;
+    let repository = registry.repository.clone();
     let mut shard = submission_shard(
         &base,
         base_revision,
@@ -47,6 +49,7 @@ pub fn input(
     )?;
     select_upstream(&mut shard, None, upstream::resolve)?;
     Ok(Input {
+        repository,
         upstream_mode: shard.upstream_mode.ok_or("missing fork upstream mode")?,
         upstream: shard.upstream,
         verification: shard.verification,
@@ -77,13 +80,15 @@ pub async fn verify(input: &Input, checker: &Checker) -> Result<()> {
         &input.environment,
         &input.environment_files,
     )?;
+    let replay = super::replay_for(&input.repository);
     let (receipt, comparison, _) =
-        crate::verify_project(&input.verification, &input.environment, checker).await;
+        crate::verify_project(&input.verification, &input.environment, checker, replay).await;
     if !crate::proof_receipt_matches(
         &input.verification,
         &input.environment,
         &receipt,
         comparison.as_ref(),
+        replay,
     ) {
         return Err(receipt.reason);
     }

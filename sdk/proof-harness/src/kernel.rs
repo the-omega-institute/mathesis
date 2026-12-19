@@ -1,5 +1,5 @@
 //! Native Lean Comparator: source compilation stays inside its sandbox;
-//! exported proof terms are compared and replayed by Lean and NanoDa.
+//! exported proof terms are compared and replayed by the required kernels.
 use crate::{Result, Shard};
 use mathesis_verifier::named_answer::{CHECKED_THEOREM, CHECKED_TYPE, NamedAnswer};
 use mathesis_verifier::{Environment, Request, Verdict, digest, solution_digest};
@@ -207,6 +207,32 @@ impl From<&str> for Failure {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Replay {
+    Lean,
+    LeanAndNanoda,
+}
+
+impl Replay {
+    fn configuration(self, bin: &Path, module: &str, name: &str) -> serde_json::Value {
+        let mut config = serde_json::json!({
+            "challenge_module":"Challenge", "solution_module":module,
+            "theorem_names":[name], "permitted_axioms":mathesis_verifier::STANDARD_AXIOMS,
+            "enable_nanoda":false, "external_kernels":{}
+        });
+        if self == Self::LeanAndNanoda {
+            config["external_kernels"]["nanoda"] = serde_json::json!([bin.join("nanoda_bin")]);
+        }
+        config
+    }
+
+    fn accepts(self, report: &str) -> bool {
+        report.contains("Your solution is okay!")
+            && report.contains("Lean default kernel accepts the solution")
+            && (self == Self::Lean || report.contains("nanoda kernel accepts the solution"))
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KernelCheck {
@@ -234,17 +260,26 @@ fn backend(named_answer: bool) -> &'static str {
 impl KernelCheck {
     pub fn matches(&self, shard: &Shard) -> bool {
         mathesis_verifier::validate_target(&shard.verification.target).is_ok()
-            && self.matches_project(&shard.verification, &shard.environment)
+            && self.matches_project(
+                &shard.verification,
+                &shard.environment,
+                Replay::LeanAndNanoda,
+            )
     }
 
-    pub(crate) fn matches_project(&self, request: &Request, environment: &Environment) -> bool {
+    pub(crate) fn matches_project(
+        &self,
+        request: &Request,
+        environment: &Environment,
+        replay: Replay,
+    ) -> bool {
         let Ok(named_answer) = NamedAnswer::from_target(&request.target) else {
             return false;
         };
         self.backend == backend(named_answer.is_some())
             && self.sandboxed
             && self.lean_kernel
-            && self.nanoda
+            && (replay == Replay::Lean || self.nanoda)
             && self.target_digest == request.target_digest
             && self.solution_digest == solution_digest(&request.solution, &request.modules)
             && self.toolchain == environment.label()
@@ -262,6 +297,7 @@ pub async fn check(shard: &Shard, workspace: &Path, scratch: &Path) -> Result<Ke
         workspace,
         scratch,
         crate::CI_TIMEOUT,
+        Replay::LeanAndNanoda,
     )
     .await
     .map_err(|failure| failure.reason)
@@ -273,6 +309,7 @@ pub(crate) async fn check_project(
     workspace: &Path,
     scratch: &Path,
     deadline: Duration,
+    replay: Replay,
 ) -> std::result::Result<KernelCheck, Failure> {
     if !cfg!(target_os = "linux") {
         return Err("public proof verification requires the Linux Comparator sandbox; local target elaboration remains available".into());
@@ -326,8 +363,11 @@ pub(crate) async fn check_project(
                 .replace(':', "---"),
         );
     let bin = sysroot.join("bin");
-    if !bin.join("nanoda_bin").is_file() || !bin.join("leanexport").is_file() {
-        return Err("the pinned toolchain must include leanexport and NanoDa".into());
+    if !bin.join("leanexport").is_file() {
+        return Err("the pinned toolchain must include leanexport".into());
+    }
+    if replay == Replay::LeanAndNanoda && !bin.join("nanoda_bin").is_file() {
+        return Err("the pinned toolchain must include NanoDa".into());
     }
     let temporary = tempfile::Builder::new()
         .prefix("proof-kernel-")
@@ -388,9 +428,7 @@ pub(crate) async fn check_project(
         format!("import Lean\nimport Target\n{target_guard}\ntheorem {name} : {ty} := by sorry\n"),
     )
     .map_err(|e| e.to_string())?;
-    let configuration = serde_json::json!({"challenge_module":"Challenge","solution_module":solution_module,
-        "theorem_names":[name],"permitted_axioms":mathesis_verifier::STANDARD_AXIOMS,
-        "enable_nanoda":false,"external_kernels":{"nanoda":[bin.join("nanoda_bin")]}});
+    let configuration = replay.configuration(&bin, solution_module, name);
     std::fs::write(
         project.join("comparator.json"),
         serde_json::to_vec(&configuration).map_err(|e| e.to_string())?,
@@ -485,21 +523,21 @@ Comparator timing {timing}"
     let Ok(report) = String::from_utf8(bytes) else {
         return Err(stdout.failed(stderr, "Comparator output is not UTF-8"));
     };
-    if !report.contains("Your solution is okay!")
-        || !report.contains("nanoda kernel accepts the solution")
-        || !report.contains("Lean default kernel accepts the solution")
-    {
-        return Err(stdout.failed(
-            stderr,
-            "Comparator returned no complete statement/Lean/NanoDa acceptance evidence",
-        ));
+    if !replay.accepts(&report) {
+        let reason = match replay {
+            Replay::Lean => "Comparator returned no complete statement/Lean acceptance evidence",
+            Replay::LeanAndNanoda => {
+                "Comparator returned no complete statement/Lean/NanoDa acceptance evidence"
+            }
+        };
+        return Err(stdout.failed(stderr, reason));
     }
     stdout.finish_timing("accepted");
     Ok(KernelCheck {
         backend: backend(named_answer.is_some()).into(),
         sandboxed: true,
         lean_kernel: true,
-        nanoda: true,
+        nanoda: replay == Replay::LeanAndNanoda,
         target_digest: request.target_digest.clone(),
         solution_digest: solution_digest(&request.solution, &request.modules),
         toolchain: environment.label(),
@@ -514,6 +552,26 @@ Comparator timing {timing}"
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn comparator_runs_and_requires_only_the_selected_external_kernel() {
+        let lean = "Lean default kernel accepts the solution\nYour solution is okay!";
+        let both = format!("nanoda kernel accepts the solution\n{lean}");
+        for replay in [Replay::Lean, Replay::LeanAndNanoda] {
+            let config = replay.configuration(Path::new("/bin"), "Check", CHECKED_THEOREM);
+            assert_eq!(config["enable_nanoda"], false);
+            assert_eq!(config["solution_module"], "Check");
+            let expected = match replay {
+                Replay::Lean => serde_json::json!({}),
+                Replay::LeanAndNanoda => serde_json::json!({"nanoda":["/bin/nanoda_bin"]}),
+            };
+            assert_eq!(config["external_kernels"], expected);
+            assert_eq!(replay.accepts(lean), replay == Replay::Lean);
+            assert!(replay.accepts(&both));
+            assert!(!replay.accepts("nanoda kernel accepts the solution\nYour solution is okay!"));
+            assert!(!replay.accepts("Lean default kernel accepts the solution"));
+        }
+    }
 
     #[test]
     fn shows_both_streams_without_a_located_error() {
