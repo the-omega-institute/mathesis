@@ -5,6 +5,7 @@ use std::process::Command;
 
 const HARNESS: &str = "cccccccccccccccccccccccccccccccccccccccc";
 const REPOSITORY: &str = "fixture/paper";
+const TOPIC: &str = "lean4human/L4H-20261212-012345-6789-Topic";
 const REGISTRY_BYTES: &str = include_str!("../../tests/fixtures/paper/targets.json");
 const SOURCE: &str = include_str!("../../tests/fixtures/paper/source.md");
 const ADD_ZERO: &str = include_str!("../../tests/fixtures/paper/add-zero.lean");
@@ -803,6 +804,75 @@ fn rejected_paper_proof_is_distinct_from_stale_or_incomplete_evidence() {
 }
 
 #[test]
+fn replay_is_scoped_to_topic_owners_and_exact_templates() {
+    for repository in [
+        TOPIC,
+        "the-omega-institute/lean4human-prover-template",
+        "the-omega-institute/lean4human-prover-template-staging",
+    ] {
+        assert_eq!(replay_for(repository), Replay::Lean);
+    }
+    for repository in [
+        "",
+        "lean4human/other",
+        "lean4human-extra/L4H-20261212-012345-6789-Topic",
+        "other/lean4human-prover-template",
+        "the-omega-institute/lean4human-prover-template-dev",
+        "lean4human/L4H-fake/other",
+    ] {
+        assert_eq!(replay_for(repository), Replay::LeanAndNanoda);
+    }
+}
+
+fn check_topic_receipts(planned: &Plan) {
+    let mut lean_only = result(planned, Verdict::Proved);
+    lean_only.comparison.as_mut().unwrap().nanoda = false;
+    assert!(aggregate(planned, &lean_only).is_err());
+    let shard = &planned.shards[0];
+    let root = tempfile::tempdir().unwrap();
+    for repository in [REPOSITORY, TOPIC] {
+        let input = json!({
+            "repository":repository, "upstream_mode":shard.upstream_mode,
+            "verification":shard.verification, "environment":shard.environment,
+            "environment_files":shard.environment_files,
+        });
+        let image = root.path().join(repository.split_once('/').unwrap().0);
+        contribution_foundation(root.path(), HARNESS, &image, &input).unwrap();
+        assert_eq!(image.join("Dockerfile").exists(), repository == TOPIC);
+        assert!(base_image::select(&image).unwrap().is_some());
+    }
+    for owner in ["lean4human", "lean4human-staging"] {
+        let mut topic = planned.clone();
+        topic.identity.repository = format!("{owner}/L4H-20261212-012345-6789-Topic");
+        lean_only.identity = topic.identity.clone();
+        assert!(aggregate(planned, &lean_only).is_err());
+        assert!(aggregate(&topic, &lean_only).is_err());
+        topic.shards[0].input_digest = input_digest(&topic, &topic.shards[0]);
+        lean_only.input_digest = topic.shards[0].input_digest.clone();
+        assert_eq!(aggregate(&topic, &lean_only).unwrap(), Outcome::Proved);
+        assert!(aggregate(&topic, &result(&topic, Verdict::Proved)).is_ok());
+        let check = lean_only.comparison.as_mut().unwrap();
+        check.report = FIXTURE_KERNEL_REPORT.into();
+        crate::publisher::check_paper_fixture_archive(&topic, &lean_only, Outcome::Proved);
+        for field in ["lean", "sandbox", "log", "target", "solution", "axioms"] {
+            let mut bad = result(&topic, Verdict::Proved);
+            let check = bad.comparison.as_mut().unwrap();
+            check.nanoda = false;
+            match field {
+                "lean" => check.lean_kernel = false,
+                "sandbox" => check.sandboxed = false,
+                "log" => check.report_digest.clear(),
+                "target" => check.target_digest.clear(),
+                "solution" => check.solution_digest.clear(),
+                "axioms" => check.permitted_axioms.clear(),
+                _ => unreachable!(),
+            }
+            assert!(aggregate(&topic, &bad).is_err(), "{field}");
+        }
+    }
+}
+
+#[test]
 fn plan_preserves_exact_proof_and_rejects_tampering() {
     let (root, base) = fixture();
     let repo = root.path();
@@ -814,6 +884,7 @@ fn plan_preserves_exact_proof_and_rejects_tampering() {
     assert_eq!(planned.shards[0].verification.solution, PROOF);
     let mut receipt = result(&planned, Verdict::Proved);
     assert_eq!(aggregate(&planned, &receipt).unwrap(), Outcome::Proved);
+    check_topic_receipts(&planned);
     receipt.source.locator.push('!');
     assert!(aggregate(&planned, &receipt).is_err());
     assert!(
@@ -829,6 +900,7 @@ fn plan_preserves_exact_proof_and_rejects_tampering() {
             "import Mathlib\ndef wishpool_target_prop : Prop := True\n",
         ),
         (PROOF_WORKFLOW, "# untrusted workflow"),
+        (REGISTRY, &REGISTRY_BYTES.replace(REPOSITORY, TOPIC)),
         ("lean/environment/lean-toolchain", "untrusted toolchain"),
         ("source.md", "untrusted source"),
     ] {
@@ -1167,6 +1239,23 @@ async fn offline_paper_fixture_matrix() {
         );
         let replayed = replay_plan(repo, &event, HARNESS, &planned).unwrap();
         crate::publisher::check_paper_fixture_archive(&replayed, &receipt, outcome);
+        assert!(receipt.comparison.as_ref().unwrap().nanoda);
+        if id == "add-zero" {
+            let mut topic = replayed;
+            topic.identity.repository = TOPIC.into();
+            topic.shards[0].input_digest = input_digest(&topic, &topic.shards[0]);
+            let receipt = verify(&topic, &checker).await.unwrap();
+            let check = receipt.comparison.as_ref().expect(&receipt.receipt.reason);
+            assert!(!check.nanoda);
+            assert!(
+                check
+                    .report
+                    .contains("Lean default kernel accepts the solution")
+            );
+            assert!(!check.report.contains("nanoda kernel"));
+            assert_eq!(digest(&check.report), check.report_digest);
+            crate::publisher::check_paper_fixture_archive(&topic, &receipt, outcome);
+        }
     }
 
     let wrong = SPAN.replace("answer_type := id", "answer_type := fun n => n + 1");

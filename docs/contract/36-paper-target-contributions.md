@@ -195,9 +195,21 @@ The fork precheck records the mode for the topic base and the resolved SHA when 
 candidate Git objects as data. It binds the original GitHub author, PR,
 base and head commits, protected source, exact Lean proposition and proof
 project to one input digest. Maintenance plans carry zero proof shards.
-The offline checker uses the existing Comparator, Lean kernel and NanoDa
-and the independent compiler checks. Review of mathematical correspondence
-is recorded during admission of the exact statement.
+The offline checker requires Comparator's exact statement match, Lean kernel
+replay and the independent compiler checks. It also requires NanoDa except
+for `L4H-*` topics owned by `lean4human` or `lean4human-staging` and the two
+`the-omega-institute/lean4human-prover-template` and
+`the-omega-institute/lean4human-prover-template-staging` repositories.
+Those repositories run no external kernel and emit `comparison.nanoda: false`.
+Earlier receipts with `true` remain readable. Both use the original backend,
+sandbox, permitted axioms, input and log digests.
+
+Formal verification, local replay and publication select this requirement
+from the trusted plan's base repository. Fork feedback uses the upstream
+base registry. The self-test uses the host's `GITHUB_REPOSITORY`. An unknown
+repository requires both kernels. Neither a submitted proof nor its receipt
+can select the policy. Review of mathematical correspondence is recorded
+during admission of the exact statement.
 
 `paper-verify <plan.json> <prepared-workspace> <receipt.json>` writes a
 `mathesis.paper-contribution.v1` receipt and the original Comparator log.
@@ -549,7 +561,7 @@ without a body link. An edited PR needs the matching newly added recovery link.
 The paper-side proofs cover receipt matching, library-pin order, fixed-target
 updates, proof versus disproof outcomes, source-publication activity and
 signed-parent acceptance, and original PR/run/attempt conditions used by publication. GitHub authentication, JSON and Git decoding, hashes,
-Lean kernel and NanoDa evidence, event delivery, uploaded bytes and repository
+Lean kernel and applicable NanoDa evidence, event delivery, uploaded bytes and repository
 writes supply inputs or effects at the boundary. The provider fixtures and
 real fork runs exercise those interfaces. The product's active checker is the
 revision selected by the downstream paper.
