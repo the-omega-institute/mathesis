@@ -45,6 +45,10 @@ or `failed` Agent state permits the existing deletion request; a stop acknowledg
 alone does not. Failed startup Agents can refuse stop with `agent_not_ready` but
 remain eligible for deletion. Cleanup preserves their recorded failure and task
 identity, and never interprets cleanup as a successful review or a new attempt.
+When an uncertain creation returns HTTP 404 during cleanup, keep the original
+intent, payer and request key. Save the next lookup time with the run, starting
+at five minutes and doubling up to six hours. A missing creation receipt alone
+never establishes deletion. Known Agent deletion checks keep their normal cadence.
 
 ## Readiness and admission
 
@@ -262,6 +266,15 @@ in [API.md](API.md#shared-formalization-requests). The transport defaults to
 unless `WISHPOOL_REQUESTS_GITHUB_TOKEN_FILE` names a mounted Bearer credential.
 That file may contain a direct public-read GitHub token or the credential for
 an operator-selected proxy base; it is never sent to a source-provided URL.
+
+Readers accept inline snapshots and both GridFS formats. Upgrade all API readers
+before the worker. Once a v2 manifest is live, keep readers on a v2-capable build
+even if rolling back the worker. The worker groups requests from the oldest end
+in blocks of 128 rows, checks immutable bytes before reuse and publishes one
+revision-fenced header with the ordered block digest and request index. Limits
+are 64 MiB per block, 256 MiB in total and 50,000 requests. A failed refresh
+leaves the previous complete revision readable. Offline collection validates
+the current manifest and all its blocks before reclaiming unreferenced files.
 
 To reuse the existing authenticated NyxID GitHub connection, configure:
 

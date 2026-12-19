@@ -67,6 +67,10 @@ impl Worker {
                 if state.deleted {
                     continue;
                 }
+                if state.cleanup_deferred() {
+                    pending = true;
+                    continue;
+                }
                 let Some(client) = client else {
                     // Configuration/service loss cannot erase ownership of saved work.
                     pending |= state.agent_id.is_some() || state.create_intent.is_some();

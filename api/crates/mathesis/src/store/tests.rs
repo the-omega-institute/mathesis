@@ -4070,6 +4070,48 @@ async fn large_shared_request_inventory_migrates_reuses_bytes_and_preserves_read
             .is_some(),
         "an older reader retains its immutable bytes"
     );
+    drop(large);
+    drop(refreshed);
+    next.revision = 5;
+    for row in &mut next.requests {
+        row.body = row.body.repeat(4);
+    }
+    assert!(next.requests.iter().map(|r| r.body.len()).sum::<usize>() > 64 * 1024 * 1024);
+    db.store.replace_shared_requests(&next, 4).await.unwrap();
+    assert_eq!(restarted.load_shared_requests().await.unwrap(), next);
+    let collection = db.store.raw("paper_materials");
+    let key = doc! {"_id":"shared-requests"};
+    let chunks = collection.find_one(key.clone()).await.unwrap().unwrap();
+    assert_eq!(
+        chunks.get_str("storage_format").unwrap(),
+        "shared-requests-gridfs-json-v2"
+    );
+    let tail = chunks.get_array("remaining").unwrap();
+    assert_eq!(tail.len(), 7);
+    next.revision += 1;
+    next.requests.insert(0, make(1001));
+    db.store.replace_shared_requests(&next, 5).await.unwrap();
+    let added = collection.find_one(key.clone()).await.unwrap().unwrap();
+    assert_eq!(added.get_array("remaining").unwrap(), tail);
+    assert_ne!(added.get("snapshot"), chunks.get("snapshot"));
+    assert_eq!(restarted.load_shared_requests().await.unwrap(), next);
+    let mut swapped = tail.clone();
+    swapped.swap(0, 1);
+    for update in [
+        doc! {"$set":{"remaining": swapped}},
+        doc! {"$pop":{"remaining":1_i32}},
+        doc! {"$set":{"remaining.0.id":"missing"}},
+        doc! {"$unset":{"snapshot":"","storage_format":""}},
+    ] {
+        collection.update_one(key.clone(), update).await.unwrap();
+        assert!(restarted.load_shared_requests().await.is_err());
+        assert!(db.store.storage_audit().await.is_err());
+        collection
+            .replace_one(key.clone(), added.clone())
+            .await
+            .unwrap();
+    }
+    db.store.storage_audit().await.unwrap();
     restarted.shutdown().await;
     db.drop().await;
 }
