@@ -167,6 +167,8 @@ impl RunStore for ExecutionStore<'_> {
 pub struct RunState {
     /// Retain exact creation intent even if the process loses its first receipt.
     pub create_intent: Option<(String, Value)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub creation_cleanup_retry: Option<CreationCleanupRetry>,
     /// Current CMA returns a durable provisioning operation before an Agent.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lifecycle_id: Option<String>,
@@ -197,6 +199,35 @@ pub struct RunState {
     pub deleted: bool,
     /// Original revision-bound control intent survives an uncertain POST.
     pub cancel_intent: Option<(String, Value)>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CreationCleanupRetry {
+    failures: u8,
+    retry_at: u64,
+}
+
+impl RunState {
+    pub fn cleanup_deferred(&self) -> bool {
+        self.agent_id.is_none()
+            && self.create_intent.is_some()
+            && self
+                .creation_cleanup_retry
+                .as_ref()
+                .is_some_and(|retry| retry.retry_at > now())
+    }
+
+    fn defer_creation_cleanup(&mut self) {
+        let prior = self
+            .creation_cleanup_retry
+            .as_ref()
+            .map_or(0, |r| r.failures);
+        let delay = (300_u64 << prior.min(7)).min(6 * 3600);
+        self.creation_cleanup_retry = Some(CreationCleanupRetry {
+            failures: prior.saturating_add(1),
+            retry_at: now().saturating_add(delay),
+        });
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -670,6 +701,8 @@ impl Client {
             if state.answer.is_none() && state.failure.is_none() {
                 state.failure = Some("CMA work cancelled".into());
                 state.typed_failure = Some(FailureKind::Cancelled);
+            } else if state.cleanup_deferred() {
+                return store.after_cleanup(self, &state).await;
             }
             Self::save(store, &state).await?;
             self.cleanup(store, &mut state).await;
@@ -751,9 +784,30 @@ impl Client {
             return;
         }
         if state.agent_id.is_none() && state.create_intent.is_some() {
+            if state.cleanup_deferred() {
+                return;
+            }
             // Reconcile an uncertain creation with its original key before cleanup.
+            let retry = state.creation_cleanup_retry.take();
             match self.creation(store, state, true).await {
-                Ok(()) => {}
+                Err(error @ ReviewError::Provider { status: 404, .. }) => {
+                    // Absence of a creation receipt does not prove deletion.
+                    state.creation_cleanup_retry = retry;
+                    state.defer_creation_cleanup();
+                    if let Err(e) = Self::save(store, state).await {
+                        tracing::warn!(%e, "CMA cleanup retry was not persisted");
+                    }
+                    tracing::warn!(%error, "CMA creation receipt unavailable during cleanup, retry deferred");
+                    return;
+                }
+                Ok(()) => {
+                    if retry.is_some()
+                        && state.agent_id.is_none()
+                        && let Err(e) = Self::save(store, state).await
+                    {
+                        tracing::warn!(%e, "CMA cleanup recovery was not persisted");
+                    }
+                }
                 Err(error) => {
                     tracing::warn!(%error, "CMA creation receipt unavailable during cleanup")
                 }

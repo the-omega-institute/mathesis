@@ -66,8 +66,6 @@ impl MongoStore {
                 }
                 if collection == "paper_materials"
                     && document.get_str("_id") == Ok("shared-requests")
-                    && (document.contains_key("storage_format")
-                        || document.contains_key("snapshot"))
                 {
                     // Refuse collection when the current public snapshot cannot
                     // be read; previous copies may be needed for recovery.

@@ -1009,6 +1009,57 @@ async fn http_transport_disconnects_after_a_stream_receipt_without_a_header() {
 }
 
 #[tokio::test]
+async fn missing_creation_receipt_defers_only_cleanup_and_replays_the_same_intent() {
+    let store = Memory::default();
+    let body = json!({"workspace_id":"wks_original"});
+    store
+        .save(json!({"create_intent":["api/v1/agents",body]}))
+        .await
+        .unwrap();
+    let missing = || {
+        Err(ReviewError::Provider {
+            status: 404,
+            body: "not_found".into(),
+        })
+    };
+    let (client, fake) = client(vec![
+        missing(),
+        missing(),
+        reply(json!({"id":"op_original"})),
+        reply(json!({"status":"succeeded","agent_id":"agt_original"})),
+        accepted(),
+    ]);
+    for delay in [300, 600] {
+        let start = now();
+        client.cancel(&store).await.unwrap();
+        let mut saved = store.load().await.unwrap().unwrap();
+        let state: RunState = serde_json::from_value(saved.clone()).unwrap();
+        assert!(state.cleanup_deferred());
+        assert!(!state.deleted && !state.stopped && state.agent_id.is_none());
+        assert!(state.creation_cleanup_retry.unwrap().retry_at >= start + delay);
+        let writes = store.history.lock().await.len();
+        let requests = fake.calls.lock().await.len();
+        client.cancel(&store).await.unwrap();
+        assert_eq!(store.history.lock().await.len(), writes);
+        assert_eq!(fake.calls.lock().await.len(), requests);
+        saved["creation_cleanup_retry"]["retry_at"] = json!(0);
+        store.save(saved).await.unwrap();
+    }
+    client.cancel(&store).await.unwrap();
+    let calls = fake.calls.lock().await;
+    assert_eq!(calls[0], calls[1]);
+    assert_eq!(calls[0], calls[2]);
+    assert_eq!(calls[0].2, Some(body));
+    assert_eq!(
+        calls[0].3.as_deref(),
+        Some("wishpool:paper:r1:audit:a0:create")
+    );
+    let state: RunState = serde_json::from_value(store.load().await.unwrap().unwrap()).unwrap();
+    assert!(state.deleted && state.creation_cleanup_retry.is_none());
+    assert_eq!(state.agent_id.as_deref(), Some("agt_original"));
+}
+
+#[tokio::test]
 async fn expired_uncertain_creation_is_recovered_with_original_profile_before_cleanup() {
     let store = Memory::default();
     let body = json!({"title":"original title","first_message":"original input","agent_profile":{"id":"agp_original","revision":2}});
