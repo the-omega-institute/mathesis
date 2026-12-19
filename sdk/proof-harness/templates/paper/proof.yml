@@ -123,7 +123,7 @@ jobs:
       # default masked proc paths otherwise prevent that unprivileged mount.
       # Only replay builds need the extra namespace permissions.
       - name: Configure the disposable runner for Comparator namespaces
-        if: "'__REPLAY_ENABLED__' == 'true'"
+        if: fromJSON('__REPLAY_ENABLED__')
         run: bash checker/sdk/proof-harness/templates/configure-sandbox.sh
       - name: Exercise real proof acceptance and rejection
         if: vars.ENABLE_PAPER_FIXTURES == 'true' && github.event_name != 'pull_request_target'

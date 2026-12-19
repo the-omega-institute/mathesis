@@ -404,7 +404,7 @@ mod fork_tests {
         };
         for workflow in [&proof, &fork] {
             assert!(!workflow.contains("__REPLAY_ENABLED__"));
-            assert!(workflow.contains(&format!("'{flag}' == 'true'")));
+            assert!(workflow.contains(&format!("if: fromJSON('{flag}')")));
         }
         assert!(fork.contains(&format!("if [[ '{flag}' == 'true' ]]")));
         for (workflow, builds) in [
