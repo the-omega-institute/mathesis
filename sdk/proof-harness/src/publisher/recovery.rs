@@ -8,7 +8,7 @@ use chrono::{DateTime, FixedOffset};
 use serde_json::{Value, json};
 use std::path::Path;
 
-const PROOF_STEP: &str = "Check the exact proof in the offline sandbox";
+const PROOF_STEP: &str = "Check the submitted proof against the fixed target";
 const UPLOAD_STEP: &str = "Preserve actual inputs and receipts";
 
 pub(super) struct Registration<'a> {
@@ -382,7 +382,7 @@ impl Registration<'_> {
                 step["number"] == number
                     && step["status"] == "completed"
                     && step["conclusion"] == "success",
-                "registered offline proof or receipt upload step did not succeed",
+                "registered proof or receipt upload step did not succeed",
             )?;
         }
         let upload = only_named(steps, UPLOAD_STEP)?;
