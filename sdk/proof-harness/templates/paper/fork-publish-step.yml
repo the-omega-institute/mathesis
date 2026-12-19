@@ -22,7 +22,7 @@
             exit 0
           fi
           case "$ORIGIN_EVENT" in
-            pull_request_target) evidence_step='Check the exact proof in the offline sandbox' ;;
+            pull_request_target) evidence_step='Check the submitted proof against the fixed target' ;;
             push|workflow_dispatch) evidence_step='Extract target statements for maintenance validation' ;;
             *) exit 1 ;;
           esac

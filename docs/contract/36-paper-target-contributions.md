@@ -115,9 +115,9 @@ submitted module and compares their elaborated types with the fixed target.
 The answer dependency check follows declaration types, values, inductive
 constructors and recursor dependencies transitively within a fixed limit.
 The generated checks use fully qualified Lean references. Aggregation requires a
-proved verdict for this frozen target mode. Comparator replays the trusted
-witness built from the exact answer and proof. Both checks and the original
-source digests enter the existing compiler and Comparator receipts.
+proved verdict for this frozen target mode. Lean checks the trusted witness
+built from the exact answer and proof. Optional replay uses that same witness.
+The receipt retains the original source digests.
 
 By default, a target with a preserved `Solution.lean` is closed to new proof
 contributions. A host that controls who may revise its proofs can enable
@@ -195,12 +195,29 @@ The fork precheck records the mode for the topic base and the resolved SHA when 
 candidate Git objects as data. It binds the original GitHub author, PR,
 base and head commits, protected source, exact Lean proposition and proof
 project to one input digest. Maintenance plans carry zero proof shards.
-The offline checker uses the existing Comparator, Lean kernel and NanoDa
-and the independent compiler checks. Review of mathematical correspondence
-is recorded during admission of the exact statement.
+The default paper checker compiles the frozen target, solution, helpers and
+trusted check module with Lean. It verifies the exact theorem type and
+permitted axioms. The Docker task runs with no credentials, a read-only root
+and bounded resources. Network isolation and bubblewrap are optional.
+The default `comparison.backend` is `lean-compiler.v1` for propositions and
+`lean-compiler.named-answer.v1` for named answers. This path runs no
+Comparator. It records `sandboxed`, `lean_kernel` and `nanoda` as false.
+Those flags describe the inner sandbox and additional kernel replays.
+
+An owner can build the installer with Cargo feature `enable_lean_replay`
+to require Comparator and its sandboxed Lean kernel replay. The feature
+`enable_nanoda` also requires NanoDa. Both retain the original Comparator
+backend names. Earlier successful replay receipts remain readable with
+their original flags and evidence. The generated proof, fork and publication
+workflows build the checker with the same feature.
+Use the matching build for local replay and self-tests. The protected
+workflow pair binds this choice. Proof sources and receipts cannot select it.
+Review of mathematical correspondence is recorded during admission of the
+exact statement.
 
 `paper-verify <plan.json> <prepared-workspace> <receipt.json>` writes a
-`mathesis.paper-contribution.v1` receipt and the original Comparator log.
+`mathesis.paper-contribution.v1` receipt. The original trusted check output,
+or the Comparator log when replay is enabled, is bound by `report_digest`.
 `paper-aggregate <plan.json> <receipt.json>` reports `proved`, `disproved`
 or `source-conflict` for a verified negation of a written result. A source
 conflict flags the precise statement for review.
@@ -226,7 +243,7 @@ digest for the exact Dockerfile, toolchain and Lake configuration and lock.
 A missing pin or unreadable image uses the same local foundation build.
 The runner reports the foundation digest or cold build, elapsed seconds and
 runner network ingress measured during this step. Trureturing preparation and
-offline verification follow their existing path.
+proof verification use the selected paper profile.
 
 The Mathesis `Publish paper proof base` workflow takes the merged `develop` commit
 with successful push CI, builds the native `paper-base-context` with an empty
@@ -523,8 +540,8 @@ existing native tests and admission gates with the corresponding SDK revision.
 
 An owner may enable fork prechecks at installation. The fork's push and manual
 workflows bind the candidate commit to the source paper's current default
-branch commit and use the same solution parser, pinned environment and offline
-kernel verification as a proof PR. Fork feedback carries no PR identity, proof
+branch commit and use the same solution parser, pinned environment and
+verification options as a proof PR. Fork feedback carries no PR identity, proof
 credit or publication receipt.
 
 Before compiling a formal external PR, an opted-in paper checks the original
@@ -549,7 +566,7 @@ without a body link. An edited PR needs the matching newly added recovery link.
 The paper-side proofs cover receipt matching, library-pin order, fixed-target
 updates, proof versus disproof outcomes, source-publication activity and
 signed-parent acceptance, and original PR/run/attempt conditions used by publication. GitHub authentication, JSON and Git decoding, hashes,
-Lean kernel and NanoDa evidence, event delivery, uploaded bytes and repository
+Lean kernel and applicable NanoDa evidence, event delivery, uploaded bytes and repository
 writes supply inputs or effects at the boundary. The provider fixtures and
 real fork runs exercise those interfaces. The product's active checker is the
 revision selected by the downstream paper.

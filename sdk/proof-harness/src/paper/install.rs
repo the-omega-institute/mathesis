@@ -95,17 +95,35 @@ pub(super) fn profile_for(environment: &Environment) -> Result<Foundation> {
     Ok(foundation)
 }
 
+// Reproduce the installer's paper kernel selection in every trusted checker build.
+fn checker_build(workflow: String) -> String {
+    use crate::kernel::Replay;
+    let feature = match super::REPLAY {
+        Replay::Compile => return workflow.replace("__REPLAY_ENABLED__", "false"),
+        Replay::Lean => "enable_lean_replay",
+        Replay::LeanAndNanoda => "enable_nanoda",
+    };
+    workflow.replace("__REPLAY_ENABLED__", "true").replace(
+        "cargo build --locked --release",
+        &format!("cargo build --locked --release --features {feature}"),
+    )
+}
+
 pub(crate) fn workflows(revision: &str) -> [(&'static str, String); 2] {
     [
         (
             PROOF_WORKFLOW,
-            include_str!("../../templates/paper/proof.yml")
-                .replace("__HARNESS_REVISION__", revision),
+            checker_build(
+                include_str!("../../templates/paper/proof.yml")
+                    .replace("__HARNESS_REVISION__", revision),
+            ),
         ),
         (
             PUBLISH_WORKFLOW,
-            include_str!("../../templates/paper/publish.yml")
-                .replace("__HARNESS_REVISION__", revision),
+            checker_build(
+                include_str!("../../templates/paper/publish.yml")
+                    .replace("__HARNESS_REVISION__", revision),
+            ),
         ),
     ]
 }
@@ -117,8 +135,10 @@ pub fn recovery_workflow(publisher_revision: &str) -> Result<String> {
     if !crate::sha(publisher_revision) {
         return Err("paper recovery requires a full Mathesis publisher commit".into());
     }
-    Ok(include_str!("../../templates/paper/recovery.yml")
-        .replace("__PUBLISHER_REVISION__", publisher_revision))
+    Ok(checker_build(
+        include_str!("../../templates/paper/recovery.yml")
+            .replace("__PUBLISHER_REVISION__", publisher_revision),
+    ))
 }
 
 /// Opted-in papers share the formal job steps with ordinary paper installations.
@@ -127,17 +147,19 @@ pub(crate) fn gated_workflow(revision: &str) -> String {
     let (_, steps) = include_str!("../../templates/paper/proof.yml")
         .split_once(RUNNER)
         .expect("the canonical paper workflow contains its formal job");
-    format!(
-        "{}{RUNNER}{steps}{}",
-        include_str!("../../templates/paper/fork-admission.yml").replace(
-            "__PUBLICATION_FILTER__",
-            &include_str!("../../templates/paper/publication.jq")
-                .trim_end()
-                .replace('\n', "\n              "),
-        ),
-        include_str!("../../templates/paper/fork-precheck.yml")
+    checker_build(
+        format!(
+            "{}{RUNNER}{steps}{}",
+            include_str!("../../templates/paper/fork-admission.yml").replace(
+                "__PUBLICATION_FILTER__",
+                &include_str!("../../templates/paper/publication.jq")
+                    .trim_end()
+                    .replace('\n', "\n              "),
+            ),
+            include_str!("../../templates/paper/fork-precheck.yml")
+        )
+        .replace("__HARNESS_REVISION__", revision),
     )
-    .replace("__HARNESS_REVISION__", revision)
 }
 
 fn gated_publisher(revision: &str) -> String {
@@ -146,17 +168,19 @@ fn gated_publisher(revision: &str) -> String {
     let (publisher, steps) = include_str!("../../templates/paper/publish.yml")
         .split_once(STEPS)
         .expect("the paper publisher contains its steps");
-    format!(
-        "{publisher}{STEPS}{}{}",
-        include_str!("../../templates/paper/fork-publish-step.yml").replace(
-            "__RECEIPT_FILTER__",
-            &include_str!("../../templates/paper/receipt.jq")
-                .trim_end()
-                .replace('\n', "\n              "),
-        ),
-        steps.replace("      - ", GUARDED_STEP)
+    checker_build(
+        format!(
+            "{publisher}{STEPS}{}{}",
+            include_str!("../../templates/paper/fork-publish-step.yml").replace(
+                "__RECEIPT_FILTER__",
+                &include_str!("../../templates/paper/receipt.jq")
+                    .trim_end()
+                    .replace('\n', "\n              "),
+            ),
+            steps.replace("      - ", GUARDED_STEP)
+        )
+        .replace("__HARNESS_REVISION__", revision),
     )
-    .replace("__HARNESS_REVISION__", revision)
 }
 
 /// Both files come from the same installation option and checker revision.
@@ -366,6 +390,56 @@ pub fn init_at_location(
 #[cfg(test)]
 mod fork_tests {
     use super::*;
+
+    #[test]
+    fn every_paper_build_preserves_the_selected_kernel_policy() {
+        let revision = "a".repeat(40);
+        let [(_, proof), (_, publisher)] = workflows(&revision);
+        let fork = gated_workflow(&revision);
+        let publish = gated_publisher(&revision);
+        let flag = if cfg!(feature = "enable_lean_replay") {
+            "true"
+        } else {
+            "false"
+        };
+        for workflow in [&proof, &fork] {
+            assert!(!workflow.contains("__REPLAY_ENABLED__"));
+            assert!(workflow.contains(&format!("if: fromJSON('{flag}')")));
+        }
+        assert!(fork.contains(&format!("if [[ '{flag}' == 'true' ]]")));
+        for (workflow, builds) in [
+            (&proof, 1),
+            (&publisher, 1),
+            (&fork, 2),
+            (&publish, 1),
+            (&recovery_workflow(&revision).unwrap(), 1),
+        ] {
+            let commands: Vec<_> = workflow
+                .lines()
+                .filter(|s| s.contains("cargo build "))
+                .collect();
+            assert_eq!(commands.len(), builds);
+            for command in commands {
+                assert_eq!(
+                    command.contains("--features enable_nanoda"),
+                    cfg!(feature = "enable_nanoda")
+                );
+                assert_eq!(
+                    command.contains("--features enable_lean_replay"),
+                    cfg!(feature = "enable_lean_replay") && !cfg!(feature = "enable_nanoda")
+                );
+            }
+        }
+        let toggle = |source: &str| {
+            if cfg!(feature = "enable_nanoda") {
+                source.replace(" --features enable_nanoda", "")
+            } else {
+                source.replace("cargo build", "cargo build --features enable_nanoda")
+            }
+        };
+        assert!(check_pair(&revision, toggle(&fork).as_bytes(), publish.as_bytes()).is_err());
+        assert!(check_pair(&revision, proof.as_bytes(), toggle(&publisher).as_bytes()).is_err());
+    }
 
     #[test]
     fn installation_enables_fork_admission_only_with_the_owner_option() {

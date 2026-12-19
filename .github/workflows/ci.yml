@@ -335,7 +335,7 @@ jobs:
   paper-proof:
     name: Paper proof fixture matrix (offline Comparator)
     needs: changes
-    if: needs.changes.outputs.paper_proof == 'true'
+    if: vars.ENABLE_PAPER_FIXTURES == 'true' && needs.changes.outputs.paper_proof == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:

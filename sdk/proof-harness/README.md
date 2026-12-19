@@ -159,8 +159,9 @@ expressions to source review.
 `paper-targets` and `paper-elaborate` check the frozen specification in the
 existing maintenance lane. `paper-prepare` scaffolds the answer and theorem.
 `paper-verify` and `paper-aggregate` use the existing receipt format and
-retain the target and full solution project digests. The Comparator backend
-is `lean-lake-comparator.named-answer.v1`. `paper-formulas` returns the target
+retain the target and full solution project digests. Named answers use
+`lean-compiler.named-answer.v1` by default and `lean-lake-comparator.named-answer.v1`
+with replay. `paper-formulas` returns the target
 digest with null LaTeX for this mode. Ordinary targets keep their existing
 proposition and proof/disproof interface.
 
@@ -189,9 +190,34 @@ cross-target edits, removed solutions, source drift and stale receipt identity.
 They do not download or build Lean.
 
 Local real-Lean tests check the legacy compiler adapter's type boundary. The
-generated repository's mandatory Linux self-check additionally exercises native
-Comparator, Lean and NanoDa on a proof, disproof and mismatched theorem. macOS
+generated shared-request repository's mandatory Linux self-check additionally
+exercises native Comparator, Lean and NanoDa on a proof, disproof and mismatched theorem. macOS
 does not silently fall back to unsandboxed public-proof acceptance.
+
+Paper repositories compile the frozen target, helpers, solution and trusted
+check module. The checker validates the exact theorem and permitted axioms.
+Docker runs without credentials, with a read-only root and resource limits.
+Default checks require neither network isolation nor bubblewrap. The original
+check output is stored in `kernel.log` and bound by `report_digest`.
+
+| Installer Cargo feature | Ordinary backend | `sandboxed` | `lean_kernel` | `nanoda` |
+| --- | --- | --- | --- | --- |
+| Default | `lean-compiler.v1` | false | false | false |
+| `enable_lean_replay` | `lean-lake-comparator.v1` | true | true | false |
+| `enable_nanoda` | `lean-lake-comparator.v1` | true | true | true |
+
+`sandboxed` describes the inner Comparator sandbox. `lean_kernel` records
+the additional kernel replay. To enable replay, build the installer with
+`cargo build --locked --release --features enable_lean_replay` or select
+`enable_nanoda` for both kernels. Run the usual `paper-init` command and
+install both generated workflows together. Formal checks, forks and publication
+use that choice. Use the same build for local verification and recovery.
+Shared requests always require both kernels.
+
+The extra paper fixture matrix is off by default. Set the repository's
+Actions variable `ENABLE_PAPER_FIXTURES=true` to run it. This variable does
+not select replay for submitted proofs. `paper-self-test` exercises the
+selected checker on prepared inputs when explicitly invoked.
 
 New ready targets use the source-aware proposal and separate clause-level audit
 contract maintained in `mathesis-papers/catalog/docs/REQUEST_CURATION.md`. The
@@ -259,7 +285,7 @@ and the checker revision together when adopting a new overlay.
 
 Enable Actions in your fork and push the solution branch. The check uses the
 upstream default branch's target and the solution and helpers at your commit.
-A correct proof or disproof runs through the same offline verifier used by
+A correct proof or disproof runs through the same paper verifier used by
 paper PRs. Read the Lean diagnostic on a failure. When the fork passes, open
 the proof PR. If you already opened it, mark a draft ready or add the successful
 fork run link to the PR description. If the base advances, run the precheck

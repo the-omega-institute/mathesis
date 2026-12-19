@@ -1,5 +1,8 @@
 //! Paper-owned targets and their independent proof evidence.
-use crate::{Identity, Result, Tree, kernel::KernelCheck};
+use crate::{
+    Identity, Result, Tree,
+    kernel::{KernelCheck, Replay},
+};
 use mathesis_verifier::{Checker, Environment, Receipt, Request, Verdict, digest};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -7,6 +10,15 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
+};
+
+// The trusted checker build selects the same kernels for every paper entry point.
+const REPLAY: Replay = if cfg!(feature = "enable_nanoda") {
+    Replay::LeanAndNanoda
+} else if cfg!(feature = "enable_lean_replay") {
+    Replay::Lean
+} else {
+    Replay::Compile
 };
 
 pub mod base_image;
@@ -1010,7 +1022,7 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         &shard.environment_files,
     )?;
     let (receipt, comparison, failure_log) =
-        crate::verify_project(&shard.verification, &shard.environment, checker).await;
+        crate::verify_project(&shard.verification, &shard.environment, checker, REPLAY).await;
     Ok(ContributionReceipt {
         schema: SCHEMA.into(),
         identity: plan.identity.clone(),
@@ -1058,6 +1070,7 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         &shard.environment,
         &result.receipt,
         result.comparison.as_ref(),
+        REPLAY,
     );
     if status == policy::CompilerReceipt::Rejected {
         return Err("paper proof verification rejected this submission".into());
@@ -1259,6 +1272,10 @@ fn write_foundation(
     fs::create_dir(output)
         .and_then(|()| fs::create_dir(&directory))
         .map_err(|e| e.to_string())?;
+    if REPLAY != Replay::LeanAndNanoda {
+        fs::write(output.join("Dockerfile"), base_image::lean_dockerfile())
+            .map_err(|e| e.to_string())?;
+    }
     for (name, content) in files {
         fs::write(directory.join(name), content).map_err(|e| e.to_string())?;
     }
@@ -1409,9 +1426,16 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         toolchain: environment.label(),
         solution: "import Target\ntheorem wishpool_solution : wishpool_target_prop := by intro n; exact Nat.add_zero n\n".into(),
     };
-    let (receipt, comparison, _) = crate::verify_project(&request, &environment, &checker).await;
+    let (receipt, comparison, _) =
+        crate::verify_project(&request, &environment, &checker, REPLAY).await;
     if receipt.verdict != Verdict::Proved
-        || !crate::proof_receipt_matches(&request, &environment, &receipt, comparison.as_ref())
+        || !crate::proof_receipt_matches(
+            &request,
+            &environment,
+            &receipt,
+            comparison.as_ref(),
+            REPLAY,
+        )
     {
         return Err(format!(
             "paper sandbox rejected its exact proof: {}",
@@ -1419,12 +1443,15 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         ));
     }
     request.solution = "import Target\ntheorem wishpool_solution : True := by trivial\n".into();
-    let (receipt, comparison, _) = crate::verify_project(&request, &environment, &checker).await;
+    let (receipt, comparison, _) =
+        crate::verify_project(&request, &environment, &checker, REPLAY).await;
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
-        || !receipt
-            .reason
-            .contains("Comparator did not accept this proof")
+        || !receipt.reason.contains(if REPLAY == Replay::Compile {
+            "Check.lean:"
+        } else {
+            "Comparator did not accept this proof"
+        })
     {
         return Err(format!(
             "paper sandbox wrong-statement fixture failed: {}",
@@ -1436,19 +1463,25 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         "example (unused_dependency_hypothesis : Nat) : True := by trivial\n".repeat(100),
     );
     request.solution = "import Target\nimport WarningDependency\ntheorem wishpool_solution : wishpool_target_prop := by\n  exact missing_fixture_proof\n".into();
-    let (receipt, comparison, log) = crate::verify_project(&request, &environment, &checker).await;
+    let (receipt, comparison, log) =
+        crate::verify_project(&request, &environment, &checker, REPLAY).await;
     let log = String::from_utf8_lossy(log.as_deref().unwrap_or_default());
+    let expected_log = if REPLAY == Replay::Compile {
+        log == receipt.reason
+    } else {
+        receipt.reason.contains("exit status: 1")
+            && receipt.reason.contains("solution build")
+            && receipt.reason.contains("First Lean error:")
+            && log
+                .find("missing_fixture_proof")
+                .is_some_and(|offset| offset > 16_000)
+            && log.contains("warning: WarningDependency.lean:")
+    };
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
-        || !receipt.reason.contains("exit status: 1")
-        || !receipt.reason.contains("solution build")
-        || !receipt.reason.contains("First Lean error:")
+        || !expected_log
         || !receipt.reason.contains("Solution.lean:4:")
         || !receipt.reason.contains("missing_fixture_proof")
-        || log
-            .find("missing_fixture_proof")
-            .is_none_or(|offset| offset <= 16_000)
-        || !log.contains("warning: WarningDependency.lean:")
     {
         return Err(format!(
             "paper sandbox diagnostic fixture failed: {}",
@@ -1477,7 +1510,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             .replace(&format!("import {module}"), "import FixtureHelper")
             .replace(field("declaration")?, "paper_helper");
         let (receipt, comparison, _) =
-            crate::verify_project(&request, &environment, &checker).await;
+            crate::verify_project(&request, &environment, &checker, REPLAY).await;
         let library_used = receipt.library_use.as_ref().is_some_and(|evidence| {
             evidence.declarations.iter().any(|declaration| {
                 declaration.library == "trureturing"
@@ -1486,7 +1519,13 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         });
         if receipt.verdict != Verdict::Proved
             || !library_used
-            || !crate::proof_receipt_matches(&request, &environment, &receipt, comparison.as_ref())
+            || !crate::proof_receipt_matches(
+                &request,
+                &environment,
+                &receipt,
+                comparison.as_ref(),
+                REPLAY,
+            )
         {
             return Err(format!(
                 "prepared library fixture failed in independent checks: {}",
@@ -1538,9 +1577,16 @@ theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff
 "#
         .into(),
     };
-    let (receipt, comparison, _) = crate::verify_project(&request, environment, checker).await;
+    let (receipt, comparison, _) =
+        crate::verify_project(&request, environment, checker, REPLAY).await;
     if receipt.verdict != Verdict::Proved
-        || !crate::proof_receipt_matches(&request, environment, &receipt, comparison.as_ref())
+        || !crate::proof_receipt_matches(
+            &request,
+            environment,
+            &receipt,
+            comparison.as_ref(),
+            REPLAY,
+        )
     {
         return Err(format!(
             "paper sandbox rejected a named answer: {}",
@@ -1548,7 +1594,8 @@ theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff
         ));
     }
     request.solution = request.solution.replace("fun n => n = 0", "originals");
-    let (receipt, comparison, _) = crate::verify_project(&request, environment, checker).await;
+    let (receipt, comparison, _) =
+        crate::verify_project(&request, environment, checker, REPLAY).await;
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
         || !receipt

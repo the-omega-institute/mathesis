@@ -595,8 +595,13 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         return Err("prepared environment differs from the admitted target environment".into());
     }
     check_environment_files(&checker.workspace, &shard.environment_files)?;
-    let (receipt, comparison, failure_log) =
-        verify_project(&shard.verification, &shard.environment, checker).await;
+    let (receipt, comparison, failure_log) = verify_project(
+        &shard.verification,
+        &shard.environment,
+        checker,
+        kernel::Replay::LeanAndNanoda,
+    )
+    .await;
     Ok(ContributionReceipt {
         schema: SCHEMA.into(),
         identity: plan.identity.clone(),
@@ -613,7 +618,21 @@ async fn verify_project(
     verification: &Request,
     environment: &Environment,
     checker: &Checker,
+    replay: kernel::Replay,
 ) -> (Receipt, Option<kernel::KernelCheck>, Option<Vec<u8>>) {
+    if replay == kernel::Replay::Compile {
+        let (receipt, report) = checker
+            .verify_paper_with_report(verification, CI_TIMEOUT)
+            .await;
+        if !matches!(receipt.verdict, Verdict::Proved | Verdict::Disproved) || report.is_empty() {
+            let log = receipt.reason.as_bytes().to_vec();
+            return (receipt, None, Some(log));
+        }
+        let named = NamedAnswer::from_target(&verification.target).is_ok_and(|n| n.is_some());
+        let comparison =
+            kernel::KernelCheck::from_report(verification, environment, named, replay, report);
+        return (receipt, Some(comparison), None);
+    }
     let start = std::time::Instant::now();
     match kernel::check_project(
         verification,
@@ -621,6 +640,7 @@ async fn verify_project(
         &checker.workspace,
         &checker.scratch,
         checker.timeout.min(CI_TIMEOUT),
+        replay,
     )
     .await
     {
@@ -670,6 +690,7 @@ pub fn aggregate(plan: &Plan, receipts: &[ContributionReceipt]) -> Result<()> {
                 &shard.environment,
                 &result.receipt,
                 result.comparison.as_ref(),
+                kernel::Replay::LeanAndNanoda,
             )
         {
             return Err("missing, failed, stale or mismatched independent proof receipt".into());
@@ -683,8 +704,9 @@ fn proof_receipt_matches(
     environment: &Environment,
     receipt: &Receipt,
     comparison: Option<&kernel::KernelCheck>,
+    replay: kernel::Replay,
 ) -> bool {
-    proof_receipt_status(request, environment, receipt, comparison)
+    proof_receipt_status(request, environment, receipt, comparison, replay)
         == paper::policy::CompilerReceipt::Verified
 }
 
@@ -693,6 +715,7 @@ fn proof_receipt_status(
     environment: &Environment,
     receipt: &Receipt,
     comparison: Option<&kernel::KernelCheck>,
+    replay: kernel::Replay,
 ) -> paper::policy::CompilerReceipt {
     use paper::policy::{ProofInputs, compiler_receipt};
     compiler_receipt(
@@ -711,7 +734,7 @@ fn proof_receipt_status(
             .axioms
             .iter()
             .all(|a| mathesis_verifier::STANDARD_AXIOMS.contains(&a.as_str())),
-        comparison.is_some_and(|check| check.matches_project(request, environment)),
+        comparison.is_some_and(|check| check.matches_project(request, environment, replay)),
     )
 }
 

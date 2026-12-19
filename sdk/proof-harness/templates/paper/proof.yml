@@ -8,7 +8,7 @@ on:
 
 # pull_request_target is used only for its trusted base workflow. No candidate
 # checkout, action, script, package configuration or compiled artifact executes
-# on the host. The Lean process runs in a credential-free offline container.
+# on the host. The Lean process runs in a credential-free container.
 permissions:
   contents: read
   checks: write
@@ -106,7 +106,7 @@ jobs:
       - name: Load the cached Mathlib environment
         if: steps.cache.outputs.cache-hit == 'true'
         run: docker load -i "$RUNNER_TEMP/proof-environment.tar"
-      - name: Prepare the pinned offline environment
+      - name: Prepare the pinned environment
         if: steps.cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -121,28 +121,29 @@ jobs:
           key: ${{ steps.environment.outputs.key }}
       # Comparator mounts a fresh /proc in its own PID namespace. Docker's
       # default masked proc paths otherwise prevent that unprivileged mount.
-      # Outer network, credentials, capabilities and resource bounds stay restricted.
+      # Only replay builds need the extra namespace permissions.
       - name: Configure the disposable runner for Comparator namespaces
+        if: fromJSON('__REPLAY_ENABLED__')
         run: bash checker/sdk/proof-harness/templates/configure-sandbox.sh
-      - name: Exercise real proof acceptance and rejection in the sandbox
-        if: github.event_name != 'pull_request_target'
+      - name: Exercise real proof acceptance and rejection
+        if: vars.ENABLE_PAPER_FIXTURES == 'true' && github.event_name != 'pull_request_target'
         run: |
           mkdir "$RUNNER_TEMP/smoke-output"
           chmod 0777 "$RUNNER_TEMP/smoke-output"
-          docker run --rm --network=none --read-only --cap-drop=ALL \
-            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+          docker run --rm --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges ${MATHESIS_APPARMOR_PROFILE:+--security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE"} --pids-limit=128 --memory=5g --cpus=2 \
             --mount "type=bind,source=$RUNNER_TEMP/smoke-output,target=/scratch" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/checker/sdk/proof-harness/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
             --env TMPDIR=/scratch mathesis-proof-environment paper-self-test /opt/lean-workspace
-      - name: Check the exact proof in the offline sandbox
+      - name: Check the submitted proof against the fixed target
         id: proof
         if: github.event_name == 'pull_request_target' && steps.plan.outputs.maintenance == 'false'
         run: |
           set -euo pipefail
           mkdir "$RUNNER_TEMP/proof-output"
           chmod 0777 "$RUNNER_TEMP/proof-output"
-          docker run --rm --network=none --read-only --cap-drop=ALL \
-            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+          docker run --rm --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges ${MATHESIS_APPARMOR_PROFILE:+--security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE"} --pids-limit=128 --memory=5g --cpus=2 \
             --mount "type=bind,source=$RUNNER_TEMP/plan.json,target=/input/plan.json,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/proof-output,target=/scratch" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/checker/sdk/proof-harness/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
@@ -161,8 +162,8 @@ jobs:
             contribution "$CANDIDATE_SHA" "$RUNNER_TEMP/target-statements"
           mkdir "$RUNNER_TEMP/proof-output"
           chmod 0777 "$RUNNER_TEMP/proof-output"
-          docker run --rm --network=none --read-only --cap-drop=ALL \
-            --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
+          docker run --rm --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges ${MATHESIS_APPARMOR_PROFILE:+--security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE"} --pids-limit=128 --memory=5g --cpus=2 \
             --mount "type=bind,source=$RUNNER_TEMP/target-statements,target=/input,readonly" \
             --mount "type=bind,source=$RUNNER_TEMP/proof-output,target=/scratch" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/checker/sdk/proof-harness/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \

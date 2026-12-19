@@ -8,6 +8,17 @@ const PACKAGE: &str = "ghcr.io/the-omega-institute/mathesis-paper-base@sha256:";
 const DOCKERFILE: &str = include_str!("../../templates/Dockerfile");
 const LOCK: &str = include_str!("../../paper-base-images.json");
 
+// Keep the shared image pin and its exact build recipe. On a cold build the
+// Lean-only profile skips just the executable check for the unused kernel.
+pub(super) fn lean_dockerfile() -> String {
+    DOCKERFILE
+        .split_inclusive('\n')
+        .filter(|line| {
+            !line.trim_start().starts_with("&& test -x ") || !line.contains("/bin/nanoda_bin\"")
+        })
+        .collect()
+}
+
 #[derive(Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub struct Inputs {
@@ -77,6 +88,14 @@ pub fn select(context: &Path) -> Result<Option<String>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn lean_foundation_preserves_the_shared_build_except_for_the_nanoda_check() {
+        let lean = lean_dockerfile();
+        assert!(!lean.contains("nanoda_bin"));
+        assert!(lean.contains("/bin/leanexport"));
+        assert_eq!(lean.lines().count() + 1, DOCKERFILE.lines().count());
+    }
 
     #[test]
     fn requires_locked_bytes_and_one_immutable_publisher_image() {
