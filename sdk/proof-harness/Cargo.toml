@@ -12,7 +12,8 @@ default-members = ["."]
 resolver = "3"
 
 [features]
-enable_nanoda = []
+enable_lean_replay = []
+enable_nanoda = ["enable_lean_replay"]
 
 [dependencies]
 mathesis-verifier = { path = "../../api/crates/verifier" }

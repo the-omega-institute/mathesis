@@ -620,6 +620,19 @@ async fn verify_project(
     checker: &Checker,
     replay: kernel::Replay,
 ) -> (Receipt, Option<kernel::KernelCheck>, Option<Vec<u8>>) {
+    if replay == kernel::Replay::Compile {
+        let (receipt, report) = checker
+            .verify_paper_with_report(verification, CI_TIMEOUT)
+            .await;
+        if !matches!(receipt.verdict, Verdict::Proved | Verdict::Disproved) || report.is_empty() {
+            let log = receipt.reason.as_bytes().to_vec();
+            return (receipt, None, Some(log));
+        }
+        let named = NamedAnswer::from_target(&verification.target).is_ok_and(|n| n.is_some());
+        let comparison =
+            kernel::KernelCheck::from_report(verification, environment, named, replay, report);
+        return (receipt, Some(comparison), None);
+    }
     let start = std::time::Instant::now();
     match kernel::check_project(
         verification,

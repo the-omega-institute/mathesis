@@ -97,14 +97,16 @@ pub(super) fn profile_for(environment: &Environment) -> Result<Foundation> {
 
 // Reproduce the installer's paper kernel selection in every trusted checker build.
 fn checker_build(workflow: String) -> String {
-    if super::REPLAY == crate::kernel::Replay::LeanAndNanoda {
-        workflow.replace(
-            "cargo build --locked --release",
-            "cargo build --locked --release --features enable_nanoda",
-        )
-    } else {
-        workflow
-    }
+    use crate::kernel::Replay;
+    let feature = match super::REPLAY {
+        Replay::Compile => return workflow.replace("__REPLAY_ENABLED__", "false"),
+        Replay::Lean => "enable_lean_replay",
+        Replay::LeanAndNanoda => "enable_nanoda",
+    };
+    workflow.replace("__REPLAY_ENABLED__", "true").replace(
+        "cargo build --locked --release",
+        &format!("cargo build --locked --release --features {feature}"),
+    )
 }
 
 pub(crate) fn workflows(revision: &str) -> [(&'static str, String); 2] {
@@ -395,6 +397,16 @@ mod fork_tests {
         let [(_, proof), (_, publisher)] = workflows(&revision);
         let fork = gated_workflow(&revision);
         let publish = gated_publisher(&revision);
+        let flag = if cfg!(feature = "enable_lean_replay") {
+            "true"
+        } else {
+            "false"
+        };
+        for workflow in [&proof, &fork] {
+            assert!(!workflow.contains("__REPLAY_ENABLED__"));
+            assert!(workflow.contains(&format!("'{flag}' == 'true'")));
+        }
+        assert!(fork.contains(&format!("if [[ '{flag}' == 'true' ]]")));
         for (workflow, builds) in [
             (&proof, 1),
             (&publisher, 1),
@@ -411,6 +423,10 @@ mod fork_tests {
                 assert_eq!(
                     command.contains("--features enable_nanoda"),
                     cfg!(feature = "enable_nanoda")
+                );
+                assert_eq!(
+                    command.contains("--features enable_lean_replay"),
+                    cfg!(feature = "enable_lean_replay") && !cfg!(feature = "enable_nanoda")
                 );
             }
         }

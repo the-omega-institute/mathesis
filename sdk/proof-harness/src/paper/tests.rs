@@ -814,6 +814,38 @@ fn plan_preserves_exact_proof_and_rejects_tampering() {
     assert_eq!(planned.shards[0].verification.solution, PROOF);
     let mut receipt = result(&planned, Verdict::Proved);
     assert_eq!(aggregate(&planned, &receipt).unwrap(), Outcome::Proved);
+    let mut compiled = result(&planned, Verdict::Proved);
+    let shard = &planned.shards[0];
+    let check = KernelCheck::from_report(
+        &shard.verification,
+        &shard.environment,
+        false,
+        Replay::Compile,
+        FIXTURE_KERNEL_REPORT.into(),
+    );
+    assert_eq!(check.backend, "lean-compiler.v1");
+    assert!(!check.sandboxed && !check.lean_kernel && !check.nanoda);
+    compiled.comparison = Some(check.clone());
+    assert_eq!(
+        aggregate(&planned, &compiled).is_ok(),
+        !cfg!(feature = "enable_lean_replay")
+    );
+    if REPLAY == Replay::Compile {
+        crate::publisher::check_paper_fixture_archive(&planned, &compiled, Outcome::Proved);
+    }
+    for flag in ["lean", "sandbox", "nanoda", "backend", "empty"] {
+        let mut forged = check.clone();
+        match flag {
+            "lean" => forged.lean_kernel = true,
+            "sandbox" => forged.sandboxed = true,
+            "nanoda" => forged.nanoda = true,
+            "backend" => forged.backend = "lean-lake-comparator.v1".into(),
+            "empty" => forged.report_digest = digest(""),
+            _ => unreachable!(),
+        }
+        compiled.comparison = Some(forged);
+        assert!(aggregate(&planned, &compiled).is_err(), "{flag}");
+    }
     receipt.comparison.as_mut().unwrap().nanoda = false;
     if cfg!(feature = "enable_nanoda") {
         assert!(aggregate(&planned, &receipt).is_err());
@@ -1178,9 +1210,14 @@ async fn offline_paper_fixture_matrix() {
             plan(repo, &event, HARNESS).unwrap()
         };
         let receipt = verify(&planned, &checker).await.unwrap();
+        let expected_backend = if REPLAY == Replay::Compile {
+            backend.replace("lean-lake-comparator", "lean-compiler")
+        } else {
+            backend.to_owned()
+        };
         assert_eq!(
             receipt.comparison.as_ref().map(|c| c.backend.as_str()),
-            Some(backend),
+            Some(expected_backend.as_str()),
             "{id}: {}",
             receipt.receipt.reason
         );
@@ -1192,11 +1229,17 @@ async fn offline_paper_fixture_matrix() {
         let replayed = replay_plan(repo, &event, HARNESS, &planned).unwrap();
         let check = receipt.comparison.as_ref().unwrap();
         assert_eq!(check.nanoda, cfg!(feature = "enable_nanoda"));
-        assert!(
+        assert_eq!(check.lean_kernel, cfg!(feature = "enable_lean_replay"));
+        assert_eq!(check.sandboxed, check.lean_kernel);
+        assert_eq!(
             check
                 .report
-                .contains("Lean default kernel accepts the solution")
+                .contains("Lean default kernel accepts the solution"),
+            check.lean_kernel
         );
+        if !check.lean_kernel {
+            assert!(check.report.contains("axioms"));
+        }
         assert_eq!(check.report.contains("nanoda kernel"), check.nanoda);
         assert_eq!(digest(&check.report), check.report_digest);
         crate::publisher::check_paper_fixture_archive(&replayed, &receipt, outcome);
@@ -1303,11 +1346,10 @@ fn prepare_and_reinstall_preserve_authored_bytes() {
     );
     let fresh = workflow
         .split("\n      - ")
-        .find(|step| step.starts_with("name: Prepare the pinned offline environment\n"))
+        .find(|step| step.contains("prepare-environment.sh"))
         .unwrap();
     assert!(
-        fresh.contains("if: steps.cache.outputs.cache-hit != 'true'")
-            && fresh.contains("prepare-environment.sh"),
+        fresh.contains("if: steps.cache.outputs.cache-hit != 'true'"),
         "a skipped restore must retain the fresh pinned foundation build"
     );
     let workspace = prepare(repo, "add-zero").unwrap();

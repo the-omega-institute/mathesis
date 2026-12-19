@@ -732,15 +732,29 @@ impl Checker {
 
     /// Supply the ceiling for a trusted execution context such as a hosted CI job.
     pub async fn verify_with_limit(&self, request: &Request, limit: Duration) -> Receipt {
-        self.verify_using(request, limit, false).await
+        self.verify_using(request, limit, false).await.0
     }
 
     /// Corroboration for the paper harness after its independent kernel check.
     pub async fn verify_paper_with_limit(&self, request: &Request, limit: Duration) -> Receipt {
+        self.verify_using(request, limit, true).await.0
+    }
+
+    /// Retain the trusted Check module's compiler output for paper proof evidence.
+    pub async fn verify_paper_with_report(
+        &self,
+        request: &Request,
+        limit: Duration,
+    ) -> (Receipt, String) {
         self.verify_using(request, limit, true).await
     }
 
-    async fn verify_using(&self, request: &Request, limit: Duration, paper: bool) -> Receipt {
+    async fn verify_using(
+        &self,
+        request: &Request,
+        limit: Duration,
+        paper: bool,
+    ) -> (Receipt, String) {
         let start = Instant::now();
         let mut receipt = Receipt {
             used_constants: vec![],
@@ -755,8 +769,10 @@ impl Checker {
             duration: 0,
         };
         let check = self.check_using(request, None, paper);
+        let mut report = String::new();
         match tokio::time::timeout(self.timeout.min(limit), check).await {
-            Ok(Ok((verdict, toolchain, axioms, used_constants, library_use))) => {
+            Ok(Ok((verdict, toolchain, axioms, used_constants, library_use, output))) => {
+                report = output;
                 receipt.used_constants = used_constants;
                 receipt.library_use = library_use;
                 receipt.verdict = verdict;
@@ -769,7 +785,7 @@ impl Checker {
         }
         receipt.checked_at = Utc::now();
         receipt.duration = start.elapsed().as_millis().min(u128::from(u64::MAX)) as u64;
-        receipt
+        (receipt, report)
     }
     async fn check_using(
         &self,
@@ -1025,6 +1041,9 @@ impl Checker {
                         &request.modules,
                     )
                 };
+                if paper && named_answer.is_none() && !auxiliary {
+                    source.push_str(&paper_type_guard(constant));
+                }
                 if !imported_libraries.is_empty() {
                     source.push_str(&library_inspection(
                         constant,
@@ -1078,7 +1097,14 @@ impl Checker {
                         inspected.as_ref().map(|built| &built.modules),
                     )?)
                 };
-                return Ok((verdict, toolchain, axioms, used_constants, library_use));
+                return Ok((
+                    verdict,
+                    toolchain,
+                    axioms,
+                    used_constants,
+                    library_use,
+                    text,
+                ));
             }
             artifacts.insert(
                 name.into(),
@@ -1104,13 +1130,14 @@ pub fn solution_digest(solution: &str, modules: &BTreeMap<String, String>) -> St
         )
     )
 }
-/// Verdict, environment label, axioms, inspected constants and library use.
+/// Verdict, environment label, axioms, inspected constants, library use and Check output.
 type Checked = (
     Verdict,
     String,
     Vec<String>,
     Vec<String>,
     Option<LibraryUse>,
+    String,
 );
 
 /// Independently validate all modules, including unused ones, before I/O.
@@ -1239,6 +1266,27 @@ fn valid_declaration_name(name: &str) -> bool {
                 && part.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         })
 }
+// A type ascription alone also accepts a definitionally equal but different statement.
+fn paper_type_guard(constant: &str) -> String {
+    let expected = if constant == "wishpool_disproof" {
+        "_root_.Lean.mkApp (_root_.Lean.mkConst `Not) target"
+    } else {
+        "target"
+    };
+    format!(
+        r#"
+run_cmd _root_.Lean.Elab.Command.liftTermElabM do
+  let prop ← _root_.Lean.getConstInfo `wishpool_target_prop
+  unless _root_.Lean.ConstantInfo.type prop == _root_.Lean.mkSort _root_.Lean.Level.zero do
+    _root_.Lean.throwError "the target must be a closed proposition"
+  let proof ← _root_.Lean.getConstInfo `{constant}
+  let target := _root_.Lean.mkConst `wishpool_target_prop
+  unless _root_.Lean.ConstantInfo.isTheorem proof && _root_.Lean.ConstantInfo.type proof == {expected} do
+    _root_.Lean.throwError "the theorem must have the exact requested statement"
+"#
+    )
+}
+
 /// Only this trusted module prints inspection markers. Source-module output is discarded.
 fn check_source(
     constant: &str,

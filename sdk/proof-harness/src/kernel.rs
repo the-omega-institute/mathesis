@@ -209,6 +209,7 @@ impl From<&str> for Failure {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Replay {
+    Compile,
     Lean,
     LeanAndNanoda,
 }
@@ -249,15 +250,40 @@ pub struct KernelCheck {
     pub report: String,
 }
 
-fn backend(named_answer: bool) -> &'static str {
-    if named_answer {
-        "lean-lake-comparator.named-answer.v1"
-    } else {
-        "lean-lake-comparator.v1"
+fn backend(named_answer: bool, replayed: bool) -> &'static str {
+    match (named_answer, replayed) {
+        (false, false) => "lean-compiler.v1",
+        (true, false) => "lean-compiler.named-answer.v1",
+        (false, true) => "lean-lake-comparator.v1",
+        (true, true) => "lean-lake-comparator.named-answer.v1",
     }
 }
 
 impl KernelCheck {
+    pub(crate) fn from_report(
+        request: &Request,
+        environment: &Environment,
+        named_answer: bool,
+        replay: Replay,
+        report: String,
+    ) -> Self {
+        let replayed = replay != Replay::Compile;
+        Self {
+            backend: backend(named_answer, replayed).into(),
+            sandboxed: replayed,
+            lean_kernel: replayed,
+            nanoda: replay == Replay::LeanAndNanoda,
+            target_digest: request.target_digest.clone(),
+            solution_digest: solution_digest(&request.solution, &request.modules),
+            toolchain: environment.label(),
+            permitted_axioms: mathesis_verifier::STANDARD_AXIOMS
+                .map(str::to_owned)
+                .to_vec(),
+            report_digest: digest(&report),
+            report,
+        }
+    }
+
     pub fn matches(&self, shard: &Shard) -> bool {
         mathesis_verifier::validate_target(&shard.verification.target).is_ok()
             && self.matches_project(
@@ -276,15 +302,19 @@ impl KernelCheck {
         let Ok(named_answer) = NamedAnswer::from_target(&request.target) else {
             return false;
         };
-        self.backend == backend(named_answer.is_some())
-            && self.sandboxed
-            && self.lean_kernel
-            && (replay == Replay::Lean || self.nanoda)
+        let evidence = if self.lean_kernel {
+            self.sandboxed && (replay != Replay::LeanAndNanoda || self.nanoda)
+        } else {
+            replay == Replay::Compile && !self.sandboxed && !self.nanoda
+        };
+        evidence
+            && self.backend == backend(named_answer.is_some(), self.lean_kernel)
             && self.target_digest == request.target_digest
             && self.solution_digest == solution_digest(&request.solution, &request.modules)
             && self.toolchain == environment.label()
             && self.permitted_axioms == mathesis_verifier::STANDARD_AXIOMS.map(str::to_owned)
             && self.report_digest.len() == 64
+            && self.report_digest != digest("")
             && self.report_digest.bytes().all(|b| b.is_ascii_hexdigit())
     }
 }
@@ -525,7 +555,9 @@ Comparator timing {timing}"
     };
     if !replay.accepts(&report) {
         let reason = match replay {
-            Replay::Lean => "Comparator returned no complete statement/Lean acceptance evidence",
+            Replay::Compile | Replay::Lean => {
+                "Comparator returned no complete statement/Lean acceptance evidence"
+            }
             Replay::LeanAndNanoda => {
                 "Comparator returned no complete statement/Lean/NanoDa acceptance evidence"
             }
@@ -533,20 +565,13 @@ Comparator timing {timing}"
         return Err(stdout.failed(stderr, reason));
     }
     stdout.finish_timing("accepted");
-    Ok(KernelCheck {
-        backend: backend(named_answer.is_some()).into(),
-        sandboxed: true,
-        lean_kernel: true,
-        nanoda: replay == Replay::LeanAndNanoda,
-        target_digest: request.target_digest.clone(),
-        solution_digest: solution_digest(&request.solution, &request.modules),
-        toolchain: environment.label(),
-        permitted_axioms: mathesis_verifier::STANDARD_AXIOMS
-            .map(str::to_owned)
-            .to_vec(),
-        report_digest: digest(&report),
+    Ok(KernelCheck::from_report(
+        request,
+        environment,
+        named_answer.is_some(),
+        replay,
         report,
-    })
+    ))
 }
 
 #[cfg(test)]
@@ -562,7 +587,7 @@ mod tests {
             assert_eq!(config["enable_nanoda"], false);
             assert_eq!(config["solution_module"], "Check");
             let expected = match replay {
-                Replay::Lean => serde_json::json!({}),
+                Replay::Compile | Replay::Lean => serde_json::json!({}),
                 Replay::LeanAndNanoda => serde_json::json!({"nanoda":["/bin/nanoda_bin"]}),
             };
             assert_eq!(config["external_kernels"], expected);

@@ -15,8 +15,10 @@ use std::{
 // The trusted checker build selects the same kernels for every paper entry point.
 const REPLAY: Replay = if cfg!(feature = "enable_nanoda") {
     Replay::LeanAndNanoda
-} else {
+} else if cfg!(feature = "enable_lean_replay") {
     Replay::Lean
+} else {
+    Replay::Compile
 };
 
 pub mod base_image;
@@ -1270,7 +1272,7 @@ fn write_foundation(
     fs::create_dir(output)
         .and_then(|()| fs::create_dir(&directory))
         .map_err(|e| e.to_string())?;
-    if REPLAY == Replay::Lean {
+    if REPLAY != Replay::LeanAndNanoda {
         fs::write(output.join("Dockerfile"), base_image::lean_dockerfile())
             .map_err(|e| e.to_string())?;
     }
@@ -1445,9 +1447,11 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         crate::verify_project(&request, &environment, &checker, REPLAY).await;
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
-        || !receipt
-            .reason
-            .contains("Comparator did not accept this proof")
+        || !receipt.reason.contains(if REPLAY == Replay::Compile {
+            "Check.lean:"
+        } else {
+            "Comparator did not accept this proof"
+        })
     {
         return Err(format!(
             "paper sandbox wrong-statement fixture failed: {}",
@@ -1462,17 +1466,22 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
     let (receipt, comparison, log) =
         crate::verify_project(&request, &environment, &checker, REPLAY).await;
     let log = String::from_utf8_lossy(log.as_deref().unwrap_or_default());
+    let expected_log = if REPLAY == Replay::Compile {
+        log == receipt.reason
+    } else {
+        receipt.reason.contains("exit status: 1")
+            && receipt.reason.contains("solution build")
+            && receipt.reason.contains("First Lean error:")
+            && log
+                .find("missing_fixture_proof")
+                .is_some_and(|offset| offset > 16_000)
+            && log.contains("warning: WarningDependency.lean:")
+    };
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
-        || !receipt.reason.contains("exit status: 1")
-        || !receipt.reason.contains("solution build")
-        || !receipt.reason.contains("First Lean error:")
+        || !expected_log
         || !receipt.reason.contains("Solution.lean:4:")
         || !receipt.reason.contains("missing_fixture_proof")
-        || log
-            .find("missing_fixture_proof")
-            .is_none_or(|offset| offset <= 16_000)
-        || !log.contains("warning: WarningDependency.lean:")
     {
         return Err(format!(
             "paper sandbox diagnostic fixture failed: {}",
