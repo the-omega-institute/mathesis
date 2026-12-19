@@ -1231,7 +1231,9 @@ fn persist_progress(
     next: serde_json::Value,
     cleanup: bool,
 ) -> CoreResult<()> {
-    const CLEANUP_FIELDS: [&str; 6] = [
+    const CLEANUP_FIELDS: [&str; 8] = [
+        "lifecycle_id",
+        "creation_cleanup_retry",
         "stopped",
         "stop_before_delete",
         "deleted",
@@ -1297,7 +1299,7 @@ fn persist_progress(
             old["typed_failure"] = serde_json::json!("cancelled");
         }
         // Cleanup may add receipts and retain its exact control intent, never replace results.
-        for field in ["agent_id", "cancel_intent", "stop_intent"] {
+        for field in ["lifecycle_id", "agent_id", "cancel_intent", "stop_intent"] {
             if !next[field].is_null() {
                 if !old[field].is_null() && old[field] != next[field] {
                     return Err(CoreError::conflict("CMA cleanup intent is immutable"));
@@ -1310,6 +1312,15 @@ fn persist_progress(
                 old[field] = serde_json::Value::Bool(true);
             }
         }
+        // Only an unresolved creation needs a retry clock. Keep the original
+        // intent and terminal answer while the cleanup owner reconciles it.
+        if old["agent_id"].is_string() || old["deleted"] == true {
+            if let Some(fields) = old.as_object_mut() {
+                fields.remove("creation_cleanup_retry");
+            }
+        } else if old["create_intent"].is_array() && next["creation_cleanup_retry"].is_object() {
+            old["creation_cleanup_retry"] = next["creation_cleanup_retry"].clone();
+        }
         return Ok(());
     }
     *old = next;
@@ -1319,6 +1330,26 @@ fn persist_progress(
 #[cfg(test)]
 mod letter_tests {
     use super::{persist_progress, with_decision};
+
+    #[test]
+    fn terminal_cleanup_keeps_the_lifecycle_and_releases_the_clock_on_recovery() {
+        let mut saved =
+            serde_json::json!({"create_intent":["api/v1/agents",{}],"failure":"original"});
+        let mut next = saved.clone();
+        next["creation_cleanup_retry"] = serde_json::json!({"failures":1,"retry_at":300});
+        next["lifecycle_id"] = "op_1".into();
+        persist_progress(&mut saved, next.clone(), false).unwrap();
+        assert_eq!(saved["creation_cleanup_retry"]["retry_at"], 300);
+        assert_eq!(saved["lifecycle_id"], "op_1");
+        next["lifecycle_id"] = "op_2".into();
+        assert!(persist_progress(&mut saved, next.clone(), true).is_err());
+        next["lifecycle_id"] = "op_1".into();
+        next["agent_id"] = "agt_1".into();
+        next["failure"] = "changed".into();
+        persist_progress(&mut saved, next, true).unwrap();
+        assert!(saved.get("creation_cleanup_retry").is_none());
+        assert_eq!(saved["failure"], "original");
+    }
 
     #[test]
     fn terminal_cleanup_retains_stop_prerequisite_without_changing_the_answer() {

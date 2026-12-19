@@ -2218,6 +2218,11 @@ impl mathesis_review::cma::Transport for ManagedTransport {
             json!({"owner":"author","status":"active","profile":{"id":"sbp_test","revision":1}})
         } else if method == "GET" && path.starts_with("api/v1/sandbox-profiles/") {
             json!({"content":{"model_access":"own_credentials"}})
+        } else if path == "api/v1/agent-lifecycle/missing_op" {
+            return Err(mathesis_review::ReviewError::Provider {
+                status: 404,
+                body: "not_found".into(),
+            });
         } else if path.ends_with("/agents") {
             let n = self.created.fetch_add(1, Ordering::SeqCst) + 1;
             json!({"id":format!("agt_{n}")})
@@ -2373,6 +2378,48 @@ async fn pipeline_uses_durable_cma_for_audit_advice_letter_and_hides_provider_st
     assert!(!view.contains("agent_steps") && !view.contains("agt_") && !view.contains("resp_"));
     assert_eq!(transport.created.load(Ordering::SeqCst), 3);
 }
+#[tokio::test]
+async fn missing_cma_receipt_is_deferred_across_worker_cleanup_passes() {
+    use mathesis_review::cma::{RunState, RunStore};
+    let mut w = World::new(vec![], true).await;
+    let transport = Arc::new(ManagedTransport {
+        created: AtomicUsize::new(0),
+        calls: Mutex::new(vec![]),
+        answers: Mutex::new(Default::default()),
+    });
+    w.worker.advisor = Some(Arc::new(mathesis_review::cma::CmaAdvisor {
+        client: Arc::new(mathesis_review::cma::Client {
+            transport: transport.clone(),
+            workspace: "wks_test".into(),
+            profile: None,
+            poll: Duration::from_millis(1),
+        }),
+        timeout: Duration::from_secs(60),
+        audit_timeout: Duration::from_secs(60),
+    }));
+    let job = w.job().await;
+    let store = w.worker.agent_store(&job, &w.paper, "r1:audit:a0");
+    store
+        .save(
+            serde_json::to_value(RunState {
+                lifecycle_id: Some("missing_op".into()),
+                create_intent: Some(("api/v1/agents".into(), serde_json::json!({}))),
+                failure: Some("original".into()),
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .await
+        .unwrap();
+    for _ in 0..2 {
+        assert!(w.worker.cleanup_agents(&job).await.unwrap());
+        let state: RunState = serde_json::from_value(store.load().await.unwrap().unwrap()).unwrap();
+        assert!(state.cleanup_deferred() && !state.deleted);
+        assert_eq!(state.failure.as_deref(), Some("original"));
+        assert_eq!(transport.calls.lock().await.len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn withdrawn_paper_cleans_up_its_saved_cma_turn_after_a_worker_restart() {
     use mathesis_review::cma::{RunState, RunStore};
