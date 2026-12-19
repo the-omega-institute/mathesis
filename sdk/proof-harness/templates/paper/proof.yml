@@ -133,7 +133,7 @@ jobs:
             --security-opt=no-new-privileges --security-opt=systempaths=unconfined --security-opt=seccomp=unconfined --security-opt "apparmor=$MATHESIS_APPARMOR_PROFILE" --pids-limit=128 --memory=5g --cpus=2 \
             --mount "type=bind,source=$RUNNER_TEMP/smoke-output,target=/scratch" \
             --mount "type=bind,source=$GITHUB_WORKSPACE/checker/sdk/proof-harness/target/release/mathesis-proof-harness,target=/usr/local/bin/mathesis-proof-harness,readonly" \
-            --env TMPDIR=/scratch --env GITHUB_REPOSITORY mathesis-proof-environment paper-self-test /opt/lean-workspace
+            --env TMPDIR=/scratch mathesis-proof-environment paper-self-test /opt/lean-workspace
       - name: Check the exact proof in the offline sandbox
         id: proof
         if: github.event_name == 'pull_request_target' && steps.plan.outputs.maintenance == 'false'

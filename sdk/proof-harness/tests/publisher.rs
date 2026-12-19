@@ -29,6 +29,7 @@ struct Mock {
     starter_id: Option<u64>,
     elaboration: Option<Vec<u8>>,
     registry: Option<Value>,
+    workflows: std::collections::BTreeMap<&'static str, Vec<u8>>,
     provider: Value,
     commit: Value,
 }
@@ -60,6 +61,7 @@ fn fixture() -> Mock {
         starter_id: None,
         elaboration: None,
         registry: None,
+        workflows: Default::default(),
         provider: Value::Null,
         commit: Value::Null,
     };
@@ -340,12 +342,7 @@ impl Github for Mock {
             let (name, _) = relative.split_once('?').unwrap();
             let bytes = match name {
                 paper::REGISTRY => serde_json::to_vec(self.registry.as_ref().unwrap()).unwrap(),
-                paper::PROOF_WORKFLOW => include_str!("../templates/paper/proof.yml")
-                    .replace("__HARNESS_REVISION__", &"c".repeat(40))
-                    .into_bytes(),
-                paper::PUBLISH_WORKFLOW => include_str!("../templates/paper/publish.yml")
-                    .replace("__HARNESS_REVISION__", &"c".repeat(40))
-                    .into_bytes(),
+                paper::PROOF_WORKFLOW | paper::PUBLISH_WORKFLOW => self.workflows[name].clone(),
                 paper::origin::PAPER_CONTINUITY_PATH => return Ok(None),
                 _ => return Err("unexpected Git content".into()),
             };
@@ -416,6 +413,10 @@ fn paper_fixture(auto_merge: bool) -> Mock {
         paper::install::Profile::Mathlib,
     )
     .unwrap();
+    for name in [paper::PROOF_WORKFLOW, paper::PUBLISH_WORKFLOW] {
+        mock.workflows
+            .insert(name, fs::read(local.path().join(name)).unwrap());
+    }
     let mut locks = std::collections::BTreeMap::new();
     for name in ["lean-toolchain", "lakefile.toml", "lake-manifest.json"] {
         locks.insert(

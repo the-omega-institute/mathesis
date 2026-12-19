@@ -12,6 +12,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
+// The trusted checker build selects the same kernels for every paper entry point.
+const REPLAY: Replay = if cfg!(feature = "enable_nanoda") {
+    Replay::LeanAndNanoda
+} else {
+    Replay::Lean
+};
+
 pub mod base_image;
 pub mod fork;
 pub mod install;
@@ -204,22 +211,6 @@ pub struct Execution {
     pub run_url: String,
     pub workflow_id: u64,
     pub artifact_digest: String,
-}
-
-// Use the trusted base identity, never a solution directive or a receipt field.
-fn replay_for(repository: &str) -> Replay {
-    match repository.split_once('/') {
-        Some(("lean4human" | "lean4human-staging", name))
-            if name.starts_with("L4H-") && repository_name(repository) =>
-        {
-            Replay::Lean
-        }
-        Some((
-            "the-omega-institute",
-            "lean4human-prover-template" | "lean4human-prover-template-staging",
-        )) => Replay::Lean,
-        _ => Replay::LeanAndNanoda,
-    }
 }
 
 pub fn repository_name(name: &str) -> bool {
@@ -1028,13 +1019,8 @@ pub async fn verify(plan: &Plan, checker: &Checker) -> Result<ContributionReceip
         &shard.environment,
         &shard.environment_files,
     )?;
-    let (receipt, comparison, failure_log) = crate::verify_project(
-        &shard.verification,
-        &shard.environment,
-        checker,
-        replay_for(&plan.identity.repository),
-    )
-    .await;
+    let (receipt, comparison, failure_log) =
+        crate::verify_project(&shard.verification, &shard.environment, checker, REPLAY).await;
     Ok(ContributionReceipt {
         schema: SCHEMA.into(),
         identity: plan.identity.clone(),
@@ -1082,7 +1068,7 @@ pub fn aggregate(plan: &Plan, result: &ContributionReceipt) -> Result<Outcome> {
         &shard.environment,
         &result.receipt,
         result.comparison.as_ref(),
-        replay_for(&plan.identity.repository),
+        REPLAY,
     );
     if status == policy::CompilerReceipt::Rejected {
         return Err("paper proof verification rejected this submission".into());
@@ -1242,16 +1228,7 @@ pub fn foundation(repo: &Path, revision: &str, output: &Path) -> Result<()> {
     let tree = Tree::read(repo, revision)?;
     let registry = read_registry(&tree)?;
     let files = foundation_files(&tree, &registry.environment)?;
-    write_foundation(output, files, !registry.environment.libraries.is_empty())?;
-    prepare_cold_build(output, &registry.repository)
-}
-
-fn prepare_cold_build(output: &Path, repository: &str) -> Result<()> {
-    if replay_for(repository) == Replay::Lean {
-        fs::write(output.join("Dockerfile"), base_image::lean_dockerfile())
-            .map_err(|e| e.to_string())?;
-    }
-    Ok(())
+    write_foundation(output, files, !registry.environment.libraries.is_empty())
 }
 
 /// Render a run-specific proof image exclusively from the validated plan or fork input.
@@ -1261,29 +1238,27 @@ pub fn contribution_foundation(
     output: &Path,
     data: &Value,
 ) -> Result<()> {
-    let (profile, repository) = if data.get("shards").is_some() {
+    let profile = if data.get("shards").is_some() {
         let plan: Plan = serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
         if plan.maintenance {
             return foundation(repo, revision, output);
         }
         let shard = proof_shard(&plan)?;
-        let profile = proof_foundation(
+        proof_foundation(
             &shard.verification,
             &shard.environment,
             shard.upstream_mode,
             shard.upstream.as_ref(),
-        )?;
-        (profile, plan.identity.repository)
+        )?
     } else {
         let input: fork::Input = serde_json::from_value(data.clone()).map_err(|e| e.to_string())?;
-        (input.foundation()?, input.repository)
+        input.foundation()?
     };
     write_foundation(
         output,
         profile.files,
         !profile.environment.libraries.is_empty(),
-    )?;
-    prepare_cold_build(output, &repository)
+    )
 }
 
 fn write_foundation(
@@ -1295,6 +1270,10 @@ fn write_foundation(
     fs::create_dir(output)
         .and_then(|()| fs::create_dir(&directory))
         .map_err(|e| e.to_string())?;
+    if REPLAY == Replay::Lean {
+        fs::write(output.join("Dockerfile"), base_image::lean_dockerfile())
+            .map_err(|e| e.to_string())?;
+    }
     for (name, content) in files {
         fs::write(directory.join(name), content).map_err(|e| e.to_string())?;
     }
@@ -1429,7 +1408,6 @@ pub fn prepare(repo: &Path, id: &str) -> Result<PathBuf> {
 
 /// Run actual independent checks using purely synthetic inputs in hosted CI.
 pub async fn self_test(workspace: &Path) -> Result<()> {
-    let replay = replay_for(&std::env::var("GITHUB_REPOSITORY").unwrap_or_default());
     mathesis_verifier::workspace_ready(workspace)?;
     let environment = Environment::read(workspace)?;
     let foundation = install::profile_for(&environment)?;
@@ -1447,14 +1425,14 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
         solution: "import Target\ntheorem wishpool_solution : wishpool_target_prop := by intro n; exact Nat.add_zero n\n".into(),
     };
     let (receipt, comparison, _) =
-        crate::verify_project(&request, &environment, &checker, replay).await;
+        crate::verify_project(&request, &environment, &checker, REPLAY).await;
     if receipt.verdict != Verdict::Proved
         || !crate::proof_receipt_matches(
             &request,
             &environment,
             &receipt,
             comparison.as_ref(),
-            replay,
+            REPLAY,
         )
     {
         return Err(format!(
@@ -1464,7 +1442,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
     }
     request.solution = "import Target\ntheorem wishpool_solution : True := by trivial\n".into();
     let (receipt, comparison, _) =
-        crate::verify_project(&request, &environment, &checker, replay).await;
+        crate::verify_project(&request, &environment, &checker, REPLAY).await;
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
         || !receipt
@@ -1482,7 +1460,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
     );
     request.solution = "import Target\nimport WarningDependency\ntheorem wishpool_solution : wishpool_target_prop := by\n  exact missing_fixture_proof\n".into();
     let (receipt, comparison, log) =
-        crate::verify_project(&request, &environment, &checker, replay).await;
+        crate::verify_project(&request, &environment, &checker, REPLAY).await;
     let log = String::from_utf8_lossy(log.as_deref().unwrap_or_default());
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
@@ -1523,7 +1501,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             .replace(&format!("import {module}"), "import FixtureHelper")
             .replace(field("declaration")?, "paper_helper");
         let (receipt, comparison, _) =
-            crate::verify_project(&request, &environment, &checker, replay).await;
+            crate::verify_project(&request, &environment, &checker, REPLAY).await;
         let library_used = receipt.library_use.as_ref().is_some_and(|evidence| {
             evidence.declarations.iter().any(|declaration| {
                 declaration.library == "trureturing"
@@ -1537,7 +1515,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
                 &environment,
                 &receipt,
                 comparison.as_ref(),
-                replay,
+                REPLAY,
             )
         {
             return Err(format!(
@@ -1546,7 +1524,7 @@ pub async fn self_test(workspace: &Path) -> Result<()> {
             ));
         }
     }
-    named_answer_self_test(&checker, &environment, &foundation.files, replay).await?;
+    named_answer_self_test(&checker, &environment, &foundation.files).await?;
     println!("Paper proof sandbox fixtures passed. Fixtures carry no contribution credit.");
     Ok(())
 }
@@ -1555,7 +1533,6 @@ async fn named_answer_self_test(
     checker: &Checker,
     environment: &Environment,
     files: &BTreeMap<String, String>,
-    replay: Replay,
 ) -> Result<()> {
     let target = r#"import Mathlib.Data.Nat.Basic
 -- mathesis-named-answer-v1: originals
@@ -1592,14 +1569,14 @@ theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff
         .into(),
     };
     let (receipt, comparison, _) =
-        crate::verify_project(&request, environment, checker, replay).await;
+        crate::verify_project(&request, environment, checker, REPLAY).await;
     if receipt.verdict != Verdict::Proved
         || !crate::proof_receipt_matches(
             &request,
             environment,
             &receipt,
             comparison.as_ref(),
-            replay,
+            REPLAY,
         )
     {
         return Err(format!(
@@ -1609,7 +1586,7 @@ theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff
     }
     request.solution = request.solution.replace("fun n => n = 0", "originals");
     let (receipt, comparison, _) =
-        crate::verify_project(&request, environment, checker, replay).await;
+        crate::verify_project(&request, environment, checker, REPLAY).await;
     if receipt.verdict != Verdict::Rejected
         || comparison.is_some()
         || !receipt

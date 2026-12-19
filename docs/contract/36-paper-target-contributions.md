@@ -196,20 +196,18 @@ candidate Git objects as data. It binds the original GitHub author, PR,
 base and head commits, protected source, exact Lean proposition and proof
 project to one input digest. Maintenance plans carry zero proof shards.
 The offline checker requires Comparator's exact statement match, Lean kernel
-replay and the independent compiler checks. It also requires NanoDa except
-for `L4H-*` topics owned by `lean4human` or `lean4human-staging` and the two
-`the-omega-institute/lean4human-prover-template` and
-`the-omega-institute/lean4human-prover-template-staging` repositories.
-Those repositories run no external kernel and emit `comparison.nanoda: false`.
-Earlier receipts with `true` remain readable. Both use the original backend,
-sandbox, permitted axioms, input and log digests.
+replay and the independent compiler checks. Paper checks default to no
+external kernel and record `comparison.nanoda: false`. Earlier paper receipts
+with `true` remain readable. The sandbox, permitted axioms, original backend,
+input and log digests remain mandatory.
 
-Formal verification, local replay and publication select this requirement
-from the trusted plan's base repository. Fork feedback uses the upstream
-base registry. The self-test uses the host's `GITHUB_REPOSITORY`. An unknown
-repository requires both kernels. Neither a submitted proof nor its receipt
-can select the policy. Review of mathematical correspondence is recorded
-during admission of the exact statement.
+An owner can build the installer with the Cargo feature `enable_nanoda`.
+Its generated proof, fork and publication workflows build the checker with
+the same feature. This requires successful NanoDa replay in addition to Lean.
+Use the matching build for local replay and self-tests. The protected
+workflow pair binds this choice. Proof sources and receipts cannot select it.
+Review of mathematical correspondence is recorded during admission of the
+exact statement.
 
 `paper-verify <plan.json> <prepared-workspace> <receipt.json>` writes a
 `mathesis.paper-contribution.v1` receipt and the original Comparator log.

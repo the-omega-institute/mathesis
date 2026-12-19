@@ -11,6 +11,9 @@ members = ["fork-gate"]
 default-members = ["."]
 resolver = "3"
 
+[features]
+enable_nanoda = []
+
 [dependencies]
 mathesis-verifier = { path = "../../api/crates/verifier" }
 chrono = "0.4"

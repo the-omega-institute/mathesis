@@ -193,13 +193,13 @@ generated shared-request repository's mandatory Linux self-check additionally
 exercises native Comparator, Lean and NanoDa on a proof, disproof and mismatched theorem. macOS
 does not silently fall back to unsandboxed public-proof acceptance.
 
-For paper repositories, [§36](../../docs/contract/36-paper-target-contributions.md)
-defines which Lean4Human topics and templates use Lean alone. Local
-`paper-verify` and `paper-aggregate` replay the original plan. For a local
-`paper-self-test`, pass the trusted base's `GITHUB_REPOSITORY` into the offline
-container as the paper workflow does. With no repository both kernels are required.
-On a cache miss `paper-foundation` supplies a Dockerfile for Lean-only builds
-that omits the NanoDa executable check. The published image pin is unchanged.
+Paper repositories default to Lean kernel replay with `comparison.nanoda: false`.
+For additional NanoDa replay, build the installer with
+`cargo build --locked --release --features enable_nanoda` in this package.
+Run its usual `paper-init` command. The generated proof and publication
+workflows build with the same option, including fork checks. Use that same
+build for local replay, self-tests and recovery. Install both workflows together.
+Neither mode changes the shared-request checker.
 
 New ready targets use the source-aware proposal and separate clause-level audit
 contract maintained in `mathesis-papers/catalog/docs/REQUEST_CURATION.md`. The
