@@ -54,7 +54,13 @@ All paths below are under `/api/v1/lean4human-papers`.
    `publication_consent` as the permission reference and `authorize_publication:
    true`. Include `catalog_identity` for a Catalog delivery. Its latest complete
    source-bound observation must also agree with the solution.
-3. POST `/claim` with `{}` or `{"problem":"L4H-..."}`. The writer gets one
+   For automatic DOI registration include a distinct private `zenodo_consent`
+   reference covering permanent public archiving of the first edition. The
+   writer cannot add this permission. Omission permits collection alone.
+3. Authenticated `GET /next` returns only `problem`, `work_id` and `resume`
+   for one eligible assignment or null. It prefers the writer's current lease
+   and acquires nothing. POST `/claim` with `{}` or the specific discovered
+   `{"problem":"L4H-..."}`. The writer gets one
    brief or null. Leases last two hours. POST `/{problem}/release` with the
    returned revision to return work. The operator can use the same endpoint
    with the current revision and `revoke: true` to stop an unpublished task.
@@ -75,9 +81,17 @@ facts and the server checks identity separation, digest binding and completeness
 These references are not independently authenticated upstream votes. The writer
 attests the mathematical and layout checks. The server verifies file bindings,
 not mathematical prose or rendered layout. Missing evidence must keep the grant
-withheld. No background subscription, auto-grant, archive registration or
-additional peer review is implied. Use the existing exact-version archive
-attachment below only after actual DOI publication.
+withheld. Discovery does not create grants or initiate another peer review.
+
+For a permitted first edition the public list and detail include
+`resolution_archive` with marker `lean4human-zenodo-v1`, numeric version 1,
+the bound PDF and source SHA-256 digests and the publication time at which
+archiving became authorized. Private grant references stay internal. Catalog's
+scheduled accepted-archive reconciler handles registration and publishes the
+verified version DOI as a `collected` entry in `archive-discovery-index.json`.
+The Mathesis worker reads that index via `WISHPOOL_ARCHIVE_INDEX_URL`, verifies
+both files against Zenodo and attaches the exact citation. Until `archive.doi`
+appears on the edition, report collection only. No writer action is required.
 
 ## Methodology and repository versions
 

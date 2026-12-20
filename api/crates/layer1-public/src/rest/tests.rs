@@ -2183,6 +2183,7 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
         .collect();
     let grant = json!({"resolution":info["resolution"],"closed":true,"formally_verified":true,
         "closure_receipt":"closure","publication_consent":"private-grant","authorize_publication":true,
+        "zenodo_consent":"private-archive",
         "writers":["writer"],"approvals":approvals,"authors":[{"name":"Sample author"},{"name":"The Omega Institute"}]});
     let (status, row, _) = call(
         &router,
@@ -2193,6 +2194,24 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{row}");
+    let next = "/lean4human-papers/next";
+    assert_eq!(
+        call(&router, "GET", next, None, None).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(
+        call(&router, "GET", next, Some("reader"), None)
+            .await
+            .1
+            .is_null()
+    );
+    let available = json!({"work_id":info["work_id"],"problem":"L4H-Test","resume":false});
+    for _ in 0..2 {
+        assert_eq!(
+            call(&router, "GET", next, Some("writer"), None).await.1,
+            available
+        );
+    }
     let (status, brief, _) = call(
         &router,
         "POST",
@@ -2203,6 +2222,11 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(brief["work_id"], info["work_id"]);
+    assert_eq!(
+        call(&router, "GET", next, Some("writer"), None).await.1["resume"],
+        true
+    );
+    assert!(!brief.to_string().contains("private-"));
     let metadata =
         json!({"title":"A result","abstract":"An example note.","authors":brief["authors"],
         "revision":brief["revision"],"resolution_sha256":brief["resolution_sha256"],
@@ -2234,6 +2258,23 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
     let (status, article, _) = call(&router, "GET", &path, None, None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(article.to_string().contains("The Omega Institute"));
+    assert!(
+        call(&router, "GET", next, Some("writer"), None)
+            .await
+            .1
+            .is_null()
+    );
+    assert_eq!(
+        article["resolution_archive"],
+        json!({"marker":"lean4human-zenodo-v1","version":1,
+        "pdf_sha256":article["pdf"]["sha256"],"source_sha256":article["source"]["sha256"],
+        "authorized_at":article["published_on"]})
+    );
+    let (_, list, _) = call(&router, "GET", "/collected-papers?limit=100", None, None).await;
+    assert_eq!(
+        list["items"][0]["resolution_archive"],
+        article["resolution_archive"]
+    );
     assert!(!article.to_string().contains("private-"));
 }
 

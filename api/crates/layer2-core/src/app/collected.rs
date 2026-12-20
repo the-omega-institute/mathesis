@@ -11,6 +11,8 @@ pub struct CollectedFileLink {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicCollectedPaper {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_archive: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<PublicCollectedVersion>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,8 +71,26 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
             bytes: blob.bytes,
             sha256: blob.sha256.clone(),
         };
+        let archive_authorized = d.producer == "lean4human-paper"
+            && d.version == 1
+            && d.review.verdict == "INTERNAL_EDITORIAL"
+            && d.authorize_publication
+            && d.review.record["zenodo_consent"]
+                .as_str()
+                .is_some_and(|reference| !reference.trim().is_empty())
+            && d.review.pdf_sha256 == v.pdf.sha256
+            && d.review.source_sha256 == v.source.sha256;
         Self {
             versions: vec![],
+            resolution_archive: archive_authorized.then(|| {
+                serde_json::json!({
+                    "marker": "lean4human-zenodo-v1",
+                    "version": d.version,
+                    "pdf_sha256": v.pdf.sha256,
+                    "source_sha256": v.source.sha256,
+                    "authorized_at": v.published_on
+                })
+            }),
             materials: None,
             id: d.work_id.clone(),
             revision: d.version.to_string(),

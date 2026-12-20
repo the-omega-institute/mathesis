@@ -46,6 +46,9 @@ pub struct Grant {
     pub approvals: Vec<Approval>,
     pub authors: Vec<Author>,
     pub publication_consent: String,
+    /// Private reference to independent permission to permanently archive this work's first edition.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zenodo_consent: Option<String>,
     pub writers: Vec<PersonId>,
     pub authorize_publication: bool,
     pub catalog_identity: Option<String>,
@@ -202,6 +205,10 @@ impl Grant {
         }
         if !self.authorize_publication
             || self.publication_consent.trim().is_empty()
+            || self
+                .zenodo_consent
+                .as_ref()
+                .is_some_and(|s| s.trim().is_empty() || s.trim() == self.publication_consent.trim())
             || self.writers.is_empty()
             || self.writers.len() > 100
             || self.writers.iter().any(|w| w.as_str().trim().is_empty())
@@ -280,7 +287,7 @@ impl App {
                 "check the authorized edition, files, evidence and writer checks",
             ));
         }
-        let delivery = PreReviewedDelivery {
+        let mut delivery = PreReviewedDelivery {
             schema: "mathesis.pre-reviewed-delivery.v1".into(),
             producer: "lean4human-paper".into(),
             work_id: task.key.clone(),
@@ -321,6 +328,10 @@ impl App {
                 "writer":c.person,"lease_revision":m.revision,"template":TEMPLATE,"checked_proof":true,"checked_render":true}),
             },
         };
+        // Preserve the original package digest for retries without archive permission.
+        if let Some(reference) = &g.zenodo_consent {
+            delivery.review.record["zenodo_consent"] = json!(reference);
+        }
         delivery.validate()?;
         let digest = canonical_research_digest(&json!(delivery));
         if let Some(saved) = &task.package {
@@ -450,6 +461,25 @@ impl App {
         Ok(t.brief())
     }
 
+    /// Only expose an eligible task to an assigned account. No lease or public network request.
+    pub async fn next_resolution(&self, c: &Caller) -> CoreResult<Option<Value>> {
+        let now = self.ports.clock.now().timestamp();
+        for resume in [true, false] {
+            if let Some(t) = self
+                .ports
+                .collected
+                .resolution_candidate(&c.person, now, resume)
+                .await?
+                && self.is_internal_account(&t.owner)
+                && t.available(&c.person, now, resume)
+            {
+                return Ok(Some(
+                    json!({"problem":t.grant.resolution.problem,"work_id":t.key,"resume":resume}),
+                ));
+            }
+        }
+        Ok(None)
+    }
     pub async fn claim_resolution(
         &self,
         c: &Caller,

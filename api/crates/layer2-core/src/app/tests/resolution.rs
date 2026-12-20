@@ -61,6 +61,9 @@ async fn world() -> (World, Caller, Caller, Caller) {
     let mut w = World::new().await;
     let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(FakeReader));
     ports.resolution_source = Some(Arc::new(Example));
+    ports.archives = Arc::new(super::collected::PublishedArchive(
+        std::sync::atomic::AtomicUsize::new(0),
+    ));
     w.app = App::with_internal_accounts(
         ports,
         Policy::default(),
@@ -210,6 +213,41 @@ async fn only_one_writer_and_one_public_note_without_refereeing() {
         serde_json::to_string(&w.app.collected_paper(key, Some(1)).await.unwrap()).unwrap();
     assert!(public.contains("The Omega Institute") && public.contains("Solution.lean"));
     assert!(!public.contains("example-authorization") && !public.contains("receipt-11"));
+    assert!(!public.contains("resolution_archive"));
+}
+#[tokio::test]
+async fn collected_resolution_discovers_verified_version_doi_once() {
+    let (w, op, a, _) = world().await;
+    let mut g = grant();
+    g.zenodo_consent = Some("archive-permission".into());
+    let p = &g.resolution.problem;
+    w.app.grant_resolution(&op, g.clone()).await.unwrap();
+    let lease = w.app.claim_resolution(&a, Some(p)).await.unwrap().unwrap();
+    let (m, pdf, src) = files(&g, lease["revision"].as_u64().unwrap() as u32);
+    let r = w.app.deliver_resolution(&a, p, m, pdf, src).await.unwrap();
+    let mut entry = ArchiveIndexEntry {
+        kind: ArchiveIndexKind::Collected,
+        id: r.work_id,
+        version: 1,
+        doi: "10.5281/zenodo.123".into(),
+    };
+    for _ in 0..2 {
+        assert!(w.app.discover_archive_entry(&entry).await.unwrap());
+    }
+    entry.doi = "10.5281/zenodo.999".into();
+    assert!(!w.app.discover_archive_entry(&entry).await.unwrap());
+    let note = w.app.collected_paper(&entry.id, Some(1)).await.unwrap();
+    assert_eq!(note.archive.unwrap().doi, "10.5281/zenodo.123");
+    assert_eq!(note.versions.len(), 1);
+}
+#[tokio::test]
+async fn archive_authority_cannot_be_derived_from_publication() {
+    let (w, op, _, _) = world().await;
+    for reference in [" ", "example-authorization"] {
+        let mut g = grant();
+        g.zenodo_consent = Some(reference.into());
+        assert!(w.app.grant_resolution(&op, g).await.is_err());
+    }
 }
 #[tokio::test]
 async fn return_reassign_and_revoke_fence_stale_writers() {

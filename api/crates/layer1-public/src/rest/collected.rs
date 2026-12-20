@@ -20,6 +20,7 @@ use serde::Deserialize;
 use std::sync::Arc;
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/lean4human-papers/next", get(next_resolution))
         .route("/lean4human-papers/grant", post(grant))
         .route("/lean4human-papers/{problem}/candidate", get(candidate))
         .route("/lean4human-papers/claim", post(claim))
@@ -52,6 +53,12 @@ pub(super) fn routes() -> Router<Arc<App>> {
             put(record_explanation),
         )
         .route("/collected-papers/{id}/files/{kind}", get(file))
+}
+async fn next_resolution(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.next_resolution(&c).await?))
 }
 /// Curated open problems enter the problem library here; Layer 2 decides who may.
 async fn collect_problem(
