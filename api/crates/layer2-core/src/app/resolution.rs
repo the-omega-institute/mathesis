@@ -247,6 +247,73 @@ impl Task {
 }
 
 impl App {
+    /// Direct delivery by an internal publisher is independent of delegated writing.
+    /// A grant, including a revoked one, keeps exclusive control of its own work.
+    pub(super) async fn check_internal_resolution(
+        &self,
+        d: &PreReviewedDelivery,
+    ) -> CoreResult<()> {
+        let [problem] = d.paper.problems.as_slice() else {
+            return Err(CoreError::invalid("one Lean4Human problem required"));
+        };
+        let record = &d.review.record;
+        if d.work_id != key(&problem.name)?
+            || d.version != 1
+            || d.previous_version.is_some()
+            || d.paper.effective_kind() != SubmissionKind::Note
+            || problem.source.kind != SourceKind::Url
+            || problem.source.locator
+                != format!("https://lean4human.org/api/v1/problems/{}", problem.name)
+            || d.review.verdict != "INTERNAL_EDITORIAL"
+            || record["checked_proof"] != true
+            || record["checked_render"] != true
+            || d.paper.authors.iter().enumerate().any(|(i, a)| {
+                a.name.trim().eq_ignore_ascii_case("The Omega Institute")
+                    && i + 1 != d.paper.authors.len()
+            })
+        {
+            return Err(CoreError::invalid(
+                "expected a checked canonical first resolution note",
+            ));
+        }
+        if let Some(consent) = record.get("zenodo_consent")
+            && (d.paper.archive_doi.is_some()
+                || consent.as_str().is_none_or(|s| s.trim().is_empty()))
+        {
+            return Err(CoreError::invalid(
+                "supply either an existing DOI or a private archive authorization",
+            ));
+        }
+        if self.ports.collected.resolution(&d.work_id).await?.is_some() {
+            return Err(CoreError::conflict(
+                "this problem already has a delegated assignment",
+            ));
+        }
+        // Existing editions are checked for owner and exact byte replay by collect_edition.
+        if self
+            .ports
+            .collected
+            .get(&d.work_id, Some(1))
+            .await?
+            .is_some()
+        {
+            return Ok(());
+        }
+        let r = self.read_resolution(&problem.name).await?;
+        if record["resolution_sha256"] != r.digest()
+            || !d
+                .paper
+                .lean
+                .as_ref()
+                .is_some_and(|l| l.url == r.url() && l.revision == r.proof_sha)
+        {
+            return Err(CoreError::conflict(
+                "note differs from the accepted Lean4Human solution",
+            ));
+        }
+        Ok(())
+    }
+
     pub async fn deliver_resolution(
         &self,
         c: &Caller,

@@ -2174,6 +2174,64 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
     );
     let (status, info, _) = call(&router, "GET", candidate, Some("publisher"), None).await;
     assert_eq!(status, StatusCode::OK);
+    // An independent internal producer uses the same multipart contract as Outreach.
+    let (_, direct, _) = call(
+        &router,
+        "GET",
+        "/lean4human-papers/L4H-Direct/candidate",
+        Some("publisher"),
+        None,
+    )
+    .await;
+    let metadata = json!({
+        "schema":"mathesis.pre-reviewed-delivery.v1", "producer":"lean4human-paper",
+        "work_id":direct["work_id"],"version":1,"previous_version":null,"authorize_publication":true,
+        "paper":{"kind":"note","title":"A direct note","abstract":"A verified result.",
+            "license":"CC-BY-4.0","authors":[{"name":"Sample author"},{"name":"The Omega Institute"}],
+            "problems":[{"name":"L4H-Direct","source":{"kind":"url","locator":"https://lean4human.org/api/v1/problems/L4H-Direct"}}],
+            "lean":{"url":format!("https://github.com/lean4human/L4H-Direct/blob/{}/lean/Solution.lean","b".repeat(40)),
+                "revision":direct["resolution"]["proof_sha"]}},
+        "review":{"verdict":"INTERNAL_EDITORIAL",
+            "pdf_sha256":"ab6c67525cb3c15f71bed0438abfcf1370a624c4681040f404f534fb43e4e371",
+            "source_sha256":"f00b7b51a5898bc58816f335115a28cc3bb1ef28dee51d0513517182fe30b686",
+            "record":{"resolution_sha256":direct["resolution_sha256"],"checked_proof":true,"checked_render":true}}
+    });
+    let mut stale = metadata.clone();
+    stale["review"]["record"]["resolution_sha256"] = info["resolution_sha256"].clone();
+    let mut wrong_id = metadata.clone();
+    wrong_id["work_id"] = info["work_id"].clone();
+    let mut changed = metadata.clone();
+    changed["paper"]["title"] = json!("Replacement");
+    for (subject, payload, status) in [
+        ("writer", &metadata, StatusCode::FORBIDDEN),
+        ("publisher", &stale, StatusCode::CONFLICT),
+        ("publisher", &wrong_id, StatusCode::UNPROCESSABLE_ENTITY),
+        ("publisher", &metadata, StatusCode::OK),
+        ("publisher", &metadata, StatusCode::OK),
+        ("publisher", &changed, StatusCode::CONFLICT),
+    ] {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/pre-reviewed-deliveries")
+            .header("x-test-subject", subject)
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={BOUNDARY}"),
+            )
+            .body(Body::from(multipart(&[
+                ("metadata", None, payload.to_string().as_bytes()),
+                ("pdf", Some("paper.pdf"), b"%PDF-reviewed"),
+                ("source", Some("source.zip"), b"PK\x03\x04reviewed"),
+            ])))
+            .unwrap();
+        let (got, receipt, _) = send(&router, req).await;
+        assert_eq!(got, status, "{receipt:?}");
+        if got.is_success() {
+            assert_eq!(receipt["status"], "collected");
+            assert_eq!(receipt["work_id"], direct["work_id"]);
+            assert_eq!(receipt["version"], 1);
+        }
+    }
     let approvals: Vec<_> = ["11", "12", "13"]
         .into_iter()
         .map(|id| {

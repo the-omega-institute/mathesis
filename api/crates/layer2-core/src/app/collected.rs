@@ -383,11 +383,16 @@ impl App {
         pdf: Upload,
         source: Upload,
     ) -> CoreResult<CollectionReceipt> {
-        if delivery.producer == "lean4human-paper"
-            || delivery
-                .work_id
-                .strip_prefix("lean4human-")
-                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        if delivery.producer == "lean4human-paper" {
+            if !self.is_internal_account(&caller.person) {
+                return Err(CoreError::forbidden("trusted collection operator required"));
+            }
+            delivery.validate()?;
+            self.check_internal_resolution(&delivery).await?;
+        } else if delivery
+            .work_id
+            .strip_prefix("lean4human-")
+            .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
         {
             return Err(CoreError::invalid("reserved resolution identity"));
         }

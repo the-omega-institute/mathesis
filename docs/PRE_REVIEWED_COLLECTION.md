@@ -36,6 +36,32 @@ source repository or an archive DOI alone does not create a Mathesis paper.
 
 ## Lean4Human resolution notes
 
+### Direct internal delivery
+
+An internal Lean4Human publisher writes in its own workspace and posts the
+standard `mathesis.pre-reviewed-delivery.v1` package to
+`POST /api/v1/pre-reviewed-deliveries` with multipart `metadata`, `pdf` and
+`source`. No Outreach account, release or intermediate repository is involved.
+Use this route only for an independently authorized internal publication.
+
+Read the canonical work ID and resolution digest from
+`GET /api/v1/lean4human-papers/{problem}/candidate`. Set `producer` to
+`lean4human-paper`, version 1, no predecessor, and the note's single problem
+to the canonical ID with source URL `https://lean4human.org/api/v1/problems/{problem}`.
+Pin the Lean URL and revision to the verified proof. Use the approved byline,
+placing The Omega Institute last when credited. Submit `INTERNAL_EDITORIAL`
+with a private record containing `resolution_sha256`, `checked_proof: true`
+and `checked_render: true`. The server rereads the exact accepted solution
+before admitting a new edition. It rejects any delegated assignment for that
+work, including a revoked one. It accepts identical retries.
+
+The standard publication authorization covers collection. For a previously
+archived edition supply `paper.archive_doi`. Otherwise include a private
+`review.record.zenodo_consent` reference only when archiving is authorized.
+Neither is necessary to collect the note. The receipt confirms collection only.
+
+### Delegated writing
+
 This opt-in workflow publishes one authorized short note per canonical problem.
 The editor is an existing internal Mathesis account. Each writer has a separate
 authenticated Mathesis identity. No Lean4Human or Zenodo credential is accepted.
