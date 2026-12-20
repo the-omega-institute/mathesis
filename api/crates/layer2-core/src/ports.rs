@@ -515,6 +515,7 @@ pub trait KnowledgeSearch: Send + Sync {
 }
 
 pub struct Ports {
+    pub resolution_source: Option<Arc<dyn crate::app::resolution::ResolutionSource>>,
     pub lean_text: Option<Arc<dyn LeanTextRules>>,
     pub knowledge_search: Option<Arc<dyn KnowledgeSearch>>,
     pub exploration: Arc<dyn ExplorationStore>,
@@ -650,6 +651,18 @@ pub trait LeanDepositStore: Send + Sync {
 /// and work/predecessor pairs atomically; list filters only the latest version.
 #[async_trait]
 pub trait CollectedPaperStore: Send + Sync {
+    async fn resolution(&self, key: &str) -> CoreResult<Option<crate::app::resolution::Task>>;
+    async fn resolution_candidate(
+        &self,
+        person: &crate::ids::PersonId,
+        now: i64,
+        resume: bool,
+    ) -> CoreResult<Option<crate::app::resolution::Task>>;
+    async fn save_resolution(
+        &self,
+        task: &crate::app::resolution::Task,
+        expected: u32,
+    ) -> CoreResult<bool>;
     /// Set once for this exact version; concurrent identical retries are idempotent.
     async fn attach_archive(
         &self,

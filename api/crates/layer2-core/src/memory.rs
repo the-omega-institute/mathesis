@@ -82,6 +82,7 @@ pub struct MemoryStores {
     request_discussion: Mutex<BTreeMap<String, RequestDiscussionComment>>,
     binding_admissions: Mutex<BTreeMap<PersonId, Vec<crate::model::BindingAdmission>>>,
     collected: Mutex<BTreeMap<String, CollectedVersion>>,
+    resolutions: Mutex<BTreeMap<String, crate::app::resolution::Task>>,
     collected_problems: Mutex<BTreeMap<String, CollectedProblemVersion>>,
     deposits: Mutex<BTreeMap<String, LeanDeposit>>,
     cma_bindings: Mutex<BTreeMap<PersonId, CmaBinding>>,
@@ -105,6 +106,7 @@ pub struct MemoryStores {
 impl MemoryStores {
     pub fn ports(self: &Arc<Self>, clock: Arc<dyn Clock>, reader: Arc<dyn PaperReader>) -> Ports {
         Ports {
+            resolution_source: None,
             lean_text: None,
             knowledge_search: None,
             exploration: self.clone(),
@@ -927,6 +929,35 @@ impl LeanDepositStore for MemoryStores {
 
 #[async_trait]
 impl CollectedPaperStore for MemoryStores {
+    async fn resolution(&self, key: &str) -> CoreResult<Option<crate::app::resolution::Task>> {
+        Ok(self.resolutions.lock().await.get(key).cloned())
+    }
+    async fn resolution_candidate(
+        &self,
+        person: &crate::ids::PersonId,
+        now: i64,
+        resume: bool,
+    ) -> CoreResult<Option<crate::app::resolution::Task>> {
+        Ok(self
+            .resolutions
+            .lock()
+            .await
+            .values()
+            .find(|r| r.available(person, now, resume))
+            .cloned())
+    }
+    async fn save_resolution(
+        &self,
+        task: &crate::app::resolution::Task,
+        expected: u32,
+    ) -> CoreResult<bool> {
+        let mut rows = self.resolutions.lock().await;
+        if rows.get(&task.key).map_or(0, |r| r.revision) != expected {
+            return Ok(false);
+        }
+        rows.insert(task.key.clone(), task.clone());
+        Ok(true)
+    }
     async fn attach_archive(
         &self,
         work: &str,

@@ -7,6 +7,7 @@ use axum::{
     response::IntoResponse,
     routing::{get, post, put},
 };
+use mathesis_core::app::resolution::{Grant, Manuscript};
 use mathesis_core::{
     CoreError,
     app::{App, MAX_UPLOAD_BYTES, Upload},
@@ -19,6 +20,14 @@ use serde::Deserialize;
 use std::sync::Arc;
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route("/lean4human-papers/grant", post(grant))
+        .route("/lean4human-papers/{problem}/candidate", get(candidate))
+        .route("/lean4human-papers/claim", post(claim))
+        .route("/lean4human-papers/{problem}/release", post(release))
+        .route(
+            "/lean4human-papers/{problem}/deliver",
+            post(deliver_paper).layer(DefaultBodyLimit::max(2 * MAX_UPLOAD_BYTES + 256 * 1024)),
+        )
         .route(
             "/pre-reviewed-deliveries",
             post(deliver).layer(DefaultBodyLimit::max(2 * MAX_UPLOAD_BYTES + 256 * 1024)),
@@ -114,11 +123,69 @@ async fn request_explanation(
             .await?,
     ))
 }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Claim {
+    problem: Option<String>,
+}
+async fn candidate(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Path(problem): Path<String>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.resolution_candidate(&c, &problem).await?))
+}
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Release {
+    revision: u32,
+    #[serde(default)]
+    revoke: bool,
+}
+async fn grant(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Body(g): Body<Grant>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.grant_resolution(&c, g).await?))
+}
+async fn claim(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Body(q): Body<Claim>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.claim_resolution(&c, q.problem.as_deref()).await?))
+}
+async fn release(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Path(problem): Path<String>,
+    Body(q): Body<Release>,
+) -> ApiResult<impl IntoResponse> {
+    app.release_resolution(&c, &problem, q.revision, q.revoke)
+        .await?;
+    Ok(axum::http::StatusCode::NO_CONTENT)
+}
+async fn deliver_paper(
+    State(app): AppState,
+    AuthenticatedCaller(c): AuthenticatedCaller,
+    Path(problem): Path<String>,
+    form: Multipart,
+) -> ApiResult<impl IntoResponse> {
+    let (m, p, s) = files::<Manuscript>(form).await?;
+    Ok(Json(app.deliver_resolution(&c, &problem, m, p, s).await?))
+}
 async fn deliver(
     State(app): AppState,
     AuthenticatedCaller(caller): AuthenticatedCaller,
-    mut form: Multipart,
+    form: Multipart,
 ) -> ApiResult<impl IntoResponse> {
+    let (m, p, s) = files::<PreReviewedDelivery>(form).await?;
+    Ok(Json(app.collect_pre_reviewed(&caller, m, p, s).await?))
+}
+async fn files<T: serde::de::DeserializeOwned>(
+    mut form: Multipart,
+) -> ApiResult<(T, Upload, Upload)> {
     let mut metadata = None;
     let mut pdf = None;
     let mut source = None;
@@ -137,7 +204,7 @@ async fn deliver(
                 return Err(Problem(CoreError::invalid("metadata exceeds 128 KiB")));
             }
             metadata = Some(
-                serde_json::from_slice::<PreReviewedDelivery>(&bytes)
+                serde_json::from_slice::<T>(&bytes)
                     .map_err(|e| Problem(CoreError::invalid(format!("metadata: {e}"))))?,
             );
         } else if (name == "pdf" && pdf.is_none()) || (name == "source" && source.is_none()) {
@@ -160,14 +227,10 @@ async fn deliver(
         }
     }
     let missing = || Problem(CoreError::invalid("attach metadata, pdf and source"));
-    Ok(Json(
-        app.collect_pre_reviewed(
-            &caller,
-            metadata.ok_or_else(missing)?,
-            pdf.ok_or_else(missing)?,
-            source.ok_or_else(missing)?,
-        )
-        .await?,
+    Ok((
+        metadata.ok_or_else(missing)?,
+        pdf.ok_or_else(missing)?,
+        source.ok_or_else(missing)?,
     ))
 }
 #[derive(Default, Deserialize)]

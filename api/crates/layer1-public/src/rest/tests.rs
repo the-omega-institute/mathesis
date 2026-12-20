@@ -2135,6 +2135,109 @@ async fn collected_archive_enrichment_requires_authentication_and_an_explicit_ve
 }
 
 #[tokio::test]
+async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
+    use mathesis_core::app::resolution::ResolutionSource;
+    use serde_json::json;
+    struct Source;
+    #[async_trait::async_trait]
+    impl ResolutionSource for Source {
+        async fn problem(&self, id: &str) -> mathesis_core::CoreResult<serde_json::Value> {
+            let repo = format!("https://github.com/lean4human/{id}");
+            Ok(
+                json!({"problemId":id,"status":"proved","repository":{"url":repo},
+                "tags":[{"category":"form","key":"conjecture"}],
+                "target":{"digest":"a".repeat(64),"proofPath":"lean/Solution.lean"},
+                "acceptedSolution":{"mergeSha":"c".repeat(40),"githubId":"10","pullRequestNumber":"1"},
+                "inscription":{"author":{"githubId":"10"},"commitUrl":format!("{repo}/commit/{}","b".repeat(40)),
+                    "verifiedAt":"2026-12-20T01:00:00Z","verdict":"proved","proofSha":"b".repeat(40),
+                    "pullRequestNumber":"1","runId":"123","runAttempt":1}}),
+            )
+        }
+    }
+    let stores = Arc::new(MemoryStores::default());
+    let mut ports = stores.ports(Arc::new(SystemClock), Arc::new(OneTheorem));
+    ports.resolution_source = Some(Arc::new(Source));
+    let app = App::with_internal_accounts(
+        ports,
+        Policy::default(),
+        BTreeSet::new(),
+        20,
+        BTreeSet::from(["publisher".into()]),
+    );
+    let router = crate::router(app.clone()).layer(middleware::from_fn_with_state(app, test_auth));
+    let candidate = "/lean4human-papers/L4H-Test/candidate";
+    assert_eq!(
+        call(&router, "GET", candidate, Some("writer"), None)
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let (status, info, _) = call(&router, "GET", candidate, Some("publisher"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    let approvals: Vec<_> = ["11", "12", "13"]
+        .into_iter()
+        .map(|id| {
+            json!({"github_id":id,
+        "resolution_sha256":info["resolution_sha256"],"receipt":format!("private-{id}")})
+        })
+        .collect();
+    let grant = json!({"resolution":info["resolution"],"closed":true,"formally_verified":true,
+        "closure_receipt":"closure","publication_consent":"private-grant","authorize_publication":true,
+        "writers":["writer"],"approvals":approvals,"authors":[{"name":"Sample author"},{"name":"The Omega Institute"}]});
+    let (status, row, _) = call(
+        &router,
+        "POST",
+        "/lean4human-papers/grant",
+        Some("publisher"),
+        Some(grant),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{row}");
+    let (status, brief, _) = call(
+        &router,
+        "POST",
+        "/lean4human-papers/claim",
+        Some("writer"),
+        Some(json!({})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(brief["work_id"], info["work_id"]);
+    let metadata =
+        json!({"title":"A result","abstract":"An example note.","authors":brief["authors"],
+        "revision":brief["revision"],"resolution_sha256":brief["resolution_sha256"],
+        "template_sha256":brief["template_sha256"],"checked_proof":true,"checked_render":true,
+        "pdf_sha256":"ab6c67525cb3c15f71bed0438abfcf1370a624c4681040f404f534fb43e4e371",
+        "source_sha256":"f00b7b51a5898bc58816f335115a28cc3bb1ef28dee51d0513517182fe30b686"})
+        .to_string();
+    for _ in 0..2 {
+        let req = Request::builder()
+            .method("POST")
+            .uri("/lean4human-papers/L4H-Test/deliver")
+            .header("x-test-subject", "writer")
+            .header(
+                header::CONTENT_TYPE,
+                format!("multipart/form-data; boundary={BOUNDARY}"),
+            )
+            .body(Body::from(multipart(&[
+                ("metadata", None, metadata.as_bytes()),
+                ("pdf", Some("paper.pdf"), b"%PDF-reviewed"),
+                ("source", Some("source.zip"), b"PK\x03\x04reviewed"),
+            ])))
+            .unwrap();
+        assert_eq!(send(&router, req).await.0, StatusCode::OK);
+    }
+    let path = format!(
+        "/collected-papers/{}?version=1",
+        info["work_id"].as_str().unwrap()
+    );
+    let (status, article, _) = call(&router, "GET", &path, None, None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(article.to_string().contains("The Omega Institute"));
+    assert!(!article.to_string().contains("private-"));
+}
+
+#[tokio::test]
 async fn collected_work_links_its_named_problem_to_the_documented_problem_page() {
     let stores = Arc::new(MemoryStores::default());
     let app = App::with_internal_accounts(

@@ -6,10 +6,57 @@ use mathesis_core::{
     model::{CollectedVersion, PaperSearch},
     ports::{CollectedPaperStore, Listing},
 };
+use mathesis_core::{app::resolution::Task, ids::PersonId};
 use mongodb::bson::doc;
+const RESOLUTIONS: &str = "lean4human_resolution_notes";
 pub(super) const COLLECTION: &str = "collected_papers";
 #[async_trait]
 impl CollectedPaperStore for MongoStore {
+    async fn resolution(&self, key: &str) -> CoreResult<Option<Task>> {
+        self.raw(RESOLUTIONS)
+            .find_one(doc! {"_id":key})
+            .await
+            .map_err(unavailable)?
+            .map(from_document)
+            .transpose()
+    }
+    async fn resolution_candidate(
+        &self,
+        person: &PersonId,
+        now: i64,
+        resume: bool,
+    ) -> CoreResult<Option<Task>> {
+        let mut filter = doc! {"grant.writers":person.as_str(),"package":mongodb::bson::Bson::Null, "active":true};
+        if resume {
+            filter.extend(doc! {"writer":person.as_str(),"until":{"$gt":now}});
+        } else {
+            filter.extend(doc! {"until":{"$lte":now}});
+        }
+        self.raw(RESOLUTIONS)
+            .find_one(filter)
+            .sort(doc! {"_id":1})
+            .await
+            .map_err(unavailable)?
+            .map(from_document)
+            .transpose()
+    }
+    async fn save_resolution(&self, task: &Task, expected: u32) -> CoreResult<bool> {
+        let row = super::to_document(task)?;
+        if expected == 0 {
+            return match self.raw(RESOLUTIONS).insert_one(row).await {
+                Ok(_) => Ok(true),
+                Err(e) if super::is_duplicate_key(&e) => Ok(false),
+                Err(e) => Err(unavailable(e)),
+            };
+        }
+        Ok(self
+            .raw(RESOLUTIONS)
+            .replace_one(doc! {"_id":&task.key,"revision":i64::from(expected)}, row)
+            .await
+            .map_err(unavailable)?
+            .matched_count
+            == 1)
+    }
     async fn attach_archive(
         &self,
         work: &str,
