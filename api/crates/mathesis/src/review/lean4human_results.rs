@@ -2,6 +2,19 @@
 use mathesis_core::{app::App, model::LEAN4HUMAN_RESULTS_MAX_BYTES};
 use std::{sync::Arc, time::Duration};
 use tokio::sync::watch;
+
+pub(crate) struct PublicProblems;
+#[async_trait::async_trait]
+impl mathesis_core::app::resolution::ResolutionSource for PublicProblems {
+    async fn problem(&self, id: &str) -> mathesis_core::CoreResult<serde_json::Value> {
+        let url = format!("https://lean4human.org/api/v1/problems/{id}");
+        let bytes = super::materials::fetch_public_index(&url, 2 * 1024 * 1024)
+            .await
+            .map_err(mathesis_core::CoreError::Unavailable)?;
+        serde_json::from_slice(&bytes)
+            .map_err(|_| mathesis_core::CoreError::Unavailable("invalid problem detail".into()))
+    }
+}
 pub(crate) async fn run(app: Arc<App>, mut shutdown: watch::Receiver<bool>, url: String) {
     loop {
         if *shutdown.borrow() {

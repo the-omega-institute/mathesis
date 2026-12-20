@@ -677,7 +677,7 @@ async fn collected_knowledge_has_exact_result_identity_but_no_invented_verificat
     );
 }
 
-struct PublishedArchive(std::sync::atomic::AtomicUsize);
+pub(super) struct PublishedArchive(pub(super) std::sync::atomic::AtomicUsize);
 #[async_trait::async_trait]
 impl crate::ports::ArchiveRegistry for PublishedArchive {
     async fn verify(

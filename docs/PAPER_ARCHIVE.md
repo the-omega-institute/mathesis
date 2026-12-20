@@ -61,7 +61,9 @@ against the stored bytes. A concept DOI is retained separately. A successful
 attachment is set once and bound to the version. Repeating the same DOI is
 idempotent. A different DOI, a missing consent marker, a missing PDF, a digest
 mismatch, an unpublished record, or different archived bytes is rejected.
-Mathesis never registers a DOI.
+The Mathesis API holds no Zenodo publication credentials. The separate Catalog
+producer also registers [authorized resolution notes](PRE_REVIEWED_COLLECTION.md)
+and exposes their verified DOI through the same index.
 
 ## Archive index discovery
 

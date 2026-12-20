@@ -34,6 +34,65 @@ upstream result, and ordinary external submissions continue through
 `/manuscript-deliveries` and the independent Mathesis review pipeline. A real delivery is collected only when the producer calls this endpoint; a
 source repository or an archive DOI alone does not create a Mathesis paper.
 
+## Lean4Human resolution notes
+
+This opt-in workflow publishes one authorized short note per canonical problem.
+The editor is an existing internal Mathesis account. Each writer has a separate
+authenticated Mathesis identity. No Lean4Human or Zenodo credential is accepted.
+All paths below are under `/api/v1/lean4human-papers`.
+
+1. A trusted operator reads `GET /{problem}/candidate`. Mathesis reads the public
+   problem on lean4human.org and binds its source form, target, accepted solution
+   and inscription. The response supplies `work_id`, `resolution` and
+   `resolution_sha256`. This read creates no job.
+2. Only after verifying final closure, independent reviewers and rights, the
+   operator POSTs `/grant` with that exact `resolution`, `closed: true`,
+   `formally_verified: true`, a private `closure_receipt` reference and three
+   `approvals` containing `github_id` (decimal string), `resolution_sha256`
+   and distinct private `receipt` references. Supply ordered `authors` as
+   collection author objects, `writers` as authorized Mathesis subject strings,
+   `publication_consent` as the permission reference and `authorize_publication:
+   true`. Include `catalog_identity` for a Catalog delivery. Its latest complete
+   source-bound observation must also agree with the solution.
+   For automatic DOI registration include a distinct private `zenodo_consent`
+   reference covering permanent public archiving of the first edition. The
+   writer cannot add this permission. Omission permits collection alone.
+3. Authenticated `GET /next` returns only `problem`, `work_id` and `resume`
+   for one eligible assignment or null. It prefers the writer's current lease
+   and acquires nothing. POST `/claim` with `{}` or the specific discovered
+   `{"problem":"L4H-..."}`. The writer gets one
+   brief or null. Leases last two hours. POST `/{problem}/release` with the
+   returned revision to return work. The operator can use the same endpoint
+   with the current revision and `revoke: true` to stop an unpublished task.
+4. POST multipart `/{problem}/deliver` with `pdf` (paper.pdf), `source`
+   (source.zip), and JSON `metadata`. Copy `authors`, `revision`,
+   `template_sha256` and `resolution_sha256` from the brief. Supply `title`,
+   `abstract`, exact lowercase `pdf_sha256` and `source_sha256` plus
+   `checked_proof` and `checked_render` from the writer. A successful delivery
+   publishes immediately under the granting operator, using INTERNAL_EDITORIAL.
+   Keep the original files and fields until the collection receipt is verified.
+   Replay the same request on an uncertain result. A frozen release cannot be
+   reassigned. Corrections after publication require handling on the original work.
+
+The grant delegates public release to each listed writer. Only include writers
+trusted to exercise that authority. Public problem metadata does not establish
+three votes, independence or publication rights. The operator vouches for those
+facts and the server checks identity separation, digest binding and completeness.
+These references are not independently authenticated upstream votes. The writer
+attests the mathematical and layout checks. The server verifies file bindings,
+not mathematical prose or rendered layout. Missing evidence must keep the grant
+withheld. Discovery does not create grants or initiate another peer review.
+
+For a permitted first edition the public list and detail include
+`resolution_archive` with marker `lean4human-zenodo-v1`, numeric version 1,
+the bound PDF and source SHA-256 digests and the publication time at which
+archiving became authorized. Private grant references stay internal. Catalog's
+scheduled accepted-archive reconciler handles registration and publishes the
+verified version DOI as a `collected` entry in `archive-discovery-index.json`.
+The Mathesis worker reads that index via `WISHPOOL_ARCHIVE_INDEX_URL`, verifies
+both files against Zenodo and attaches the exact citation. Until `archive.doi`
+appears on the edition, report collection only. No writer action is required.
+
 ## Methodology and repository versions
 
 `paper.kind` optionally selects `paper`, `note` or `methodology`; omission retains

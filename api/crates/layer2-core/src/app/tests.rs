@@ -20,6 +20,7 @@ mod problem_library;
 mod removal;
 mod research;
 mod research_graph;
+mod resolution;
 mod shared_requests;
 mod source_readings;
 mod workspace;

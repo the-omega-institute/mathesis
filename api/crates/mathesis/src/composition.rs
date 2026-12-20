@@ -56,6 +56,7 @@ impl Composition {
                 let store = MongoStore::connect(uri, database).await?;
                 let shared = Arc::new(store.clone());
                 let ports = Ports {
+                    resolution_source: None,
                     lean_text: None,
                     knowledge_search: None,
                     exploration: shared.clone(),
@@ -97,6 +98,7 @@ impl Composition {
             }
         };
 
+        ports.resolution_source = Some(Arc::new(crate::review::lean4human_results::PublicProblems));
         let knowledge =
             config
                 .knowledge_index

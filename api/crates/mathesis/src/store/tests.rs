@@ -59,6 +59,72 @@ fn uuid_like() -> String {
 }
 
 #[tokio::test]
+async fn resolution_lease_survives_reopen_and_excludes_competing_claims() {
+    use mathesis_core::app::resolution::Task;
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let mut row:Task=serde_json::from_value(serde_json::json!({
+       "_id":"sample","revision":1,"owner":"publisher","until":0,"active":true,
+       "grant":{"resolution":{"problem":"L4H-A","form":"conjecture","target_sha256":"a".repeat(64),
+       "proof_sha":"b".repeat(40),"merge_sha":"c".repeat(40),"verdict":"proved","solver":"10",
+       "pull_request":1,"run_id":"123","run_attempt":1,"proof_path":"Solution.lean"},
+       "closed":true,"formally_verified":true,"closure_receipt":"demo","approvals":[],
+       "writers":["writer","other"],"authors":[],"publication_consent":"demo","authorize_publication":true}
+    })).unwrap();
+    assert!(db.store.save_resolution(&row, 0).await.unwrap());
+    assert!(!db.store.save_resolution(&row, 0).await.unwrap());
+    let who = PersonId::from("writer");
+    assert!(
+        db.store
+            .resolution_candidate(&who, 1, false)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    row.writer = Some(who);
+    row.until = 200;
+    row.revision = 2;
+    let mut other = row.clone();
+    other.writer = Some(PersonId::from("other"));
+    let (a, b) = tokio::join!(
+        db.store.save_resolution(&row, 1),
+        db.store.save_resolution(&other, 1)
+    );
+    assert_ne!(a.unwrap(), b.unwrap());
+    let reopened = MongoStore::connect(
+        &std::env::var("WISHPOOL_TEST_MONGODB_URI").unwrap(),
+        &db.name,
+    )
+    .await
+    .unwrap();
+    let saved = reopened.resolution("sample").await.unwrap().unwrap();
+    let writer = saved.writer.unwrap();
+    assert!(
+        reopened
+            .resolution_candidate(&writer, 199, true)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        reopened
+            .resolution_candidate(&writer, 199, false)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        reopened
+            .resolution_candidate(&writer, 200, false)
+            .await
+            .unwrap()
+            .is_some()
+    );
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn knowledge_snapshots_survive_restart_and_preserve_large_index_and_artifacts() {
     use mathesis_review::knowledge::{
         DeclarationIdentity, PublicationIdentity, PublishedDeclaration, index::SourceIndex, sha256,
@@ -590,6 +656,7 @@ async fn paper_flow_against_mongo() {
     };
     let shared = Arc::new(db.store.clone());
     let ports = Ports {
+        resolution_source: None,
         lean_text: Some(Arc::new(crate::verifier::TextRules)),
         knowledge_search: None,
         exploration: shared.clone(),

@@ -11,6 +11,8 @@ pub struct CollectedFileLink {
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicCollectedPaper {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub resolution_archive: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<PublicCollectedVersion>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -69,8 +71,26 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
             bytes: blob.bytes,
             sha256: blob.sha256.clone(),
         };
+        let archive_authorized = d.producer == "lean4human-paper"
+            && d.version == 1
+            && d.review.verdict == "INTERNAL_EDITORIAL"
+            && d.authorize_publication
+            && d.review.record["zenodo_consent"]
+                .as_str()
+                .is_some_and(|reference| !reference.trim().is_empty())
+            && d.review.pdf_sha256 == v.pdf.sha256
+            && d.review.source_sha256 == v.source.sha256;
         Self {
             versions: vec![],
+            resolution_archive: archive_authorized.then(|| {
+                serde_json::json!({
+                    "marker": "lean4human-zenodo-v1",
+                    "version": d.version,
+                    "pdf_sha256": v.pdf.sha256,
+                    "source_sha256": v.source.sha256,
+                    "authorized_at": v.published_on
+                })
+            }),
             materials: None,
             id: d.work_id.clone(),
             revision: d.version.to_string(),
@@ -363,7 +383,26 @@ impl App {
         pdf: Upload,
         source: Upload,
     ) -> CoreResult<CollectionReceipt> {
-        if !self.is_internal_account(&caller.person) {
+        if delivery.producer == "lean4human-paper"
+            || delivery
+                .work_id
+                .strip_prefix("lean4human-")
+                .is_some_and(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        {
+            return Err(CoreError::invalid("reserved resolution identity"));
+        }
+        self.collect_edition(&caller.person, delivery, pdf, source)
+            .await
+    }
+
+    pub(super) async fn collect_edition(
+        &self,
+        owner: &crate::ids::PersonId,
+        delivery: PreReviewedDelivery,
+        pdf: Upload,
+        source: Upload,
+    ) -> CoreResult<CollectionReceipt> {
+        if !self.is_internal_account(owner) {
             return Err(CoreError::forbidden("trusted collection operator required"));
         }
         delivery.validate()?;
@@ -402,7 +441,7 @@ impl App {
             )
         );
         if let Some(current) = self.ports.collected.get(&delivery.work_id, None).await? {
-            if current.owner != caller.person || current.delivery.producer != delivery.producer {
+            if &current.owner != owner || current.delivery.producer != delivery.producer {
                 return Err(CoreError::conflict(
                     "work identity belongs to a different collection operator",
                 ));
@@ -465,7 +504,7 @@ impl App {
             source_index: Some(self.read_collected_index(&source.bytes, &source_ref.sha256, 1)),
             explanation: CollectedExplanation::default(),
             id: uuid::Uuid::now_v7().to_string(),
-            owner: caller.person.clone(),
+            owner: owner.clone(),
             delivery,
             request_digest: digest,
             pdf: pdf_ref,

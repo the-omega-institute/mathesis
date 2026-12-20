@@ -106,7 +106,7 @@ data:
   # Optional public JSON index of publisher-verified archive DOIs.
   # Optional separate Catalog mathesis.preprint-archive-index.v1 HTTPS readback.
   WISHPOOL_PREPRINT_ARCHIVE_INDEX_URL: ""
-  WISHPOOL_ARCHIVE_INDEX_URL: ""
+  WISHPOOL_ARCHIVE_INDEX_URL: "https://raw.githubusercontent.com/mathesis-papers/catalog/main/archive-discovery-index.json"
   # Optional anonymous public materials catalog; empty disables discovery.
   WISHPOOL_MATERIALS_INDEX_URL: ""
   # Optional public evidence feed for paper-owned exact targets.
