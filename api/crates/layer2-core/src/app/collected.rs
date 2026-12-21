@@ -12,6 +12,8 @@ pub struct CollectedFileLink {
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicCollectedPaper {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub outreach_archive: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution_archive: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub versions: Vec<PublicCollectedVersion>,
@@ -82,6 +84,21 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
             && d.review.source_sha256 == v.source.sha256;
         Self {
             versions: vec![],
+            outreach_archive: (v.outreach_archive_authorized
+                && matches!(d.outreach_archive_request(), Ok(true))
+                && d.authorize_publication
+                && d.review.pdf_sha256 == v.pdf.sha256
+                && d.review.source_sha256 == v.source.sha256)
+                .then(|| {
+                    serde_json::json!({
+                        "marker": "trureturing-outreach-zenodo-v1",
+                        "version": d.version,
+                        "previous_version": d.previous_version,
+                        "pdf_sha256": v.pdf.sha256,
+                        "source_sha256": v.source.sha256,
+                        "authorized_at": v.published_on
+                    })
+                }),
             resolution_archive: archive_authorized.then(|| {
                 serde_json::json!({
                     "marker": "lean4human-zenodo-v1",
@@ -471,11 +488,32 @@ impl App {
                     "name the current published predecessor",
                 ));
             }
+            // Catalog discovers current editions. Keep the authorized edition
+            // visible until its receipt is attached, including across retries.
+            if (current.outreach_archive_authorized || delivery.outreach_archive_request()?)
+                && current
+                    .archive_citation()
+                    .and_then(|c| c.concept_doi.as_ref())
+                    .is_none()
+            {
+                return Err(CoreError::conflict(
+                    "await the predecessor's verified archive DOI",
+                ));
+            }
+            if delivery.outreach_archive_request()?
+                && current.pdf.sha256 == delivery.review.pdf_sha256
+                && current.source.sha256 == delivery.review.source_sha256
+            {
+                return Err(CoreError::conflict(
+                    "retry the existing edition for unchanged archive files",
+                ));
+            }
         } else if delivery.previous_version.is_some() {
             return Err(CoreError::conflict(
                 "first collected version cannot name a predecessor",
             ));
         }
+        let outreach_archive_authorized = delivery.outreach_archive_request()?;
         let archive = if let Some(doi) = &delivery.paper.archive_doi {
             Some(
                 self.check_collected_archive(
@@ -505,6 +543,7 @@ impl App {
             }
         };
         let version = CollectedVersion {
+            outreach_archive_authorized,
             archive,
             source_index: Some(self.read_collected_index(&source.bytes, &source_ref.sha256, 1)),
             explanation: CollectedExplanation::default(),
@@ -568,6 +607,36 @@ impl App {
         })
     }
 
+    pub(super) async fn check_archive_lineage(
+        &self,
+        saved: &CollectedVersion,
+        citation: &ArchiveCitation,
+    ) -> CoreResult<()> {
+        if !saved.outreach_archive_authorized {
+            return Ok(());
+        }
+        if citation.concept_doi.is_none() {
+            return Err(CoreError::invalid("missing Outreach archive concept DOI"));
+        }
+        if let Some(version) = saved.delivery.previous_version {
+            let previous = self
+                .ports
+                .collected
+                .get(&saved.delivery.work_id, Some(version))
+                .await?;
+            if !previous
+                .as_ref()
+                .and_then(CollectedVersion::archive_citation)
+                .is_some_and(|p| p.concept_doi == citation.concept_doi && p.doi != citation.doi)
+            {
+                return Err(CoreError::conflict(
+                    "archive does not continue the exact predecessor",
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Enrich one already public version without changing its delivery, receipt or queue.
     pub async fn attach_collected_archive(
         &self,
@@ -608,6 +677,8 @@ impl App {
         }
         let archive = self
             .check_collected_archive(&input.doi, &saved.pdf, &saved.source)
+            .await?;
+        self.check_archive_lineage(&saved, &archive.citation)
             .await?;
         self.ports
             .collected

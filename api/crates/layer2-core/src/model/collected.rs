@@ -113,6 +113,25 @@ fn github_repository(url: &str, issues: bool) -> CoreResult<&str> {
 }
 
 impl PreReviewedDelivery {
+    pub(crate) fn outreach_archive_request(&self) -> CoreResult<bool> {
+        if self.producer != "trureturing-outreach" {
+            return Ok(false);
+        }
+        let Some(consent) = self.review.record.get("zenodo_consent") else {
+            return Ok(false);
+        };
+        if self.paper.archive_doi.is_some()
+            || consent
+                .as_str()
+                .is_none_or(|s| s.trim().is_empty() || s.chars().any(char::is_control))
+        {
+            return Err(CoreError::invalid(
+                "supply either an existing DOI or a nonempty private archive authorization",
+            ));
+        }
+        Ok(true)
+    }
+
     pub fn validate(&self) -> CoreResult<()> {
         if self.schema != "mathesis.pre-reviewed-delivery.v1" || !self.authorize_publication {
             return Err(CoreError::invalid(
@@ -248,6 +267,9 @@ impl PreReviewedDelivery {
 /// Immutable versions; the unique work/predecessor pair prevents concurrent forks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CollectedVersion {
+    /// Set only at admission. Historical free-form review records grant no authority.
+    #[serde(default)]
+    pub outreach_archive_authorized: bool,
     pub id: String,
     pub owner: PersonId,
     pub delivery: PreReviewedDelivery,
@@ -584,6 +606,7 @@ mod tests {
     fn collection_search_matches_title_author_and_source() {
         let d = delivery();
         let mut v = CollectedVersion {
+            outreach_archive_authorized: false,
             archive: None,
             source_index: None,
             explanation: CollectedExplanation::default(),

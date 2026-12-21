@@ -147,6 +147,25 @@ to send the original delivery envelope without any new fields.
 
 ## Outreach engine integration
 
+For a new `trureturing-outreach` delivery, delegate permanent public archiving
+to Mathesis by supplying a nonempty private `review.record.zenodo_consent`
+reference for the exact reviewed PDF and ZIP. Omit `paper.archive_doi`. The
+operator must stop its own deposit for this edition before delegating. Finish
+any in-flight producer deposit under its original identity. Existing DOIs
+retain the verified import path below. Omitting both fields requests collection
+alone. Historical records are never opted in retrospectively.
+
+The public list and detail expose `outreach_archive` with marker
+`trureturing-outreach-zenodo-v1`, numeric version and nullable predecessor,
+publication time as `authorized_at` and both reviewed SHA-256 digests.
+Catalog uses its configured Zenodo account and the ordered authors in the
+delivery. Read `GET /api/v1/collected-papers/{work}?version={version}` until
+`archive.doi` and `archive.concept_doi` appear. A collection receipt alone
+does not establish DOI registration. Retry the exact envelope and filenames.
+Wait for the predecessor DOI before advancing. Name that exact version in
+`previous_version` and supply fresh consent for each new edition. A successor
+requires control of the original Zenodo lineage, even for imported records.
+
 The active Outreach coordinator and publication worker now run from
 [`the-omega-institute/trureturing-outreach-engine`](https://github.com/the-omega-institute/trureturing-outreach-engine).
 Its operative private data uses the `data` branch of
@@ -163,7 +182,7 @@ The source-code repository name is not a new producer or a reason to redeliver
 historical papers. Mathesis's API has no dependency on the coordinator's source
 repository and needs no endpoint or trust-policy change for this split.
 
-Zenodo publication and Mathesis collection may finish in either order. Consume
+For legacy producer-owned deposits, publication and collection may finish in either order. Consume
 published exact-version receipts from the private data repository, then use the
 archive enrichment endpoint below for a DOI obtained after collection. Keep
 the original delivery immutable. A successful Coordinator or delivery job alone

@@ -703,6 +703,105 @@ impl crate::ports::ArchiveRegistry for PublishedArchive {
 }
 
 #[tokio::test]
+async fn outreach_archive_consent_is_private_versioned_and_retry_safe() {
+    let mut w = World::new().await;
+    let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(FakeReader));
+    ports.archives = Arc::new(PublishedArchive(std::sync::atomic::AtomicUsize::new(0)));
+    w.app = App::with_internal_accounts(
+        ports,
+        Policy::default(),
+        BTreeSet::new(),
+        20,
+        BTreeSet::from(["publisher".into()]),
+    );
+    let owner = w.person("publisher", &[]).await;
+    let note = || {
+        let (mut d, p, s) = package(1);
+        d.producer = "trureturing-outreach".into();
+        d.review.record["zenodo_consent"] = serde_json::json!("private-archive-grant");
+        (d, p, s)
+    };
+    for bad in [
+        serde_json::json!("  "),
+        serde_json::json!(true),
+        serde_json::Value::Null,
+    ] {
+        let (mut d, p, s) = note();
+        d.review.record["zenodo_consent"] = bad;
+        assert!(w.app.collect_pre_reviewed(&owner, d, p, s).await.is_err());
+    }
+    let (mut d, p, s) = note();
+    d.paper.archive_doi = Some("10.5281/zenodo.123".into());
+    assert!(w.app.collect_pre_reviewed(&owner, d, p, s).await.is_err());
+    let (d, p, s) = note();
+    let original = w.app.collect_pre_reviewed(&owner, d, p, s).await.unwrap();
+    let public =
+        serde_json::to_value(w.app.collected_paper("a-note", None).await.unwrap()).unwrap();
+    assert!(!public.to_string().contains("private-archive-grant"));
+    let marker = &public["outreach_archive"];
+    assert_eq!(marker["marker"], "trureturing-outreach-zenodo-v1");
+    assert_eq!(marker["pdf_sha256"], public["pdf"]["sha256"]);
+    assert_eq!(marker["source_sha256"], public["source"]["sha256"]);
+    assert_eq!(marker["authorized_at"], public["published_on"]);
+    assert_eq!(
+        w.app
+            .collected_papers(Default::default(), None, None)
+            .await
+            .unwrap()
+            .items[0]
+            .outreach_archive
+            .as_ref(),
+        Some(marker)
+    );
+    let mut historical = w.stores.get("a-note", None).await.unwrap().unwrap();
+    historical.outreach_archive_authorized = false;
+    assert!(
+        PublicCollectedPaper::from(&historical)
+            .outreach_archive
+            .is_none()
+    );
+    let next = || {
+        let (mut d, mut p, s) = note();
+        d.previous_version = Some(1);
+        d.version = 3;
+        p.bytes.push(1);
+        d.review.pdf_sha256 = format!("{:x}", Sha256::digest(&p.bytes));
+        (d, p, s)
+    };
+    let (d, p, s) = next();
+    assert!(w.app.collect_pre_reviewed(&owner, d, p, s).await.is_err());
+    let entry = ArchiveIndexEntry {
+        kind: ArchiveIndexKind::Collected,
+        id: "a-note".into(),
+        version: 1,
+        doi: "10.5281/zenodo.123".into(),
+    };
+    assert!(w.app.discover_archive_entry(&entry).await.unwrap());
+    let (d, p, s) = note();
+    let retry = w.app.collect_pre_reviewed(&owner, d, p, s).await.unwrap();
+    assert_eq!(
+        serde_json::to_value(original).unwrap(),
+        serde_json::to_value(retry).unwrap()
+    );
+    let (mut d, p, s) = note();
+    d.previous_version = Some(1);
+    d.version = 2;
+    assert!(w.app.collect_pre_reviewed(&owner, d, p, s).await.is_err());
+    let (d, p, s) = next();
+    w.app.collect_pre_reviewed(&owner, d, p, s).await.unwrap();
+    let v = w.stores.get("a-note", Some(3)).await.unwrap().unwrap();
+    let mut citation = ArchiveCitation {
+        doi: "10.5281/zenodo.124".into(),
+        concept_doi: Some("10.5281/zenodo.900".into()),
+    };
+    assert!(w.app.check_archive_lineage(&v, &citation).await.is_err());
+    citation.concept_doi = Some("10.5281/zenodo.122".into());
+    w.app.check_archive_lineage(&v, &citation).await.unwrap();
+    citation.doi = entry.doi;
+    assert!(w.app.check_archive_lineage(&v, &citation).await.is_err());
+}
+
+#[tokio::test]
 async fn late_archive_is_owned_exact_version_set_once_and_preserves_delivery_receipt_and_queue() {
     let mut w = World::new().await;
     let registry = Arc::new(PublishedArchive(std::sync::atomic::AtomicUsize::new(0)));
