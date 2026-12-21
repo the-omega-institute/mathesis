@@ -24,7 +24,10 @@ permissions:
   pull-requests: write
 
 concurrency:
-  group: paper-proof-receipts-${{ github.event.workflow_run.id || github.event.pull_request.number || inputs.pull_request || inputs.elaboration_run }}
+  # A completion, a merge and a dispatch can write the same draft. The
+  # completion need not identify its PR until the artifact is opened.
+  group: paper-proof-receipts
+  queue: max
   cancel-in-progress: false
 
 jobs:

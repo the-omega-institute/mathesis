@@ -1331,6 +1331,24 @@ fn optional_profile_binds_proof_helpers_and_excludes_library_targets() {
 }
 
 #[test]
+fn receipt_writer_queues_completion_merge_and_manual_recovery_together() {
+    let [_, (path, publish)] = install::workflows(HARNESS);
+    assert_eq!(path, PUBLISH_WORKFLOW);
+    // A PR can be absent from workflow_run.pull_requests. A third dispatch
+    // must not evict a pending save while the completion is still writing.
+    let queue = publish.split_once("\nconcurrency:\n").unwrap().1;
+    let settings: BTreeMap<_, _> = queue
+        .lines()
+        .take_while(|line| line.starts_with("  "))
+        .filter_map(|line| line.trim().split_once(": "))
+        .collect();
+    let group = settings["group"];
+    assert!(!group.is_empty() && !group.contains("${{"), "{group}");
+    assert_eq!(settings.get("queue"), Some(&"max"));
+    assert_ne!(settings.get("cancel-in-progress"), Some(&"true"));
+}
+
+#[test]
 fn prepare_and_reinstall_preserve_authored_bytes() {
     let (root, _) = fixture();
     let repo = root.path();

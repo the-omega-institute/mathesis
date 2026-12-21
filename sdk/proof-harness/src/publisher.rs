@@ -71,9 +71,25 @@ impl Github for Gh {
         {
             return Err(UPLOAD_BAD_GATEWAY.into());
         }
-        Err("GitHub operation failed or has an uncertain outcome; retain original identity and retry recovery".into())
+        Err(github_failure(&diagnostic))
     }
 }
+
+fn github_failure(diagnostic: &str) -> String {
+    // gh may include private response bodies or local paths. Only expose
+    // the status suffix, never the surrounding diagnostic.
+    let status = diagnostic
+        .trim_end()
+        .strip_suffix(')')
+        .and_then(|line| line.rsplit_once("(HTTP "))
+        .map(|(_, code)| code)
+        .filter(|code| code.len() == 3 && code.bytes().all(|b| b.is_ascii_digit()))
+        .unwrap_or("unknown");
+    format!(
+        "GitHub operation failed or has an uncertain outcome (HTTP {status}); retain original identity and retry recovery"
+    )
+}
+
 fn call(g: &mut impl Github, args: &[&str]) -> Result<Vec<u8>> {
     g.call(&args.iter().map(|s| s.to_string()).collect::<Vec<_>>())?
         .ok_or_else(|| "GitHub object not found".into())
@@ -757,17 +773,19 @@ fn upload_paper_assets(
         {
             continue;
         }
+        let upload_error = |error: String| format!("upload {name}: {error}");
         match call(g, &upload) {
             Ok(_) => {}
             Err(error) if error == UPLOAD_BAD_GATEWAY => {
                 if !repair_interrupted_upload(g, repo, release, id, name)? {
-                    call(g, &upload)?;
+                    call(g, &upload).map_err(upload_error)?;
                 }
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(upload_error(error)),
         }
     }
     api(g, &format!("repos/{repo}/releases/{id}"))
+        .map_err(|error| format!("read back release: {error}"))
 }
 
 fn empty_starter(asset: &Value) -> bool {
@@ -782,7 +800,8 @@ fn repair_interrupted_upload(
     id: u64,
     name: &str,
 ) -> Result<bool> {
-    let current = api(g, &format!("repos/{repo}/releases/{id}"))?;
+    let current = api(g, &format!("repos/{repo}/releases/{id}"))
+        .map_err(|error| format!("read back interrupted upload {name}: {error}"))?;
     require(
         current["id"] == id
             && current["draft"] == true
@@ -821,7 +840,8 @@ fn repair_interrupted_upload(
             "DELETE",
             &format!("repos/{repo}/releases/assets/{asset_id}"),
         ],
-    )?;
+    )
+    .map_err(|error| format!("delete empty starter {name}: {error}"))?;
     Ok(false)
 }
 
@@ -1023,19 +1043,34 @@ pub fn run_paper(g: &mut impl Github, event: &Value, repo: &str, revision: &str)
     )
 }
 
-fn generated_template_root(
+fn unbound_workspace(
     g: &mut impl Github,
     repo: &str,
     run: &Value,
     head: &str,
-    template: &str,
+    registry: &crate::paper::Registry,
 ) -> Result<bool> {
     let provider = api(g, &format!("repos/{repo}"))?;
     let source = &provider["template_repository"];
     if provider["full_name"] != repo
         || provider["id"].as_u64().is_none_or(|id| id == 0)
         || provider["id"] != run["repository"]["id"]
-        || source["full_name"] != template
+    {
+        return Ok(false);
+    }
+    // As in publication.jq, the two official templates distribute the same
+    // empty registry. The staging template itself is not a generated root.
+    if repo == "the-omega-institute/lean4human-prover-template-staging" {
+        return Ok(provider["id"] == 1494331159_u64
+            && provider["is_template"] == true
+            && provider["fork"] == false
+            && provider["default_branch"] == "main"
+            && registry.branch == "main"
+            && registry.repository == "the-omega-institute/lean4human-prover-template"
+            && !registry.auto_merge
+            && registry.primary.is_none());
+    }
+    if source["full_name"] != registry.repository
         || source["is_template"] != true
         || source["id"].as_u64().is_none_or(|id| id == 0)
         || source["id"] == provider["id"]
@@ -1096,10 +1131,10 @@ fn elaboration_asset(
     )?;
     let registry: crate::paper::Registry =
         serde_json::from_slice(&read_git(g, crate::paper::REGISTRY)?).map_err(|e| e.to_string())?;
-    let unbound_root = registry.repository != repo
+    let unbound = registry.repository != repo
         && registry.targets.is_empty()
-        && generated_template_root(g, repo, run, head, &registry.repository)?;
-    if registry.repository != repo && !unbound_root {
+        && unbound_workspace(g, repo, run, head, &registry)?;
+    if registry.repository != repo && !unbound {
         let location = authenticate_paper_location(g, repo, head)?;
         require(
             location.continuity.origin_repository == registry.repository,
@@ -1193,7 +1228,7 @@ fn elaboration_asset(
     require(bytes.len() <= CAP, "elaboration record exceeds bound")?;
     let elaboration: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     crate::paper::validate_elaboration(&registry, &elaboration)?;
-    if unbound_root {
+    if unbound {
         return Ok(None);
     }
     Ok(Some((
@@ -2172,6 +2207,21 @@ fn read_original_paper(
 #[cfg(test)]
 mod review_publication_tests {
     use super::*;
+
+    #[test]
+    fn receipt_writer_only_exposes_a_bounded_http_status() {
+        for (message, status) in [
+            ("gh: private input (HTTP 422)\n", "HTTP 422"),
+            ("gh: private input (HTTP 503)", "HTTP 503"),
+            ("gh: private input (HTTP 4220)", "HTTP unknown"),
+            ("gh: private input (HTTP 422) more", "HTTP unknown"),
+            ("gh: private input", "HTTP unknown"),
+        ] {
+            let public = github_failure(message);
+            assert!(public.contains(status), "{public}");
+            assert!(!public.contains("private"));
+        }
+    }
 
     #[derive(Clone)]
     struct Provider {
