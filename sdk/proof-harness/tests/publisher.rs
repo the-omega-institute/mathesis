@@ -809,20 +809,67 @@ fn paper_upload_resumes_a_starter_left_by_an_earlier_execution() {
 }
 
 #[test]
-fn ordinary_paper_manual_and_closed_events_archive_the_same_evidence() {
+fn receipt_writer_reuses_the_same_evidence_for_completion_manual_and_closed_events() {
     let repo = "fixture/paper";
     let repository = json!({"full_name":repo,"default_branch":"main"});
     let mut mock = paper_fixture(false);
+    let completed = json!({"repository":repository,"workflow_run":{"id":8}});
+    publisher::run_paper(&mut mock, &completed, repo, &"c".repeat(40)).unwrap();
+    assert_eq!(mock.assets.len(), 4);
+    let first = mock.calls.len();
+    let original = mock.saved.as_ref().unwrap()["body"].clone();
     let manual = json!({"repository":repository,"inputs":{"pull_request":"7"}});
     publisher::run_paper(&mut mock, &manual, repo, &"c".repeat(40)).unwrap();
-    let original = mock.saved.as_ref().unwrap()["body"].clone();
     mock.pr["merged"] = true.into();
     mock.pr["state"] = "closed".into();
     let closed = json!({"repository":repository,"number":7,"pull_request":mock.pr});
     publisher::run_paper(&mut mock, &closed, repo, &"c".repeat(40)).unwrap();
+    assert!(
+        mock.calls[first..]
+            .iter()
+            .all(|args| !args.iter().any(|arg| arg == "--method"))
+    );
     assert_eq!(mock.creates(), 1);
     assert_eq!(mock.merges(), 0);
     assert_eq!(mock.saved.as_ref().unwrap()["body"], original);
+}
+
+#[test]
+fn receipt_writer_reports_failed_upload_without_repeating_it() {
+    let mut mock = paper_fixture(false);
+    mock.interrupt_upload = true;
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    let error =
+        publisher::run_paper(&mut mock, &event, "fixture/paper", &"c".repeat(40)).unwrap_err();
+    assert_eq!(mock.assets.len(), 2);
+    assert_eq!(mock.saved.as_ref().unwrap()["draft"], true);
+    assert!(
+        error.contains("ID 11") && error.contains("upload plan.json"),
+        "{error}"
+    );
+}
+
+#[test]
+fn receipt_writer_does_not_publish_after_uncertain_readback() {
+    struct LostRead(Mock);
+    impl Github for LostRead {
+        fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
+            if args == ["api", "repos/fixture/paper/releases/11"] {
+                return Err("connection lost".into());
+            }
+            self.0.call(args)
+        }
+    }
+    let mut provider = LostRead(paper_fixture(false));
+    let event = json!({"repository":{"full_name":"fixture/paper","default_branch":"main"},"workflow_run":{"id":8}});
+    let error =
+        publisher::run_paper(&mut provider, &event, "fixture/paper", &"c".repeat(40)).unwrap_err();
+    assert_eq!(provider.0.assets.len(), 4);
+    assert_eq!(provider.0.saved.as_ref().unwrap()["draft"], true);
+    assert!(
+        error.contains("ID 11") && error.contains("read back release"),
+        "{error}"
+    );
 }
 
 #[test]
