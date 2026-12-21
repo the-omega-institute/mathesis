@@ -1321,6 +1321,7 @@ impl App {
                         "archive returned a different DOI identity",
                     ));
                 }
+                self.check_archive_lineage(&saved, &archive).await?;
                 let value = CollectedArchive {
                     citation: archive,
                     pdf_sha256: saved.pdf.sha256.clone(),
