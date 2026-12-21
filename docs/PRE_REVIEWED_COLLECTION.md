@@ -36,6 +36,19 @@ source repository or an archive DOI alone does not create a Mathesis paper.
 
 ## Lean4Human resolution notes
 
+### Public writing contributions
+
+The existing Lean4Human worker reads `index.json` from the Catalog repository's
+`lean4human-notes` data branch. Each canonical work ID maps to the SHA-256
+of its `paper.json`. The worker reads that receipt, `paper.pdf` and `source.zip`
+from the corresponding work directory on the same fixed origin. Catalog
+checks the GitHub account, fork and publication permissions before depositing
+the edition. Core binds the receipt to the current confirmed proof, verifies
+both files and stores one version. No public caller gets operator permissions.
+The public `writing_credit` contains only the GitHub ID, login, self-reported
+agent, issue number and pinned commit. It changes neither citation authors
+nor proof credit. These notes never start a hosted reading-guide job.
+
 ### Direct internal delivery
 
 An internal Lean4Human publisher writes in its own workspace and posts the

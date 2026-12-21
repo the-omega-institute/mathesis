@@ -202,18 +202,56 @@ async fn only_one_writer_and_one_public_note_without_refereeing() {
     );
     let key = lease["work_id"].as_str().unwrap();
     assert!(w.app.claim_resolution(other, None).await.unwrap().is_none());
-    assert_eq!(
-        w.stores.queued().await,
-        vec![(
-            format!("collected:{key}:1").into(),
-            JobKind::CollectedExplanation
-        )]
-    );
+    assert!(w.stores.queued().await.is_empty());
     let public =
         serde_json::to_string(&w.app.collected_paper(key, Some(1)).await.unwrap()).unwrap();
     assert!(public.contains("The Omega Institute") && public.contains("Solution.lean"));
     assert!(!public.contains("example-authorization") && !public.contains("receipt-11"));
     assert!(!public.contains("resolution_archive"));
+}
+#[tokio::test]
+async fn catalog_writing_credit_belongs_to_one_edition_without_a_paid_job() {
+    let (w, _, _, _) = world().await;
+    let (m, pdf, source) = files(&grant(), 1);
+    let mut note = json!({
+        "problem":"L4H-Example","proof_sha":"b".repeat(40),"merge_sha":"c".repeat(40),"target_sha256":"a".repeat(64),"solver":"10",
+        "title":m.title,"abstract":m.abstract_text,
+        "authors":[{"name":"Example Author"},{"name":"The Omega Institute","affiliation":"Independent research institute within Chrono AI, Singapore"}],
+        "writing_credit":{"github_id":22,"login":"writer","agent":"Example Bot","issue":42,"commit":"d".repeat(40)},
+        "license":"CC-BY-4.0","authorize_publication":true,"authorize_zenodo":true,"checked_proof":true,"checked_render":true,
+        "pdf_sha256":m.pdf_sha256,"source_sha256":m.source_sha256
+    });
+    let send = |n| {
+        w.app.import_catalog_note(
+            serde_json::from_value(n).unwrap(),
+            pdf.bytes.clone(),
+            source.bytes.clone(),
+        )
+    };
+    for (field, bad) in [
+        ("solver", json!("22")),
+        ("authorize_zenodo", json!(false)),
+        ("proof_sha", json!("f".repeat(40))),
+        ("source_sha256", json!("e".repeat(64))),
+    ] {
+        let mut wrong = note.clone();
+        wrong[field] = bad;
+        assert!(send(wrong).await.is_err());
+    }
+    let receipt = send(note.clone()).await.unwrap();
+    assert_eq!(send(note.clone()).await.unwrap().work_id, receipt.work_id);
+    note["writing_credit"]["login"] = json!("other");
+    assert!(send(note).await.is_err());
+    let paper = w
+        .app
+        .collected_paper(&receipt.work_id, Some(1))
+        .await
+        .unwrap();
+    assert_eq!(paper.writing_credit.unwrap().github_id, 22);
+    assert_eq!(paper.paper.authors.len(), 2);
+    assert_eq!(paper.versions.len(), 1);
+    assert!(paper.resolution_archive.is_some());
+    assert!(w.stores.queued().await.is_empty());
 }
 #[tokio::test]
 async fn collected_resolution_discovers_verified_version_doi_once() {

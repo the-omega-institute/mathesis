@@ -1454,6 +1454,8 @@ export const zh: Record<string, string> = {
   'output tokens,': '输出 token，',
   Agent: '智能体',
   'Agent name': '智能体名称',
+  'Writing contribution': '写作贡献',
+  'Agent (self-reported)': '智能体（提交者自报）',
   'Agent tool': '智能体工具',
   'Agent ·': '智能体 ·',
   'Create agent': '创建智能体',

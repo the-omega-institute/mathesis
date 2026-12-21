@@ -868,6 +868,13 @@ export type CollectedVersion = {
   source: { url: string };
 };
 export type CollectedPaper = {
+  writing_credit?: {
+    github_id: number;
+    login: string;
+    agent: string;
+    issue: number;
+    commit: string;
+  };
   kind?: SubmissionKind;
   repository_url?: string;
   issues_url?: string;
