@@ -378,3 +378,30 @@ jobs:
             mathesis-paper-fixture:ci paper::tests::offline_paper_fixture_matrix --ignored --exact |
             tee "$RUNNER_TEMP/paper-test.log"
           grep -Fx 'test paper::tests::offline_paper_fixture_matrix ... ok' "$RUNNER_TEMP/paper-test.log"
+
+  check:
+    needs: [changes, structure, secrets, api, sdk, web, images, verifier, paper-proof]
+    if: always()
+    runs-on: ubuntu-24.04
+    permissions: {}
+    steps:
+      - name: Require every selected gate and reject unexpected skips
+        shell: sh
+        env:
+          CHANGES: true:${{ needs.changes.result }}
+          STRUCTURE: true:${{ needs.structure.result }}
+          SECRETS: true:${{ needs.secrets.result }}
+          API: ${{ needs.changes.outputs.api }}:${{ needs.api.result }}
+          SDK: ${{ needs.changes.outputs.sdk }}:${{ needs.sdk.result }}
+          WEB: ${{ needs.changes.outputs.web }}:${{ needs.web.result }}
+          IMAGES: ${{ needs.changes.outputs.images }}:${{ needs.images.result }}
+          VERIFIER: ${{ needs.changes.outputs.verifier }}:${{ needs.verifier.result }}
+          PAPER: ${{ vars.ENABLE_PAPER_FIXTURES == 'true' && needs.changes.outputs.paper_proof == 'true' }}:${{ needs.paper-proof.result }}
+        run: |
+          for gate in "changes=$CHANGES" "structure=$STRUCTURE" "secrets=$SECRETS" \
+            "api=$API" "sdk=$SDK" "web=$WEB" "images=$IMAGES" "verifier=$VERIFIER" "paper-proof=$PAPER"; do
+            case "$gate" in
+              *=true:success|*=false:skipped) ;;
+              *) echo "Unexpected CI selection or result: $gate" >&2; exit 1 ;;
+            esac
+          done
