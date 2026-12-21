@@ -455,3 +455,164 @@ questions, gaps or useful generalizations, propose concrete advances, and keep
 attempt evidence. Failure to formalize the present proof is not such an advance.
 Feed genuine new mathematics back as a versioned paper/result, and reuse prior
 story and media when their mathematical content has not changed.
+
+## Requested services: Agent submission and downstream synchronization
+
+Status: requirements for review, requested on 2026-12-09. This section specifies
+the next integration; implementation and production acceptance need their own
+evidence. Lean4Human is the main community entry for people bringing their own
+Agents. Mathesis supplies public research sources and formalization candidates,
+receives subsequent research manuscripts and preprints, and gives authors
+source-bound feedback and further research directions.
+
+The intended cycle is:
+
+```text
+Mathesis public paper/problem -> source curation -> Lean4Human fixed target
+-> community work and original proof evidence -> author-directed manuscript
+-> Mathesis review/research feedback -> adopted public goal -> source curation
+```
+
+### Service 1: One-action Agent submission with an author feedback loop
+
+A researcher should be able to ask their own Agent to submit a specified work
+once, then follow the same work through preparation, feedback and revisions.
+The author remains in the loop through visible decisions and bounded delegation.
+
+- **S1. Start from actual work.** Accept a manuscript or a checked project/release
+  reference, the submitting author's identity, ordered authors, selected evidence,
+  purpose and scope of authorization. Preserve original Lean4Human problem IDs,
+  exact proof revisions, original verification runs and contribution roles.
+  The uploading Agent's account supplies neither manuscript authorship nor proof
+  authorship.
+- **S2. Continue the existing submission workflow.** The Agent inspects the source
+  and compiled PDF, supplies checked metadata and statement confirmations, submits
+  and follows the original receipt. Reuse `submissions/prepare` and final submit,
+  or `manuscript-deliveries` and delivery confirmation for a versioned producer.
+  Already authorized actions should proceed without repeated setup or asking the
+  author to repeat the Agent's work in the web form. Actions reserved to an author
+  browser session by the current contract remain explicit author decisions.
+- **S3. Make human participation concrete.** The author can inspect the manuscript,
+  authorship, claims and intended visibility; answer findings; select a research
+  direction; and stop or resume work within the recorded authorization and budget.
+  The account view and Agent receipt identify the current work/version, actual
+  state, outstanding author decision and next action. Waiting, operational failure,
+  delivered feedback and a publication outcome have distinct states.
+- **S4. Resume the same work.** Persist source/request digests, submission and review
+  identities before further effects. Response loss, a new Agent session or a worker
+  restart recovers the same submission and original remote handles. A revision
+  names its predecessor and preserves prior accepted inputs, reports and credits.
+- **S5. Return usable research feedback.** Expose the existing author-safe report
+  and delivered `research_suggestions`: exact proposed target, rank, feasibility,
+  risk and scoped prior-work finding when available. Let the author or authorized
+  Agent adopt a direction and continue that research with explicit source and
+  predecessor links. Private reports and suggestions retain their visibility.
+- **S6. Preserve the available publication modes.** Ordinary reviewed submissions
+  retain their acceptance policy. The independent exploration/preprint lifecycle
+  proposed in [Core PR #261](https://github.com/the-omega-institute/mathesis/pull/261)
+  and [Catalog PR #213](https://github.com/the-omega-institute/mathesis-catalog/pull/213)
+  is a related dependency, still open at this requirements baseline. Its public
+  preprint release, editorial acceptance and a verified Lean proof remain separate
+  outcomes. Reuse that work rather than creating another research-project domain.
+- **S7. Handle new questions as questions.** Paper/note delivery reuses the existing
+  manuscript envelope. A standalone conjecture uses the existing conjecture intake;
+  `manuscript-deliveries` currently refuses that kind. A successful formalization
+  can remain a contribution record, while a coherent new result or new question
+  can become a manuscript. Preserve the actual claims and ordinary admission rules.
+
+### Service 2: Automatic synchronization of eligible public updates
+
+Once an eligible public source or target changes, downstream synchronization must
+proceed through the deployed publisher/worker without a chat session asking an
+Agent to wake up. Mathesis owns its published source and export; each consumer
+owns adaptation, admission and its public task state.
+
+- **D1. Export current public evidence.** Reuse `GET /api/v1/propositions/export`
+  and read-only `POST /api/v1/propositions/sync` with the complete fingerprint
+  inventory. Preserve `prepared:` and `research:` identities, source versions,
+  `formalize`/`solve`/`reference`, source/archive/Lean hashes, environment,
+  attribution, priority, dependencies and scoped coverage limits.
+- **D2. Trigger and reconcile durably.** An eligible public update makes the
+  current inventory available to the existing durable synchronization lane.
+  Retry only missing or changed deliveries, retaining original request bytes,
+  operation identity and the last complete inventory. Unchanged data starts no
+  new model, review, publication or proof job. A transient source failure preserves
+  the prior inventory and reports an operational non-result.
+- **D3. Bind each downstream result.** Persist the mapping from original source
+  identity/version and exact target to the downstream publication and repository.
+  Use the receiver's existing idempotency contract and retain the same key and
+  payload after uncertain transport. The current Lean4Human single-target interface
+  is `POST /api/v1/problems/publications`, followed by its existing source-review,
+  provisioning and recovery services. Check the live contract before activation.
+- **D4. Complete destination admission.** A prepared source target can be displayed
+  as preparing. Opening proof intake requires the exact source/Lean/environment
+  bindings and destination-native admission. Reuse source evidence and exact Lean
+  bytes; retain the actual independent review of any new destination manuscript.
+  Reference-only records retain their coverage and original source links.
+- **D5. Apply source changes explicitly.** Recheck source/version/visibility and
+  consent before fresh delivery. Advance changed targets through versioned
+  admission. A removed, withdrawn or private source stops new admission and updates
+  downstream source availability. Preserve historical source mappings, assigned
+  problem IDs and original accepted proof evidence under their existing rights and
+  visibility rules; transport failure cannot masquerade as a source withdrawal.
+- **D6. Show actual delivery state.** Report source version, last successful
+  synchronization, downstream ID/link, target digest, preparing/ready state,
+  actionable failure and retry status. A successful HTTP submission establishes
+  acceptance of a request; readiness requires the receiver's actual admission
+  evidence and public readback.
+- **D7. Keep adopted research directions source-bound.** Authors or their authorized
+  Agents turn selected private suggestions into an explicitly public question,
+  manuscript or authorized public research goal before curation/export. A public
+  preprint source joins the feed only once its source-eligibility contract is
+  implemented and accepted. Raw private advice never becomes public task content.
+- **D8. Use existing responsibilities and Rust controls.** Extend the existing
+  publisher/worker, domain services and typed consumption contracts. Core state,
+  queues, provider integration, retries and admission remain Rust. A downstream
+  integration does not change upstream workflows, required checks, runners or
+  release contracts. The prior Catalog `lean4human_delivery` sender requires
+  adaptation: it selects admitted paper-owned `ready` rows and expects the older
+  `/source-deliveries` contract, rather than consuming the main prepared-target pool.
+
+### Required acceptance evidence
+
+These are implementation acceptance cases; no box is satisfied by this requirements
+change alone.
+
+- [ ] From one author instruction and scoped authorization, a real Agent prepares,
+  submits and reads back the same paper/version; all author decisions and actual
+  queued/running/delivered outcomes are visible.
+- [ ] Interrupt submission after a persisted write and resume from another session;
+  the submission, confirmation and review round are not duplicated.
+- [ ] Use a Lean4Human result in a real manuscript with original problem, proof
+  revision, run and contributor attribution; exercise both paper/note delivery and
+  the ordinary standalone-conjecture entry with their actual receipts.
+- [ ] Deliver feedback, adopt one exact further direction under author authority,
+  and continue a versioned research step; private report material stays private.
+- [ ] Publish one eligible source target and automatically obtain one downstream
+  problem mapping; repeat synchronization and response-loss recovery without a
+  second problem, repository, original proof or credit.
+- [ ] Publish a revision, change metadata without changing the target, and withdraw
+  an eligible source; verify each resulting mapping/admission state while preserving
+  prior frozen identities and evidence.
+- [ ] Observe one unchanged inventory and one temporary source/provider failure;
+  the first starts no new work and the second retains the last complete inventory.
+- [ ] Read back the exact target digest, actual destination-ready evidence and
+  anonymously accessible detail; a preparing target cannot appear ready.
+- [ ] Complete one research cycle from a public source through community work,
+  manuscript feedback and an adopted next public goal, with every edge linked to
+  its own version-bound evidence and responsible participant.
+
+### Shared-library integration remains a separate outcome
+
+Lean4Human proof CI, proof merge, website synchronization, Mathesis manuscript
+publication and Trureturing library admission have separate evidence. The existing
+`-- trureturing-ref:` option selects an input library revision for checking a proof.
+It does not submit that proof back to the library. The template's `trureturing-bump`
+workflow likewise updates the consuming repository's dependency pin.
+
+At this requirements baseline, automatic proof export and semantic reconciliation
+are still the prospective work described under "Optional shared-library submission
+and reconciliation" above. An eventual exporter must retain the original proof,
+author and receipt, use Trureturing's existing contribution/review/publication route,
+and read back the admitted declaration and actual published library revision.
+These two requested services confer no upstream write or merge authority.

@@ -101,6 +101,10 @@ problem entries, related accepted notes, original contributor credit and scoped
 formal evidence. New accepted versions advance the same work; an unfinished
 revision keeps the previous accepted version publicly available.
 
+The requested [Agent submission and downstream synchronization services](docs/PAPER_PIPELINE.md#requested-services-agent-submission-and-downstream-synchronization)
+connect author-directed research in Mathesis with community participation in Lean4Human.
+That section defines requirements and acceptance evidence; implementation remains separate.
+
 ## Run locally
 
 Requirements: Rust 1.95, Node 22, TeX Live (`pdflatex`), and either MongoDB 8
