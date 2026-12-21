@@ -1043,19 +1043,34 @@ pub fn run_paper(g: &mut impl Github, event: &Value, repo: &str, revision: &str)
     )
 }
 
-fn generated_template_root(
+fn unbound_workspace(
     g: &mut impl Github,
     repo: &str,
     run: &Value,
     head: &str,
-    template: &str,
+    registry: &crate::paper::Registry,
 ) -> Result<bool> {
     let provider = api(g, &format!("repos/{repo}"))?;
     let source = &provider["template_repository"];
     if provider["full_name"] != repo
         || provider["id"].as_u64().is_none_or(|id| id == 0)
         || provider["id"] != run["repository"]["id"]
-        || source["full_name"] != template
+    {
+        return Ok(false);
+    }
+    // As in publication.jq, the two official templates distribute the same
+    // empty registry. The staging template itself is not a generated root.
+    if repo == "the-omega-institute/lean4human-prover-template-staging" {
+        return Ok(provider["id"] == 1494331159_u64
+            && provider["is_template"] == true
+            && provider["fork"] == false
+            && provider["default_branch"] == "main"
+            && registry.branch == "main"
+            && registry.repository == "the-omega-institute/lean4human-prover-template"
+            && !registry.auto_merge
+            && registry.primary.is_none());
+    }
+    if source["full_name"] != registry.repository
         || source["is_template"] != true
         || source["id"].as_u64().is_none_or(|id| id == 0)
         || source["id"] == provider["id"]
@@ -1116,10 +1131,10 @@ fn elaboration_asset(
     )?;
     let registry: crate::paper::Registry =
         serde_json::from_slice(&read_git(g, crate::paper::REGISTRY)?).map_err(|e| e.to_string())?;
-    let unbound_root = registry.repository != repo
+    let unbound = registry.repository != repo
         && registry.targets.is_empty()
-        && generated_template_root(g, repo, run, head, &registry.repository)?;
-    if registry.repository != repo && !unbound_root {
+        && unbound_workspace(g, repo, run, head, &registry)?;
+    if registry.repository != repo && !unbound {
         let location = authenticate_paper_location(g, repo, head)?;
         require(
             location.continuity.origin_repository == registry.repository,
@@ -1213,7 +1228,7 @@ fn elaboration_asset(
     require(bytes.len() <= CAP, "elaboration record exceeds bound")?;
     let elaboration: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
     crate::paper::validate_elaboration(&registry, &elaboration)?;
-    if unbound_root {
+    if unbound {
         return Ok(None);
     }
     Ok(Some((

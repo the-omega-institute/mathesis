@@ -350,7 +350,14 @@ impl Github for Mock {
         }
         let result = if path == &format!("repos/{REPO}") {
             json!({"id":1475848738,"full_name":REPO,"default_branch":"main"})
-        } else if path == "repos/fixture/paper" {
+        } else if path
+            == &format!(
+                "repos/{}",
+                self.provider["full_name"]
+                    .as_str()
+                    .unwrap_or("fixture/paper")
+            )
+        {
             self.provider.clone()
         } else if path
             == &format!(
@@ -958,6 +965,72 @@ fn paper_elaboration_fixture(repository: &str, empty: bool) -> Mock {
     mock.registry = Some(registry);
     mock.repack(false);
     mock
+}
+
+#[test]
+fn staging_template_checks_empty_elaboration_without_claiming_a_transfer() {
+    let repo = "the-omega-institute/lean4human-prover-template-staging";
+    let origin = "the-omega-institute/lean4human-prover-template";
+    let event = json!({"repository":{"full_name":repo,"default_branch":"main"},"workflow_run":{"id":8,"run_attempt":1}});
+    let fixture = || {
+        let mut mock = paper_elaboration_fixture(origin, true);
+        mock.provider = json!({"id":1494331159,"full_name":repo,"is_template":true,"fork":false,"default_branch":"main"});
+        mock.run["repository"] = mock.provider.clone();
+        mock.run["html_url"] = format!("https://github.com/{repo}/actions/runs/8").into();
+        mock.registry.as_mut().unwrap()["auto_merge"] = false.into();
+        mock
+    };
+    let run = |m: &mut Mock| publisher::run_paper(m, &event, repo, &"c".repeat(40));
+    let mut staging = fixture();
+    run(&mut staging).unwrap();
+    assert_eq!(
+        staging
+            .calls
+            .iter()
+            .filter(|args| args[1].ends_with("/zip"))
+            .count(),
+        1
+    );
+    assert!(
+        staging
+            .calls
+            .iter()
+            .all(|args| args[0] == "api" && args[1].starts_with("repos/"))
+    );
+    for change in [
+        "provider",
+        "run",
+        "template",
+        "fork",
+        "workspace",
+        "targets",
+        "auto_merge",
+    ] {
+        let mut mock = fixture();
+        let registry = mock.registry.as_mut().unwrap();
+        match change {
+            "provider" => mock.provider["id"] = json!(1),
+            "run" => mock.run["repository"]["id"] = json!(1),
+            "template" => mock.provider["is_template"] = false.into(),
+            "fork" => mock.provider["fork"] = true.into(),
+            "workspace" => registry["repository"] = "fixture/template".into(),
+            "targets" => {
+                registry["targets"] =
+                    paper_elaboration_fixture(origin, false).registry.unwrap()["targets"].clone()
+            }
+            "auto_merge" => registry["auto_merge"] = true.into(),
+            _ => unreachable!(),
+        }
+        assert_eq!(
+            run(&mut mock).unwrap_err(),
+            "missing original continuity Git blob",
+            "{change}"
+        );
+    }
+    let mut damaged = fixture();
+    damaged.artifact["digest"] = "sha256:wrong".into();
+    assert!(run(&mut damaged).unwrap_err().contains("checksum mismatch"));
+    assert_eq!(damaged.creates(), 0);
 }
 
 #[test]
