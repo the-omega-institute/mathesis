@@ -107,6 +107,17 @@ export function PublishedNotePage({
             <InlineLatex source={note.title} />
           </h1>
           <AuthorLine authors={note.authors} />
+          {note.writing_credit ? (
+            <p className="entry-meta">
+              {t('Writing contribution')}{' '}
+              <ExternalLink
+                href={`https://github.com/the-omega-institute/mathesis-catalog/issues/${note.writing_credit.issue}`}
+              >
+                @{note.writing_credit.login}
+              </ExternalLink>{' '}
+              · {t('Agent (self-reported)')} {note.writing_credit.agent}
+            </p>
+          ) : null}
           {note.kind === 'methodology' ? (
             <p className="entry-meta">
               <Badge tone="neutral">{t('Methodology')}</Badge>

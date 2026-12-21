@@ -12,6 +12,8 @@ pub struct CollectedFileLink {
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicCollectedPaper {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub writing_credit: Option<super::resolution::WritingCredit>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub outreach_archive: Option<serde_json::Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub resolution_archive: Option<serde_json::Value>,
@@ -99,6 +101,10 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
                         "authorized_at": v.published_on
                     })
                 }),
+            writing_credit: (d.producer == "lean4human-paper"
+                && v.owner.as_str() == super::resolution::CATALOG)
+                .then(|| serde_json::from_value(d.review.record["writing_credit"].clone()).ok())
+                .flatten(),
             resolution_archive: archive_authorized.then(|| {
                 serde_json::json!({
                     "marker": "lean4human-zenodo-v1",
@@ -427,6 +433,17 @@ impl App {
         if !self.is_internal_account(owner) {
             return Err(CoreError::forbidden("trusted collection operator required"));
         }
+        self.store_edition(owner, delivery, pdf, source).await
+    }
+
+    // Called only after internal operator or fixed Catalog source admission.
+    pub(super) async fn store_edition(
+        &self,
+        owner: &crate::ids::PersonId,
+        delivery: PreReviewedDelivery,
+        pdf: Upload,
+        source: Upload,
+    ) -> CoreResult<CollectionReceipt> {
         delivery.validate()?;
         for (upload, expected, extension, magic) in [
             (
@@ -688,6 +705,9 @@ impl App {
     }
 
     async fn enqueue_collected_explanation(&self, v: &CollectedVersion) -> CoreResult<()> {
+        if v.delivery.producer == "lean4human-paper" {
+            return Ok(());
+        }
         if v.explanation.text.is_none() {
             self.ports
                 .queue

@@ -13,6 +13,7 @@ import { authorNameMatches, canonicalAuthorName } from './authorName';
 import { publicationSubjects } from './projectNoteSubjects';
 
 export type ProjectNote = {
+  writing_credit?: CollectedPaper['writing_credit'];
   kind?: SubmissionKind;
   repository_url?: string;
   issues_url?: string;
@@ -45,6 +46,7 @@ export type ProjectNote = {
 export function collectedPaperNote(paper: CollectedPaper): ProjectNote {
   return {
     kind: paper.kind,
+    writing_credit: paper.writing_credit,
     repository_url: paper.repository_url,
     issues_url: paper.issues_url,
     version_label: paper.version_label,

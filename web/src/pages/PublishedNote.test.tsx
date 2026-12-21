@@ -33,6 +33,29 @@ function liveVersion(note = projectNotes[0]!): CollectedPaper {
   };
 }
 
+it('keeps writing credits linked to their Catalog receipt and outside citation authors', async () => {
+  const live = liveVersion();
+  live.writing_credit = {
+    github_id: 14,
+    login: 'writer',
+    agent: 'Writing Agent',
+    issue: 42,
+    commit: 'd'.repeat(40),
+  };
+  renderWithApp(
+    <PaperPage record={live.id} />,
+    fakeApi({ getCollectedPaper: vi.fn(async () => live) }),
+  );
+  expect(await screen.findByRole('link', { name: '@writer' })).toHaveAttribute(
+    'href',
+    'https://github.com/the-omega-institute/mathesis-catalog/issues/42',
+  );
+  expect(screen.getByText(/Agent \(self-reported\) Writing Agent/)).toBeInTheDocument();
+  expect(
+    document.querySelector('meta[name="citation_author"][content="Writing Agent"]'),
+  ).toBeNull();
+});
+
 it('shows the live successor of a migrated manuscript once in the archive and on its paper page', async () => {
   const old = projectNotes[0]!;
   const live = liveVersion(old);

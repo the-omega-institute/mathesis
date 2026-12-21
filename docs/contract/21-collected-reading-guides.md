@@ -2,7 +2,11 @@
 
 Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding.
 
-Pre-reviewed collection intake retains the reviewed scientific delivery and its
+Lean4Human resolution notes use only the participant's supplied reading guide.
+They never enqueue a venue-funded explanation, including on retries and backfill.
+Writing credits are separate from the author byline and proof leaderboard.
+
+Other pre-reviewed collection intake retains the reviewed scientific delivery and its
 receipt unchanged. It queues an independent venue-funded CMA reading guide without
 starting a Mathesis referee, audit, admission or Lean attempt. The owning trusted
 collection operator or an administrator may instead supply the guide through
