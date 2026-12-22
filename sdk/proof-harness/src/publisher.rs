@@ -12,7 +12,7 @@ use std::{
     process::{Command, Stdio},
 };
 mod recovery;
-pub use recovery::run_paper_recovery;
+pub use recovery::{inspect_paper_recovery, run_paper_recovery};
 
 pub const REPO: &str = PROOF_REPOSITORY;
 const CAP: usize = 64 * 1024 * 1024;

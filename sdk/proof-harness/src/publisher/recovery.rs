@@ -1,15 +1,22 @@
-//! Finite archival admission for original executions in Mathesis #306 and #333.
+//! Finite archival admission for original executions in Mathesis #306, #333 and #356.
 use super::{
-    Github, Route, api, authenticate_paper_source, list, publish_route, read_original_paper,
-    require,
+    Evidence, Github, Route, api, authenticate_paper_source, list, publish_route,
+    read_original_paper, require,
 };
 use crate::{Result, paper};
 use chrono::{DateTime, FixedOffset};
 use serde_json::{Value, json};
 use std::path::Path;
 
-const PROOF_STEP: &str = "Check the submitted proof against the fixed target";
+const SANDBOX_STEP: &str = "Check the exact proof in the offline sandbox";
 const UPLOAD_STEP: &str = "Preserve actual inputs and receipts";
+
+#[derive(Clone, Copy)]
+struct Fork<'a> {
+    repo: &'a str,
+    repo_id: u64,
+    branch: &'a str,
+}
 
 pub(super) struct Registration<'a> {
     repo: &'a str,
@@ -29,11 +36,13 @@ pub(super) struct Registration<'a> {
     workflow_digest: &'a str,
     artifact: u64,
     zip_digest: &'a str,
+    proof_step: &'a str,
+    fork: Option<Fork<'a>>,
 }
 
 // Reviewed PR, exact attempt, original protected Git inputs and provider ZIP.
 // GitHub's exact-attempt response for these runs has an empty PR association.
-const REGISTERED: [Registration<'static>; 6] = [
+const REGISTERED: [Registration<'static>; 7] = [
     Registration {
         repo: "lean4human/L4H-20261209-181838-768B-ZhangQubitIncompatibilityProbability",
         repo_id: 1490286082,
@@ -52,6 +61,8 @@ const REGISTERED: [Registration<'static>; 6] = [
         workflow_digest: "90fb6b04df6ae16ee8554f6d35319c5fb869efab04eca52453c410ec059a2684",
         artifact: 16626032815,
         zip_digest: "sha256:ee751209578a0f8f59f189bbb34677ccd57edae408e60899484934d1cec2b0b3",
+        proof_step: SANDBOX_STEP,
+        fork: None,
     },
     Registration {
         repo: "lean4human/L4H-20261209-130900-16B6-TaHoangNguyenFerrersStability",
@@ -71,6 +82,8 @@ const REGISTERED: [Registration<'static>; 6] = [
         workflow_digest: "b14459da9c624ced2050ad14952691796278f0a12eb041455c8d86a3e4e7af2f",
         artifact: 16627852254,
         zip_digest: "sha256:f3f37e2b8bccf984a2789215cebc9d4a1c34248c12dbaf643d419a69b9cdf710",
+        proof_step: SANDBOX_STEP,
+        fork: None,
     },
     Registration {
         repo: "lean4human/L4H-20261210-155723-70B8-oeis-a378252-running-sum-residue-zero",
@@ -90,6 +103,8 @@ const REGISTERED: [Registration<'static>; 6] = [
         workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
         artifact: 16620497053,
         zip_digest: "sha256:c3e534021919acdf66e431bb611c0c2bc90b5c8cf627ac7b25e2fe3cbf29912d",
+        proof_step: SANDBOX_STEP,
+        fork: None,
     },
     Registration {
         repo: "lean4human/L4H-20261210-164038-3ED5-oeis-a381670-compositional-square-dyadic-denominators",
@@ -109,6 +124,8 @@ const REGISTERED: [Registration<'static>; 6] = [
         workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
         artifact: 16616164950,
         zip_digest: "sha256:25eefb77c7ecdad4d578bd36e4d5a8f3054c69c19cdb47553b44aef8b1152a95",
+        proof_step: SANDBOX_STEP,
+        fork: None,
     },
     Registration {
         repo: "lean4human/L4H-20261210-121420-FB82-HannaOEISA396099PeriodFour",
@@ -128,6 +145,8 @@ const REGISTERED: [Registration<'static>; 6] = [
         workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
         artifact: 16489617163,
         zip_digest: "sha256:3f91d68fb59c207a37397eb3186bdefa2bc5256a6021f2fe36e28ed303cb6b09",
+        proof_step: SANDBOX_STEP,
+        fork: None,
     },
     Registration {
         repo: "lean4human/L4H-20261210-121459-4309-oeis-a396794-triple-iterate-product-mod-four",
@@ -147,6 +166,33 @@ const REGISTERED: [Registration<'static>; 6] = [
         workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
         artifact: 16616921833,
         zip_digest: "sha256:e8bdc9d6d97e916c7bd11e0a8cdd63422bf60d789a4764666bb7594d19c794c7",
+        proof_step: SANDBOX_STEP,
+        fork: None,
+    },
+    Registration {
+        repo: "lean4human/L4H-20261211-061833-6285-TwoMoveZeroSumScoresEqualAntagonisticPayoffDifferences",
+        repo_id: 1492273152,
+        number: 3,
+        pr_id: 5890278501,
+        contributor_id: 50111876,
+        run: 50094357943,
+        attempt: 1,
+        workflow: 449420063,
+        suite: 135393399137,
+        job: 154449006174,
+        base: "bda027589ed9831f48656ee2e404d3baf5a25587",
+        head: "2c96c52d1229d08ad77b06c57b31e5d497cd95cc",
+        merge: "953ab7ac4c304fe4e72b87cd803cca2fc208d415",
+        checker: "d1b183641e0034958572fd9d11ea0f424bd7d938",
+        workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
+        artifact: 17136466722,
+        zip_digest: "sha256:bdaef35d4f76ced944f2ceb0c6291ccf714dab71311ee038892aae1d5cb0eb53",
+        proof_step: SANDBOX_STEP,
+        fork: Some(Fork {
+            repo: "AlyciaBHZ/L4H-20261211-061833-6285-TwoMoveZeroSumScoresEqualAntagonisticPayoffDifferences",
+            repo_id: 1500873014,
+            branch: "feat/lean-proof",
+        }),
     },
 ];
 
@@ -170,12 +216,9 @@ pub fn run_paper_recovery(
             && (event["ref"] == "refs/heads/main" || event["ref"] == "main")
             && event["workflow_run"].is_null()
             && event["pull_request"].is_null()
-            && ["elaboration_run", "elaboration_attempt"]
-                .iter()
-                .all(|key| {
-                    let input = &event["inputs"][*key];
-                    input.is_null() || input == ""
-                }),
+            && event["inputs"]
+                .as_object()
+                .is_some_and(|inputs| inputs.len() == 3),
         "historical recovery requires its protected default-branch workflow dispatch",
     )?;
     let input = |key| {
@@ -209,6 +252,31 @@ pub fn run_paper_recovery(
 }
 
 fn recover(g: &mut impl Github, git_repo: &Path, pin: &Registration<'_>) -> Result<()> {
+    let (route, pr, checked) = verify_inputs(g, git_repo, pin)?;
+    publish_route(g, route, pin.number, &pr, &checked)
+}
+
+/// Inspect the original inputs before the owner opens a maintenance window.
+/// A later protected dispatch always re-reads the provider evidence.
+pub fn inspect_paper_recovery(
+    g: &mut impl Github,
+    git_repo: &Path,
+    repo: &str,
+    run: &str,
+) -> Result<Value> {
+    let pin = REGISTERED
+        .iter()
+        .find(|pin| pin.repo == repo && pin.run.to_string() == run)
+        .ok_or("original execution lacks a reviewed recovery registration")?;
+    let (_, _, checked) = verify_inputs(g, git_repo, pin)?;
+    Ok(checked.record)
+}
+
+fn verify_inputs<'a>(
+    g: &mut impl Github,
+    git_repo: &Path,
+    pin: &Registration<'a>,
+) -> Result<(Route<'a>, Value, Evidence)> {
     let repo = pin.repo;
     let repository = api(g, &format!("repos/{repo}"))?;
     require(
@@ -233,8 +301,12 @@ fn recover(g: &mut impl Github, git_repo: &Path, pin: &Registration<'_>) -> Resu
             && pr["base"]["repo"]["id"] == pin.repo_id
             && pr["base"]["repo"]["full_name"] == repo
             && pr["base"]["ref"] == "main"
-            && pr["head"]["repo"]["id"] == pin.repo_id
-            && pr["head"]["repo"]["full_name"] == repo
+            && pin.matches_head(&pr["head"]["repo"])
+            && pin.fork.is_none_or(|fork| {
+                pr["base"]["sha"] == pin.base
+                    && pr["head"]["ref"] == fork.branch
+                    && pr["head"]["user"]["id"] == pin.contributor_id
+            })
             && pr["head"]["sha"] == pin.head
             && pr["merge_commit_sha"] == pin.merge,
         "original PR, its checked head or its actual protected merge differs from registration",
@@ -265,7 +337,7 @@ fn recover(g: &mut impl Github, git_repo: &Path, pin: &Registration<'_>) -> Resu
     // The live PR author was authenticated above by its stable numeric ID.
     pr["base"]["sha"] = json!(pin.base);
     pr["user"]["login"] = json!(original.identity.contributor);
-    let event = json!({"number":pin.number,"repository":repository,"pull_request":pr});
+    let mut event = json!({"number":pin.number,"repository":repository,"pull_request":pr});
     paper::replay_recovery_plan(
         git_repo,
         &event,
@@ -277,7 +349,7 @@ fn recover(g: &mut impl Github, git_repo: &Path, pin: &Registration<'_>) -> Resu
     .map_err(|error| format!("original and landed proof Git inputs: {error}"))?;
     authenticate_paper_source(g, route, &checked.plan)
         .map_err(|error| format!("original source admission: {error}"))?;
-    publish_route(g, route, pin.number, &event["pull_request"], &checked)
+    Ok((route, event["pull_request"].take(), checked))
 }
 
 fn require_ancestor(g: &mut impl Github, repo: &str, older: &str, newer: &str) -> Result<()> {
@@ -313,6 +385,18 @@ pub(super) fn require_ordinary_publisher_quiescent(g: &mut impl Github, repo: &s
 }
 
 impl Registration<'_> {
+    fn matches_head(&self, repo: &Value) -> bool {
+        match self.fork {
+            None => repo["id"] == self.repo_id && repo["full_name"] == self.repo,
+            Some(fork) => {
+                repo["id"] == fork.repo_id
+                    && repo["full_name"] == fork.repo
+                    && repo["fork"] == true
+                    && repo["owner"]["id"] == self.contributor_id
+            }
+        }
+    }
+
     pub(super) fn check_artifact(
         &self,
         g: &mut impl Github,
@@ -320,28 +404,37 @@ impl Registration<'_> {
         pr: &Value,
         artifact: &Value,
     ) -> Result<()> {
-        let associated = match list(run, "pull_requests")?.as_slice() {
-            [] => true,
-            [original] => {
-                original["id"] == self.pr_id
-                    && original["number"] == self.number
-                    && original["base"]["repo"]["id"] == self.repo_id
-                    && original["base"]["ref"] == "main"
-                    && original["base"]["sha"] == self.base
-                    && original["head"]["repo"]["id"] == self.repo_id
-                    && original["head"]["ref"] == pr["head"]["ref"]
-                    && original["head"]["sha"] == self.head
-            }
-            _ => false,
-        };
+        let head = self.fork.map_or(self.repo_id, |fork| fork.repo_id);
+        let links = list(run, "pull_requests")?;
+        let associated = links.first().is_some_and(|original| {
+            original["id"] == self.pr_id
+                && original["number"] == self.number
+                && original["base"]["repo"]["id"] == self.repo_id
+                && original["base"]["ref"] == "main"
+                && original["base"]["sha"] == self.base
+                && original["head"]["repo"]["id"] == head
+                && original["head"]["ref"] == pr["head"]["ref"]
+                && original["head"]["sha"] == self.head
+        });
+        let bound = &artifact["workflow_run"];
         require(
             run["check_suite_id"] == self.suite
-                && run["repository"]["id"] == self.repo_id
-                && run["head_repository"]["id"] == self.repo_id
+                && (self.fork.is_none() || self.matches_head(&run["head_repository"]))
                 && run["head_sha"] == self.head
                 && pr["head"]["ref"].as_str().is_some()
                 && run["head_branch"] == pr["head"]["ref"]
-                && associated,
+                && paper::policy::recovery_origin(paper::policy::RecoveryOrigin {
+                    topic: self.repo_id,
+                    head,
+                    fork: self.fork.is_some(),
+                    pull_head: pr["head"]["repo"]["id"].as_u64(),
+                    run_topic: run["repository"]["id"].as_u64(),
+                    run_head: run["head_repository"]["id"].as_u64(),
+                    zip_topic: bound["repository_id"].as_u64(),
+                    zip_head: bound["head_repository_id"].as_u64(),
+                    association_count: links.len(),
+                    association_matches: associated,
+                }),
             "original attempt differs from the registered PR, head or check suite",
         )?;
 
@@ -376,7 +469,7 @@ impl Registration<'_> {
             "original proof job lacks the GitHub Actions check suite binding",
         )?;
         let steps = list(job, "steps")?;
-        for (name, number) in [(PROOF_STEP, 16), (UPLOAD_STEP, 18)] {
+        for (name, number) in [(self.proof_step, 16), (UPLOAD_STEP, 18)] {
             let step = only_named(steps, name)?;
             require(
                 step["number"] == number
@@ -389,13 +482,10 @@ impl Registration<'_> {
         let started = timestamp(&upload["started_at"])?;
         let completed = timestamp(&upload["completed_at"])?;
         let created = timestamp(&artifact["created_at"])?;
-        let bound = &artifact["workflow_run"];
         require(
             artifact["id"] == self.artifact
                 && artifact["expired"] == false
                 && bound["id"] == self.run
-                && bound["repository_id"] == self.repo_id
-                && bound["head_repository_id"] == self.repo_id
                 && bound["head_branch"] == run["head_branch"]
                 && bound["head_sha"] == self.head
                 && (started..=completed).contains(&created)
@@ -463,13 +553,16 @@ mod tests {
         collections::{BTreeMap, BTreeSet},
         fs,
         io::{Cursor, Write},
+        time::Instant,
     };
 
+    const PROOF_STEP: &str = "Check the submitted proof against the fixed target";
     const RELEASE_ID: u64 = 11;
     const ORDINARY_WORKFLOW: &str = "actions/workflows/paper-publish.yml";
 
     // Persist the provider state between independent recovery calls. A missing
     // asset body represents GitHub's zero-byte upload starter.
+    #[derive(Clone)]
     struct RecoveryProvider {
         root: String,
         reads: BTreeMap<String, Vec<u8>>,
@@ -482,11 +575,13 @@ mod tests {
         interrupt_plan_upload: bool,
         ordinary_state: &'static str,
         ordinary_run_active: bool,
+        calls: usize,
+        zip_reads: usize,
         writes: Vec<(String, String)>,
     }
 
     impl RecoveryProvider {
-        fn new(fixture: &RecoveryFixture, pin: &Registration<'_>, zip: Vec<u8>) -> Self {
+        fn new(pin: &Registration<'_>, zip: Vec<u8>) -> Self {
             let Registration {
                 repo,
                 repo_id,
@@ -506,19 +601,27 @@ mod tests {
                 ..
             } = *pin;
             let repository = json!({"id":repo_id,"full_name":repo,"default_branch":"main"});
+            let (head_repo, branch, pr_base) = match pin.fork {
+                Some(fork) => (
+                    json!({"id":fork.repo_id,"full_name":fork.repo,"fork":true,
+                           "owner":{"id":contributor_id}}),
+                    fork.branch,
+                    base,
+                ),
+                // A same-repository PR may report a newer base after the check.
+                None => (repository.clone(), "proof", merge),
+            };
             let run_path = format!("actions/runs/{run}");
             let attempt_path = format!("{run_path}/attempts/{attempt}");
-            let admission = &fixture.admission;
-            let owner = json!({"id":87,"login":"fixture-maintainer","type":"User"});
             let mut reads = [
                 (String::new(), repository.clone()),
                 ("branches/main".into(), json!({"protected":true,"commit":{"sha":merge}})),
                 (format!("pulls/{number}"), json!({
                     "number":number,"id":pr_id,"state":"closed","draft":false,"merged":true,
-                    "merged_at":"2026-12-12T16:58:04Z","merge_commit_sha":merge,
+                    "merged_at":"2026-12-22T17:56:27Z","merge_commit_sha":merge,
                     "user":{"id":contributor_id,"login":"renamed-contributor"},
-                    "head":{"repo":repository,"ref":"proof","sha":head},
-                    "base":{"repo":repository,"ref":"main","sha":merge}
+                    "head":{"repo":head_repo,"ref":branch,"sha":head,"user":{"id":contributor_id}},
+                    "base":{"repo":repository,"ref":"main","sha":pr_base}
                 })),
                 (format!("compare/{base}...{merge}?per_page=1"),
                  json!({"base_commit":{"sha":base},"merge_base_commit":{"sha":base}})),
@@ -526,34 +629,74 @@ mod tests {
                     "id":run,"run_attempt":attempt,"workflow_id":workflow,"path":paper::PROOF_WORKFLOW,
                     "event":"pull_request_target","status":"completed","conclusion":"success",
                     "html_url":format!("https://github.com/{repo}/actions/runs/{run}"),
-                    "head_sha":head,"head_branch":"proof","check_suite_id":suite,"pull_requests":[],
-                    "repository":repository,"head_repository":repository
+                    "head_sha":head,"head_branch":branch,"check_suite_id":suite,"pull_requests":[],
+                    "repository":repository,"head_repository":head_repo
                 })),
                 ("actions/workflows/paper-proof.yml".into(),
                  json!({"id":workflow,"path":paper::PROOF_WORKFLOW})),
                 (format!("{run_path}/artifacts?per_page=100"), json!({"total_count":1,"artifacts":[{
                     "name":format!("paper-proof-{number}-{attempt}"),"id":artifact,"expired":false,
-                    "digest":zip_digest,"size_in_bytes":zip.len(),"created_at":"2026-12-12T16:57:47Z",
-                    "workflow_run":{"id":run,"repository_id":repo_id,"head_repository_id":repo_id,
-                                    "head_sha":head,"head_branch":"proof"}
+                    "digest":zip_digest,"size_in_bytes":zip.len(),"created_at":"2026-12-17T16:05:15Z",
+                    "workflow_run":{"id":run,"repository_id":repo_id,"head_repository_id":head_repo["id"],
+                                    "head_sha":head,"head_branch":branch}
                 }]})),
                 (format!("{attempt_path}/jobs?per_page=100"), json!({"total_count":1,"jobs":[{
                     "name":"Paper contribution checks","id":job,"run_id":run,"run_attempt":attempt,
                     "head_sha":head,"status":"completed","conclusion":"success","steps":[
-                        {"name":PROOF_STEP,"number":16,"status":"completed","conclusion":"success"},
+                        {"name":pin.proof_step,"number":16,"status":"completed","conclusion":"success"},
                         {"name":UPLOAD_STEP,"number":18,"status":"completed","conclusion":"success",
-                         "started_at":"2026-12-12T16:57:46Z","completed_at":"2026-12-12T16:57:48Z"}
+                         "started_at":"2026-12-17T16:05:15Z","completed_at":"2026-12-17T16:05:16Z"}
                     ]
                 }]})),
                 (format!("check-runs/{job}"),
-                 json!({"id":job,"head_sha":head,"check_suite":{"id":suite},"app":{"id":15368}})),
-                ("pulls/3".into(), json!({
-                    "number":3,"merged":true,"merged_by":owner,"merge_commit_sha":admission,
-                    "base":{"repo":repository,"ref":"main"},"head":{"sha":admission}
-                })),
-                ("collaborators/fixture-maintainer/permission".into(),
-                 json!({"user":owner,"permission":"maintain"})),
-                (format!("compare/{admission}...{base}"), json!({"merge_base_commit":{"sha":admission}})),
+                 json!({"id":job,"head_sha":head,"check_suite":{"id":suite},"app":{"id":15368},
+                        "pull_requests":[]})),
+            ]
+            .into_iter()
+            .map(|(path, row)| (path, serde_json::to_vec(&row).unwrap()))
+            .collect::<BTreeMap<_, _>>();
+            reads.insert(format!("actions/artifacts/{artifact}/zip"), zip);
+            Self {
+                root: format!("repos/{repo}"),
+                reads,
+                tag: format!("paper-proof-pr-{number}-{head}"),
+                tag_anchor: None,
+                release: None,
+                assets: BTreeMap::new(),
+                downloaded_assets: BTreeSet::new(),
+                next_asset_id: 1,
+                interrupt_plan_upload: true,
+                ordinary_state: "active",
+                ordinary_run_active: false,
+                calls: 0,
+                zip_reads: 0,
+                writes: vec![],
+            }
+        }
+
+        fn admission(fixture: &RecoveryFixture) -> BTreeMap<String, Vec<u8>> {
+            let admission = &fixture.admission;
+            let identity = &fixture.original.identity;
+            let base = &identity.base;
+            let repository =
+                json!({"id":123,"full_name":identity.repository,"default_branch":"main"});
+            let owner = json!({"id":87,"login":"fixture-maintainer","type":"User"});
+            let mut reads = [
+                (
+                    "pulls/3".into(),
+                    json!({
+                        "number":3,"merged":true,"merged_by":owner,"merge_commit_sha":admission,
+                        "base":{"repo":repository,"ref":"main"},"head":{"sha":admission}
+                    }),
+                ),
+                (
+                    "collaborators/fixture-maintainer/permission".into(),
+                    json!({"user":owner,"permission":"maintain"}),
+                ),
+                (
+                    format!("compare/{admission}...{base}"),
+                    json!({"merge_base_commit":{"sha":admission}}),
+                ),
             ]
             .into_iter()
             .map(|(path, row)| (path, serde_json::to_vec(&row).unwrap()))
@@ -573,21 +716,7 @@ mod tests {
                     .unwrap();
                 reads.insert(format!("contents/{path}?ref={admission}"), raw);
             }
-            reads.insert(format!("actions/artifacts/{artifact}/zip"), zip);
-            Self {
-                root: format!("repos/{repo}"),
-                reads,
-                tag: format!("paper-proof-pr-{number}-{head}"),
-                tag_anchor: None,
-                release: None,
-                assets: BTreeMap::new(),
-                downloaded_assets: BTreeSet::new(),
-                next_asset_id: 1,
-                interrupt_plan_upload: true,
-                ordinary_state: "active",
-                ordinary_run_active: false,
-                writes: vec![],
-            }
+            reads
         }
 
         fn release_data(&self) -> Option<Value> {
@@ -605,6 +734,13 @@ mod tests {
                 );
                 release
             })
+        }
+
+        fn edit(&mut self, path: &str, update: impl FnOnce(&mut Value)) {
+            let bytes = self.reads.get_mut(path).unwrap();
+            let mut row = serde_json::from_slice(bytes).unwrap();
+            update(&mut row);
+            *bytes = serde_json::to_vec(&row).unwrap();
         }
 
         fn write_release(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
@@ -694,12 +830,16 @@ mod tests {
 
     impl Github for RecoveryProvider {
         fn call(&mut self, args: &[String]) -> Result<Option<Vec<u8>>> {
+            self.calls += 1;
             assert_eq!(args[0], "api");
             if args[1] == "--method" {
                 return self.write_release(args);
             }
             let path = args[1].strip_prefix(&self.root).unwrap();
             let path = path.strip_prefix('/').unwrap_or(path);
+            if path.ends_with("/zip") {
+                self.zip_reads += 1;
+            }
             let response = if path == format!("releases/{RELEASE_ID}") {
                 self.release_data()
             } else if let Some(tag) = path.strip_prefix("releases/tags/") {
@@ -746,13 +886,312 @@ mod tests {
         }
     }
 
+    // The provider-only cases stop at an intentionally wrong ZIP. They never
+    // need a Git checkout or a real artifact to distinguish admission from denial.
+    fn dispatch(provider: &mut RecoveryProvider, event: &Value) -> String {
+        let repo = event["repository"]["full_name"].as_str().unwrap();
+        let workflow = format!(
+            "{repo}/{}@refs/heads/main",
+            paper::install::RECOVERY_WORKFLOW
+        );
+        let error = run_paper_recovery(
+            provider,
+            event,
+            repo,
+            Path::new("."),
+            "workflow_dispatch",
+            &workflow,
+        )
+        .unwrap_err();
+        assert!(provider.writes.is_empty(), "{error}");
+        error
+    }
+
+    fn dispatch_event(pin: &Registration<'_>) -> Value {
+        json!({
+            "repository":{"full_name":pin.repo,"id":pin.repo_id,"default_branch":"main"},
+            "ref":"refs/heads/main",
+            "inputs":{"pull_request":pin.number.to_string(),"proof_run":pin.run.to_string(),
+                      "proof_attempt":pin.attempt.to_string()}
+        })
+    }
+
+    fn assert_reaches_zip(mut provider: RecoveryProvider, event: &Value) {
+        let error = dispatch(&mut provider, event);
+        assert!(error.contains("size or checksum mismatch"), "{error}");
+        assert_eq!(provider.zip_reads, 1);
+        assert_eq!(provider.calls, 10);
+    }
+
+    fn fork_registration() -> Registration<'static> {
+        REGISTERED
+            .into_iter()
+            .find(|pin| pin.run == 50094357943)
+            .unwrap()
+    }
+
+    #[test]
+    fn historical_dispatch_binds_the_original_fork_and_optional_pr_link() {
+        let pin = &fork_registration();
+        let fork = pin.fork.unwrap();
+        assert_eq!(
+            pin.repo,
+            "lean4human/L4H-20261211-061833-6285-TwoMoveZeroSumScoresEqualAntagonisticPayoffDifferences"
+        );
+        assert_eq!(
+            (pin.repo_id, pin.pr_id, pin.contributor_id),
+            (1492273152, 5890278501, 50111876)
+        );
+        assert_eq!((pin.number, pin.attempt, pin.workflow), (3, 1, 449420063));
+        assert_eq!(
+            (pin.suite, pin.job, pin.artifact),
+            (135393399137, 154449006174, 17136466722)
+        );
+        assert_eq!(pin.merge, "953ab7ac4c304fe4e72b87cd803cca2fc208d415");
+        assert_eq!((fork.repo_id, fork.branch), (1500873014, "feat/lean-proof"));
+        assert_eq!(
+            fork.repo,
+            format!("AlyciaBHZ/{}", pin.repo.split_once('/').unwrap().1)
+        );
+        assert_eq!(pin.checker, "d1b183641e0034958572fd9d11ea0f424bd7d938");
+        assert_eq!(
+            pin.workflow_digest,
+            "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289"
+        );
+        assert_eq!(
+            pin.zip_digest,
+            "sha256:bdaef35d4f76ced944f2ceb0c6291ccf714dab71311ee038892aae1d5cb0eb53"
+        );
+        let event = dispatch_event(pin);
+        let provider = RecoveryProvider::new(pin, b"wrong ZIP".to_vec());
+        let mut inspection = provider.clone();
+        let inspect = |g: &mut RecoveryProvider, run: &str| {
+            inspect_paper_recovery(g, Path::new("."), pin.repo, run).unwrap_err()
+        };
+        assert!(inspect(&mut inspection, "50094357944").contains("registration"));
+        assert_eq!(inspection.calls, 0);
+        assert!(inspect(&mut inspection, "50094357943").contains("checksum mismatch"));
+        assert_eq!(inspection.zip_reads, 1);
+        assert!(inspection.writes.is_empty());
+        let attempt = "actions/runs/50094357943/attempts/1";
+        let link = json!({
+            "id":5890278501_u64,"number":3,
+            "base":{"repo":{"id":1492273152},"ref":"main","sha":"bda027589ed9831f48656ee2e404d3baf5a25587"},
+            "head":{"repo":{"id":1500873014},"ref":"feat/lean-proof","sha":"2c96c52d1229d08ad77b06c57b31e5d497cd95cc"}
+        });
+        assert_reaches_zip(provider.clone(), &event);
+        let mut linked = provider.clone();
+        linked.edit(attempt, |run| run["pull_requests"] = json!([link]));
+        assert_reaches_zip(linked.clone(), &event);
+
+        let reject = |mut changed: RecoveryProvider, case: &str| {
+            let error = dispatch(&mut changed, &event);
+            assert_eq!(changed.zip_reads, 0, "{case}: {error}");
+            assert!(changed.calls > 0 && changed.calls < 10, "{case}: {error}");
+        };
+        let mut absent = provider.clone();
+        absent.edit(attempt, |run| {
+            run.as_object_mut().unwrap().remove("pull_requests");
+        });
+        reject(absent, "missing pull_requests");
+        for links in [Value::Null, json!({}), json!([{}]), json!([link, link])] {
+            let mut changed = provider.clone();
+            changed.edit(attempt, |run| run["pull_requests"] = links);
+            reject(changed, "invalid or ambiguous PR association");
+        }
+        for (field, wrong) in [
+            ("/id", json!(1)),
+            ("/number", json!(4)),
+            ("/base/repo/id", json!(fork.repo_id)),
+            ("/base/ref", json!("dev")),
+            ("/base/sha", json!(pin.merge)),
+            ("/head/repo/id", json!(pin.repo_id)),
+            ("/head/ref", json!("other")),
+            ("/head/sha", json!(pin.base)),
+        ] {
+            let mut changed = linked.clone();
+            changed.edit(attempt, |run| {
+                *run["pull_requests"][0].pointer_mut(field).unwrap() = wrong;
+            });
+            reject(changed, field);
+        }
+
+        for (input, value) in [
+            ("proof_run", json!("50094357944")),
+            ("proof_attempt", json!("2")),
+            ("pull_request", json!("03")),
+            ("head_repository", json!(fork.repo)),
+            ("extra", json!("")),
+        ] {
+            let mut wrong = event.clone();
+            wrong["inputs"][input] = value;
+            let mut untouched = provider.clone();
+            let error = dispatch(&mut untouched, &wrong);
+            assert_eq!(untouched.calls, 0, "{input}: {error}");
+        }
+    }
+
+    #[test]
+    fn historical_dispatch_rejects_conflicting_fork_evidence_before_download() {
+        let pin = &fork_registration();
+        let event = dispatch_event(pin);
+        let provider = RecoveryProvider::new(pin, b"wrong ZIP".to_vec());
+        let pr = "pulls/3";
+        let attempt = "actions/runs/50094357943/attempts/1";
+        let jobs = "actions/runs/50094357943/attempts/1/jobs?per_page=100";
+        let check = "check-runs/154449006174";
+        let artifacts = "actions/runs/50094357943/artifacts?per_page=100";
+        let fork = pin.fork.unwrap();
+        for (path, field, wrong) in [
+            ("", "/id", json!(fork.repo_id)),
+            ("branches/main", "/protected", json!(false)),
+            (pr, "/id", json!(1)),
+            (pr, "/user/id", json!(1)),
+            (pr, "/merged", json!(false)),
+            (pr, "/merged_at", json!("2026-12-17T16:05:15Z")),
+            (pr, "/merge_commit_sha", json!(pin.head)),
+            (pr, "/base/repo/id", json!(fork.repo_id)),
+            (pr, "/base/repo/full_name", json!(fork.repo)),
+            (pr, "/base/sha", json!(pin.merge)),
+            (pr, "/head/repo", Value::Null),
+            (pr, "/head/repo/id", json!(pin.repo_id)),
+            (pr, "/head/repo/full_name", json!(pin.repo)),
+            (pr, "/head/repo/fork", json!(false)),
+            (pr, "/head/repo/owner/id", json!(1)),
+            (pr, "/head/user/id", json!(1)),
+            (pr, "/head/ref", json!("main")),
+            (pr, "/head/sha", json!(pin.base)),
+            (attempt, "/repository/id", json!(fork.repo_id)),
+            (attempt, "/head_repository/id", json!(pin.repo_id)),
+            (attempt, "/head_repository/full_name", json!(pin.repo)),
+            (attempt, "/head_repository/fork", json!(false)),
+            (attempt, "/head_repository/owner/id", json!(1)),
+            (attempt, "/head_branch", json!("main")),
+            (attempt, "/head_sha", json!(pin.base)),
+            (attempt, "/run_attempt", json!(2)),
+            (attempt, "/workflow_id", json!(1)),
+            (attempt, "/event", json!("pull_request")),
+            (attempt, "/check_suite_id", json!(1)),
+            (jobs, "/total_count", json!(2)),
+            (jobs, "/jobs/0/id", json!(1)),
+            (jobs, "/jobs/0/name", json!("Mathesis paper proof")),
+            (jobs, "/jobs/0/run_attempt", json!(2)),
+            (jobs, "/jobs/0/head_sha", json!(pin.base)),
+            (jobs, "/jobs/0/steps/0/name", json!(PROOF_STEP)),
+            (jobs, "/jobs/0/steps/0/number", json!(15)),
+            (jobs, "/jobs/0/steps/0/conclusion", json!("skipped")),
+            (jobs, "/jobs/0/steps/1/number", json!(17)),
+            (jobs, "/jobs/0/steps/1/conclusion", json!("failure")),
+            (check, "/app/id", json!(1)),
+            (check, "/check_suite/id", json!(1)),
+            (artifacts, "/artifacts/0/id", json!(1)),
+            (artifacts, "/artifacts/0/digest", json!("sha256:other")),
+            (artifacts, "/artifacts/0/expired", json!(true)),
+            (
+                artifacts,
+                "/artifacts/0/created_at",
+                json!("2026-12-17T16:05:14Z"),
+            ),
+            (
+                artifacts,
+                "/artifacts/0/created_at",
+                json!("2026-12-17T16:05:17Z"),
+            ),
+            (artifacts, "/artifacts/0/workflow_run/id", json!(1)),
+            (
+                artifacts,
+                "/artifacts/0/workflow_run/repository_id",
+                json!(fork.repo_id),
+            ),
+            (
+                artifacts,
+                "/artifacts/0/workflow_run/head_repository_id",
+                json!(pin.repo_id),
+            ),
+            (
+                artifacts,
+                "/artifacts/0/workflow_run/head_branch",
+                json!("main"),
+            ),
+            (
+                artifacts,
+                "/artifacts/0/workflow_run/head_sha",
+                json!(pin.base),
+            ),
+        ] {
+            let mut changed = provider.clone();
+            changed.edit(path, |row| *row.pointer_mut(field).unwrap() = wrong);
+            let error = dispatch(&mut changed, &event);
+            assert_eq!(changed.zip_reads, 0, "{path}{field}: {error}");
+            assert!(changed.calls < 10, "{path}{field}: {error}");
+        }
+
+        for index in [0_usize, 1] {
+            let mut duplicate = provider.clone();
+            duplicate.edit(jobs, |row| {
+                let steps = row["jobs"][0]["steps"].as_array_mut().unwrap();
+                steps.push(steps[index].clone());
+            });
+            let error = dispatch(&mut duplicate, &event);
+            assert_eq!(duplicate.zip_reads, 0, "duplicate step {index}: {error}");
+        }
+
+        // Agreement among live responses cannot replace the reviewed branch.
+        let mut moved = provider;
+        moved.edit(pr, |row| row["head"]["ref"] = json!("other"));
+        moved.edit(attempt, |row| row["head_branch"] = json!("other"));
+        moved.edit(artifacts, |row| {
+            row["artifacts"][0]["workflow_run"]["head_branch"] = json!("other");
+        });
+        let error = dispatch(&mut moved, &event);
+        assert_eq!(moved.zip_reads, 0, "{error}");
+    }
+
+    #[test]
+    fn historical_registrations_require_the_original_step_and_same_repo_by_default() {
+        for pin in &REGISTERED {
+            assert_eq!(
+                pin.proof_step,
+                "Check the exact proof in the offline sandbox"
+            );
+            if pin.run == 50094357943 {
+                continue;
+            }
+            assert!(pin.fork.is_none());
+            let event = dispatch_event(pin);
+            let provider = RecoveryProvider::new(pin, b"wrong ZIP".to_vec());
+            assert_reaches_zip(provider.clone(), &event);
+            let run = format!("actions/runs/{}", pin.run);
+            for (path, field) in [
+                (format!("pulls/{}", pin.number), "/head/repo/id"),
+                (format!("pulls/{}", pin.number), "/head/repo/full_name"),
+                (format!("{run}/attempts/1"), "/head_repository/id"),
+                (
+                    format!("{run}/artifacts?per_page=100"),
+                    "/artifacts/0/workflow_run/head_repository_id",
+                ),
+            ] {
+                let mut changed = provider.clone();
+                changed.edit(&path, |row| {
+                    *row.pointer_mut(field).unwrap() = if field.ends_with("full_name") {
+                        json!("another/paper")
+                    } else {
+                        json!(1500873014)
+                    };
+                });
+                let error = dispatch(&mut changed, &event);
+                assert_eq!(changed.zip_reads, 0, "{path}{field}: {error}");
+            }
+        }
+    }
+
     #[test]
     fn historical_recovery_resumes_the_original_draft_and_replays_read_only() {
         let fixture = recovery_fixture();
         let identity = &fixture.original.identity;
         let plan = serde_json::to_vec_pretty(&fixture.original).unwrap();
         let mut receipt = result(&fixture.original, Verdict::Proved);
-        receipt.receipt.checked_at = "2026-12-12T16:57:45Z".parse().unwrap();
+        receipt.receipt.checked_at = "2026-12-17T16:05:14Z".parse().unwrap();
         let receipt = serde_json::to_vec_pretty(&receipt).unwrap();
         let mut zip = zip::ZipWriter::new(Cursor::new(vec![]));
         for (name, bytes) in [
@@ -767,9 +1206,11 @@ mod tests {
         let zip = zip.finish().unwrap().into_inner();
         let digest = format!("sha256:{}", super::super::hash(&zip));
         // This registration selects only the immutable synthetic archive.
-        let pin = Registration {
+        let mut pin = Registration {
             repo: &identity.repository,
             repo_id: 123,
+            fork: None,
+            proof_step: PROOF_STEP,
             number: identity.pull_request,
             pr_id: 70,
             contributor_id: identity.contributor_id,
@@ -786,13 +1227,81 @@ mod tests {
             artifact: 10,
             zip_digest: &digest,
         };
-        let mut provider = RecoveryProvider::new(&fixture, &pin, zip);
-        provider.reject_without_writes(&fixture, &pin, "disable the ordinary paper publisher");
+        let admission = RecoveryProvider::admission(&fixture);
+        let exercise = |pin: &Registration<'_>| {
+            let mut provider = RecoveryProvider::new(pin, zip.clone());
+            provider.reads.extend(admission.clone());
+            exercise_publication(provider, &fixture, pin, &plan, &receipt)
+        };
+        let same_repo = exercise(&pin);
+        pin.fork = Some(Fork {
+            repo: "fixture-contributor/paper",
+            repo_id: 456,
+            branch: "feat/lean-proof",
+        });
+        let fork = exercise(&pin);
+        assert_eq!(fork, same_repo, "fork recovery changed provider work");
+
+        // Keep the original ZIP and its digest valid while changing the claimed checker.
+        pin.checker = pin.base;
+        let mut wrong_checker = RecoveryProvider::new(&pin, zip);
+        wrong_checker.reject_without_writes(&fixture, &pin, "trusted PR, checker and run identity");
+        assert_eq!(wrong_checker.zip_reads, 1);
+    }
+
+    fn exercise_publication(
+        mut provider: RecoveryProvider,
+        fixture: &RecoveryFixture,
+        pin: &Registration<'_>,
+        plan: &[u8],
+        receipt: &[u8],
+    ) -> Vec<(usize, usize)> {
+        let identity = &fixture.original.identity;
+        let mut measurements = vec![];
+        let mut inspection = provider.clone();
+        let (_, _, checked) = verify_inputs(&mut inspection, fixture.root.path(), pin).unwrap();
+        assert!(inspection.writes.is_empty());
+        assert_eq!(checked.record["execution"]["run_id"], pin.run);
+        assert_eq!(checked.record["execution"]["run_attempt"], pin.attempt);
+        assert_eq!(
+            checked.record["execution"]["artifact_digest"],
+            pin.zip_digest
+        );
+        let mut run = |provider: &mut RecoveryProvider,
+                       phase: &str,
+                       limit: usize,
+                       expected: usize| {
+            let calls = provider.calls;
+            let writes = provider.writes.len();
+            let started = Instant::now();
+            let result = recover(provider, fixture.root.path(), pin);
+            let elapsed = started.elapsed();
+            let calls = provider.calls - calls;
+            let writes = provider.writes.len() - writes;
+            let origin = if pin.fork.is_some() { "fork" } else { "same" };
+            eprintln!(
+                "recovery origin={origin} phase={phase} calls={calls} writes={writes} elapsed_us={}",
+                elapsed.as_micros()
+            );
+            assert!(calls <= limit, "{origin} {phase} took {calls} calls");
+            assert_eq!(writes, expected, "{origin} {phase}");
+            measurements.push((calls, writes));
+            result
+        };
+        provider.reject_without_writes(fixture, pin, "disable the ordinary paper publisher");
 
         provider.ordinary_state = "disabled_manually";
-        let run = |provider: &mut RecoveryProvider| recover(provider, fixture.root.path(), &pin);
+        // One-page fixture: 10 execution reads plus 7 admission reads. Allow
+        // at most 28 more calls for a write, 13 through interruption, 10 on replay.
+        let mut clean = provider.clone();
+        clean.interrupt_plan_upload = false;
+        run(&mut clean, "publish", 45, 6).unwrap();
+        let body = clean.release.as_ref().unwrap()["body"].as_str().unwrap();
+        assert_eq!(serde_json::from_str::<Value>(body).unwrap(), checked.record);
+        assert_eq!(clean.release.as_ref().unwrap()["draft"], false);
+        assert_eq!(clean.tag_anchor.as_deref(), Some(pin.base));
         assert!(
-            run(&mut provider)
+            run(&mut provider, "interrupted", 30, 3)
                 .unwrap_err()
                 .contains("upload outcome uncertain")
         );
@@ -808,24 +1317,24 @@ mod tests {
         assert_eq!(provider.assets.len(), 2);
         assert_eq!(
             provider.assets[&1],
-            ("receipt.json".to_owned(), Some(receipt.clone()))
+            ("receipt.json".to_owned(), Some(receipt.to_vec()))
         );
         assert_eq!(provider.assets[&2], ("plan.json".to_owned(), None));
 
         provider.ordinary_run_active = true;
-        provider.reject_without_writes(&fixture, &pin, "still has active executions");
+        provider.reject_without_writes(fixture, pin, "still has active executions");
         provider.ordinary_run_active = false;
         provider.tag_anchor = Some(identity.head.clone());
         provider.reject_without_writes(
-            &fixture,
-            &pin,
+            fixture,
+            pin,
             "tag differs from its original protected base",
         );
         provider.tag_anchor = None;
 
         let writes_before_resume = provider.writes.len();
         provider.downloaded_assets.clear();
-        run(&mut provider).unwrap();
+        run(&mut provider, "resume", 45, 5).unwrap();
         let root = &provider.root;
         let upload = |name| {
             format!("https://uploads.github.com/{root}/releases/{RELEASE_ID}/assets?name={name}")
@@ -844,18 +1353,19 @@ mod tests {
         let mut expected = draft;
         expected["draft"] = json!(false);
         assert_eq!(published, expected);
+        assert_eq!(clean.release.as_ref(), Some(&published));
         assert_eq!(provider.tag_anchor.as_deref(), Some(identity.base.as_str()));
         assert_eq!(provider.assets.len(), 4);
         assert_eq!(
             provider.assets[&1],
-            ("receipt.json".to_owned(), Some(receipt.clone()))
+            ("receipt.json".to_owned(), Some(receipt.to_vec()))
         );
         let assets: BTreeMap<_, _> = provider
             .assets
             .values()
             .map(|(name, bytes)| (name.as_str(), bytes.as_deref().unwrap()))
             .collect();
-        assert_eq!(assets["plan.json"], plan.as_slice());
+        assert_eq!(assets["plan.json"], plan);
         assert_eq!(assets["kernel.log"], FIXTURE_KERNEL_REPORT.as_bytes());
         let record_bytes = published["body"].as_str().unwrap().as_bytes();
         assert_eq!(assets["record.json"], record_bytes);
@@ -864,12 +1374,12 @@ mod tests {
         assert_eq!(record["outcome"], "proved");
         assert_eq!(
             record["contribution"],
-            serde_json::from_slice::<Value>(&receipt).unwrap()
+            serde_json::from_slice::<Value>(receipt).unwrap()
         );
         assert_eq!(
             record["execution"],
             json!({
-                "run_id":8,"run_attempt":2,"workflow_id":9,"artifact_digest":digest,
+                "run_id":8,"run_attempt":2,"workflow_id":9,"artifact_digest":pin.zip_digest,
                 "run_url":format!("https://github.com/{}/actions/runs/8", identity.repository)
             })
         );
@@ -877,13 +1387,13 @@ mod tests {
         provider.ordinary_state = "active";
         let published_writes = provider.writes.len();
         provider.downloaded_assets.clear();
-        run(&mut provider).unwrap();
+        run(&mut provider, "public", 27, 0).unwrap();
         assert_eq!(provider.writes.len(), published_writes);
         assert_eq!(provider.downloaded_assets.len(), 4);
         let mut wrong_record = record;
         wrong_record["execution"]["artifact_digest"] = json!("sha256:other");
         provider.release.as_mut().unwrap()["body"] = json!(wrong_record.to_string());
-        provider.reject_without_writes(&fixture, &pin, "existing proof record differs");
+        provider.reject_without_writes(fixture, pin, "existing proof record differs");
         provider.release = Some(published);
         let (_, kernel) = provider
             .assets
@@ -891,6 +1401,7 @@ mod tests {
             .find(|(name, _)| name == "kernel.log")
             .unwrap();
         kernel.as_mut().unwrap().push(b'\n');
-        provider.reject_without_writes(&fixture, &pin, "original release evidence bytes differ");
+        provider.reject_without_writes(fixture, pin, "original release evidence bytes differ");
+        measurements
     }
 }

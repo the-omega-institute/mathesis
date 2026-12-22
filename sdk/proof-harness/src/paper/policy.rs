@@ -299,6 +299,40 @@ pub(crate) fn outcome(proof: bool, disproof: bool, open_question: bool) -> Optio
     }
 }
 
+/// Only the registered fork may differ from the repository that ran the job.
+#[cfg_attr(verus_keep_ghost, verus_verify)]
+pub(crate) struct RecoveryOrigin {
+    pub topic: u64,
+    pub head: u64,
+    pub fork: bool,
+    pub pull_head: Option<u64>,
+    pub run_topic: Option<u64>,
+    pub run_head: Option<u64>,
+    pub zip_topic: Option<u64>,
+    pub zip_head: Option<u64>,
+    pub association_count: usize,
+    pub association_matches: bool,
+}
+
+#[cfg_attr(verus_keep_ghost, verus_spec(ok => ensures
+    ok == (p.topic > 0 && p.head > 0 && (p.fork == (p.topic != p.head))
+        && p.pull_head == Some(p.head) && p.run_head == Some(p.head)
+        && p.zip_head == Some(p.head) && p.run_topic == Some(p.topic)
+        && p.zip_topic == Some(p.topic)
+        && (p.association_count == 0 || (p.association_count == 1 && p.association_matches))),
+))]
+pub(crate) fn recovery_origin(p: RecoveryOrigin) -> bool {
+    p.topic > 0
+        && p.head > 0
+        && p.fork == (p.topic != p.head)
+        && p.pull_head == Some(p.head)
+        && p.run_head == Some(p.head)
+        && p.zip_head == Some(p.head)
+        && p.run_topic == Some(p.topic)
+        && p.zip_topic == Some(p.topic)
+        && (p.association_count == 0 || (p.association_count == 1 && p.association_matches))
+}
+
 /// All identity and successful execution checks apply before opening an artifact.
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) struct Producer {
