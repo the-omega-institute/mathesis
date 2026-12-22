@@ -275,15 +275,30 @@ for arbitrary environments or checker protocols. Current source/proposition
 and kind must still match. Original evidence remains visible and the exact
 target stays checked even when current environment readiness differs.
 
-Mathesis #306 registers two merged proof executions for recovery. The topic
+Mathesis #306, #333 and #356 register seven merged executions for recovery. The topic
 repository owner renders the workflow with
 `paper-recovery-workflow <reviewed-publisher-sha>` and installs its output at
 `.github/workflows/paper-proof-recovery.yml` through protected maintenance on
 `main`. This separate workflow preserves the installed proof/publish pair and
 pins the Mathesis publisher independently. Dispatch it on protected `main` with
-string inputs `pull_request`, `proof_run` and `proof_attempt`. The registered
-coordinates are 768B PR 2, run 48995649662, attempt 1 and 16B6 PR 4, run
-48999178651, attempt 1. Elaboration inputs belong to the ordinary publisher.
+exactly three string inputs `pull_request`, `proof_run` and `proof_attempt`.
+The [registration](../../sdk/proof-harness/src/publisher/recovery.rs) specifies
+the reviewed coordinates. Elaboration inputs belong to the ordinary publisher.
+
+For 6285 PR 3, run 50094357943, attempt 1, the protected topic owns the
+workflow, job and artifact. The head belongs to the registered fork. Its
+numeric repository ID, full name, owner ID and branch must agree across the
+provider views that carry those fields. The PR author and head owner must
+match the registered contributor. The other six entries require same-repository
+heads. All seven original workflows used the offline sandbox step at position
+16 followed by the receipt upload at 18.
+
+Before pausing publication, the owner can run
+`paper-recovery-inspect <bare-repo> <owner/topic> <run-id>` with the same
+fetched Git objects and read access to the original GitHub evidence.
+It prints the prospective record after validating the original inputs.
+It performs no release operations. The protected dispatch independently
+revalidates those inputs and checks any existing tag and release.
 
 The registration records the reviewed Git inputs, repository and PR identities,
 checker and proof-workflow digest, actual merge, original workflow ID, run,
@@ -565,7 +580,9 @@ without a body link. An edited PR needs the matching newly added recovery link.
 
 The paper-side proofs cover receipt matching, library-pin order, fixed-target
 updates, proof versus disproof outcomes, source-publication activity and
-signed-parent acceptance, and original PR/run/attempt conditions used by publication. GitHub authentication, JSON and Git decoding, hashes,
+signed-parent acceptance, registered topic and fork IDs across the PR, run
+and ZIP, optional PR association cardinality, and original PR/run/attempt
+conditions used by publication. GitHub authentication, JSON and Git decoding, hashes,
 Lean kernel and applicable NanoDa evidence, event delivery, uploaded bytes and repository
 writes supply inputs or effects at the boundary. The provider fixtures and
 real fork runs exercise those interfaces. The product's active checker is the

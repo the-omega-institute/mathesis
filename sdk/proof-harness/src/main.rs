@@ -226,6 +226,12 @@ async fn run() -> Result<()> {
         ["paper-recovery-workflow", publisher_revision] => {
             print!("{}", paper::install::recovery_workflow(publisher_revision)?);
         },
+        ["paper-recovery-inspect", git_repo, repository, run] => {
+            let record = mathesis_proof_harness::publisher::inspect_paper_recovery(
+                &mut mathesis_proof_harness::publisher::Gh, Path::new(git_repo), repository, run,
+            )?;
+            println!("{record}");
+        },
         ["paper-publish", event, repository, "--recover-proof", git_repo] => {
             let event_name = std::env::var("GITHUB_EVENT_NAME").unwrap_or_default();
             let workflow_ref = std::env::var("GITHUB_WORKFLOW_REF").unwrap_or_default();
@@ -240,7 +246,7 @@ async fn run() -> Result<()> {
             write(output, &location)?;
         },
         ["paper-self-test", workspace] => paper::self_test(Path::new(workspace)).await?,
-        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing] [--fork-precheck], paper-fork-input, paper-fork-verify, paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-recovery-workflow, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
+        _ => return Err("usage: mathesis-proof-harness <command> …\nPaper repositories: paper-init <destination> <owner/repo> <default-branch> <harness-sha> [mathlib|trureturing] [--fork-precheck], paper-fork-input, paper-fork-verify, paper-prepare <repo> <target-id>, paper-plan, paper-foundation, paper-targets, paper-elaborate, paper-formulas, paper-verify, paper-aggregate, paper-publish, paper-recovery-workflow, paper-recovery-inspect, paper-self-test\nShared requests: prepare, publish-receipt, prepare-candidate, plan, verify, aggregate, targets, elaborate, self-test".into()),
     }
     Ok(())
 }

@@ -657,7 +657,7 @@ fn historical_dispatch_selects_only_the_pinned_provider_artifact() {
                 (jobs, json!({"total_count":1,"jobs":[{
                     "name":"Paper contribution checks","id":job,"run_id":run,"run_attempt":1,
                     "head_sha":head,"status":"completed","conclusion":"success","steps":[
-                        {"name":"Check the submitted proof against the fixed target","number":16,
+                        {"name":"Check the exact proof in the offline sandbox","number":16,
                          "status":"completed","conclusion":"success"},
                         {"name":"Preserve actual inputs and receipts","number":18,
                          "status":"completed","conclusion":"success",
