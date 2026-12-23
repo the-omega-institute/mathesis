@@ -65,8 +65,9 @@ policy fixed. Changes to those require the owner's separate maintenance route.
 
 **Optional TeX note.** If the protected registry has exactly one target, it
 is ready and `allow_solution_updates` is true, start at the current default
-branch tip. You may include `paper/note.tex` with the proof. After a verified
-solution has landed, you may also submit a PR changing only that file. Use one
+branch tip. You may include `paper/note.tex` with the first solution. After a
+verified solution lands, submit any note in a PR changing only that file.
+Keep later Lean revisions in separate PRs. Use one
 self-contained, nonblank UTF-8 document of at most 256 KiB. Stage a regular
 non-executable file without extra images, inputs or scripts. Keep the frozen
 source intact. Both routes recheck the complete Lean project. The original
@@ -204,7 +205,7 @@ receipt bindings. The examples here are not records of running those checks.
 中文：选择一个已就绪的目标，阅读完整命题、用途和原始来源。可使用自己的
 编辑器或 AI 修改该目标的 Solution.lean 和 Modules 辅助证明文件。只有一个目标、
 已就绪且启用 `allow_solution_updates` 时，可从最新基线随解答提交
-`paper/note.tex`，也可在已验证解答合入后只改这一份稿件。请用自足、非空、
+`paper/note.tex`。已验证首解合入后，补稿 PR 只能改这一份稿件。请用自足、非空、
 不超过 256 KiB 的 UTF-8 普通文件，不加执行权限。补稿仍重验原解答，保留首解归属。
 以当前提交的 Mathesis paper proof 检查及原始证据为准；失败后在同一 PR
 修正。CI 核验准确命题，贡献归属和榜单资格按现有规则处理。

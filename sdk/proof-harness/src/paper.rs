@@ -766,7 +766,7 @@ fn submission_shard(
             !changed.is_empty(),
             base.entries.contains_key(&solution),
         ) {
-            return Err("a note requires a single update-enabled target and a solution on the current protected base".into());
+            return Err("use the current base of one update-enabled target and submit paper/note.tex with the first solution or alone after it lands".into());
         }
         let manuscript = head.source(NOTE_PATH, NOTE_CAP)?;
         if manuscript.trim().is_empty() || manuscript.contains('\0') {

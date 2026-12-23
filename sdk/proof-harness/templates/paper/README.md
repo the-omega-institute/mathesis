@@ -6,7 +6,7 @@
 
 Keep changes to that proof project. A repository with one ready target and
 `allow_solution_updates` enabled also accepts a single [optional TeX note](PROOF_SUBMISSION.md)
-at `paper/note.tex`, alongside the proof or on its own after a verified solution
+at `paper/note.tex`, alongside the first solution or on its own after a verified solution
 lands. Start from the current default branch tip. Both routes recheck Lean.
 
 The [proof-submission template](PROOF_SUBMISSION.md) gives the Git commands,

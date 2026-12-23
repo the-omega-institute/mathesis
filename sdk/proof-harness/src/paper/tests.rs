@@ -1803,6 +1803,32 @@ fn tex_note_is_never_maintenance_or_an_independent_solution() {
 }
 
 #[test]
+fn tex_note_after_first_solution_cannot_also_revise_lean() {
+    let (root, _) = note_fixture(true, true, true);
+    let repo = root.path();
+    save(repo, SOLUTION, PROOF);
+    let solved = commit(repo);
+    for (path, bytes) in [
+        (SOLUTION, format!("{PROOF}\n-- revision\n")),
+        (
+            "lean/proofs/add-zero/Modules/Helper.lean",
+            "import Target\n".into(),
+        ),
+    ] {
+        git(repo, &["checkout", "--detach", &solved]);
+        save(repo, path, &bytes);
+        let lean_only = commit(repo);
+        assert!(plan(repo, &event(&solved, &lean_only), HARNESS).is_ok());
+        save(repo, NOTE, MANUSCRIPT);
+        let mixed = commit(repo);
+        let pr = event(&solved, &mixed);
+        assert!(plan(repo, &pr, HARNESS).is_err(), "{path}");
+        assert!(fork::input(repo, &solved, &mixed, HARNESS).is_err());
+        assert!(historical_plan(repo, &pr, HARNESS).is_err());
+    }
+}
+
+#[test]
 fn tex_note_rejects_invalid_bytes_deletion_and_wider_changes() {
     let (root, _) = note_fixture(true, true, true);
     let repo = root.path();

@@ -129,8 +129,9 @@ check decides which contributor may revise the proof.
 
 With exactly one registered target, ready and opted in to solution updates,
 the sole additional contribution file is `paper/note.tex`. Use the current
-protected tip for a mixed proof and note or for a note-only PR. A supplement
-requires the existing solution on that base. The host checks its verified
+protected tip for a first proof with a note or for a note-only PR. A supplement
+requires the existing solution on that base and changes only the manuscript.
+Later solution or helper revisions require a separate PR. The host checks its verified
 merge and original owner before admitting an update. The existing first
 solution and its attribution remain intact.
 
