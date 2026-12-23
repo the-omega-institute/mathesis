@@ -20,6 +20,7 @@ struct Mock {
     saved: Option<Value>,
     assets: std::collections::BTreeMap<u64, (String, Vec<u8>)>,
     maintenance: bool,
+    note_only: bool,
     closed_request: bool,
     uncertain_create: bool,
     fail_lookup: bool,
@@ -52,6 +53,7 @@ fn fixture() -> Mock {
         saved: None,
         assets: Default::default(),
         maintenance: false,
+        note_only: false,
         closed_request: false,
         uncertain_create: false,
         fail_lookup: false,
@@ -373,6 +375,8 @@ impl Github for Mock {
         } else if path.contains("/pulls/7/files?") {
             let file = if self.maintenance {
                 "README.md"
+            } else if self.note_only {
+                "paper/note.tex"
             } else if self.paper() {
                 "lean/proofs/add-zero/Solution.lean"
             } else {
@@ -813,6 +817,36 @@ fn paper_upload_resumes_a_starter_left_by_an_earlier_execution() {
     mock.starter_id = Some(1);
     assert!(run(&mut mock).unwrap_err().contains("asset is incomplete"));
     assert_eq!(writes(&mock), published_writes);
+}
+
+#[test]
+fn tex_note_manual_and_merged_publication_require_the_original_proof_artifact() {
+    let repo = "fixture/paper";
+    let repository = json!({"full_name":repo,"default_branch":"main"});
+    for merged in [false, true] {
+        let mut mock = paper_fixture(false);
+        mock.note_only = true;
+        mock.pr["merged"] = merged.into();
+        let event = if merged {
+            json!({"repository":repository,"number":7,"pull_request":mock.pr})
+        } else {
+            json!({"repository":repository,"inputs":{"pull_request":"7"}})
+        };
+        let run = |mock: &mut Mock| publisher::run_paper(mock, &event, repo, &"c".repeat(40));
+        mock.artifact["expired"] = true.into();
+        assert!(run(&mut mock).is_err());
+        assert_eq!(mock.creates(), 0);
+        mock.artifact["expired"] = false.into();
+        run(&mut mock).unwrap();
+        run(&mut mock).unwrap();
+        assert_eq!(mock.creates(), 1);
+        assert_eq!(mock.merges(), 0);
+        assert!(
+            mock.assets
+                .values()
+                .any(|(name, bytes)| name == "receipt.json" && bytes == &mock.receipt_raw)
+        );
+    }
 }
 
 #[test]

@@ -38,6 +38,8 @@ pub const REGISTRY_SCHEMA: &str = "mathesis.paper-targets.v1";
 pub const SCHEMA: &str = "mathesis.paper-contribution.v1";
 pub const RECORD_SCHEMA: &str = "mathesis.paper-accepted-proof.v1";
 pub const PROOF_PREFIX: &str = "lean/proofs/";
+pub(crate) const NOTE_PATH: &str = "paper/note.tex";
+const NOTE_CAP: usize = 256 * 1024;
 pub const PROOF_WORKFLOW: &str = ".github/workflows/paper-proof.yml";
 pub const PUBLISH_WORKFLOW: &str = ".github/workflows/paper-publish.yml";
 const ENVIRONMENT_DIR: &str = "lean/environment";
@@ -639,7 +641,16 @@ fn plan_inner(repo: &Path, event: &Value, harness: &str, planning: Planning<'_>)
     let changed = crate::changed_paths(&original, &head);
     let route = policy::contribution(
         changed.len(),
-        changed.iter().any(|path| path.starts_with(PROOF_PREFIX)),
+        changed.iter().any(|path| {
+            path.starts_with(PROOF_PREFIX)
+                || path.as_str() == NOTE_PATH
+                || registry.allow_solution_updates
+                    && registry.targets.len() == 1
+                    && path
+                        .split('/')
+                        .next()
+                        .is_some_and(|root| root.eq_ignore_ascii_case("paper"))
+        }),
         ancestor == identity.base,
     );
     match route {
@@ -736,19 +747,49 @@ fn submission_shard(
     registry: Registry,
     planning: Planning<'_>,
 ) -> Result<Shard> {
-    let changed = crate::changed_paths(original, head);
-    let id = changed
-        .first()
-        .ok_or("no solution changes against the upstream branch")?
-        .strip_prefix(PROOF_PREFIX)
-        .and_then(|p| p.split_once('/'))
-        .map(|(id, _)| id)
-        .ok_or("proof submissions may edit only their own solution and helpers")?;
+    let mut changed = crate::changed_paths(original, head);
+    let note = changed.iter().any(|path| path.as_str() == NOTE_PATH);
+    let id = if note {
+        // The protected registry chooses the sole target. Never read a target,
+        // dependency or contributor identity from untrusted manuscript bytes.
+        let id = registry
+            .targets
+            .keys()
+            .next()
+            .ok_or("a note needs one ready target")?;
+        let solution = format!("{PROOF_PREFIX}{id}/Solution.lean");
+        changed.retain(|path| path.as_str() != NOTE_PATH);
+        if !policy::note_allowed(
+            registry.targets.len(),
+            registry.allow_solution_updates,
+            based_on_current,
+            !changed.is_empty(),
+            base.entries.contains_key(&solution),
+        ) {
+            return Err("use the current base of one update-enabled target and submit paper/note.tex with the first solution or alone after it lands".into());
+        }
+        let manuscript = head.source(NOTE_PATH, NOTE_CAP)?;
+        if manuscript.trim().is_empty() || manuscript.contains('\0') {
+            return Err("paper/note.tex must contain nonblank UTF-8 text".into());
+        }
+        id.as_str()
+    } else {
+        changed
+            .first()
+            .ok_or("no solution changes against the upstream branch")?
+            .strip_prefix(PROOF_PREFIX)
+            .and_then(|p| p.split_once('/'))
+            .map(|(id, _)| id)
+            .ok_or("proof submissions may edit only their own solution and helpers")?
+    };
     let target = registry
         .targets
         .get(id)
         .filter(|t| t.state == State::Ready)
         .ok_or("this paper target is not ready for contributions")?;
+    if note && target.source.path == NOTE_PATH {
+        return Err("a note cannot replace the registered mathematical source".into());
+    }
     let prefix = format!("{PROOF_PREFIX}{id}/");
     match policy::solution_update(
         base.entries.contains_key(&format!("{prefix}Solution.lean")),
@@ -794,7 +835,11 @@ fn submission_shard(
             }
             base.source(PUBLISH_WORKFLOW, 128 * 1024)?;
         }
-        _ => install::check_workflows(base, &registry)?,
+        _ => install::check_workflows(
+            base,
+            &registry,
+            matches!(planning, Planning::Historical) && !note,
+        )?,
     }
     check_source(base.repo, base_revision, &target.source)?;
     let lean = base.source(&target_path(id), 800_000)?;
@@ -803,7 +848,7 @@ fn submission_shard(
     if matches!(planning, Planning::RegisteredRecovery { .. }) && admission.is_none() {
         return Err("registered recovery requires an original source-review admission".into());
     }
-    if matches!(planning, Planning::Ordinary) || admission.is_some() {
+    if note || matches!(planning, Planning::Ordinary) || admission.is_some() {
         source_review::check(base, &registry, id, target, &lean)?;
     }
     let verification = crate::proof_project(

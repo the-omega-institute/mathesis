@@ -15,8 +15,8 @@
             produced=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" |
               jq -r 'if type == "array" and length > 0 and length < 100 and
                         all(.[]; (.filename | type) == "string")
-                     then any(.[]; (.filename | startswith("lean/proofs/")) or
-                                   ((.previous_filename // "") | startswith("lean/proofs/")))
+                     then any(.[]; (.filename | startswith("lean/proofs/") or . == "paper/note.tex") or
+                                   ((.previous_filename // "") | startswith("lean/proofs/") or . == "paper/note.tex"))
                      else true end')
             echo "produced=$produced" >> "$GITHUB_OUTPUT"
             exit 0

@@ -98,7 +98,7 @@ reuse their already-read canonical snapshot; Web folding checks the alias's
 current source and target digests for consistency and does not repeat source
 admission policy. SDK clients consume the authoritative API task pool and board.
 
-Place the statement at `lean/targets/<id>/Target.lean`. A proof PR changes
+Place the statement at `lean/targets/<id>/Target.lean`. By default a proof PR changes
 only `lean/proofs/<id>/Solution.lean` and optional
 `lean/proofs/<id>/Modules/**/*.lean`. Use one target per PR. The solution
 imports `Target` and declares `wishpool_solution` for the exact proposition
@@ -126,6 +126,27 @@ Revisions must start from the current protected base. Mathesis sends the entire
 solution and all its Lean helpers through the same verifier for the fixed
 target and preserves the original run evidence. The host's required merge
 check decides which contributor may revise the proof.
+
+With exactly one registered target, ready and opted in to solution updates,
+the sole additional contribution file is `paper/note.tex`. Use the current
+protected tip for a first proof with a note or for a note-only PR. A supplement
+requires the existing solution on that base and changes only the manuscript.
+Later solution or helper revisions require a separate PR. The host checks its verified
+merge and original owner before admitting an update. The existing first
+solution and its attribution remain intact.
+
+The planner reads a nonblank UTF-8 Git blob (mode `100644`, at most 262144
+bytes, no NUL). Deletion, a different manuscript path, replacement of the
+registered source and extra files fail. The author supplies one self-contained
+document. Only the host's isolated build can establish that it compiles on its
+own. The harness never runs TeX or adds it to the Lean workspace.
+
+Fork prechecks, same-repository PRs and historical replay select the same
+target and all solution and helper bytes. The usual one-shard compiler or
+replay receipt binds the actual PR author, base and head. A note-only PR
+rechecks the existing Lean project and cannot establish first-solver credit.
+Install both checker-pinned workflows together. Historical Lean-only replay
+also recognizes the previous fork pair. New checks require the current pair.
 
 The Rust CLI exports this layout with `paper-init`, prepares a local editor
 workspace with `paper-prepare`, and implements the trusted workflow with

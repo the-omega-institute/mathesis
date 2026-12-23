@@ -1634,3 +1634,266 @@ fn authenticated_reinstallation_preserves_origin_registry_and_original_preparati
             .is_err()
     );
 }
+
+const NOTE: &str = "paper/note.tex";
+const SOLUTION: &str = "lean/proofs/add-zero/Solution.lean";
+const MANUSCRIPT: &str = "\\documentclass{article}\n\\begin{document}A note.\\end{document}\n";
+
+fn note_fixture(gated: bool, updates: bool, single: bool) -> (tempfile::TempDir, String) {
+    let (root, _) = fixture();
+    let repo = root.path();
+    if gated {
+        let overlay = tempfile::tempdir().unwrap();
+        install::init_with_fork(
+            overlay.path(),
+            REPOSITORY,
+            "main",
+            HARNESS,
+            install::Profile::Mathlib,
+            true,
+        )
+        .unwrap();
+        for path in [PROOF_WORKFLOW, PUBLISH_WORKFLOW] {
+            fs::copy(overlay.path().join(path), repo.join(path)).unwrap();
+        }
+    }
+    let mut registry: Registry = json(&fs::read_to_string(repo.join(REGISTRY)).unwrap()).unwrap();
+    registry.allow_solution_updates = updates;
+    registry.primary = None;
+    if single {
+        registry.targets.remove("zero-equals-one");
+    }
+    save(repo, REGISTRY, &serde_json::to_string(&registry).unwrap());
+    let base = commit(repo);
+    (root, base)
+}
+
+#[test]
+fn tex_note_previous_fork_pair_only_replays_original_proofs() {
+    let (root, _) = note_fixture(true, true, true);
+    let repo = root.path();
+    let (proof, publish) = install::previous_fork_pair(HARNESS);
+    if REPLAY == Replay::Compile {
+        // Original fork pair emitted by a7717d8 for the fixture checker.
+        assert_eq!(
+            digest(&proof),
+            "77d4b9777c2d28589042624487c908c9a7f4b2916e42f205b3e04e918a835a85"
+        );
+        assert_eq!(
+            digest(&publish),
+            "48d6795672dd0beeffd43df7ea773425b7c785ce8ffd7e9a198e0a91bd7f5069"
+        );
+    }
+    save(repo, PROOF_WORKFLOW, &proof);
+    save(repo, PUBLISH_WORKFLOW, &publish);
+    let base = commit(repo);
+    save(repo, SOLUTION, PROOF);
+    let head = commit(repo);
+    let pr = event(&base, &head);
+    assert!(plan(repo, &pr, HARNESS).is_err());
+    assert!(fork::input(repo, &base, &head, HARNESS).is_err());
+    let archive = historical_plan(repo, &pr, HARNESS).unwrap();
+    replay_plan(repo, &pr, HARNESS, &archive).unwrap();
+    save(repo, NOTE, MANUSCRIPT);
+    let with_note = commit(repo);
+    for from in [&base, &head] {
+        assert!(historical_plan(repo, &event(from, &with_note), HARNESS).is_err());
+    }
+}
+
+#[test]
+fn tex_note_mixed_and_supplement_recheck_the_same_project_and_replay() {
+    for gated in [false, true] {
+        let (root, base) = note_fixture(gated, true, true);
+        let repo = root.path();
+        save(repo, SOLUTION, PROOF);
+        save(
+            repo,
+            "lean/proofs/add-zero/Modules/Helper.lean",
+            "import Target\n",
+        );
+        let solved = commit(repo);
+        let pure = plan(repo, &event(&base, &solved), HARNESS).unwrap();
+        let first = result(&pure, Verdict::Proved);
+        assert_eq!(aggregate(&pure, &first).unwrap(), Outcome::Proved);
+        save(repo, NOTE, MANUSCRIPT);
+        let mixed = commit(repo);
+        let boundary = format!("{MANUSCRIPT}{}", " ".repeat(256 * 1024 - MANUSCRIPT.len()));
+        save(repo, NOTE, &boundary);
+        let revised = commit(repo);
+        for (from, to) in [(&base, &mixed), (&solved, &mixed), (&mixed, &revised)] {
+            let mut pr = event(from, to);
+            pr["number"] = json!(8);
+            pr["pull_request"]["number"] = json!(8);
+            pr["pull_request"]["head"]["repo"]["full_name"] = json!(REPOSITORY);
+            pr["pull_request"]["user"] = json!({"id": 99, "login": "note-author"});
+            let current = plan(repo, &pr, HARNESS).unwrap();
+            assert!(!current.maintenance);
+            let shard = proof_shard(&current).unwrap();
+            assert_eq!(shard.id, "add-zero");
+            assert_eq!(shard.verification.solution, PROOF);
+            assert_eq!(shard.verification.modules["Helper"], "import Target\n");
+            assert_eq!(shard.verification.modules.len(), 1);
+            assert_eq!(shard.target.source, first.source);
+            assert_eq!(current.identity.pull_request, 8);
+            assert_eq!(current.identity.contributor_id, 99);
+            assert_eq!(first.identity.pull_request, 7);
+            assert_eq!(first.identity.contributor_id, 42);
+            assert!(aggregate(&current, &first).is_err());
+            let mut checked = result(&current, Verdict::Proved);
+            checked.comparison = Some(KernelCheck::from_report(
+                &shard.verification,
+                &shard.environment,
+                false,
+                REPLAY,
+                FIXTURE_KERNEL_REPORT.into(),
+            ));
+            assert_eq!(aggregate(&current, &checked).unwrap(), Outcome::Proved);
+            if REPLAY == Replay::Compile {
+                assert_eq!(
+                    checked.comparison.as_ref().unwrap().backend,
+                    "lean-compiler.v1"
+                );
+            }
+            let replayed = replay_plan(repo, &pr, HARNESS, &current).unwrap();
+            assert_eq!(aggregate(&replayed, &checked).unwrap(), Outcome::Proved);
+            checked.comparison = None;
+            assert!(aggregate(&current, &checked).is_err());
+            if gated {
+                pr["pull_request"]["head"]["repo"]["full_name"] = json!("note-author/fork");
+                let input = fork::input(repo, from, to, HARNESS).unwrap();
+                let checked = plan_with_precheck(repo, &pr, HARNESS, Some("disabled")).unwrap();
+                assert_eq!(json!(checked), json!(current));
+                assert_eq!(json!(input)["verification"], json!(shard.verification));
+            }
+        }
+    }
+}
+
+#[test]
+fn tex_note_is_never_maintenance_or_an_independent_solution() {
+    for (updates, single) in [(true, true), (false, true), (true, false)] {
+        let (root, base) = note_fixture(true, updates, single);
+        let repo = root.path();
+        save(repo, NOTE, MANUSCRIPT);
+        let missing = commit(repo);
+        assert!(plan(repo, &event(&base, &missing), HARNESS).is_err());
+        assert!(fork::input(repo, &base, &missing, HARNESS).is_err());
+        save(repo, SOLUTION, PROOF);
+        let mixed = commit(repo);
+        if !updates || !single {
+            assert!(plan(repo, &event(&base, &mixed), HARNESS).is_err());
+            assert!(fork::input(repo, &base, &mixed, HARNESS).is_err());
+        }
+        git(repo, &["checkout", "--detach", &base]);
+        save(repo, SOLUTION, PROOF);
+        let solved = commit(repo);
+        save(repo, NOTE, MANUSCRIPT);
+        let supplement = commit(repo);
+        if !updates || !single {
+            assert!(plan(repo, &event(&solved, &supplement), HARNESS).is_err());
+            assert!(fork::input(repo, &solved, &supplement, HARNESS).is_err());
+        }
+        git(repo, &["checkout", "--detach", &solved]);
+        save(repo, "README.md", "unrelated protected change");
+        let newer = commit(repo);
+        assert!(plan(repo, &event(&newer, &supplement), HARNESS).is_err());
+        assert!(fork::input(repo, &newer, &supplement, HARNESS).is_err());
+    }
+}
+
+#[test]
+fn tex_note_after_first_solution_cannot_also_revise_lean() {
+    let (root, _) = note_fixture(true, true, true);
+    let repo = root.path();
+    save(repo, SOLUTION, PROOF);
+    let solved = commit(repo);
+    for (path, bytes) in [
+        (SOLUTION, format!("{PROOF}\n-- revision\n")),
+        (
+            "lean/proofs/add-zero/Modules/Helper.lean",
+            "import Target\n".into(),
+        ),
+    ] {
+        git(repo, &["checkout", "--detach", &solved]);
+        save(repo, path, &bytes);
+        let lean_only = commit(repo);
+        assert!(plan(repo, &event(&solved, &lean_only), HARNESS).is_ok());
+        save(repo, NOTE, MANUSCRIPT);
+        let mixed = commit(repo);
+        let pr = event(&solved, &mixed);
+        assert!(plan(repo, &pr, HARNESS).is_err(), "{path}");
+        assert!(fork::input(repo, &solved, &mixed, HARNESS).is_err());
+        assert!(historical_plan(repo, &pr, HARNESS).is_err());
+    }
+}
+
+#[test]
+fn tex_note_rejects_invalid_bytes_deletion_and_wider_changes() {
+    let (root, _) = note_fixture(true, true, true);
+    let repo = root.path();
+    save(repo, SOLUTION, PROOF);
+    save(repo, NOTE, MANUSCRIPT);
+    let base = commit(repo);
+    let reject = |head: &str| {
+        let pr = event(&base, head);
+        assert!(plan(repo, &pr, HARNESS).is_err(), "{head}");
+        assert!(fork::input(repo, &base, head, HARNESS).is_err());
+        assert!(historical_plan(repo, &pr, HARNESS).is_err());
+    };
+    for bytes in [
+        vec![],
+        b" \n\t".to_vec(),
+        vec![0xff],
+        b"text\0".to_vec(),
+        vec![b'a'; 256 * 1024 + 1],
+    ] {
+        fs::write(repo.join(NOTE), bytes).unwrap();
+        reject(&commit(repo));
+    }
+    fs::remove_file(repo.join(NOTE)).unwrap();
+    reject(&commit(repo));
+    for path in [
+        "paper/extra.tex",
+        "paper/note.tex.bak",
+        "paper/nested/note.tex",
+        "paper/compile.sh",
+        "paper/note.pdf",
+        "lean/proofs/unknown/Solution.lean",
+        "lean/environment/lakefile.toml",
+        PROOF_WORKFLOW,
+        "README.md",
+    ] {
+        git(repo, &["checkout", "--detach", &base]);
+        save(repo, NOTE, &format!("{MANUSCRIPT}% edit"));
+        save(repo, path, "unrelated");
+        reject(&commit(repo));
+    }
+    git(repo, &["checkout", "--detach", &base]);
+    save(repo, "paper/alternate.tex", MANUSCRIPT);
+    reject(&commit(repo));
+    git(repo, &["checkout", "--detach", &base]);
+    save(repo, "Paper/other.tex", MANUSCRIPT);
+    reject(&commit(repo));
+}
+
+#[cfg(unix)]
+#[test]
+fn tex_note_requires_a_regular_non_executable_git_blob() {
+    use std::os::unix::fs::{PermissionsExt, symlink};
+    let (root, _) = note_fixture(true, true, true);
+    let repo = root.path();
+    save(repo, SOLUTION, PROOF);
+    save(repo, NOTE, MANUSCRIPT);
+    let base = commit(repo);
+    let path = repo.join(NOTE);
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).unwrap();
+    let executable = commit(repo);
+    fs::remove_file(&path).unwrap();
+    symlink("../source.md", &path).unwrap();
+    let link = commit(repo);
+    for head in [executable, link] {
+        assert!(plan(repo, &event(&base, &head), HARNESS).is_err());
+        assert!(fork::input(repo, &base, &head, HARNESS).is_err());
+    }
+}

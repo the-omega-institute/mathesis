@@ -63,7 +63,17 @@ per PR, including all helpers needed by the proof. Do not leave `sorry`, proof
 holes or new axioms. Keep source, target, registry, dependencies and workflow
 policy fixed. Changes to those require the owner's separate maintenance route.
 
-Review the diff, stage only the intended proof files, then push your branch and
+**Optional TeX note.** If the protected registry has exactly one target, it
+is ready and `allow_solution_updates` is true, start at the current default
+branch tip. You may include `paper/note.tex` with the first solution. After a
+verified solution lands, submit any note in a PR changing only that file.
+Keep later Lean revisions in separate PRs. Use one
+self-contained, nonblank UTF-8 document of at most 256 KiB. Stage a regular
+non-executable file without extra images, inputs or scripts. Keep the frozen
+source intact. Both routes recheck the complete Lean project. The original
+solver keeps their credit and the host still checks who may merge an update.
+
+Review the diff, stage only the intended files, then push your branch and
 open a PR against the paper's registered default branch:
 
 ```sh
@@ -146,7 +156,7 @@ Source/target/environment/workflow changes: none
 Remaining limitations, if any:
 ```
 
-- [ ] Only this target's `Solution.lean` and optional `Modules/**/*.lean` changed.
+- [ ] Changes stay within this target's `Solution.lean`, optional `Modules/**/*.lean` and, when eligible, `paper/note.tex`. A follow-up note changes only `paper/note.tex`.
 - [ ] The theorem proves the fixed proposition, its exact negation, or the fixed specification of the submitted answer as required by the target.
 - [ ] Every helper is included; no target/policy edits, holes or new axioms.
 - [ ] Read the actual head's **Mathesis paper proof** outcome and linked evidence.
@@ -156,7 +166,7 @@ Remaining limitations, if any:
 | Check | Actual success / meaningful failure |
 | --- | --- |
 | Exact trusted input | The base registry, original source blob, fixed target bytes/digest, environment and checker pin bind repository, PR, contributor, base/head and input digest. A stale or changed binding fails. |
-| Proof-only scope | One ready target and its proof/helpers. A proof mixed with a target, source, dependency, workflow or other target edit fails planning. A maintenance-only green check has no proof shard and awards no proof credit. |
+| Submission scope | One ready target, its proof/helpers and the optional note described above. A proof mixed with a target, source, dependency, workflow or other target edit fails planning. A maintenance-only green check has no proof shard and awards no proof credit. |
 | Restricted execution | The trusted base workflow reads candidate Git objects as data. Candidate Lean runs without credentials in a resource-limited Docker task with a read-only root. Candidate scripts and workflows never execute on the host. |
 | Exact theorem and escapes | Lean compiles the submission and checks the exact proposition or negation and permitted standard axioms. Wrong types, `sorry`, new axioms and forbidden syntax/imports ([text rules](#text-rules-checked-before-lean-runs)) fail the check. |
 | Additional replay | Default compiler receipts record `sandboxed: false`, `lean_kernel: false` and `nanoda: false`. The owner may require Comparator's inner sandbox and Lean replay with `enable_lean_replay`, or both Lean and NanoDa replay with `enable_nanoda`. |
@@ -193,7 +203,9 @@ proof in the prepared Linux sandbox. Native tests cover tampering and stale
 receipt bindings. The examples here are not records of running those checks.
 
 中文：选择一个已就绪的目标，阅读完整命题、用途和原始来源。可使用自己的
-编辑器或 AI，只修改该目标的 Solution.lean 和 Modules 辅助证明文件，然后
-向论文仓库提交普通 PR。无需先去上游认领；浏览器编辑器只是可选工具。
+编辑器或 AI 修改该目标的 Solution.lean 和 Modules 辅助证明文件。只有一个目标、
+已就绪且启用 `allow_solution_updates` 时，可从最新基线随解答提交
+`paper/note.tex`。已验证首解合入后，补稿 PR 只能改这一份稿件。请用自足、非空、
+不超过 256 KiB 的 UTF-8 普通文件，不加执行权限。补稿仍重验原解答，保留首解归属。
 以当前提交的 Mathesis paper proof 检查及原始证据为准；失败后在同一 PR
 修正。CI 核验准确命题，贡献归属和榜单资格按现有规则处理。

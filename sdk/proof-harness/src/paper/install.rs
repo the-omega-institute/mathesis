@@ -231,12 +231,28 @@ pub(super) fn prepare_guides(workspace: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check_workflows(tree: &Tree<'_>, registry: &Registry) -> Result<()> {
-    check_pair(
-        &registry.harness_revision,
-        tree.source(PROOF_WORKFLOW, 128 * 1024)?.as_bytes(),
-        tree.source(PUBLISH_WORKFLOW, 128 * 1024)?.as_bytes(),
+/// Reconstruct the previous fork pair for archived Lean-only submissions.
+/// Never accept these bytes for admission, publication or a note.
+pub(super) fn previous_fork_pair(revision: &str) -> (String, String) {
+    (
+        gated_workflow(revision).replace(" -- lean/proofs/ paper/note.tex;", " -- lean/proofs/;"),
+        gated_publisher(revision).replace(" or . == \"paper/note.tex\"", ""),
     )
+}
+
+pub(super) fn check_workflows(
+    tree: &Tree<'_>,
+    registry: &Registry,
+    historical_proof: bool,
+) -> Result<()> {
+    let revision = &registry.harness_revision;
+    let proof = tree.source(PROOF_WORKFLOW, 128 * 1024)?;
+    let publish = tree.source(PUBLISH_WORKFLOW, 128 * 1024)?;
+    let checked = check_pair(revision, proof.as_bytes(), publish.as_bytes());
+    if historical_proof && checked.is_err() && (proof, publish) == previous_fork_pair(revision) {
+        return Ok(());
+    }
+    checked
 }
 
 /// Install into an existing paper repository or render a small overlay for an
