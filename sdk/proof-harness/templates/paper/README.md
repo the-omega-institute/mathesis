@@ -2,7 +2,12 @@
 
 1. Choose a ready target in `lean/targets.json`. Read its full statement, mathematical value and source, then the exact proposition in `lean/targets/TARGET_ID/Target.lean`.
 2. Fork/clone this paper repository and use your editor or your own AI to complete `lean/proofs/TARGET_ID/Solution.lean` and optional helpers under `lean/proofs/TARGET_ID/Modules/`. Replace `TARGET_ID` with the exact registry key.
-3. Open an ordinary pull request to this paper repository with only those changes. Read **Mathesis paper proof** on the current PR head and correct any rejection in the same PR.
+3. Open an ordinary pull request to this paper repository. Read **Mathesis paper proof** on the current PR head and correct any rejection in the same PR.
+
+Keep changes to that proof project. A repository with one ready target and
+`allow_solution_updates` enabled also accepts a single [optional TeX note](PROOF_SUBMISSION.md)
+at `paper/note.tex`, alongside the proof or on its own after a verified solution
+lands. Start from the current default branch tip. Both routes recheck Lean.
 
 The [proof-submission template](PROOF_SUBMISSION.md) gives the Git commands,
 copyable AI task, PR checklist, proof example, meaningful failures and exact CI
@@ -31,8 +36,8 @@ then run `mathesis-proof-harness paper-prepare . TARGET_ID` from the repository
 root using that binary's full path if it is not on `PATH`. Preparation creates
 `lean/.proof-work/TARGET_ID/` with the guides and preserves an existing solution. Its new starter
 contains `sorry`; preparation is not proof acceptance. Edit the same proof and
-helper files, rerun preparation after adding helper roots, and submit only those
-files. Local compilation is optional and does not replace the PR check.
+helper files and rerun preparation after adding helper roots. Local compilation
+is optional and does not replace the PR check.
 
 ## Maintain the targets
 

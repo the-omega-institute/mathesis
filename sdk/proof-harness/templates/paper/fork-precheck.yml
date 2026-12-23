@@ -20,7 +20,7 @@
           git -C contribution fetch --quiet --no-tags "https://github.com/$upstream.git" "refs/heads/$branch"
           base=$(git -C contribution rev-parse FETCH_HEAD)
           echo "sha=$base" >> "$GITHUB_OUTPUT"
-          if git -C contribution diff --quiet "$base...$GITHUB_SHA" -- lean/proofs/; then
+          if git -C contribution diff --quiet "$base...$GITHUB_SHA" -- lean/proofs/ paper/note.tex; then
             echo "No solution changes against $upstream at $base." >> "$GITHUB_STEP_SUMMARY"
           else
             status=$?

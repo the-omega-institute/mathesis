@@ -1489,9 +1489,12 @@ fn run_route(g: &mut impl Github, route: Route<'_>, event: &Value, branch: &Valu
         )?;
         let rows = files.as_array().ok_or("missing PR files")?;
         proof |= rows.iter().any(|r| {
-            r["filename"]
-                .as_str()
-                .is_some_and(|s| s.starts_with(route.proof_prefix()))
+            ["filename", "previous_filename"].iter().any(|key| {
+                r[key].as_str().is_some_and(|path| {
+                    path.starts_with(route.proof_prefix())
+                        || route.paper() && path == crate::paper::NOTE_PATH
+                })
+            })
         });
         if rows.len() < 100 {
             break;

@@ -129,6 +129,21 @@ pub(crate) fn contribution(changed: usize, proof_path: bool, current: bool) -> C
     }
 }
 
+/// A supplement reuses the protected solution. A mixed submission still has
+/// to supply the full proof project for this target.
+#[cfg_attr(verus_keep_ghost, verus_spec(r => ensures
+    r == (targets == 1 && updates && current && (proof_changes || preserved_solution)),
+))]
+pub(crate) fn note_allowed(
+    targets: usize,
+    updates: bool,
+    current: bool,
+    proof_changes: bool,
+    preserved_solution: bool,
+) -> bool {
+    targets == 1 && updates && current && (proof_changes || preserved_solution)
+}
+
 #[cfg_attr(verus_keep_ghost, verus_verify)]
 pub(crate) enum SolutionUpdate {
     Verify,
