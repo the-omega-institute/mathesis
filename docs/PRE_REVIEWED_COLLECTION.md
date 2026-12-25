@@ -55,22 +55,33 @@ For new editions the fixed Catalog receipt adds a required top-level
 `authorship` object. The public list item and
 `GET /api/v1/collected-papers/{id}?version=1` return that same object.
 The ordered `authors` entries contain a name and optional affiliation and
-ORCID. The first solver, submitting GitHub account, writing agent and paper
-authors have separate roles. A solver's permission to submit on their behalf
-is specific to the submitted version. Catalog verifies that permission,
-the manuscript disclosures and any independent company approval before
-writing its receipt. A changed manuscript requires a new check.
+ORCID. The `solver` field identifies the GitHub account credited with the
+first Lean solution accepted by Lean4Human. The submitting account, writing
+agent and paper authors have separate roles. Permission to submit on the
+solver's behalf applies only to the submitted version. Catalog verifies
+that permission, the manuscript disclosures and any independent company
+approval before writing its receipt. A changed manuscript requires a new
+check.
 
 The platform is Lean4Human. The Omega Institute is a project of ChronoAI
 Pte. Ltd., Singapore, with no independent legal personality. These names
 occupy `platform`, `project` and `company` respectively. The exact company
 field is `ChronoAI Pte. Ltd.`. The company has no second author slot.
 
-The user personally chose this Lean4Human problem, solved it and is the
-first author. Each author has a corresponding entry in `contributions`
-(1–500 UTF-8 bytes). Record the first author's choice of problem, solution,
-research decisions, substantive review, final revisions and responsibility
-in `contributions[0]`. Starting a task alone cannot establish authorship.
+Record each author's actual work in the corresponding `contributions`
+entry (1–500 UTF-8 bytes). Use `contributions[0]` for the agreed first
+author's research decisions, substantive review, final revisions and
+responsibility. Credit the user with choosing the problem or solving it
+personally only when the evidence supports each claim. Starting a task
+alone cannot establish authorship.
+
+Lean4Human records which Lean proof it accepted first. For a known result,
+cite the earlier result and any argument you used. Explain how an alternative
+proof differs and describe it as independent only if the evidence supports
+that claim. For a Lean formalization, credit the source argument and identify
+the statements, lemmas or checks you contributed. Neither contribution
+establishes mathematical priority for the known result or automatically
+qualifies the manuscript for collection or archiving.
 
 Describe the agent's actual assistance separately in `ai_use` (1–1000 UTF-8
 bytes). Identify the steps it performed, such as checking the author's
@@ -132,7 +143,7 @@ and 64 lowercase hex digits respectively.
 
 Mathesis reads the problem and its `/solution-paper` metadata only at
 `https://just-for-staging.lean4human.org/api/v1/problems/{problem}`.
-The first solution determines proof credit and the pinned Lean link.
+The site's first accepted Lean solution fixes proof credit and the Lean link.
 A later manuscript may have its own merge commit. The site verifies the
 Release and TeX in its ZIP. Mathesis compares that edition's repository,
 commit, tag, target, three digests and versioned file paths, then checks

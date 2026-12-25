@@ -223,7 +223,7 @@ fn catalog_receipt(joint: bool) -> serde_json::Value {
         "authorship":{
             "platform":"Lean4Human","project":"The Omega Institute","company":"ChronoAI Pte. Ltd.",
             "track":if joint {"joint"} else {"individual"},
-            "contributions":["The first author chose and solved this problem, reviewed the proof, finalized the text and accepts responsibility for corrections."],
+            "contributions":["The first author formalized the cited argument in Lean, reviewed the proof, approved the final text and accepts responsibility for corrections to the formalization."],
             "corresponding_author":0,"authors_approved":true,
             "ai_use":"Example Bot checked the author's proof in Lean and helped prepare the TeX draft using the project's tools."
         },
