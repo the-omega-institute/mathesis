@@ -15,8 +15,8 @@ pub(super) const CATALOG: &str = "catalog:lean4human-notes";
 pub trait ResolutionSource: Send + Sync {
     async fn problem(&self, id: &str) -> CoreResult<Value>;
 
-    /// Only the Catalog receiver can request this fixed pair of public records.
-    async fn staging_edition(&self) -> CoreResult<(Value, Value)> {
+    /// The Catalog receiver requests both records at the fixed staging origin.
+    async fn staging_edition(&self, _problem: &str) -> CoreResult<(Value, Value)> {
         Err(CoreError::Unavailable("staging edition unavailable".into()))
     }
 }
@@ -482,11 +482,6 @@ impl App {
 
     async fn read_resolution(&self, id: &str) -> CoreResult<Resolution> {
         key(id)?;
-        if id == catalog::STAGING_PROBLEM {
-            return Err(CoreError::invalid(
-                "this staging problem requires the fixed Catalog receipt",
-            ));
-        }
         let source = self
             .ports
             .resolution_source

@@ -112,6 +112,13 @@ fn matches(pattern: &str, v: &str) -> bool {
         _ => false,
     }
 }
+pub(crate) fn lean4human_problem_id_shape(id: &str) -> bool {
+    matches(
+        r"^L4H-[0-9]{8}-[0-9]{6}-(?:[0-9A-F]{2}){2,8}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
+        id,
+    )
+}
+
 trait Fetch {
     fn fetch(&self, url: &str, cap: usize) -> Result<Vec<u8>>;
 }
@@ -343,10 +350,7 @@ fn observe_result(
 ) -> Result<Value> {
     let id = s(&record["remote"]["problemId"]);
     ensure(
-        matches(
-            r"^L4H-[0-9]{8}-[0-9]{6}-(?:[0-9A-F]{2}){2,8}-[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$",
-            id,
-        ),
+        lean4human_problem_id_shape(id),
         "invalid saved receiver problem",
     )?;
     let repository = format!("https://github.com/lean4human/{id}");

@@ -2296,7 +2296,8 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
         json!({"track":"joint","company_approval":"e".repeat(40)});
     impostor["review"]["record"]["zenodo_consent"] = json!("unauthorized");
     let mut staged = metadata.clone();
-    staged["review"]["record"]["staging"] = json!({"repository_id":"1511405431","paper_commit":"f".repeat(40),"tex_sha256":"7".repeat(64)});
+    staged["review"]["record"]["staging"] =
+        json!({"repository_id":"900001","paper_commit":"f".repeat(40),"tex_sha256":"7".repeat(64)});
     staged["review"]["record"]["zenodo_consent"] = json!("unauthorized");
     let mut successor = metadata.clone();
     successor["version"] = json!(2);

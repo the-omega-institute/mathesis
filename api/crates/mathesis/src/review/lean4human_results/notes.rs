@@ -110,5 +110,23 @@ mod tests {
         assert!(decode(&id, &"0".repeat(64), &bytes).is_err());
         row["authorship"]["company_approval"] = serde_json::json!("a".repeat(40));
         assert!(decode(&id, &digest, &serde_json::to_vec(&row).unwrap()).is_err());
+
+        // Even a freshly hashed receipt cannot switch origins under the same index key.
+        let problem = "L4H-20990101-000001-ABCD-SyntheticAlpha";
+        let production = format!("lean4human-{:x}", Sha256::digest(problem.as_bytes()));
+        let staged = "lean4human-1ce49c2e1e9888ccbde878dd3d33f1fc36c8a4045dc1961fe72f00f57dca3d07";
+        row["problem"] = serde_json::json!(problem);
+        let accepts = |key: &str, note: &serde_json::Value| {
+            let bytes = serde_json::to_vec(note).unwrap();
+            decode(key, &format!("{:x}", Sha256::digest(&bytes)), &bytes).is_ok()
+        };
+        row["staging"] = serde_json::json!({
+            "repository_id":"900001","paper_commit":"f".repeat(40),"tex_sha256":"7".repeat(64)
+        });
+        assert!(accepts(staged, &row));
+        assert!(!accepts(&production, &row));
+        row.as_object_mut().unwrap().remove("staging");
+        assert!(!accepts(staged, &row));
+        assert!(accepts(&production, &row));
     }
 }
