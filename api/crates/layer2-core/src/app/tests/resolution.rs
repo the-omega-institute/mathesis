@@ -58,9 +58,14 @@ fn native_solution_must_match_first_merge_and_original_form() {
     assert!(Resolution::read("L4H-Example", &d).is_err());
 }
 async fn world() -> (World, Caller, Caller, Caller) {
+    with_site(Example).await
+}
+async fn with_site(
+    site: impl crate::app::resolution::ResolutionSource + 'static,
+) -> (World, Caller, Caller, Caller) {
     let mut w = World::new().await;
     let mut ports = w.stores.ports(Arc::new(SystemClock), Arc::new(FakeReader));
-    ports.resolution_source = Some(Arc::new(Example));
+    ports.resolution_source = Some(Arc::new(site));
     ports.archives = Arc::new(super::collected::PublishedArchive(
         std::sync::atomic::AtomicUsize::new(0),
     ));
@@ -243,6 +248,223 @@ fn catalog_receipt(joint: bool) -> serde_json::Value {
     receipt
 }
 
+const STAGING_PROBLEM: &str = "L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive";
+const STAGING_TARGET: &str = "144ff25d2286e13d6e96ef58d553db5511f3171b251d626a888f1c2d49f06739";
+const STAGING_WORK: &str =
+    "lean4human-448bbb5351456686b6ae65f1a7f9e12ee70bc0554e34630aaace7623806c8bb8";
+
+fn staging_note(joint: bool) -> serde_json::Value {
+    let mut note = catalog_receipt(joint);
+    note["problem"] = json!(STAGING_PROBLEM);
+    note["target_sha256"] = json!(STAGING_TARGET);
+    note["staging"] = json!({"repository_id":"1511405431","paper_commit":"f".repeat(40),"tex_sha256":"7".repeat(64)});
+    note
+}
+
+#[test]
+fn staging_receipt_has_one_closed_identity() {
+    use crate::app::resolution::CatalogNote;
+    let key = |v| {
+        serde_json::from_value::<CatalogNote>(v)
+            .ok()
+            .and_then(|n| n.work_id().ok())
+    };
+    let note = staging_note(true);
+    assert_eq!(key(note.clone()).as_deref(), Some(STAGING_WORK));
+    let mut missing = note.clone();
+    missing.as_object_mut().unwrap().remove("staging");
+    assert!(key(missing).is_none());
+    for (pointer, bad) in [
+        ("/problem", json!("L4H-Example")),
+        ("/target_sha256", json!("a".repeat(64))),
+        ("/staging", json!(null)),
+        (
+            "/staging",
+            json!(["1511405431", "f".repeat(40), "7".repeat(64)]),
+        ),
+        ("/staging/repository_id", json!("1511405432")),
+        ("/staging/repository_id", json!(1511405431)),
+        ("/staging/paper_commit", json!("F".repeat(40))),
+        ("/staging/tex_sha256", json!("7".repeat(63))),
+    ] {
+        let mut n = note.clone();
+        *n.pointer_mut(pointer).unwrap() = bad;
+        assert!(key(n).is_none(), "{pointer}");
+    }
+    let mut n = note.clone();
+    n["staging"]["origin"] = json!("https://invalid.example");
+    assert!(key(n).is_none());
+    for k in ["repository_id", "paper_commit", "tex_sha256"] {
+        let mut n = note.clone();
+        n["staging"].as_object_mut().unwrap().remove(k);
+        assert!(key(n).is_none());
+    }
+}
+
+struct StagingSite(serde_json::Value);
+
+fn staging_site() -> StagingSite {
+    let mut d = detail();
+    let repo = format!("lean4human-staging/{STAGING_PROBLEM}");
+    let url = format!("https://github.com/{repo}");
+    d["problemId"] = json!(STAGING_PROBLEM);
+    d["repository"] = json!({"id":"1511405431","url":url});
+    d["target"] =
+        json!({"digest":STAGING_TARGET,"proofPath":"lean/proofs/proposition/Solution.lean"});
+    d["inscription"]["commitUrl"] = json!(format!("{url}/commit/{}", "b".repeat(40)));
+    let commit = "f".repeat(40);
+    let path = format!("/api/v1/problems/{STAGING_PROBLEM}/solution-paper/{commit}");
+    let note = staging_note(true);
+    StagingSite(json!({"detail":d, "paper":{
+        "repository":repo,"commit":commit,"tag":format!("solution-paper-{commit}"),
+        "targetDigest":STAGING_TARGET,"texSha256":"7".repeat(64),
+        "pdfSha256":note["pdf_sha256"],"sourceSha256":note["source_sha256"],
+        "pdfUrl":format!("{path}/paper.pdf"), "sourceUrl":format!("{path}/source.zip")
+    }}))
+}
+
+#[async_trait::async_trait]
+impl crate::app::resolution::ResolutionSource for StagingSite {
+    async fn problem(&self, _: &str) -> crate::CoreResult<serde_json::Value> {
+        panic!("must not fall back to the production site")
+    }
+    async fn staging_edition(&self) -> crate::CoreResult<(serde_json::Value, serde_json::Value)> {
+        Ok((self.0["detail"].clone(), self.0["paper"].clone()))
+    }
+}
+async fn import_staged(
+    w: &World,
+    note: serde_json::Value,
+) -> crate::CoreResult<crate::app::CollectionReceipt> {
+    let (_, pdf, source) = files(&grant(), 1);
+    w.app
+        .import_catalog_note(
+            serde_json::from_value(note).unwrap(),
+            pdf.bytes,
+            source.bytes,
+        )
+        .await
+}
+
+#[tokio::test]
+async fn staging_edition_matches_first_solution_files_and_exact_public_origin() {
+    for joint in [false, true] {
+        let (w, op, _, _) = with_site(staging_site()).await;
+        let note = staging_note(joint);
+        assert!(
+            w.app
+                .resolution_candidate(&op, STAGING_PROBLEM)
+                .await
+                .is_err()
+        );
+        let mut g = grant();
+        g.resolution.problem = STAGING_PROBLEM.to_owned();
+        for a in &mut g.approvals {
+            a.resolution_sha256 = g.resolution.digest();
+        }
+        g.validate().unwrap();
+        assert!(w.app.grant_resolution(&op, g).await.is_err());
+        let r = import_staged(&w, note.clone()).await.unwrap();
+        assert_eq!(r.work_id, STAGING_WORK);
+        assert_eq!(
+            import_staged(&w, note.clone()).await.unwrap().work_id,
+            STAGING_WORK
+        );
+        assert!(import_staged(&w, staging_note(!joint)).await.is_err());
+        let saved = w
+            .app
+            .ports
+            .collected
+            .get(STAGING_WORK, Some(1))
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.delivery.review.record.get("zenodo_consent").is_none());
+        let public = w.app.collected_paper(STAGING_WORK, Some(1)).await.unwrap();
+        assert_eq!(public.versions.len(), 1);
+        let list = w
+            .app
+            .collected_papers(Default::default(), None, None)
+            .await
+            .unwrap();
+        assert_eq!(list.items.len(), 1);
+        for entry in [&public, &list.items[0]] {
+            let item = serde_json::to_value(entry).unwrap();
+            assert_eq!(item["staging"], note["staging"]);
+            assert_eq!(item["authorship"], note["authorship"]);
+            assert_eq!(
+                item["problems"][0]["source"]["locator"],
+                format!(
+                    "https://just-for-staging.lean4human.org/api/v1/problems/{STAGING_PROBLEM}"
+                )
+            );
+            assert_eq!(
+                item["lean"]["url"],
+                format!(
+                    "https://github.com/lean4human-staging/{STAGING_PROBLEM}/blob/{}/lean/proofs/proposition/Solution.lean",
+                    "b".repeat(40)
+                )
+            );
+            if joint {
+                assert_eq!(
+                    item["resolution_archive"]["marker"],
+                    "lean4human-staging-zenodo-v1"
+                );
+                assert!(item.get("archive").is_none());
+            } else {
+                assert_eq!(item["archive"]["doi"], note["authorship"]["archive_doi"]);
+                assert!(item.get("resolution_archive").is_none());
+            }
+        }
+        assert!(w.stores.queued().await.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn staging_edition_rejects_drift_and_missing_evidence_before_storage() {
+    let note = staging_note(true);
+    let (w, _, _, _) = world().await;
+    assert!(import_staged(&w, note.clone()).await.is_err());
+    for (field, bad) in [
+        ("/detail/problemId", json!("L4H-Other")),
+        ("/detail/repository/id", json!(1511405431)),
+        (
+            "/detail/repository/url",
+            json!(format!("https://github.com/lean4human/{STAGING_PROBLEM}")),
+        ),
+        ("/detail/target/digest", json!("0".repeat(64))),
+        ("/detail/target/proofPath", json!("other.lean")),
+        ("/detail/acceptedSolution/githubId", json!("22")),
+        ("/detail/acceptedSolution/mergeSha", json!("f".repeat(40))),
+        ("/detail/inscription/proofSha", json!("f".repeat(40))),
+        ("/detail/inscription/runAttempt", json!(0)),
+        (
+            "/paper/repository",
+            json!(format!("lean4human/{STAGING_PROBLEM}")),
+        ),
+        ("/paper/commit", json!("c".repeat(40))),
+        ("/paper/tag", json!("solution-paper-latest")),
+        ("/paper/targetDigest", json!("0".repeat(64))),
+        ("/paper/texSha256", json!("0".repeat(64))),
+        ("/paper/pdfSha256", json!("0".repeat(64))),
+        ("/paper/sourceSha256", json!("0".repeat(64))),
+        ("/paper/pdfUrl", json!("https://invalid.example/paper.pdf")),
+        ("/paper/sourceUrl", json!(null)),
+    ] {
+        let mut site = staging_site();
+        *site.0.pointer_mut(field).unwrap() = bad;
+        let (w, _, _, _) = with_site(site).await;
+        assert!(import_staged(&w, note.clone()).await.is_err(), "{field}");
+        assert!(!w.app.catalog_note_exists(STAGING_WORK).await.unwrap());
+    }
+    for doi in [json!("10.5281/zenodo.51"), json!(true)] {
+        let mut site = staging_site();
+        site.0["paper"]["doi"] = doi;
+        let (w, _, _, _) = with_site(site).await;
+        assert!(import_staged(&w, note.clone()).await.is_err());
+    }
+}
+
 #[tokio::test]
 async fn catalog_individual_verifies_the_publication_without_delegating_an_archive() {
     let (w, _, _, _) = world().await;
@@ -275,6 +497,7 @@ async fn catalog_individual_verifies_the_publication_without_delegating_an_archi
         assert_eq!(public["authors"], note["authors"]);
         assert_eq!(public["authorship"], note["authorship"]);
         assert_eq!(public["archive"]["doi"], note["authorship"]["archive_doi"]);
+        assert!(public.get("staging").is_none());
         assert!(public.get("resolution_archive").is_none());
         assert!(public.get("authorize_zenodo").is_none());
         assert!(public.get("review").is_none());

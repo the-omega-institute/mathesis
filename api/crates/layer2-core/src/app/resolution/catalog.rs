@@ -6,6 +6,84 @@ const PROJECT: &str = "The Omega Institute";
 const COMPANY: &str = "ChronoAI Pte. Ltd.";
 const TEAM_AFFILIATION: &str = "A project of ChronoAI Pte. Ltd., Singapore";
 
+pub(super) const STAGING_PROBLEM: &str =
+    "L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive";
+const STAGING_TARGET: &str = "144ff25d2286e13d6e96ef58d553db5511f3171b251d626a888f1c2d49f06739";
+const STAGING_REPOSITORY_ID: &str = "1511405431";
+const STAGING_PATH: &str = "lean/proofs/proposition/Solution.lean";
+
+pub fn staging_problem_url() -> String {
+    format!("https://just-for-staging.lean4human.org/api/v1/problems/{STAGING_PROBLEM}")
+}
+
+fn staging_repository() -> String {
+    format!("lean4human-staging/{STAGING_PROBLEM}")
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Staging {
+    repository_id: String,
+    paper_commit: String,
+    tex_sha256: String,
+}
+
+// Require a named object. A derived struct also accepts a positional array.
+fn present_staging<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Staging>, D::Error> {
+    struct Object;
+    impl<'de> serde::de::Visitor<'de> for Object {
+        type Value = Staging;
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("a staging object")
+        }
+        fn visit_map<M: serde::de::MapAccess<'de>>(self, m: M) -> Result<Staging, M::Error> {
+            Staging::deserialize(serde::de::value::MapAccessDeserializer::new(m))
+        }
+    }
+    d.deserialize_map(Object).map(Some)
+}
+
+impl Staging {
+    fn check_edition(
+        &self,
+        n: &CatalogNote,
+        detail: &Value,
+        paper: &Value,
+    ) -> CoreResult<Resolution> {
+        let repo = staging_repository();
+        let r = Resolution::read_from(
+            STAGING_PROBLEM,
+            detail,
+            &format!("https://github.com/{repo}"),
+        )?;
+        let commit = &self.paper_commit;
+        let path = format!("/api/v1/problems/{STAGING_PROBLEM}/solution-paper/{commit}");
+        if detail["repository"]["id"] != self.repository_id
+            || r.proof_path != STAGING_PATH
+            || paper["repository"] != repo
+            || paper["commit"] != *commit
+            || paper["tag"] != format!("solution-paper-{commit}")
+            || paper["targetDigest"] != STAGING_TARGET
+            || paper["texSha256"] != self.tex_sha256
+            || paper["pdfSha256"] != n.pdf_sha256
+            || paper["sourceSha256"] != n.source_sha256
+            || paper["pdfUrl"] != format!("{path}/paper.pdf")
+            || paper["sourceUrl"] != format!("{path}/source.zip")
+            || (!paper["doi"].is_null()
+                && !n
+                    .authorship
+                    .archive_doi
+                    .as_ref()
+                    .is_some_and(|doi| paper["doi"] == *doi))
+        {
+            return Err(CoreError::conflict(
+                "staging source or published edition changed",
+            ));
+        }
+        Ok(r)
+    }
+}
+
 // A field that belongs only to the other track must be absent, even if null.
 fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
     String::deserialize(d).map(Some)
@@ -141,6 +219,8 @@ pub struct WritingCredit {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CatalogNote {
+    #[serde(default, deserialize_with = "present_staging")]
+    staging: Option<Staging>,
     pub problem: String,
     pub proof_sha: String,
     pub merge_sha: String,
@@ -186,7 +266,22 @@ impl CatalogNote {
         }
         self.authorship
             .validate(&self.authors, self.authorize_zenodo)?;
-        key(&self.problem)
+        match &self.staging {
+            Some(s)
+                if self.problem == STAGING_PROBLEM
+                    && self.target_sha256 == STAGING_TARGET
+                    && s.repository_id == STAGING_REPOSITORY_ID
+                    && hex(&s.paper_commit, 40)
+                    && hex(&s.tex_sha256, 64) =>
+            {
+                Ok(format!(
+                    "lean4human-{:x}",
+                    Sha256::digest(staging_repository().as_bytes())
+                ))
+            }
+            None if self.problem != STAGING_PROBLEM => key(&self.problem),
+            _ => Err(CoreError::invalid("unrecognized staging edition")),
+        }
     }
 }
 
@@ -204,7 +299,25 @@ impl App {
         source: Vec<u8>,
     ) -> CoreResult<CollectionReceipt> {
         let work_id = n.work_id()?;
-        let r = self.read_resolution(&n.problem).await?;
+        let (r, locator, lean_url) = if let Some(staging) = &n.staging {
+            let site =
+                self.ports.resolution_source.as_ref().ok_or_else(|| {
+                    CoreError::Unavailable("resolution source unavailable".into())
+                })?;
+            let (detail, paper) = site.staging_edition().await?;
+            let r = staging.check_edition(&n, &detail, &paper)?;
+            let url = format!(
+                "https://github.com/{}/blob/{}/{STAGING_PATH}",
+                staging_repository(),
+                r.proof_sha
+            );
+            (r, staging_problem_url(), url)
+        } else {
+            let r = self.read_resolution(&n.problem).await?;
+            let locator = format!("https://lean4human.org/api/v1/problems/{}", r.problem);
+            let url = r.url();
+            (r, locator, url)
+        };
         if r.proof_sha != n.proof_sha
             || r.merge_sha != n.merge_sha
             || r.target_sha256 != n.target_sha256
@@ -218,8 +331,17 @@ impl App {
             "writing_credit": n.writing_credit, "resolution_sha256": r.digest(),
             "authorship": n.authorship, "checked_proof": n.checked_proof, "checked_render": n.checked_render
         });
+        if let Some(staging) = &n.staging {
+            record["staging"] = json!(staging);
+        }
         if n.authorize_zenodo {
-            record["zenodo_consent"] = json!(format!(
+            // Older readers must never turn a staging approval into a production marker.
+            let consent = if n.staging.is_some() {
+                "staging_zenodo_consent"
+            } else {
+                "zenodo_consent"
+            };
+            record[consent] = json!(format!(
                 "https://github.com/the-omega-institute/mathesis-catalog/issues/{}",
                 n.writing_credit.issue
             ));
@@ -245,14 +367,14 @@ impl App {
                 repository_url: None,
                 issues_url: None,
                 lean: Some(CollectedLean {
-                    url: r.url(),
+                    url: lean_url,
                     revision: r.proof_sha.clone(),
                 }),
                 problems: vec![CollectedProblem {
                     name: r.problem.clone(),
                     source: Source {
                         kind: SourceKind::Url,
-                        locator: format!("https://lean4human.org/api/v1/problems/{}", r.problem),
+                        locator,
                         year: None,
                     },
                 }],
@@ -265,7 +387,9 @@ impl App {
             },
         };
         delivery.validate()?;
-        self.check_internal_resolution(&delivery).await?;
+        if n.staging.is_none() {
+            self.check_internal_resolution(&delivery).await?;
+        }
         self.store_edition(
             &PersonId::from(CATALOG),
             delivery,
