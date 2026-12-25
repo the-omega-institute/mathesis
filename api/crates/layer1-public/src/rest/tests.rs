@@ -2295,12 +2295,16 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
     impostor["review"]["record"]["authorship"] =
         json!({"track":"joint","company_approval":"e".repeat(40)});
     impostor["review"]["record"]["zenodo_consent"] = json!("unauthorized");
+    let mut staged = metadata.clone();
+    staged["review"]["record"]["staging"] = json!({"repository_id":"1511405431","paper_commit":"f".repeat(40),"tex_sha256":"7".repeat(64)});
+    staged["review"]["record"]["zenodo_consent"] = json!("unauthorized");
     let mut successor = metadata.clone();
     successor["version"] = json!(2);
     successor["previous_version"] = json!(1);
     for (subject, payload, status) in [
         ("writer", &metadata, StatusCode::FORBIDDEN),
         ("publisher", &impostor, StatusCode::UNPROCESSABLE_ENTITY),
+        ("publisher", &staged, StatusCode::UNPROCESSABLE_ENTITY),
         ("publisher", &stale, StatusCode::CONFLICT),
         ("publisher", &wrong_id, StatusCode::UNPROCESSABLE_ENTITY),
         ("publisher", &metadata, StatusCode::OK),

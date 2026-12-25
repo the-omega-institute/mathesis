@@ -12,6 +12,8 @@ pub struct CollectedFileLink {
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicCollectedPaper {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub staging: Option<super::resolution::Staging>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub authorship: Option<super::resolution::Authorship>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub writing_credit: Option<super::resolution::WritingCredit>,
@@ -79,12 +81,20 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
         };
         let catalog =
             d.producer == "lean4human-paper" && v.owner.as_str() == super::resolution::CATALOG;
+        let staging = catalog
+            .then(|| serde_json::from_value(d.review.record["staging"].clone()).ok())
+            .flatten();
+        let consent = if staging.is_some() {
+            "staging_zenodo_consent"
+        } else {
+            "zenodo_consent"
+        };
         let archive_authorized = d.producer == "lean4human-paper"
             && d.paper.archive_doi.is_none()
             && d.version == 1
             && d.review.verdict == "INTERNAL_EDITORIAL"
             && d.authorize_publication
-            && d.review.record["zenodo_consent"]
+            && d.review.record[consent]
                 .as_str()
                 .is_some_and(|reference| !reference.trim().is_empty())
             && d.review.pdf_sha256 == v.pdf.sha256
@@ -114,13 +124,14 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
                 .flatten(),
             resolution_archive: archive_authorized.then(|| {
                 serde_json::json!({
-                    "marker": "lean4human-zenodo-v1",
+                    "marker": if staging.is_some() {"lean4human-staging-zenodo-v1"} else {"lean4human-zenodo-v1"},
                     "version": d.version,
                     "pdf_sha256": v.pdf.sha256,
                     "source_sha256": v.source.sha256,
                     "authorized_at": v.published_on
                 })
             }),
+            staging,
             materials: None,
             id: d.work_id.clone(),
             revision: d.version.to_string(),
@@ -418,6 +429,12 @@ impl App {
                 return Err(CoreError::forbidden("trusted collection operator required"));
             }
             if delivery.review.record.get("authorship").is_some()
+                || delivery.review.record.get("staging").is_some()
+                || delivery
+                    .review
+                    .record
+                    .get("staging_zenodo_consent")
+                    .is_some()
                 || delivery.review.record.get("company_approval").is_some()
             {
                 return Err(CoreError::invalid(

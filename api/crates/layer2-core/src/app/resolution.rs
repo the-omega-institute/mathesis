@@ -8,12 +8,17 @@ use std::collections::BTreeSet;
 
 pub const TEMPLATE: &str = "1aee298674a84b818c1fc1a496e623d6978b470098c3b33f3b57edd9e9c3aaef";
 mod catalog;
-pub use catalog::{Authorship, CatalogNote, WritingCredit};
+pub use catalog::{Authorship, CatalogNote, Staging, WritingCredit, staging_problem_url};
 pub(super) const CATALOG: &str = "catalog:lean4human-notes";
 
 #[async_trait::async_trait]
 pub trait ResolutionSource: Send + Sync {
     async fn problem(&self, id: &str) -> CoreResult<Value>;
+
+    /// Only the Catalog receiver can request this fixed pair of public records.
+    async fn staging_edition(&self) -> CoreResult<(Value, Value)> {
+        Err(CoreError::Unavailable("staging edition unavailable".into()))
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -108,6 +113,13 @@ fn key(id: &str) -> CoreResult<String> {
 }
 impl Resolution {
     pub fn read(problem: &str, detail: &Value) -> CoreResult<Self> {
+        Self::read_from(
+            problem,
+            detail,
+            &format!("https://github.com/lean4human/{problem}"),
+        )
+    }
+    fn read_from(problem: &str, detail: &Value, repo: &str) -> CoreResult<Self> {
         let value = |v: &Value| v.as_str().unwrap_or_default().to_owned();
         let a = &detail["acceptedSolution"];
         let i = &detail["inscription"];
@@ -117,7 +129,6 @@ impl Resolution {
             .flatten()
             .filter(|tag| tag["category"] == "form")
             .collect::<Vec<_>>();
-        let repo = format!("https://github.com/lean4human/{problem}");
         if detail["problemId"] != problem
             || forms.len() != 1
             || detail["repository"]["url"] != repo
@@ -471,6 +482,11 @@ impl App {
 
     async fn read_resolution(&self, id: &str) -> CoreResult<Resolution> {
         key(id)?;
+        if id == catalog::STAGING_PROBLEM {
+            return Err(CoreError::invalid(
+                "this staging problem requires the fixed Catalog receipt",
+            ));
+        }
         let source = self
             .ports
             .resolution_source

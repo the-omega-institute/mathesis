@@ -5,15 +5,26 @@ use std::{sync::Arc, time::Duration};
 use tokio::sync::watch;
 
 pub(crate) struct PublicProblems;
+async fn site_record(url: &str) -> mathesis_core::CoreResult<serde_json::Value> {
+    let bytes = super::materials::fetch_public_index(url, 2 * 1024 * 1024)
+        .await
+        .map_err(mathesis_core::CoreError::Unavailable)?;
+    serde_json::from_slice(&bytes)
+        .map_err(|_| mathesis_core::CoreError::Unavailable("invalid problem detail".into()))
+}
+
 #[async_trait::async_trait]
 impl mathesis_core::app::resolution::ResolutionSource for PublicProblems {
     async fn problem(&self, id: &str) -> mathesis_core::CoreResult<serde_json::Value> {
-        let url = format!("https://lean4human.org/api/v1/problems/{id}");
-        let bytes = super::materials::fetch_public_index(&url, 2 * 1024 * 1024)
-            .await
-            .map_err(mathesis_core::CoreError::Unavailable)?;
-        serde_json::from_slice(&bytes)
-            .map_err(|_| mathesis_core::CoreError::Unavailable("invalid problem detail".into()))
+        site_record(&format!("https://lean4human.org/api/v1/problems/{id}")).await
+    }
+    async fn staging_edition(
+        &self,
+    ) -> mathesis_core::CoreResult<(serde_json::Value, serde_json::Value)> {
+        let url = mathesis_core::app::resolution::staging_problem_url();
+        let problem = site_record(&url).await?;
+        let paper = site_record(&format!("{url}/solution-paper")).await?;
+        Ok((problem, paper))
     }
 }
 pub(crate) async fn run(app: Arc<App>, mut shutdown: watch::Receiver<bool>, url: String) {

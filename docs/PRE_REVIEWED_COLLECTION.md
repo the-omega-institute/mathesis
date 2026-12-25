@@ -109,6 +109,43 @@ object cannot create a new edition. Retrying identical inputs is safe.
 On a mismatch, preserve the published edition and resolve the discrepancy
 with the authors and Catalog before retrying.
 
+### One staging edition from Catalog
+
+The [single-edition agreement](https://github.com/the-omega-institute/lean4human/issues/2007#issuecomment-8067615377)
+reserves one problem for the fixed Catalog importer. Catalog must check
+the exact manuscript and permissions before publishing a receipt. The
+following source pins alone grant no right to publish or archive.
+
+| Field | Required value |
+| --- | --- |
+| Problem | `L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive` |
+| GitHub repository | `lean4human-staging/L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive` |
+| Repository ID | `1511405431` as a decimal string |
+| Target digest | `144ff25d2286e13d6e96ef58d553db5511f3171b251d626a888f1c2d49f06739` |
+
+The work ID is `lean4human-` followed by lowercase SHA-256 of the full
+repository name in UTF-8 without a newline. Production work IDs continue
+to hash only the problem ID. The receipt, public list item and detail
+carry a top-level `staging` object with exactly three strings,
+`repository_id`, `paper_commit` and `tex_sha256`. The last two use 40
+and 64 lowercase hex digits respectively.
+
+Mathesis reads the problem and its `/solution-paper` metadata only at
+`https://just-for-staging.lean4human.org/api/v1/problems/{problem}`.
+The first solution determines proof credit and the pinned Lean link.
+A later manuscript may have its own merge commit. The site verifies the
+Release and TeX in its ZIP. Mathesis compares that edition's repository,
+commit, tag, target, three digests and versioned file paths, then checks
+the actual PDF and ZIP bytes from Catalog. A missing or conflicting
+record leaves the edition uncollected. Internal publication and delegated
+writing cannot create this edition.
+
+An individual edition still requires its verified version DOI and has
+no archive marker. An approved joint edition uses only
+`resolution_archive.marker=lean4human-staging-zenodo-v1`. Its private
+authorization is separate so older readers cannot expose the production
+marker for this edition. The marker cannot establish that a DOI exists.
+
 ### Direct internal delivery
 
 An internal Lean4Human publisher writes in its own workspace and posts the

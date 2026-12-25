@@ -28,3 +28,9 @@ cannot coexist. Public list and detail expose the same edition-bound statement.
 Frozen editions keep their original bylines, citations and rights. The
 [collection contract](../PRE_REVIEWED_COLLECTION.md#new-catalog-bylines)
 defines the two receipt formats and the roles of the author and writing agent.
+
+The [one staging edition](../PRE_REVIEWED_COLLECTION.md#one-staging-edition-from-catalog)
+uses a repository-bound work ID and requires the fixed Catalog origin plus
+the pinned site's proof and paper metadata. Only its approved joint track
+can emit `lean4human-staging-zenodo-v1`. Keep the production authorization
+field absent, even when older readers share the same stored record.
