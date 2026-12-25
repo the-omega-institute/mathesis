@@ -248,21 +248,22 @@ fn catalog_receipt(joint: bool) -> serde_json::Value {
     receipt
 }
 
-const STAGING_PROBLEM: &str = "L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive";
-const STAGING_TARGET: &str = "144ff25d2286e13d6e96ef58d553db5511f3171b251d626a888f1c2d49f06739";
+const STAGING_PROBLEM: &str = "L4H-20990101-000001-ABCD-SyntheticAlpha";
+const STAGING_TARGET: &str = "1111111111111111111111111111111111111111111111111111111111111111";
 const STAGING_WORK: &str =
-    "lean4human-448bbb5351456686b6ae65f1a7f9e12ee70bc0554e34630aaace7623806c8bb8";
+    "lean4human-1ce49c2e1e9888ccbde878dd3d33f1fc36c8a4045dc1961fe72f00f57dca3d07";
 
 fn staging_note(joint: bool) -> serde_json::Value {
     let mut note = catalog_receipt(joint);
     note["problem"] = json!(STAGING_PROBLEM);
     note["target_sha256"] = json!(STAGING_TARGET);
-    note["staging"] = json!({"repository_id":"1511405431","paper_commit":"f".repeat(40),"tex_sha256":"7".repeat(64)});
+    note["staging"] =
+        json!({"repository_id":"900001","paper_commit":"f".repeat(40),"tex_sha256":"7".repeat(64)});
     note
 }
 
 #[test]
-fn staging_receipt_has_one_closed_identity() {
+fn staging_receipt_requires_a_canonical_identity_and_edition_permission() {
     use crate::app::resolution::CatalogNote;
     let key = |v| {
         serde_json::from_value::<CatalogNote>(v)
@@ -273,17 +274,40 @@ fn staging_receipt_has_one_closed_identity() {
     assert_eq!(key(note.clone()).as_deref(), Some(STAGING_WORK));
     let mut missing = note.clone();
     missing.as_object_mut().unwrap().remove("staging");
-    assert!(key(missing).is_none());
+    assert_ne!(key(missing).as_deref(), Some(STAGING_WORK));
+    let mut long = note.clone();
+    long["problem"] = json!(format!("L4H-20000229-235959-ABCD-{}", "x".repeat(75)));
+    assert_eq!(long["problem"].as_str().unwrap().len(), 100);
+    assert!(key(long).is_some());
     for (pointer, bad) in [
         ("/problem", json!("L4H-Example")),
-        ("/target_sha256", json!("a".repeat(64))),
+        ("/problem", json!("L4H-00000101-000001-ABCD-Example")),
+        ("/problem", json!("L4H-20990229-000001-ABCD-Example")),
+        ("/problem", json!("L4H-20990101-240000-ABCD-Example")),
+        ("/problem", json!("L4H-20990101-235960-ABCD-Example")),
+        ("/problem", json!("L4H-20990101-000001-ABCDF-Example")),
+        ("/problem", json!("L4H-20990101-000001-abcd-Example")),
+        ("/problem", json!("L4H-20990101-000001-ABCD-12-34")),
+        ("/problem", json!("L4H-20990101-000001-ABCD-A--B")),
+        ("/problem", json!(format!("{STAGING_PROBLEM}/other"))),
+        ("/problem", json!(format!("{STAGING_PROBLEM}?other"))),
+        (
+            "/problem",
+            json!(format!("{STAGING_PROBLEM}{}", "a".repeat(100))),
+        ),
+        ("/target_sha256", json!("A".repeat(64))),
+        ("/authorize_publication", json!(false)),
+        ("/authorize_zenodo", json!(false)),
+        ("/authorship/authors_approved", json!(false)),
         ("/staging", json!(null)),
         (
             "/staging",
-            json!(["1511405431", "f".repeat(40), "7".repeat(64)]),
+            json!(["900001", "f".repeat(40), "7".repeat(64)]),
         ),
-        ("/staging/repository_id", json!("1511405432")),
-        ("/staging/repository_id", json!(1511405431)),
+        ("/staging/repository_id", json!("0")),
+        ("/staging/repository_id", json!("0900001")),
+        ("/staging/repository_id", json!("900001x")),
+        ("/staging/repository_id", json!(900001)),
         ("/staging/paper_commit", json!("F".repeat(40))),
         ("/staging/tex_sha256", json!("7".repeat(63))),
     ] {
@@ -299,25 +323,35 @@ fn staging_receipt_has_one_closed_identity() {
         n["staging"].as_object_mut().unwrap().remove(k);
         assert!(key(n).is_none());
     }
+    for (joint, field) in [(false, "archive_doi"), (true, "company_approval")] {
+        let mut n = staging_note(joint);
+        n["authorship"].as_object_mut().unwrap().remove(field);
+        assert!(key(n).is_none(), "{field}");
+    }
 }
 
 struct StagingSite(serde_json::Value);
 
 fn staging_site() -> StagingSite {
+    site_for(&staging_note(true), "open-question")
+}
+
+fn site_for(note: &serde_json::Value, form: &str) -> StagingSite {
     let mut d = detail();
-    let repo = format!("lean4human-staging/{STAGING_PROBLEM}");
+    let problem = note["problem"].as_str().unwrap();
+    let repo = format!("lean4human-staging/{problem}");
     let url = format!("https://github.com/{repo}");
-    d["problemId"] = json!(STAGING_PROBLEM);
-    d["repository"] = json!({"id":"1511405431","url":url});
+    d["problemId"] = json!(problem);
+    d["tags"][0]["key"] = json!(form);
+    d["repository"] = json!({"id":note["staging"]["repository_id"],"url":url});
     d["target"] =
-        json!({"digest":STAGING_TARGET,"proofPath":"lean/proofs/proposition/Solution.lean"});
+        json!({"digest":note["target_sha256"],"proofPath":"lean/proofs/proposition/Solution.lean"});
     d["inscription"]["commitUrl"] = json!(format!("{url}/commit/{}", "b".repeat(40)));
     let commit = "f".repeat(40);
-    let path = format!("/api/v1/problems/{STAGING_PROBLEM}/solution-paper/{commit}");
-    let note = staging_note(true);
+    let path = format!("/api/v1/problems/{problem}/solution-paper/{commit}");
     StagingSite(json!({"detail":d, "paper":{
         "repository":repo,"commit":commit,"tag":format!("solution-paper-{commit}"),
-        "targetDigest":STAGING_TARGET,"texSha256":"7".repeat(64),
+        "targetDigest":note["target_sha256"],"texSha256":"7".repeat(64),
         "pdfSha256":note["pdf_sha256"],"sourceSha256":note["source_sha256"],
         "pdfUrl":format!("{path}/paper.pdf"), "sourceUrl":format!("{path}/source.zip")
     }}))
@@ -326,9 +360,13 @@ fn staging_site() -> StagingSite {
 #[async_trait::async_trait]
 impl crate::app::resolution::ResolutionSource for StagingSite {
     async fn problem(&self, _: &str) -> crate::CoreResult<serde_json::Value> {
-        panic!("must not fall back to the production site")
+        // A staging record cannot stand in for a same-named production record.
+        Ok(self.0["detail"].clone())
     }
-    async fn staging_edition(&self) -> crate::CoreResult<(serde_json::Value, serde_json::Value)> {
+    async fn staging_edition(
+        &self,
+        _problem: &str,
+    ) -> crate::CoreResult<(serde_json::Value, serde_json::Value)> {
         Ok((self.0["detail"].clone(), self.0["paper"].clone()))
     }
 }
@@ -347,10 +385,29 @@ async fn import_staged(
 }
 
 #[tokio::test]
+async fn staging_edition_follows_another_receipt_without_a_shared_grant() {
+    let mut note = staging_note(true);
+    note["problem"] = json!("L4H-20990102-000002-BCDE-SyntheticBeta");
+    note["target_sha256"] = json!("2".repeat(64));
+    note["staging"]["repository_id"] = json!("900002");
+    let (w, _, _, _) = with_site(site_for(&note, "conjecture")).await;
+    assert!(import_staged(&w, staging_note(true)).await.is_err());
+    let r = import_staged(&w, note).await.unwrap();
+    assert_eq!(
+        r.work_id,
+        "lean4human-27f5f9b35723948580aa023f2972feb0a2ea25515b5b7957850a1ae5d383a455"
+    );
+    assert!(!w.app.catalog_note_exists(STAGING_WORK).await.unwrap());
+}
+
+#[tokio::test]
 async fn staging_edition_matches_first_solution_files_and_exact_public_origin() {
     for joint in [false, true] {
         let (w, op, _, _) = with_site(staging_site()).await;
         let note = staging_note(joint);
+        let mut stripped = note.clone();
+        stripped.as_object_mut().unwrap().remove("staging");
+        assert!(import_staged(&w, stripped).await.is_err());
         assert!(
             w.app
                 .resolution_candidate(&op, STAGING_PROBLEM)
@@ -427,7 +484,9 @@ async fn staging_edition_rejects_drift_and_missing_evidence_before_storage() {
     assert!(import_staged(&w, note.clone()).await.is_err());
     for (field, bad) in [
         ("/detail/problemId", json!("L4H-Other")),
-        ("/detail/repository/id", json!(1511405431)),
+        ("/detail/repository/id", json!(900001)),
+        ("/detail/repository/id", json!("900002")),
+        ("/detail/tags/0/key", json!("theorem")),
         (
             "/detail/repository/url",
             json!(format!("https://github.com/lean4human/{STAGING_PROBLEM}")),
@@ -455,6 +514,18 @@ async fn staging_edition_rejects_drift_and_missing_evidence_before_storage() {
         *site.0.pointer_mut(field).unwrap() = bad;
         let (w, _, _, _) = with_site(site).await;
         assert!(import_staged(&w, note.clone()).await.is_err(), "{field}");
+        assert!(!w.app.catalog_note_exists(STAGING_WORK).await.unwrap());
+    }
+    for (field, bad) in [
+        ("/target_sha256", json!("2".repeat(64))),
+        ("/staging/repository_id", json!("900002")),
+        ("/staging/paper_commit", json!("a".repeat(40))),
+        ("/staging/tex_sha256", json!("8".repeat(64))),
+    ] {
+        let (w, _, _, _) = with_site(staging_site()).await;
+        let mut changed = note.clone();
+        *changed.pointer_mut(field).unwrap() = bad;
+        assert!(import_staged(&w, changed).await.is_err(), "{field}");
         assert!(!w.app.catalog_note_exists(STAGING_WORK).await.unwrap());
     }
     for doi in [json!("10.5281/zenodo.51"), json!(true)] {

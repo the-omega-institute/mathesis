@@ -120,30 +120,36 @@ object cannot create a new edition. Retrying identical inputs is safe.
 On a mismatch, preserve the published edition and resolve the discrepancy
 with the authors and Catalog before retrying.
 
-### One staging edition from Catalog
+### Staging editions from Catalog
 
-The [single-edition agreement](https://github.com/the-omega-institute/lean4human/issues/2007#issuecomment-8067615377)
-reserves one problem for the fixed Catalog importer. Catalog must check
-the exact manuscript and permissions before publishing a receipt. The
-following source pins alone grant no right to publish or archive.
+Catalog checks the fork's actual source and numeric root repository ID.
+Its staging control defaults to an empty list and can authorize one
+manuscript at a time. The grant binds the submitter, commit and manifest
+digest, including the target digest. A joint byline also requires separate
+approval of that edition. A new manuscript needs its own authorization.
+Mathesis relies on Catalog's verified receipt in the fixed index. It
+accepts no caller-supplied origin or permission override.
 
-| Field | Required value |
-| --- | --- |
-| Problem | `L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive` |
-| GitHub repository | `lean4human-staging/L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive` |
-| Repository ID | `1511405431` as a decimal string |
-| Target digest | `144ff25d2286e13d6e96ef58d553db5511f3171b251d626a888f1c2d49f06739` |
+The receipt, public list item and detail carry a top-level `staging`
+object with exactly three strings. `repository_id` is a canonical
+positive decimal number. `paper_commit` and `tex_sha256` use 40 and 64
+lowercase hex digits respectively. The problem ID must follow the
+Lean4Human repository format with a valid date and time, an even number
+of uppercase hexadecimal digits from 4 to 16, and a hyphen-separated
+alphanumeric slug containing a letter. The complete ID fits in 100 bytes.
 
-The work ID is `lean4human-` followed by lowercase SHA-256 of the full
-repository name in UTF-8 without a newline. Production work IDs continue
-to hash only the problem ID. The receipt, public list item and detail
-carry a top-level `staging` object with exactly three strings,
-`repository_id`, `paper_commit` and `tex_sha256`. The last two use 40
-and 64 lowercase hex digits respectively.
+For staging, Mathesis derives `lean4human-staging/{problem}` from the
+receipt. It prefixes the lowercase SHA-256 of this full repository name
+(UTF-8, no newline) with `lean4human-` and checks that work ID against the
+trusted index. Production retains the hash of the problem ID alone, the
+`lean4human` organization and `https://lean4human.org`. Removing `staging`
+changes the expected work ID and requires production proof evidence.
 
 Mathesis reads the problem and its `/solution-paper` metadata only at
 `https://just-for-staging.lean4human.org/api/v1/problems/{problem}`.
 The site's first accepted Lean solution fixes proof credit and the Lean link.
+The site's repository ID must equal the receipt's ID. The receipt, target
+and paper release must agree on the target digest.
 A later manuscript may have its own merge commit. The site verifies the
 Release and TeX in its ZIP. Mathesis compares that edition's repository,
 commit, tag, target, three digests and versioned file paths, then checks

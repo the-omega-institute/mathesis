@@ -20,8 +20,9 @@ impl mathesis_core::app::resolution::ResolutionSource for PublicProblems {
     }
     async fn staging_edition(
         &self,
+        problem: &str,
     ) -> mathesis_core::CoreResult<(serde_json::Value, serde_json::Value)> {
-        let url = mathesis_core::app::resolution::staging_problem_url();
+        let url = mathesis_core::app::resolution::staging_problem_url(problem)?;
         let problem = site_record(&url).await?;
         let paper = site_record(&format!("{url}/solution-paper")).await?;
         Ok((problem, paper))

@@ -6,18 +6,33 @@ const PROJECT: &str = "The Omega Institute";
 const COMPANY: &str = "ChronoAI Pte. Ltd.";
 const TEAM_AFFILIATION: &str = "A project of ChronoAI Pte. Ltd., Singapore";
 
-pub(super) const STAGING_PROBLEM: &str =
-    "L4H-20261225-132545-3D3F-MinimumWeightedDegreeProfileIsSubadditive";
-const STAGING_TARGET: &str = "144ff25d2286e13d6e96ef58d553db5511f3171b251d626a888f1c2d49f06739";
-const STAGING_REPOSITORY_ID: &str = "1511405431";
 const STAGING_PATH: &str = "lean/proofs/proposition/Solution.lean";
 
-pub fn staging_problem_url() -> String {
-    format!("https://just-for-staging.lean4human.org/api/v1/problems/{STAGING_PROBLEM}")
+// The native shape guarantees ASCII date and clock fields. Existing repository
+// names use the full 100-byte limit, including the timestamp and suffix.
+fn valid_staging_problem(id: &str) -> bool {
+    id.len() <= 100
+        && lean4human_problem_id_shape(id)
+        && !id.starts_with("L4H-0000")
+        && !id[13..19].ends_with("60")
+        && chrono::NaiveDateTime::parse_from_str(&id[4..19], "%Y%m%d-%H%M%S").is_ok()
+        && id
+            .splitn(5, '-')
+            .nth(4)
+            .is_some_and(|slug| slug.bytes().any(|b| b.is_ascii_alphabetic()))
 }
 
-fn staging_repository() -> String {
-    format!("lean4human-staging/{STAGING_PROBLEM}")
+pub fn staging_problem_url(problem: &str) -> CoreResult<String> {
+    if !valid_staging_problem(problem) {
+        return Err(CoreError::invalid("invalid staging problem ID"));
+    }
+    Ok(format!(
+        "https://just-for-staging.lean4human.org/api/v1/problems/{problem}"
+    ))
+}
+
+fn staging_repository(problem: &str) -> String {
+    format!("lean4human-staging/{problem}")
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -50,20 +65,17 @@ impl Staging {
         detail: &Value,
         paper: &Value,
     ) -> CoreResult<Resolution> {
-        let repo = staging_repository();
-        let r = Resolution::read_from(
-            STAGING_PROBLEM,
-            detail,
-            &format!("https://github.com/{repo}"),
-        )?;
+        let problem = &n.problem;
+        let repo = staging_repository(problem);
+        let r = Resolution::read_from(problem, detail, &format!("https://github.com/{repo}"))?;
         let commit = &self.paper_commit;
-        let path = format!("/api/v1/problems/{STAGING_PROBLEM}/solution-paper/{commit}");
+        let path = format!("/api/v1/problems/{problem}/solution-paper/{commit}");
         if detail["repository"]["id"] != self.repository_id
             || r.proof_path != STAGING_PATH
             || paper["repository"] != repo
             || paper["commit"] != *commit
             || paper["tag"] != format!("solution-paper-{commit}")
-            || paper["targetDigest"] != STAGING_TARGET
+            || paper["targetDigest"] != n.target_sha256
             || paper["texSha256"] != self.tex_sha256
             || paper["pdfSha256"] != n.pdf_sha256
             || paper["sourceSha256"] != n.source_sha256
@@ -268,18 +280,18 @@ impl CatalogNote {
             .validate(&self.authors, self.authorize_zenodo)?;
         match &self.staging {
             Some(s)
-                if self.problem == STAGING_PROBLEM
-                    && self.target_sha256 == STAGING_TARGET
-                    && s.repository_id == STAGING_REPOSITORY_ID
+                if valid_staging_problem(&self.problem)
+                    && hex(&self.target_sha256, 64)
+                    && numeric(&s.repository_id)
                     && hex(&s.paper_commit, 40)
                     && hex(&s.tex_sha256, 64) =>
             {
                 Ok(format!(
                     "lean4human-{:x}",
-                    Sha256::digest(staging_repository().as_bytes())
+                    Sha256::digest(staging_repository(&self.problem).as_bytes())
                 ))
             }
-            None if self.problem != STAGING_PROBLEM => key(&self.problem),
+            None => key(&self.problem),
             _ => Err(CoreError::invalid("unrecognized staging edition")),
         }
     }
@@ -304,14 +316,14 @@ impl App {
                 self.ports.resolution_source.as_ref().ok_or_else(|| {
                     CoreError::Unavailable("resolution source unavailable".into())
                 })?;
-            let (detail, paper) = site.staging_edition().await?;
+            let (detail, paper) = site.staging_edition(&n.problem).await?;
             let r = staging.check_edition(&n, &detail, &paper)?;
             let url = format!(
                 "https://github.com/{}/blob/{}/{STAGING_PATH}",
-                staging_repository(),
+                staging_repository(&n.problem),
                 r.proof_sha
             );
-            (r, staging_problem_url(), url)
+            (r, staging_problem_url(&n.problem)?, url)
         } else {
             let r = self.read_resolution(&n.problem).await?;
             let locator = format!("https://lean4human.org/api/v1/problems/{}", r.problem);
