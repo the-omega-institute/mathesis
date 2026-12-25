@@ -2185,8 +2185,8 @@ async fn catalog_resolution_http_exposes_only_the_applicable_archive_path() {
             "title":"An example","abstract":"An example note","authors":[{"name":"Sample Author"}],
             "writing_credit":{"github_id":22,"login":"writer","agent":"Example Agent","issue":42,"commit":"d".repeat(40)},
             "authorship":{"track":"individual","platform":"Lean4Human","project":"The Omega Institute","company":"ChronoAI Pte. Ltd.",
-                "contributions":["Revised the bound, checked its proof and approved this edition."],
-                "corresponding_author":0,"ai_use":"Agent selected, solved, verified and drafted the note.","authors_approved":true},
+                "contributions":["The first author chose and solved this problem, reviewed the bound, approved this edition and takes responsibility for the proof."],
+                "corresponding_author":0,"ai_use":"Example Agent checked the author's proof in Lean and edited the exposition.","authors_approved":true},
             "license":"CC-BY-4.0","authorize_publication":true,"authorize_zenodo":joint,"checked_proof":true,"checked_render":true,
             "pdf_sha256":"ab6c67525cb3c15f71bed0438abfcf1370a624c4681040f404f534fb43e4e371",
             "source_sha256":"f00b7b51a5898bc58816f335115a28cc3bb1ef28dee51d0513517182fe30b686"

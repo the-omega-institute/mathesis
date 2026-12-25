@@ -66,14 +66,18 @@ Pte. Ltd., Singapore, with no independent legal personality. These names
 occupy `platform`, `project` and `company` respectively. The exact company
 field is `ChronoAI Pte. Ltd.`. The company has no second author slot.
 
-Each author has a corresponding entry in `contributions` (1–500 UTF-8 bytes).
-In particular, `contributions[0]` identifies the first author's actual
-research decisions, substantive review, final revisions and responsibility.
-In this workflow the author's agent independently selects the problem,
-solves it, verifies the solution and drafts the note. Disclose the actual
-steps, tools, model and project methods and infrastructure in `ai_use`
-(1–1000 UTF-8 bytes). Attribute a research direction to the person only
-when documented. Starting a task alone cannot establish authorship.
+The user personally chose this Lean4Human problem, solved it and is the
+first author. Each author has a corresponding entry in `contributions`
+(1–500 UTF-8 bytes). Record the first author's choice of problem, solution,
+research decisions, substantive review, final revisions and responsibility
+in `contributions[0]`. Starting a task alone cannot establish authorship.
+
+Describe the agent's actual assistance separately in `ai_use` (1–1000 UTF-8
+bytes). Identify the steps it performed, such as checking the author's
+proof in Lean or editing the draft, and the tools, model, project methods
+and infrastructure it used. Report automated problem selection separately
+only when it actually occurred.
+
 `corresponding_author` indexes a person from zero. `authors_approved` and
 `authorize_publication` must be true. The authors confirm their substantive
 contributions, approval of this edition and shared academic responsibility.

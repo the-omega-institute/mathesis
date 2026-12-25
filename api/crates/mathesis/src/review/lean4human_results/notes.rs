@@ -99,8 +99,8 @@ mod tests {
             serde_json::json!("A project of ChronoAI Pte. Ltd., Singapore");
         row["authorship"] = serde_json::json!({
             "track":"joint","platform":"Lean4Human","project":"The Omega Institute","company":"ChronoAI Pte. Ltd.",
-            "contributions":["Reviewed the theorem and finalized the argument.","R. Lee proved and takes responsibility for the lemma."],
-            "corresponding_author":0,"authors_approved":true,"ai_use":"The agent selected, proved, verified and drafted the note.",
+            "contributions":["The first author chose and solved this problem, reviewed the argument, approved the final text and takes responsibility for the result.","R. Lee proved and takes responsibility for the lemma."],
+            "corresponding_author":0,"authors_approved":true,"ai_use":"Example Bot helped check the author's proof in Lean and revised the notation.",
             "company_approval":"e".repeat(40)
         });
         let bytes = serde_json::to_vec(&row).unwrap();

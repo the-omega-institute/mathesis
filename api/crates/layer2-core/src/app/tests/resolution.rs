@@ -218,9 +218,9 @@ fn catalog_receipt(joint: bool) -> serde_json::Value {
         "authorship":{
             "platform":"Lean4Human","project":"The Omega Institute","company":"ChronoAI Pte. Ltd.",
             "track":if joint {"joint"} else {"individual"},
-            "contributions":["Chose the bound, reviewed its proof and approved the final text."],
+            "contributions":["The first author chose and solved this problem, reviewed the proof, finalized the text and accepts responsibility for corrections."],
             "corresponding_author":0,"authors_approved":true,
-            "ai_use":"The author's agent selected the problem, solved it, checked Lean and drafted the note using the project's tools."
+            "ai_use":"Example Bot checked the author's proof in Lean and helped prepare the TeX draft using the project's tools."
         },
         "writing_credit":{"github_id":22,"login":"writer","agent":"Example Bot","issue":42,"commit":"d".repeat(40)},
         "license":"CC-BY-4.0","authorize_publication":true,"authorize_zenodo":joint,"checked_proof":true,"checked_render":true,
