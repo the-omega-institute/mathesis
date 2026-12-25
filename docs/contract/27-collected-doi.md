@@ -18,3 +18,13 @@ explicit private archive consent. Expose the version, predecessor, permission
 marker, time and file bindings only. Keep the previous edition current until
 its DOI is verified. Both index and operator attachment require a new version
 DOI under the predecessor's concept. Preserve exact retries and legacy imports.
+
+For new Lean4Human notes the fixed Catalog importer alone accepts
+`authorship`. An individual edition requires a verified existing version DOI
+and forbids delegated archiving. A joint edition requires the Catalog-attested
+company approval revision, personal contact and final project author before
+emitting the existing archive marker. A personal DOI and an archive mandate
+cannot coexist. Public list and detail expose the same edition-bound statement.
+Frozen editions keep their original bylines, citations and rights. The
+[collection contract](../PRE_REVIEWED_COLLECTION.md#new-catalog-bylines)
+defines the two receipt formats and the roles of the author and writing agent.

@@ -12,6 +12,8 @@ pub struct CollectedFileLink {
 #[derive(Debug, Clone, Serialize)]
 pub struct PublicCollectedPaper {
     #[serde(skip_serializing_if = "Option::is_none")]
+    pub authorship: Option<super::resolution::Authorship>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub writing_credit: Option<super::resolution::WritingCredit>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub outreach_archive: Option<serde_json::Value>,
@@ -75,7 +77,10 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
             bytes: blob.bytes,
             sha256: blob.sha256.clone(),
         };
+        let catalog =
+            d.producer == "lean4human-paper" && v.owner.as_str() == super::resolution::CATALOG;
         let archive_authorized = d.producer == "lean4human-paper"
+            && d.paper.archive_doi.is_none()
             && d.version == 1
             && d.review.verdict == "INTERNAL_EDITORIAL"
             && d.authorize_publication
@@ -101,8 +106,10 @@ impl From<&CollectedVersion> for PublicCollectedPaper {
                         "authorized_at": v.published_on
                     })
                 }),
-            writing_credit: (d.producer == "lean4human-paper"
-                && v.owner.as_str() == super::resolution::CATALOG)
+            authorship: catalog
+                .then(|| serde_json::from_value(d.review.record["authorship"].clone()).ok())
+                .flatten(),
+            writing_credit: catalog
                 .then(|| serde_json::from_value(d.review.record["writing_credit"].clone()).ok())
                 .flatten(),
             resolution_archive: archive_authorized.then(|| {
@@ -409,6 +416,13 @@ impl App {
         if delivery.producer == "lean4human-paper" {
             if !self.is_internal_account(&caller.person) {
                 return Err(CoreError::forbidden("trusted collection operator required"));
+            }
+            if delivery.review.record.get("authorship").is_some()
+                || delivery.review.record.get("company_approval").is_some()
+            {
+                return Err(CoreError::invalid(
+                    "only the fixed Catalog importer can attest resolution authorship",
+                ));
             }
             delivery.validate()?;
             self.check_internal_resolution(&delivery).await?;

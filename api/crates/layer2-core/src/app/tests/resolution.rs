@@ -209,18 +209,216 @@ async fn only_one_writer_and_one_public_note_without_refereeing() {
     assert!(!public.contains("example-authorization") && !public.contains("receipt-11"));
     assert!(!public.contains("resolution_archive"));
 }
+fn catalog_receipt(joint: bool) -> serde_json::Value {
+    let (m, _, _) = files(&grant(), 1);
+    let mut receipt = json!({
+        "problem":"L4H-Example","proof_sha":"b".repeat(40),"merge_sha":"c".repeat(40),"target_sha256":"a".repeat(64),"solver":"10",
+        "title":m.title,"abstract":m.abstract_text,
+        "authors":[{"name":"Example Author"}],
+        "authorship":{
+            "platform":"Lean4Human","project":"The Omega Institute","company":"ChronoAI Pte. Ltd.",
+            "track":if joint {"joint"} else {"individual"},
+            "contributions":["Chose the bound, reviewed its proof and approved the final text."],
+            "corresponding_author":0,"authors_approved":true,
+            "ai_use":"The author's agent selected the problem, solved it, checked Lean and drafted the note using the project's tools."
+        },
+        "writing_credit":{"github_id":22,"login":"writer","agent":"Example Bot","issue":42,"commit":"d".repeat(40)},
+        "license":"CC-BY-4.0","authorize_publication":true,"authorize_zenodo":joint,"checked_proof":true,"checked_render":true,
+        "pdf_sha256":m.pdf_sha256,"source_sha256":m.source_sha256
+    });
+    if joint {
+        receipt["authors"].as_array_mut().unwrap().push(json!({
+            "name":"The Omega Institute","affiliation":"A project of ChronoAI Pte. Ltd., Singapore"
+        }));
+        receipt["authorship"]["contributions"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!(
+                "R. Lee developed the key lemma and answers for its proof."
+            ));
+        receipt["authorship"]["company_approval"] = json!("e".repeat(40));
+    } else {
+        receipt["authorship"]["archive_doi"] = json!("10.5281/zenodo.123");
+    }
+    receipt
+}
+
+#[tokio::test]
+async fn catalog_individual_verifies_the_publication_without_delegating_an_archive() {
+    let (w, _, _, _) = world().await;
+    let (_, pdf, source) = files(&grant(), 1);
+    let note = catalog_receipt(false);
+    let send = |n| {
+        w.app.import_catalog_note(
+            serde_json::from_value(n).unwrap(),
+            pdf.bytes.clone(),
+            source.bytes.clone(),
+        )
+    };
+    let mut wrong = note.clone();
+    wrong["authorship"]["archive_doi"] = json!("10.5281/zenodo.999");
+    assert!(send(wrong).await.is_err());
+    let receipt = send(note.clone()).await.unwrap();
+    assert_eq!(send(note.clone()).await.unwrap().work_id, receipt.work_id);
+    let detail = w
+        .app
+        .collected_paper(&receipt.work_id, Some(1))
+        .await
+        .unwrap();
+    let list = w
+        .app
+        .collected_papers(Default::default(), None, None)
+        .await
+        .unwrap();
+    for paper in [&detail, &list.items[0]] {
+        let public = serde_json::to_value(paper).unwrap();
+        assert_eq!(public["authors"], note["authors"]);
+        assert_eq!(public["authorship"], note["authorship"]);
+        assert_eq!(public["archive"]["doi"], note["authorship"]["archive_doi"]);
+        assert!(public.get("resolution_archive").is_none());
+        assert!(public.get("authorize_zenodo").is_none());
+        assert!(public.get("review").is_none());
+    }
+    assert!(send(catalog_receipt(true)).await.is_err());
+    assert!(w.stores.queued().await.is_empty());
+}
+
+#[test]
+fn catalog_receipt_requires_an_explicit_track_and_its_exact_grant() {
+    let valid = |row| {
+        serde_json::from_value::<crate::app::resolution::CatalogNote>(row)
+            .is_ok_and(|note| note.work_id().is_ok())
+    };
+    for joint in [false, true] {
+        let mut row = catalog_receipt(joint);
+        row["authorship"]["ai_use"] = json!("é".repeat(500));
+        row["authorship"]["contributions"][0] = json!("é".repeat(250));
+        assert!(valid(row.clone()));
+        for (path, value) in [
+            ("/authorship/track", json!("unknown")),
+            ("/authorship/platform", json!("another platform")),
+            ("/authorship/project", json!("another project")),
+            ("/authorship/company", json!("another company")),
+            ("/authorship/contributions", json!([])),
+            ("/authorship/contributions/0", json!(" ")),
+            ("/authorship/contributions/0", json!("é".repeat(251))),
+            ("/authorship/ai_use", json!("é".repeat(501))),
+            ("/authorship/ai_use", json!(" ")),
+            ("/authorship/authors_approved", json!(false)),
+            ("/authorship/corresponding_author", json!(1)),
+            ("/authors/0/name", json!(" the omega institute ")),
+            ("/authors/0/name", json!("ChronoAI Pte. Ltd.")),
+            ("/authors/0/name", json!("Lean4Human")),
+            ("/authorize_publication", json!(false)),
+            ("/authorize_zenodo", json!(!joint)),
+        ] {
+            let mut bad = row.clone();
+            *bad.pointer_mut(path).unwrap() = value;
+            assert!(!valid(bad), "{joint} {path}");
+        }
+        for key in ["version", "company_approval", "previous_version"] {
+            let mut bad = row.clone();
+            bad[key] = json!(2);
+            assert!(!valid(bad));
+        }
+        let mut bad = row.clone();
+        bad["authorship"]["extra"] = json!("untrusted");
+        assert!(!valid(bad));
+        let mut bad = row.clone();
+        bad["authors"][0]["person"] = json!("operator");
+        assert!(!valid(bad));
+        let mut bad = row.clone();
+        bad.as_object_mut().unwrap().remove("authorship");
+        assert!(!valid(bad));
+        let (required, forbidden) = if joint {
+            ("company_approval", "archive_doi")
+        } else {
+            ("archive_doi", "company_approval")
+        };
+        let mut bad = row.clone();
+        bad["authorship"].as_object_mut().unwrap().remove(required);
+        assert!(!valid(bad));
+        for value in [
+            json!(null),
+            json!("10.5281/zenodo.123"),
+            json!("e".repeat(40)),
+        ] {
+            let mut bad = row.clone();
+            bad["authorship"][forbidden] = value;
+            assert!(!valid(bad));
+        }
+        for value in [
+            json!("A".repeat(40)),
+            json!("abc"),
+            json!("10.5281/zenodo.0"),
+        ] {
+            let mut bad = row.clone();
+            bad["authorship"][required] = value;
+            assert!(!valid(bad));
+        }
+    }
+    for (key, value) in [
+        ("name", "Someone else"),
+        ("affiliation", "Different organization"),
+        ("orcid", "0000-0002-1825-0097"),
+    ] {
+        let mut bad = catalog_receipt(true);
+        bad["authors"][1][key] = json!(value);
+        assert!(!valid(bad));
+    }
+}
+
+#[tokio::test]
+async fn catalog_frozen_first_edition_keeps_its_original_byline_and_citation() {
+    use crate::app::resolution::CATALOG;
+    let (w, _, _, _) = world().await;
+    let (mut original, pdf, source) = super::collected::package(1);
+    original.producer = "lean4human-paper".into();
+    original.work_id = format!("lean4human-{:x}", Sha256::digest(b"L4H-Example"));
+    let mut authors = catalog_receipt(true)["authors"].clone();
+    authors[1]["affiliation"] = json!("Independent research institute within Chrono AI, Singapore");
+    original.paper.authors = serde_json::from_value(authors.clone()).unwrap();
+    original.review.verdict = "INTERNAL_EDITORIAL".into();
+    original.review.record = json!({"writing_credit":catalog_receipt(true)["writing_credit"],
+        "checked_proof":true, "checked_render":true,"zenodo_consent":"original-private-reference"});
+    // Seed the storage boundary with a previously frozen edition.
+    let saved = w
+        .app
+        .store_edition(&PersonId::from(CATALOG), original, pdf, source)
+        .await
+        .unwrap();
+    let entry = ArchiveIndexEntry {
+        kind: ArchiveIndexKind::Collected,
+        id: saved.work_id.clone(),
+        version: 1,
+        doi: "10.5281/zenodo.123".into(),
+    };
+    assert!(w.app.discover_archive_entry(&entry).await.unwrap());
+    let read = || w.app.collected_paper(&saved.work_id, Some(1));
+    let before = serde_json::to_value(read().await.unwrap()).unwrap();
+    assert_eq!(before["authors"], authors);
+    assert_eq!(before["archive"]["doi"], entry.doi);
+    assert_eq!(before["writing_credit"]["login"], "writer");
+    assert!(before.get("authorship").is_none());
+    assert!(!before.to_string().contains("original-private-reference"));
+    for joint in [false, true] {
+        let (_, pdf, src) = files(&grant(), 1);
+        let input = serde_json::from_value(catalog_receipt(joint)).unwrap();
+        assert!(
+            w.app
+                .import_catalog_note(input, pdf.bytes, src.bytes)
+                .await
+                .is_err()
+        );
+    }
+    assert_eq!(before, serde_json::to_value(read().await.unwrap()).unwrap());
+}
+
 #[tokio::test]
 async fn catalog_writing_credit_belongs_to_one_edition_without_a_paid_job() {
     let (w, _, _, _) = world().await;
-    let (m, pdf, source) = files(&grant(), 1);
-    let mut note = json!({
-        "problem":"L4H-Example","proof_sha":"b".repeat(40),"merge_sha":"c".repeat(40),"target_sha256":"a".repeat(64),"solver":"10",
-        "title":m.title,"abstract":m.abstract_text,
-        "authors":[{"name":"Example Author"},{"name":"The Omega Institute","affiliation":"Independent research institute within Chrono AI, Singapore"}],
-        "writing_credit":{"github_id":22,"login":"writer","agent":"Example Bot","issue":42,"commit":"d".repeat(40)},
-        "license":"CC-BY-4.0","authorize_publication":true,"authorize_zenodo":true,"checked_proof":true,"checked_render":true,
-        "pdf_sha256":m.pdf_sha256,"source_sha256":m.source_sha256
-    });
+    let (_, pdf, source) = files(&grant(), 1);
+    let mut note = catalog_receipt(true);
     let send = |n| {
         w.app.import_catalog_note(
             serde_json::from_value(n).unwrap(),
@@ -241,12 +439,22 @@ async fn catalog_writing_credit_belongs_to_one_edition_without_a_paid_job() {
     let receipt = send(note.clone()).await.unwrap();
     assert_eq!(send(note.clone()).await.unwrap().work_id, receipt.work_id);
     note["writing_credit"]["login"] = json!("other");
-    assert!(send(note).await.is_err());
+    assert!(send(note.clone()).await.is_err());
+    let mut changed = catalog_receipt(true);
+    changed["authorship"]["company_approval"] = json!("f".repeat(40));
+    assert!(send(changed).await.is_err());
     let paper = w
         .app
         .collected_paper(&receipt.work_id, Some(1))
         .await
         .unwrap();
+    let public = serde_json::to_value(&paper).unwrap();
+    assert_eq!(public["authorship"], note["authorship"]);
+    assert_eq!(
+        public["resolution_archive"]["marker"],
+        "lean4human-zenodo-v1"
+    );
+    assert!(public.get("archive").is_none());
     assert_eq!(paper.writing_credit.unwrap().github_id, 22);
     assert_eq!(paper.paper.authors.len(), 2);
     assert_eq!(paper.versions.len(), 1);
