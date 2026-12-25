@@ -2134,29 +2134,118 @@ async fn collected_archive_enrichment_requires_authentication_and_an_explicit_ve
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
 
-#[tokio::test]
-async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
-    use mathesis_core::app::resolution::ResolutionSource;
-    use serde_json::json;
-    struct Source;
-    #[async_trait::async_trait]
-    impl ResolutionSource for Source {
-        async fn problem(&self, id: &str) -> mathesis_core::CoreResult<serde_json::Value> {
-            let repo = format!("https://github.com/lean4human/{id}");
-            Ok(
-                json!({"problemId":id,"status":"proved","repository":{"url":repo},
+struct ResolutionFixture;
+#[async_trait::async_trait]
+impl mathesis_core::app::resolution::ResolutionSource for ResolutionFixture {
+    async fn problem(&self, id: &str) -> mathesis_core::CoreResult<serde_json::Value> {
+        use serde_json::json;
+        let repo = format!("https://github.com/lean4human/{id}");
+        Ok(
+            json!({"problemId":id,"status":"proved","repository":{"url":repo},
                 "tags":[{"category":"form","key":"conjecture"}],
                 "target":{"digest":"a".repeat(64),"proofPath":"lean/Solution.lean"},
                 "acceptedSolution":{"mergeSha":"c".repeat(40),"githubId":"10","pullRequestNumber":"1"},
                 "inscription":{"author":{"githubId":"10"},"commitUrl":format!("{repo}/commit/{}","b".repeat(40)),
                     "verifiedAt":"2026-12-20T01:00:00Z","verdict":"proved","proofSha":"b".repeat(40),
                     "pullRequestNumber":"1","runId":"123","runAttempt":1}}),
-            )
+        )
+    }
+}
+
+#[tokio::test]
+async fn catalog_resolution_http_exposes_only_the_applicable_archive_path() {
+    use mathesis_core::model::{ArchiveCitation, BlobRef};
+    use serde_json::json;
+    struct Published;
+    #[async_trait::async_trait]
+    impl mathesis_core::ports::ArchiveRegistry for Published {
+        async fn verify(
+            &self,
+            doi: &str,
+            _: &BlobRef,
+            _: &BlobRef,
+        ) -> mathesis_core::CoreResult<ArchiveCitation> {
+            assert_eq!(doi, "10.5281/zenodo.51");
+            Ok(ArchiveCitation {
+                doi: doi.into(),
+                concept_doi: None,
+            })
         }
     }
     let stores = Arc::new(MemoryStores::default());
     let mut ports = stores.ports(Arc::new(SystemClock), Arc::new(OneTheorem));
-    ports.resolution_source = Some(Arc::new(Source));
+    ports.resolution_source = Some(Arc::new(ResolutionFixture));
+    ports.archives = Arc::new(Published);
+    let app = App::new(ports, Policy::default(), BTreeSet::new());
+    let router = crate::router(app.clone());
+    for (problem, joint) in [("L4H-Solo", false), ("L4H-Team", true)] {
+        let mut row = json!({
+            "problem":problem,"proof_sha":"b".repeat(40),"merge_sha":"c".repeat(40),
+            "target_sha256":"a".repeat(64),"solver":"10",
+            "title":"An example","abstract":"An example note","authors":[{"name":"Sample Author"}],
+            "writing_credit":{"github_id":22,"login":"writer","agent":"Example Agent","issue":42,"commit":"d".repeat(40)},
+            "authorship":{"track":"individual","platform":"Lean4Human","project":"The Omega Institute","company":"ChronoAI Pte. Ltd.",
+                "contributions":["The first author chose and solved this problem, reviewed the bound, approved this edition and takes responsibility for the proof."],
+                "corresponding_author":0,"ai_use":"Example Agent checked the author's proof in Lean and edited the exposition.","authors_approved":true},
+            "license":"CC-BY-4.0","authorize_publication":true,"authorize_zenodo":joint,"checked_proof":true,"checked_render":true,
+            "pdf_sha256":"ab6c67525cb3c15f71bed0438abfcf1370a624c4681040f404f534fb43e4e371",
+            "source_sha256":"f00b7b51a5898bc58816f335115a28cc3bb1ef28dee51d0513517182fe30b686"
+        });
+        if joint {
+            row["authors"].as_array_mut().unwrap().push(json!({
+                "name":"The Omega Institute","affiliation":"A project of ChronoAI Pte. Ltd., Singapore"
+            }));
+            row["authorship"]["track"] = json!("joint");
+            row["authorship"]["company_approval"] = json!("e".repeat(40));
+            row["authorship"]["contributions"]
+                .as_array_mut()
+                .unwrap()
+                .push(json!("K. Lee proved and answers for the lemma."));
+        } else {
+            row["authorship"]["archive_doi"] = json!("10.5281/zenodo.51");
+        }
+        let receipt = app
+            .import_catalog_note(
+                serde_json::from_value(row.clone()).unwrap(),
+                b"%PDF-reviewed".to_vec(),
+                b"PK\x03\x04reviewed".to_vec(),
+            )
+            .await
+            .unwrap();
+        let path = format!("/collected-papers/{}?version=1", receipt.work_id);
+        let (status, article, _) = call(&router, "GET", &path, None, None).await;
+        assert_eq!(status, StatusCode::OK);
+        let (_, list, _) = call(&router, "GET", "/collected-papers", None, None).await;
+        let item = list["items"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == receipt.work_id)
+            .unwrap();
+        for public in [&article, item] {
+            assert_eq!(public["authorship"], row["authorship"]);
+            assert_eq!(public["writing_credit"], row["writing_credit"]);
+            assert!(public.get("review").is_none());
+            if joint {
+                assert_eq!(
+                    public["resolution_archive"]["marker"],
+                    "lean4human-zenodo-v1"
+                );
+                assert!(public.get("archive").is_none());
+            } else {
+                assert_eq!(public["archive"]["doi"], row["authorship"]["archive_doi"]);
+                assert!(public.get("resolution_archive").is_none());
+            }
+        }
+    }
+}
+
+#[tokio::test]
+async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
+    use serde_json::json;
+    let stores = Arc::new(MemoryStores::default());
+    let mut ports = stores.ports(Arc::new(SystemClock), Arc::new(OneTheorem));
+    ports.resolution_source = Some(Arc::new(ResolutionFixture));
     let app = App::with_internal_accounts(
         ports,
         Policy::default(),
@@ -2202,13 +2291,22 @@ async fn resolution_paper_http_collects_once_without_exposing_the_grant() {
     wrong_id["work_id"] = info["work_id"].clone();
     let mut changed = metadata.clone();
     changed["paper"]["title"] = json!("Replacement");
+    let mut impostor = metadata.clone();
+    impostor["review"]["record"]["authorship"] =
+        json!({"track":"joint","company_approval":"e".repeat(40)});
+    impostor["review"]["record"]["zenodo_consent"] = json!("unauthorized");
+    let mut successor = metadata.clone();
+    successor["version"] = json!(2);
+    successor["previous_version"] = json!(1);
     for (subject, payload, status) in [
         ("writer", &metadata, StatusCode::FORBIDDEN),
+        ("publisher", &impostor, StatusCode::UNPROCESSABLE_ENTITY),
         ("publisher", &stale, StatusCode::CONFLICT),
         ("publisher", &wrong_id, StatusCode::UNPROCESSABLE_ENTITY),
         ("publisher", &metadata, StatusCode::OK),
         ("publisher", &metadata, StatusCode::OK),
         ("publisher", &changed, StatusCode::CONFLICT),
+        ("publisher", &successor, StatusCode::UNPROCESSABLE_ENTITY),
     ] {
         let req = Request::builder()
             .method("POST")

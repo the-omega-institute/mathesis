@@ -83,18 +83,32 @@ mod tests {
     use super::*;
     #[test]
     fn accepts_only_exact_canonical_receipts() {
-        let row = serde_json::json!({
+        let mut row = serde_json::json!({
             "problem":"L4H-Example","proof_sha":"b".repeat(40),"merge_sha":"c".repeat(40),"target_sha256":"a".repeat(64),"solver":"10",
             "title":"Title","abstract":"Abstract","authors":[{"name":"Example Author"},{"name":"The Omega Institute","affiliation":"Independent research institute within Chrono AI, Singapore"}],
             "writing_credit":{"github_id":22,"login":"writer","agent":"Example Bot","issue":42,"commit":"d".repeat(40)},
             "license":"CC-BY-4.0","authorize_publication":true,"authorize_zenodo":true,"checked_proof":true,"checked_render":true,
             "pdf_sha256":"a".repeat(64),"source_sha256":"b".repeat(64)
         });
+        let id = format!("lean4human-{:x}", Sha256::digest(b"L4H-Example"));
+        // The worker skips frozen editions before fetching. A pre-authorship
+        // receipt cannot bootstrap another edition or a fresh archive grant.
+        let legacy = serde_json::to_vec(&row).unwrap();
+        assert!(decode(&id, &format!("{:x}", Sha256::digest(&legacy)), &legacy).is_err());
+        row["authors"][1]["affiliation"] =
+            serde_json::json!("A project of ChronoAI Pte. Ltd., Singapore");
+        row["authorship"] = serde_json::json!({
+            "track":"joint","platform":"Lean4Human","project":"The Omega Institute","company":"ChronoAI Pte. Ltd.",
+            "contributions":["The first author chose and solved this problem, reviewed the argument, approved the final text and takes responsibility for the result.","R. Lee proved and takes responsibility for the lemma."],
+            "corresponding_author":0,"authors_approved":true,"ai_use":"Example Bot helped check the author's proof in Lean and revised the notation.",
+            "company_approval":"e".repeat(40)
+        });
         let bytes = serde_json::to_vec(&row).unwrap();
         let digest = format!("{:x}", Sha256::digest(&bytes));
-        let id = format!("lean4human-{:x}", Sha256::digest(b"L4H-Example"));
         assert!(decode(&id, &digest, &bytes).is_ok());
         assert!(decode("other", &digest, &bytes).is_err());
         assert!(decode(&id, &"0".repeat(64), &bytes).is_err());
+        row["authorship"]["company_approval"] = serde_json::json!("a".repeat(40));
+        assert!(decode(&id, &digest, &serde_json::to_vec(&row).unwrap()).is_err());
     }
 }
