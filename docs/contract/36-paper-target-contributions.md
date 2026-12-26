@@ -296,7 +296,7 @@ for arbitrary environments or checker protocols. Current source/proposition
 and kind must still match. Original evidence remains visible and the exact
 target stays checked even when current environment readiness differs.
 
-Mathesis #306, #333 and #356 register seven merged executions for recovery. The topic
+Mathesis #306, #333, #356 and #372 register eleven merged executions for recovery. The topic
 repository owner renders the workflow with
 `paper-recovery-workflow <reviewed-publisher-sha>` and installs its output at
 `.github/workflows/paper-proof-recovery.yml` through protected maintenance on
@@ -306,12 +306,22 @@ exactly three string inputs `pull_request`, `proof_run` and `proof_attempt`.
 The [registration](../../sdk/proof-harness/src/publisher/recovery.rs) specifies
 the reviewed coordinates. Elaboration inputs belong to the ordinary publisher.
 
-For 6285 PR 3, run 50094357943, attempt 1, the protected topic owns the
-workflow, job and artifact. The head belongs to the registered fork. Its
+For the following original attempts, the protected topic owns the workflow,
+job and artifact. The head belongs to the registered fork.
+
+| Topic | PR | Run | Attempt |
+| --- | --- | --- | --- |
+| 6285 | 3 | 50094357943 | 1 |
+| BDE6 | 3 | 50544140354 | 1 |
+| EC25 | 2 | 50548220423 | 1 |
+| AFE0 | 2 | 50551403450 | 1 |
+| 3660 | 3 | 50555419118 | 1 |
+
+Even when the author and branch are identical across topics, the fork's
 numeric repository ID, full name, owner ID and branch must agree across the
 provider views that carry those fields. The PR author and head owner must
 match the registered contributor. The other six entries require same-repository
-heads. All seven original workflows used the offline sandbox step at position
+heads. All eleven original workflows used the offline sandbox step at position
 16 followed by the receipt upload at 18.
 
 Before pausing publication, the owner can run

@@ -1,4 +1,4 @@
-//! Finite archival admission for original executions in Mathesis #306, #333 and #356.
+//! Finite archival admission for original executions in Mathesis #306, #333, #356 and #372.
 use super::{
     Evidence, Github, Route, api, authenticate_paper_source, list, publish_route,
     read_original_paper, require,
@@ -42,7 +42,7 @@ pub(super) struct Registration<'a> {
 
 // Reviewed PR, exact attempt, original protected Git inputs and provider ZIP.
 // GitHub's exact-attempt response for these runs has an empty PR association.
-const REGISTERED: [Registration<'static>; 7] = [
+const REGISTERED: [Registration<'static>; 11] = [
     Registration {
         repo: "lean4human/L4H-20261209-181838-768B-ZhangQubitIncompatibilityProbability",
         repo_id: 1490286082,
@@ -191,6 +191,106 @@ const REGISTERED: [Registration<'static>; 7] = [
         fork: Some(Fork {
             repo: "AlyciaBHZ/L4H-20261211-061833-6285-TwoMoveZeroSumScoresEqualAntagonisticPayoffDifferences",
             repo_id: 1500873014,
+            branch: "feat/lean-proof",
+        }),
+    },
+    Registration {
+        repo: "lean4human/L4H-20261212-005423-BDE6-GenericKirkwoodDiracMarginalEntropyGap",
+        repo_id: 1493350753,
+        number: 3,
+        pr_id: 5928778933,
+        contributor_id: 293525633,
+        run: 50544140354,
+        attempt: 1,
+        workflow: 450559794,
+        suite: 136586226135,
+        job: 155958467505,
+        base: "c2a4bd1ed87fb82ab8d56c84037eb7dab919240d",
+        head: "bdf43e08a61f6889c98154b85e1ac74b109ddb41",
+        merge: "f580907b7b6c0f99ab4b30c501011fc65fe881ee",
+        checker: "d1b183641e0034958572fd9d11ea0f424bd7d938",
+        workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
+        artifact: 17333195618,
+        zip_digest: "sha256:ab797c89c8be7ee33b0a9fbfd3411b612693fac3ca55d4d75dc755479b75e259",
+        proof_step: SANDBOX_STEP,
+        fork: Some(Fork {
+            repo: "ElonSG/L4H-20261212-005423-BDE6-GenericKirkwoodDiracMarginalEntropyGap",
+            repo_id: 1503717419,
+            branch: "feat/lean-proof",
+        }),
+    },
+    Registration {
+        repo: "lean4human/L4H-20261211-234511-EC25-BeamSplitterUnitaryDesignAtVarianceScale",
+        repo_id: 1493305551,
+        number: 2,
+        pr_id: 5929170957,
+        contributor_id: 293525633,
+        run: 50548220423,
+        attempt: 1,
+        workflow: 450508802,
+        suite: 136596774186,
+        job: 155971287495,
+        base: "a581e7af2a8d899378a5125ae9cbe2e0adf2bf4a",
+        head: "949e0fc45517f6e88da7d8df2ca98ca3c4c13929",
+        merge: "45caa845f56a1bf91a4830b17d07c472bcb5a07f",
+        checker: "d1b183641e0034958572fd9d11ea0f424bd7d938",
+        workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
+        artifact: 17333524228,
+        zip_digest: "sha256:0074bb3658bcc8041a5ce66229fca2698764b6708e2a899d1cf08db7d236e70c",
+        proof_step: SANDBOX_STEP,
+        fork: Some(Fork {
+            repo: "ElonSG/L4H-20261211-234511-EC25-BeamSplitterUnitaryDesignAtVarianceScale",
+            repo_id: 1503746926,
+            branch: "feat/lean-proof",
+        }),
+    },
+    Registration {
+        repo: "lean4human/L4H-20261211-234612-AFE0-PolynomialRepetitionsForBeamSplitterUnitaryDesign",
+        repo_id: 1493306235,
+        number: 2,
+        pr_id: 5929447022,
+        contributor_id: 293525633,
+        run: 50551403450,
+        attempt: 1,
+        workflow: 450509524,
+        suite: 136605048449,
+        job: 155981195326,
+        base: "ff6664ca0b5a2a3841174eceebfe2c509a4dc2d1",
+        head: "bf5eb87ba27c49a0c5ce6ea0d1e22a791658f0cf",
+        merge: "7a3e35db4270409ce3f1cd8b341b83df72b7d067",
+        checker: "d1b183641e0034958572fd9d11ea0f424bd7d938",
+        workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
+        artifact: 17336050709,
+        zip_digest: "sha256:3dbc836f170c15e5f59711701295bb0e4d487fb73c68184a44063c5daea5f5f4",
+        proof_step: SANDBOX_STEP,
+        fork: Some(Fork {
+            repo: "ElonSG/L4H-20261211-234612-AFE0-PolynomialRepetitionsForBeamSplitterUnitaryDesign",
+            repo_id: 1503769293,
+            branch: "feat/lean-proof",
+        }),
+    },
+    Registration {
+        repo: "lean4human/L4H-20261211-234406-3660-HaarMomentAndStochasticGapEquivalence",
+        repo_id: 1493304759,
+        number: 3,
+        pr_id: 5929787631,
+        contributor_id: 293525633,
+        run: 50555419118,
+        attempt: 1,
+        workflow: 450507771,
+        suite: 136615421003,
+        job: 155993706105,
+        base: "3a147be1ac6208e52b7c91111797e525be9745b9",
+        head: "bc2131ec17a27a0b02c36595b5a9fd28f48eaf0e",
+        merge: "feb81d19c27c3a2cddab9ec8aab2f6ab5a11370c",
+        checker: "d1b183641e0034958572fd9d11ea0f424bd7d938",
+        workflow_digest: "a54e07e3521a0ae2e914cce901f6c070f4a877ca008bb97f535d10e35015a289",
+        artifact: 17337551626,
+        zip_digest: "sha256:89edaabfa6ed078eb29fb0b274fd0a45ceb79d6b8ddda91668b336e8d499b6e3",
+        proof_step: SANDBOX_STEP,
+        fork: Some(Fork {
+            repo: "ElonSG/L4H-20261211-234406-3660-HaarMomentAndStochasticGapEquivalence",
+            repo_id: 1503794298,
             branch: "feat/lean-proof",
         }),
     },
@@ -1148,16 +1248,65 @@ mod tests {
     }
 
     #[test]
+    fn historical_dispatch_separates_same_author_forks_on_the_same_branch() {
+        let originals = [
+            (50544140354_u64, 1493350753, 1503717419),
+            (50548220423, 1493305551, 1503746926),
+            (50551403450, 1493306235, 1503769293),
+            (50555419118, 1493304759, 1503794298),
+        ];
+        for (run, topic, head) in originals {
+            let pin = REGISTERED
+                .iter()
+                .find(|pin| pin.run == run)
+                .unwrap_or_else(|| panic!("missing original execution {run}"));
+            let fork = pin.fork.unwrap();
+            assert_eq!((pin.repo_id, fork.repo_id), (topic, head));
+            assert_eq!(
+                (pin.contributor_id, fork.branch),
+                (293525633, "feat/lean-proof")
+            );
+            let event = dispatch_event(pin);
+            let provider = RecoveryProvider::new(pin, b"wrong ZIP".to_vec());
+            assert_reaches_zip(provider.clone(), &event);
+            for (other_run, _, other_head) in originals {
+                if other_run == run {
+                    continue;
+                }
+                let mut wrong_run = event.clone();
+                wrong_run["inputs"]["proof_run"] = json!(other_run.to_string());
+                let mut untouched = provider.clone();
+                assert!(dispatch(&mut untouched, &wrong_run).contains("registration"));
+                assert_eq!(untouched.calls, 0);
+
+                let mut mixed = provider.clone();
+                mixed.edit(
+                    &format!("actions/runs/{run}/artifacts?per_page=100"),
+                    |row| {
+                        row["artifacts"][0]["workflow_run"]["head_repository_id"] =
+                            json!(other_head);
+                    },
+                );
+                assert!(dispatch(&mut mixed, &event).contains("original attempt differs"));
+                assert_eq!(mixed.zip_reads, 0);
+            }
+        }
+    }
+
+    #[test]
     fn historical_registrations_require_the_original_step_and_same_repo_by_default() {
         for pin in &REGISTERED {
             assert_eq!(
                 pin.proof_step,
                 "Check the exact proof in the offline sandbox"
             );
-            if pin.run == 50094357943 {
+            if pin.fork.is_some() {
+                assert!(matches!(
+                    pin.run,
+                    50094357943 | 50544140354 | 50548220423 | 50551403450 | 50555419118
+                ));
                 continue;
             }
-            assert!(pin.fork.is_none());
             let event = dispatch_event(pin);
             let provider = RecoveryProvider::new(pin, b"wrong ZIP".to_vec());
             assert_reaches_zip(provider.clone(), &event);
