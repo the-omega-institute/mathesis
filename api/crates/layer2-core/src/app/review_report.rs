@@ -76,7 +76,7 @@ impl App {
             status: submission.status.clone(),
             decision,
             claims: submission.claims.clone(),
-            review: file.view(false),
+            review: Self::referee_view(&submission, file, false),
         })
     }
 }
@@ -97,6 +97,13 @@ impl ReviewReport {
         );
         if let Some(crate::policy::Decision::Pending { detail, .. }) = &self.decision {
             let _ = writeln!(out, "Publication decision pending: {detail}\n");
+        } else if let Some(recovery) = self
+            .review
+            .rounds
+            .last()
+            .and_then(|r| r.interruption.as_ref())
+        {
+            let _ = writeln!(out, "{}\n", recovery.detail);
         }
         for (version, files) in &self.evidence_by_version {
             if files.is_empty() {

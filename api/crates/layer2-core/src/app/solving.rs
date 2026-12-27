@@ -1315,8 +1315,14 @@ impl App {
         Ok(())
     }
     pub async fn reconcile_attempts(&self) -> CoreResult<()> {
-        self.reconcile_collected_proofs().await?;
-        self.reconcile_private_rechecks().await?;
+        // An unrelated discovery failure must not prevent pending referee
+        // work from being queued. Finish both scans before reporting errors.
+        let (collected, rechecks) = tokio::join!(
+            self.reconcile_collected_proofs(),
+            self.reconcile_private_rechecks()
+        );
+        collected?;
+        rechecks?;
         let mut cursor = None;
         loop {
             let page = self

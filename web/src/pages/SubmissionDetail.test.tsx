@@ -83,6 +83,41 @@ it('shows the interrupted review and recovery even when the submission revision 
   expect(standing.getByRole('status')).not.toHaveTextContent(detail);
 });
 
+it.each([true, false])(
+  'shows private recovery without a publication decision (automatic %s)',
+  async (automatic) => {
+    const paper = { ...submission, purpose: 'review_only' as const, decision: undefined };
+    const detail = automatic
+      ? 'Review interrupted during the referee report. The review will be retried automatically.'
+      : 'Review interrupted during the referee report. An editor needs to restart the review.';
+    const review = refereeFile({
+      rounds: [
+        {
+          ...queuedRound,
+          interruption: { automatic, detail },
+          progress: {
+            referee: { state: 'failed', retryable: true, at: queuedRound.started_at },
+            audit: { state: 'skipped' },
+            advice: { state: 'skipped' },
+            letter: { state: 'skipped' },
+            formal: { state: 'skipped' },
+          },
+        },
+      ],
+    });
+    const api = fakeApi(
+      { getSubmission: vi.fn(async () => paper), referee: vi.fn(async () => review) },
+      author,
+    );
+    renderWithApp(<SubmissionDetailPage id={paper.id} />, api);
+    const standing = within(await screen.findByRole('region', { name: 'Paper standing' }));
+    expect(await standing.findByRole('heading', { name: 'Review interrupted' })).toBeVisible();
+    expect(standing.getByRole('status')).toHaveTextContent(detail);
+    expect(screen.queryByText('Awaiting decision')).toBeNull();
+    expect(api.previewDecision).not.toHaveBeenCalled();
+  },
+);
+
 it.each([author, editor])(
   'keeps an in-review author page focused, including for $id',
   async (person) => {

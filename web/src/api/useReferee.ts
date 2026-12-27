@@ -48,7 +48,7 @@ export function useReferee(submission: Submission, isStaff: boolean, enabled = t
     );
   const active = isStaff && latest !== undefined && isActive(latest);
   // Follow a scheduled retry without treating a settled round as running.
-  const awaitingRetry = interruptedReview(submission)?.automatic === true;
+  const awaitingRetry = interruptedReview(submission, latest)?.automatic === true;
   const status = resource.state.status;
   const wasPolling = useRef(false);
   useEffect(() => {

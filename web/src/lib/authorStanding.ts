@@ -19,11 +19,18 @@ export function decisionWaitingMessage(s: Submission): string {
 
 /** The server accounts for the retry limit. A step's retryable flag alone
  * cannot tell us whether another review is due. */
-export function interruptedReview(s: Submission) {
+export function interruptedReview(s: Submission, round?: RefereeRound) {
+  if (s.status.state !== 'in_review') return undefined;
+  if (
+    round?.interruption &&
+    round.version === s.versions.at(-1)?.number &&
+    round.claims_revision === s.claims_revision
+  )
+    return round.interruption;
+
+  // Publication views may arrive before the referee file, or from an older server.
   const decision = s.decision;
   if (
-    s.status.state !== 'in_review' ||
-    s.purpose === 'review_only' ||
     decision?.decision !== 'pending' ||
     decision.awaiting !== 'literature' ||
     !decision.detail.startsWith('Review interrupted during ')
@@ -201,7 +208,7 @@ export function authorStanding(s: Submission, file?: RefereeFile, now = Date.now
   }
   // Only show the venue's interruption explanation, never a raw failed step
   // or an internal pending reason. A newer live round supersedes the message.
-  const interruption = interruptedReview(s);
+  const interruption = interruptedReview(s, round);
   if (interruption && (!round || headline === 'Review could not finish')) {
     headline = 'Review interrupted';
     doing = interruption.detail;

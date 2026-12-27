@@ -428,6 +428,10 @@ pub enum RefereeBackend {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefereeRound {
+    /// Only rounds pinned to the transient-failure policy may use a failed
+    /// step's retryable flag for automation. Legacy flags were advisory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_policy: Option<u32>,
     /// A fresh automatic attempt, counted only for this version and statement set.
     /// Unlike a recheck request, it conveys no evidence or authority to reopen a decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -535,6 +539,10 @@ pub struct NewFindingResponse {
 /// Every round and letter of one paper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefereeFile {
+    /// A worker found no Oracle for this round's automatic retry. Keep the
+    /// settled step immutable and leave recovery of this round to an editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_blocked_retry_of: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feedback_proposals: Vec<super::FeedbackProposal>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -566,6 +574,7 @@ impl RefereeFile {
     pub fn new(id: SubmissionId) -> Self {
         Self {
             id,
+            oracle_blocked_retry_of: None,
             research_obligations: vec![],
             binding_boards: vec![],
             feedback_proposals: vec![],
@@ -726,8 +735,17 @@ pub struct RefereeView {
     pub revision: u64,
 }
 
+/// Author-safe recovery for the current round, independent of publication.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReviewInterruption {
+    pub automatic: bool,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RefereeRoundView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<ReviewInterruption>,
     pub letter_contract: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_since: Option<DateTime<Utc>>,
@@ -1005,6 +1023,7 @@ impl RefereeFile {
                 .rounds
                 .into_iter()
                 .map(|r| RefereeRoundView {
+                    interruption: None,
                     letter_contract: r.letter_contract,
                     waiting_since: (!delivered.contains(&r.number))
                         .then(|| waiting.get(&r.number).copied())

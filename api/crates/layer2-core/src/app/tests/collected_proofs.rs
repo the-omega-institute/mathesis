@@ -243,6 +243,40 @@ async fn pending_pool_paginates_after_filters_and_rejects_stale_statement_pins()
 }
 
 #[tokio::test]
+async fn private_rechecks_are_queued_even_when_collected_proof_discovery_fails() {
+    let (w, _, _) = world().await;
+    // A broken source index names an open and a proved statement with the
+    // same ID. Discovery cannot resolve the latter to a proved result.
+    let mut version = w.stores.get("a-note", Some(1)).await.unwrap().unwrap();
+    let index = version.source_index.as_mut().unwrap();
+    let expected = index.revision;
+    index.revision += 1;
+    let statements = &mut index.results.as_mut().unwrap().statements;
+    let mut duplicate = statements[0].clone();
+    duplicate.kind = ClaimKind::Conjecture;
+    statements.insert(0, duplicate);
+    w.stores
+        .save_source_index("a-note", 1, index, expected)
+        .await
+        .unwrap();
+
+    let author = w.person("author", &[]).await;
+    let draft = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &draft).await;
+    w.app
+        .request_recheck(&paper.id, "research:goal:attempt")
+        .await
+        .unwrap();
+    while w.stores.take_job().await.is_some() {}
+
+    assert!(matches!(
+        w.app.reconcile().await,
+        Err(CoreError::Invalid(reason)) if reason == "select an indexed proved result"
+    ));
+    assert_eq!(w.stores.queued().await, [(paper.id, JobKind::Referee)]);
+}
+
+#[tokio::test]
 async fn historical_internal_papers_enter_the_pool_without_a_manual_request() {
     let (w, _, reviewer) = world().await;
     assert!(

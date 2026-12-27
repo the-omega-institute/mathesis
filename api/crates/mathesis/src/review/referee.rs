@@ -104,6 +104,9 @@ impl Worker {
                 .await?
                 == RefereeBackend::Oracle
         {
+            self.app
+                .block_unconfigured_oracle_retry(&self.referee_account, job, self.jobs.as_ref())
+                .await?;
             return Ok(false);
         }
         self.ensure_lease(job).await?;
@@ -128,24 +131,29 @@ impl Worker {
                     return Ok(false);
                 };
                 if step.client_ref.is_none() {
-                    let preflight_failure = if let Some(factory) = &self.cma_factory {
+                    let ready = if let Some(factory) = &self.cma_factory {
                         match tokio::time::timeout(
                             std::time::Duration::from_secs(15),
                             factory.preflight(&submission.submitter),
                         )
                         .await
                         {
-                            Ok(Ok(())) => None,
-                            Ok(Err(error)) => Some(retryable_failure(&error)),
-                            Err(_) => Some(true),
+                            Ok(Ok(())) => true,
+                            Ok(Err(error)) if !transient(&error) => false,
+                            // Read-only checks have no agent or Oracle request to
+                            // recover. Recheck in place after the normal poll delay.
+                            _ => {
+                                tracing::warn!("temporary CMA preflight failure; deferring review");
+                                return self.defer_referee(job).await;
+                            }
                         }
                     } else {
-                        self.advisor.is_none().then_some(false)
+                        self.advisor.is_some()
                     };
-                    if let Some(can_retry) = preflight_failure {
+                    if !ready {
                         step.state = self.failed(
                             "Review execution is unavailable. Check CMA login, workspace, sandbox and pinned profile before restarting this review.".into(),
-                            None, can_retry,
+                            None, false,
                         );
                         self.ensure_lease(job).await?;
                         self.app

@@ -790,6 +790,141 @@ async fn uncertain_submit_reuses_persisted_reference() {
     assert_eq!(references[0], references[1]);
 }
 
+enum PreflightFailure {
+    Timeout,
+    Transport,
+    Http(u16),
+}
+
+fn fail_preflights(w: &mut World, failures: Vec<PreflightFailure>) {
+    use mathesis_review::cma::{Client, Transport, TransportReply};
+
+    struct PreflightTransport(Mutex<VecDeque<PreflightFailure>>);
+    #[async_trait]
+    impl Transport for PreflightTransport {
+        async fn request(
+            &self,
+            method: &str,
+            path: &str,
+            body: Option<serde_json::Value>,
+            key: Option<&str>,
+        ) -> ReviewResult<TransportReply> {
+            assert_eq!(method, "GET");
+            assert!(body.is_none() && key.is_none());
+            let failure = self.0.lock().await.pop_front();
+            let (status, body) = match failure {
+                Some(PreflightFailure::Timeout) => {
+                    // The paused clock runs the worker's 15-second timer first.
+                    tokio::time::sleep(Duration::from_secs(16)).await;
+                    panic!("the worker did not time out a slow preflight")
+                }
+                Some(PreflightFailure::Transport) => {
+                    return Err(ReviewError::Transport("connection reset".into()));
+                }
+                Some(PreflightFailure::Http(status)) => {
+                    (status, serde_json::json!({"code":"resource_error"}))
+                }
+                None => match path {
+                    "api/v1/workspaces/wks_test" => (
+                        200,
+                        serde_json::json!({"sandbox_id":"sbx_test","status":"ready"}),
+                    ),
+                    "api/v1/sandboxes/sbx_test" => (
+                        200,
+                        serde_json::json!({
+                            "owner":"operator","status":"active","profile":{"id":"sbp_test","revision":1},
+                            "model_access":"chronoai_managed"
+                        }),
+                    ),
+                    _ => panic!("unexpected preflight request: {path}"),
+                },
+            };
+            Ok(TransportReply {
+                status,
+                body: body.to_string(),
+                response_id: None,
+            })
+        }
+    }
+    w.worker.cma_factory = Some(Arc::new(crate::cma_tokens::CmaFactory {
+        operator: Arc::new(Client {
+            transport: Arc::new(PreflightTransport(Mutex::new(failures.into()))),
+            workspace: "wks_test".into(),
+            profile: Some(serde_json::json!({"id":"agp_published","revision":1})),
+            poll: Duration::from_millis(1),
+        }),
+        connection: None,
+        app: w.worker.app.clone(),
+    }));
+}
+
+#[tokio::test(start_paused = true)]
+async fn transient_preflight_defers_in_place_without_spending_attempts() {
+    let mut w = World::new(vec![], true).await;
+    let failures = vec![
+        PreflightFailure::Timeout,
+        PreflightFailure::Transport,
+        PreflightFailure::Http(429),
+        PreflightFailure::Http(503),
+    ];
+    let count = failures.len();
+    fail_preflights(&mut w, failures);
+    w.worker.oracle_poll = Duration::from_secs(60);
+    let mut job = w.job().await;
+    let original = w
+        .worker
+        .app
+        .begin_referee_round(&w.worker.referee_account, &w.paper.id)
+        .await
+        .unwrap();
+    for _ in 0..count {
+        assert!(w.worker.referee_job(&job).await.unwrap());
+        assert_eq!(w.file().await, original);
+        assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 0);
+        tokio::time::advance(Duration::from_secs(59)).await;
+        assert!(w.jobs.claim().await.unwrap().is_none());
+        tokio::time::advance(Duration::from_secs(1)).await;
+        job = w.claim_referee().await;
+        assert_eq!(job.attempts, 1);
+    }
+    assert!(w.worker.referee_job(&job).await.unwrap());
+    let file = w.file().await;
+    assert_eq!(file.rounds.len(), 1);
+    assert_eq!(file.rounds[0].automatic_retry_of, None);
+    assert_eq!(file.rounds[0].referee.attempts, 1);
+    assert!(matches!(
+        file.rounds[0].referee.state,
+        StepState::Running { .. }
+    ));
+    assert!(file.agent_steps.is_empty());
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn permanent_preflight_errors_settle_without_oracle_or_automatic_retry() {
+    for status in [400, 401, 403, 404, 408, 409, 422] {
+        let mut w = World::new(vec![], true).await;
+        fail_preflights(&mut w, vec![PreflightFailure::Http(status)]);
+        w.run_round().await;
+        let file = w.file().await;
+        let round = file.current().unwrap();
+        assert!(round.is_settled());
+        assert!(matches!(
+            round.referee.state,
+            StepState::Failed {
+                retryable: false,
+                ..
+            }
+        ));
+        assert_eq!(round.referee.attempts, 0);
+        assert!(round.referee.client_ref.is_none());
+        assert!(file.agent_steps.is_empty());
+        assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 0);
+        let view = w.worker.app.referee(&w.author, &w.paper.id).await.unwrap();
+        assert!(!view.rounds[0].interruption.as_ref().unwrap().automatic);
+    }
+}
+
 #[tokio::test]
 async fn accepted_round_sends_letter_before_formalizing_proved_statements() {
     let w = World::new(vec![completed("minor_revision")], true).await;
@@ -990,6 +1125,136 @@ async fn disabled_oracle_completes_without_starting_round() {
     w.worker.oracle = None;
     assert!(!w.worker.referee_job(&w.job().await).await.unwrap());
     assert!(w.file().await.rounds.is_empty());
+}
+
+#[tokio::test]
+async fn disabled_oracle_preserves_live_tasks_but_blocks_a_settled_retry_during_backoff() {
+    let mut w = World::new(
+        vec![Ok(OracleStatus::Failed {
+            reason: "usage_limit_reached".into(),
+            detail: None,
+        })],
+        true,
+    )
+    .await;
+    assert!(w.worker.referee_job(&w.job().await).await.unwrap());
+    let running = w.file().await;
+    w.worker.oracle = None;
+    w.worker.handle(w.claim_referee().await).await;
+    assert_eq!(w.file().await, running);
+
+    // An editor resumes the original task. The provider then reports a
+    // terminal failure, so the next eligible work would be a fresh round.
+    w.worker.oracle = Some(w.oracle.clone());
+    let editor = w
+        .worker
+        .app
+        .ensure_service_account(&"editor".into(), "Editor", Role::Editor)
+        .await
+        .unwrap();
+    w.worker
+        .app
+        .resume_referee(&editor, &w.paper.id, 1)
+        .await
+        .unwrap();
+    w.run_round().await;
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 1);
+    let failed = w.file().await;
+    assert!(failed.rounds[0].is_settled());
+    assert_eq!(failed.oracle_blocked_retry_of, None);
+    w.worker.oracle = None;
+    w.worker.handle(w.job().await).await;
+    let blocked = w.file().await;
+    assert_eq!(blocked.rounds, failed.rounds);
+    assert_eq!(blocked.oracle_blocked_retry_of, Some(1));
+    let review = w.worker.app.referee(&w.author, &w.paper.id).await.unwrap();
+    assert!(!review.rounds[0].interruption.as_ref().unwrap().automatic);
+}
+
+struct AfterBackoff;
+impl mathesis_core::ports::Clock for AfterBackoff {
+    fn now(&self) -> chrono::DateTime<chrono::Utc> {
+        chrono::Utc::now() + chrono::Duration::minutes(11)
+    }
+}
+
+#[tokio::test]
+async fn disabled_oracle_leaves_a_due_retry_for_an_editor_without_requeuing() {
+    let mut w = World::new(
+        vec![Ok(OracleStatus::Failed {
+            reason: "model_unavailable".into(),
+            detail: None,
+        })],
+        true,
+    )
+    .await;
+    w.run_round().await;
+    w.jobs.complete(&w.job().await).await.unwrap();
+    let failed = w.file().await;
+    let app = || {
+        App::new(
+            w.stores
+                .ports(Arc::new(AfterBackoff), Arc::new(LatexReader)),
+            Policy::default(),
+            BTreeSet::new(),
+        )
+    };
+    w.worker.app = app();
+    w.worker.app.reconcile().await.unwrap();
+    let job = w.claim_referee().await;
+    w.worker.oracle = None;
+    let mut stale = job.clone();
+    stale.lease.clear();
+    assert!(w.worker.referee_job(&stale).await.is_err());
+    assert_eq!(w.file().await, failed);
+    w.worker.handle(job).await;
+
+    let blocked = w.file().await;
+    assert_eq!(blocked.rounds, failed.rounds);
+    assert_eq!(blocked.oracle_blocked_retry_of, Some(1));
+    let view = w
+        .worker
+        .app
+        .submission_view(&w.author, &w.paper.id)
+        .await
+        .unwrap();
+    assert!(
+        matches!(view.decision, Some(mathesis_core::policy::Decision::Pending { detail, .. })
+        if detail.ends_with("An editor needs to restart the review."))
+    );
+    let review = w.worker.app.referee(&w.author, &w.paper.id).await.unwrap();
+    assert!(!review.rounds[0].interruption.as_ref().unwrap().automatic);
+    // A restart, a duplicate job and a restored configuration must not
+    // silently reopen the failure or charge an automatic attempt.
+    w.worker.app = app();
+    for _ in 0..2 {
+        w.worker.app.reconcile().await.unwrap();
+        assert!(w.jobs.claim().await.unwrap().is_none());
+    }
+    w.worker.oracle = Some(w.oracle.clone());
+    w.worker.handle(w.job().await).await;
+    assert_eq!(w.file().await, blocked);
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 1);
+    let editor = w
+        .worker
+        .app
+        .ensure_service_account(&"editor".into(), "Editor", Role::Editor)
+        .await
+        .unwrap();
+    let restarted = w
+        .worker
+        .app
+        .restart_referee(&editor, &w.paper.id)
+        .await
+        .unwrap();
+    assert_eq!(restarted.rounds[1].automatic_retry_of, None);
+    assert!(
+        w.worker
+            .referee_job(&w.claim_referee().await)
+            .await
+            .unwrap()
+    );
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 2);
 }
 
 #[test]
@@ -6364,12 +6629,6 @@ async fn interrupted_review_keeps_a_saved_cma_handle_on_the_last_job_attempt() {
 
 #[tokio::test]
 async fn interrupted_review_reconciles_a_deadline_into_one_successful_round() {
-    struct AfterBackoff;
-    impl mathesis_core::ports::Clock for AfterBackoff {
-        fn now(&self) -> chrono::DateTime<chrono::Utc> {
-            chrono::Utc::now() + chrono::Duration::minutes(11)
-        }
-    }
     let mut w = World::new(vec![], true).await;
     enable_internal_account(&mut w).await;
     w.worker.oracle = None;

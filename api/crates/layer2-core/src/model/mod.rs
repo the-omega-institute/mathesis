@@ -52,8 +52,8 @@ pub use referee::{
     ProbeOutcome, ProbeOutcomeView, Recommendation, RefereeAudit, RefereeBackend, RefereeClaim,
     RefereeConcern, RefereeFile, RefereeReport, RefereeRound, RefereeRoundView, RefereeView,
     ResearchSuggestion, ResponseAssessment, ResponseDisposition, ReviewEvidenceReference,
-    ReviewSummary, RoundProgress, RoundUpdate, Severity, StageProgress, Step, StepState,
-    TargetPriorWork, TargetPriorWorkVerdict, WeakestPoint,
+    ReviewInterruption, ReviewSummary, RoundProgress, RoundUpdate, Severity, StageProgress, Step,
+    StepState, TargetPriorWork, TargetPriorWorkVerdict, WeakestPoint,
 };
 pub use review::*;
 pub use search::*;

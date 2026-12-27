@@ -105,6 +105,24 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   Manuscript and submission pages use ordinary review language; venue-level AI
   explanations belong on the homepage and policy, while author-supplied disclosures
   remain part of the manuscript metadata.
+- A settled interruption before the literature report is labelled Review
+  interrupted. For both publication and `review_only`, the authorized referee
+  view projects `interruption.detail` and `interruption.automatic` on the current
+  round. The author page shows this explanation and follows an automatic
+  retry while it is pending. A new live round supersedes the explanation.
+  For publication, Layer 2 also generates the pending literature decision's
+  explanation at read time. Stored decisions and submission revisions stay
+  unchanged. Private review has no publication decision. The private JSON
+  and Markdown reports carry the same recovery message. Raw errors and
+  provider identifiers stay out of author messages.
+- Use the server's recovery decision (§11). Only rounds with `retry_policy: 1`
+  use the step's `retryable` flag for automation. Allow at most two fresh
+  automatic rounds per version and claims revision, each at least 10 minutes
+  after `failed_at`. Transient classifications cover transport errors, timeouts,
+  HTTP 429, HTTP 5xx and the terminal Oracle reasons listed in §11. HTTP 404
+  and other 4xx except 429 never trigger these retries. Legacy failures,
+  exhausted retries and retries blocked by missing Oracle configuration require
+  an editor. Transient read-only preflight errors remain queued in the same round.
 - Completed reports initially show a concise overall assessment, up to three useful
   improvements and two proposed directions, and a short formalization status. Keep
   full findings and plans in a closed Detailed report disclosure and include them in
