@@ -436,6 +436,9 @@ pub struct RefereeRound {
     /// Unlike a recheck request, it conveys no evidence or authority to reopen a decision.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub automatic_retry_of: Option<u32>,
+    /// First consecutive temporary resource failure, before any Oracle admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preflight_waiting_since: Option<DateTime<Utc>>,
     /// Persisted at round creation; never switch providers underneath live work.
     #[serde(default)]
     pub referee_backend: RefereeBackend,
@@ -474,6 +477,12 @@ pub struct RefereeRound {
 }
 
 impl RefereeRound {
+    pub fn awaiting_preflight(&self) -> bool {
+        self.referee_backend == RefereeBackend::Oracle
+            && matches!(self.referee.state, StepState::Pending)
+            && self.referee.client_ref.is_none()
+    }
+
     pub fn is_settled(&self) -> bool {
         self.referee.is_settled()
             && self.audit.is_settled()
@@ -610,6 +619,9 @@ pub struct ReviewSummary {
 impl RefereeFile {
     /// A recorded service failure, never elapsed time or a model's description.
     fn review_waiting_since(&self, round: &RefereeRound) -> Option<DateTime<Utc>> {
+        if round.awaiting_preflight() && round.preflight_waiting_since.is_some() {
+            return round.preflight_waiting_since;
+        }
         self.agent_steps
             .values()
             .filter_map(|step| {
@@ -1100,6 +1112,10 @@ impl RefereeFile {
 /// A machine update to one step of a round.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoundUpdate {
+    /// Start, continue or clear a temporary wait before Oracle admission.
+    Preflight {
+        waiting: bool,
+    },
     Referee(Step<RefereeReport>),
     Audit(Step<RefereeAudit>),
     Advice(Step<Advice>),

@@ -20,6 +20,7 @@ use crate::{
 const TRANSIENT_RETRY_POLICY: u32 = 1;
 const MAX_AUTOMATIC_RETRIES: usize = 2;
 const REFEREE_BACKOFF: chrono::Duration = chrono::Duration::minutes(10);
+const PREFLIGHT_WAIT_LIMIT: chrono::Duration = chrono::Duration::minutes(30);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InterruptedReview {
@@ -32,6 +33,10 @@ pub struct InterruptedReview {
     pub failed_at: DateTime<Utc>,
     pub retryable: bool,
     pub restartable: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub automatic: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub oracle_blocked: bool,
 }
 
 // When more than one step failed, report the first failure in review order.
@@ -522,6 +527,9 @@ impl App {
                 retryable,
                 restartable: caller.require(Role::Editor).is_ok()
                     && Self::restart_plan(&submission, &file).is_ok(),
+                automatic: interruption(&submission, &file)
+                    .is_some_and(|failure| failure.round == round.number && failure.automatic),
+                oracle_blocked: file.oracle_blocked_retry_of == Some(round.number),
             });
         }
         rows.sort_by_key(|row| row.failed_at);
@@ -750,6 +758,30 @@ impl App {
             }
         };
         match update {
+            RoundUpdate::Preflight { waiting } => {
+                if !round.awaiting_preflight() {
+                    return Err(CoreError::conflict(
+                        "the referee is no longer awaiting preflight",
+                    ));
+                }
+                let now = self.ports.clock.now();
+                match (waiting, round.preflight_waiting_since) {
+                    (true, None) => round.preflight_waiting_since = Some(now),
+                    (true, Some(since)) if now - since >= PREFLIGHT_WAIT_LIMIT => {
+                        round.preflight_waiting_since = None;
+                        round.referee.state = StepState::Failed {
+                            reason: "Review resources remained unavailable during preflight."
+                                .into(),
+                            detail: None,
+                            retryable: true,
+                            at: now,
+                        };
+                    }
+                    (false, Some(_)) => round.preflight_waiting_since = None,
+                    // Polls below the limit must not move the start time or rewrite history.
+                    _ => return Ok(file),
+                }
+            }
             RoundUpdate::Referee(step) => {
                 ensure_mutable(&round.referee)?;
                 if let Some(report) = step.done() {
@@ -762,6 +794,7 @@ impl App {
                             .collect(),
                     )?;
                 }
+                round.preflight_waiting_since = None;
                 round.referee = step;
             }
             RoundUpdate::Audit(step) => {
@@ -1341,6 +1374,7 @@ impl App {
         file.rounds.push(RefereeRound {
             retry_policy: Some(TRANSIENT_RETRY_POLICY),
             automatic_retry_of,
+            preflight_waiting_since: None,
             referee_backend: self.new_referee_backend(submission),
             letter_contract: 4,
             computation_contract: 1,

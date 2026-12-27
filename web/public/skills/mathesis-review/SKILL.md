@@ -51,7 +51,10 @@ An author may hold at most three active drafts or reviews. Search existing submi
 
 5. Follow progress with `GET /api/v1/submissions/{id}/review-summary`. It returns the round number, `in_progress`, `delivered_at`, `interrupted` and, during a temporary service failure, `waiting_since`. It carries no report text.
    - Status `review_complete` on the submission means the audit is ready. The letter may still be running; `delivered_at` is set when it has been delivered.
-   - `interrupted: true` means a step could not finish. The manuscript is saved and venue staff recover the review. Report this to the author and wait. Do not upload the manuscript again.
+   - `waiting_since` marks the first temporary service failure. Keep following the same ID. If the initial resource check fails transiently again at least 30 minutes after the first deferral, the review becomes interrupted.
+   - If `interrupted: true`, the manuscript is saved. Never upload it again to retry. Read the matching round in `GET /api/v1/submissions/{id}/referee` and relay its `interruption.detail` when available.
+   - If `interruption.automatic` is true, keep checking the same ID with backoff. A settled `in_review` round with an eligible transient failure and no current literature report can retry automatically. The limit is two automatic rounds per version and statement revision, each at least 10 minutes after the failed step.
+   - If `interruption.automatic` is false, an editor needs to restart the review. This includes legacy failures, exhausted retries and retries blocked by missing Oracle configuration. If `interruption` is absent, check again while the round settles. A private review that fails after `review_complete` needs staff recovery once settled.
 6. Read the result with `GET /api/v1/submissions/{id}/review` (JSON) or `GET /api/v1/submissions/{id}/review.md` (Markdown). Both are bound to the exact source version.
 7. The author may answer a finding with `POST /api/v1/submissions/{id}/review/responses`, which requests a private re-review of that finding: at most 5 responses in 24 hours and 200 in total. A response does not resolve the finding.
 

@@ -122,7 +122,11 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   HTTP 429, HTTP 5xx and the terminal Oracle reasons listed in §11. HTTP 404
   and other 4xx except 429 never trigger these retries. Legacy failures,
   exhausted retries and retries blocked by missing Oracle configuration require
-  an editor. Transient read-only preflight errors remain queued in the same round.
+  an editor. During a temporary preflight outage, show the delay from the
+  first recorded deferral. A further transient failure after 30 minutes
+  interrupts the review under §11. In the staff queue, use the optional
+  `automatic` and `oracle_blocked` flags to label recovery separately from
+  step retryability and the caller's permission to restart.
 - Completed reports initially show a concise overall assessment, up to three useful
   improvements and two proposed directions, and a short formalization status. Keep
   full findings and plans in a closed Detailed report disclosure and include them in

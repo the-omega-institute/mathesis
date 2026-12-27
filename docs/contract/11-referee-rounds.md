@@ -17,9 +17,13 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   and live rounds cannot use this recovery path.
 - Staff can list interrupted current reviews awaiting recovery. Each read checks
   up to 500 candidate histories in submission ID order and lists the oldest
-  failures first. Rows contain only submission ID, kind, purpose, status, round,
+  failures first. Rows contain submission ID, kind, purpose, status, round,
   first failed stage, failure time, step retryability and whether the caller can
-  restart the review. This observation starts no work.
+  restart the review. Two optional flags describe recovery. `automatic: true`
+  means the settled round qualifies for automatic recovery, including during
+  backoff. `oracle_blocked: true` means the worker blocked this round's retry
+  because Oracle was unconfigured. False flags are omitted. The recorded
+  step's retryability alone does not determine recovery. This read starts no work.
 - New manuscript rounds pin `retry_policy: 1`. Under this policy the first
   failed step's `retryable: true` drives automatic whole-round recovery for
   both publication and private reviews. Legacy rounds without the marker need
@@ -44,9 +48,10 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   429 never authorize automatic whole-round retry. Oracle terminal reasons
   eligible for retry are `infrastructure_retry_exhausted`,
   `prompt_delivery_uncertain`, `usage_limit_reached` and `model_unavailable`.
-  Uncertain submissions and polls first resume under their saved identities.
-  A lost persistence fence, invalid output or a configuration refusal gives
-  no authority to start a fresh round.
+  Uncertain submissions and polls, including advice and letter calls, first
+  resume under their saved identities and deadlines. A lost persistence
+  fence leaves the admitted step for its next lease holder. It never authorizes
+  a fresh round. Invalid output and configuration refusals also stay manual.
 - Layer 2 projects interruption and recovery text for the current round
   and the pending publication decision on authorized reads (§19). This text
   is never saved as a decision or supplied by a model. Private reviews receive
@@ -167,9 +172,17 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   request is admitted, read-only CMA resource preflight checks the eligible
   author/operator resources without creating an agent or recording a payer.
   A timeout, transport error, HTTP 429 or 5xx during this preflight defers
-  the same job for the Oracle polling interval. The step remains pending
-  and no job attempt or automatic round is spent. Other preflight errors,
-  including HTTP 404, settle the step with `retryable: false`.
+  the same job for the Oracle polling interval. The round records the first
+  such deferral as `preflight_waiting_since` and exposes it as `waiting_since`
+  in the round and review summary. While pending, repeated failures keep
+  that time across worker restarts and spend no job attempt or automatic
+  round. Success clears the wait even if PDF compilation is still pending.
+  On the first further transient failure at least 30 minutes after the first
+  deferral, the worker clears the wait and fails the referee step with
+  `retryable: true`. The interruption enters the staff queue. The usual
+  policy, settlement and retry limits apply, with the 10-minute backoff
+  measured from this failure. Other preflight errors, including HTTP 404,
+  clear the wait and settle the step with `retryable: false`.
   Execution admission still chooses and persists the payer in Layer 2; existing
   attempts never change identity during preflight. Resource readiness is not
   proof of working model credentials or quota.

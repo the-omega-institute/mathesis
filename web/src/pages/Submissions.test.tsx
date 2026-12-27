@@ -32,6 +32,25 @@ it('shows an interrupted review in My work while the submission remains in revie
   expect(api.referee).not.toHaveBeenCalled();
 });
 
+it('shows a pending preflight delay in My work from the summary alone', async () => {
+  const api = fakeApi(
+    {
+      listSubmissions: vi.fn(async () => ({ items: [submission], next_before: null })),
+      reviewSummary: vi.fn(async () => ({
+        ...delivered,
+        delivered_at: null,
+        in_progress: true,
+        waiting_since: '2026-11-19T01:00:00Z',
+      })),
+    },
+    author,
+  );
+  renderWithApp(<SubmissionsPage scope="mine" />, api);
+  expect(await screen.findByText('Review temporarily delayed')).toBeVisible();
+  expect(screen.queryByText('Review interrupted')).toBeNull();
+  expect(api.referee).not.toHaveBeenCalled();
+});
+
 it('loads only the small current summary and shows a delivered report', async () => {
   const reviewSummary = vi.fn(async () => delivered);
   const api = fakeApi(
@@ -186,6 +205,39 @@ it('shows interrupted reviews to staff and links to recovery without starting it
   expect(await within(section).findByText('No interrupted reviews.')).toBeVisible();
   expect(api.interruptedReviews).toHaveBeenCalledTimes(2);
   expect(api.processingStatus).not.toHaveBeenCalled();
+  expect(api.restartReferee).not.toHaveBeenCalled();
+});
+
+it('distinguishes automatic, manual and Oracle-blocked recovery for retryable steps', async () => {
+  const api = fakeApi({}, editor);
+  const failure = {
+    kind: 'paper',
+    purpose: 'publication',
+    status: 'in_review',
+    round: 1,
+    stage: 'referee',
+    failed_at: '2026-11-19T01:00:00Z',
+    retryable: true,
+    restartable: true,
+  } as const;
+  vi.mocked(api.interruptedReviews).mockResolvedValueOnce([
+    { ...failure, submission: 'automatic', automatic: true },
+    { ...failure, submission: 'manual' },
+    { ...failure, submission: 'blocked', oracle_blocked: true },
+    { ...failure, submission: 'unsettled', restartable: false },
+  ]);
+  renderWithApp(<SubmissionsPage scope="queue" />, api);
+  const section = await screen.findByRole('region', { name: 'Interrupted reviews' });
+  expect(await within(section).findByRole('columnheader', { name: 'Recovery' })).toBeVisible();
+  for (const [id, label] of [
+    ['automatic', 'Automatic retry'],
+    ['manual', 'Manual restart'],
+    ['blocked', 'Manual restart (Oracle blocked)'],
+    ['unsettled', 'No automatic retry'],
+  ] as const) {
+    const row = within(section).getByRole('link', { name: id }).closest('tr')!;
+    expect(within(row).getByRole('cell', { name: label })).toBeVisible();
+  }
   expect(api.restartReferee).not.toHaveBeenCalled();
 });
 

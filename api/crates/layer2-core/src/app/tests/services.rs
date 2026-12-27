@@ -354,6 +354,9 @@ async fn interrupted_review_retries_twice_with_backoff_across_restarts() {
         assert!(detail.contains("Review interrupted"));
         assert_eq!(detail.contains("retried automatically"), number < 3);
         assert_eq!(detail.contains("editor"), number == 3);
+        let rows = w.app.interrupted_reviews(&editor).await.unwrap();
+        assert!(rows[0].retryable);
+        assert_eq!(rows[0].automatic, number < 3);
         restart(&mut w, at + Duration::seconds(599));
         w.app.reconcile().await.unwrap();
         assert!(w.stores.queued().await.is_empty());
@@ -493,6 +496,53 @@ async fn interrupted_review_rechecks_the_audit_inputs_and_current_s2_before_retr
             ..
         }
     ));
+}
+
+#[tokio::test]
+async fn interrupted_queue_marks_automatic_and_oracle_blocked_retries_by_round() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let editor = w.person("editor", &[Role::Editor]).await;
+    let (paper, _) = legacy_precheck_failure(&w, &author, &reviewer).await;
+    let rows = w.app.interrupted_reviews(&editor).await.unwrap();
+    assert!(rows[0].retryable && rows[0].restartable);
+    let legacy = serde_json::to_value(&rows[0]).unwrap();
+    assert!(legacy.get("automatic").is_none() && legacy.get("oracle_blocked").is_none());
+
+    for number in [2, 3] {
+        w.app.restart_referee(&editor, &paper.id).await.unwrap();
+        w.app
+            .update_referee_round(
+                &reviewer,
+                &paper.id,
+                number,
+                RoundUpdate::Referee(interrupted_step(chrono::Utc::now(), true)),
+            )
+            .await
+            .unwrap();
+        finish_interrupted_round(&w, &reviewer, &paper, number, skipped()).await;
+        // The previous round's block must not follow an editor restart.
+        let rows = w.app.interrupted_reviews(&reviewer).await.unwrap();
+        assert_eq!(rows[0].round, number);
+        assert!(!rows[0].restartable);
+        let automatic = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(automatic["automatic"], true);
+        assert!(automatic.get("oracle_blocked").is_none());
+        w.app
+            .block_unconfigured_oracle_retry(
+                &reviewer,
+                &cma_test_job(&paper),
+                &TestAgentLease(true),
+            )
+            .await
+            .unwrap();
+        let rows = w.app.interrupted_reviews(&editor).await.unwrap();
+        assert!(rows[0].retryable && rows[0].restartable);
+        let blocked = serde_json::to_value(&rows[0]).unwrap();
+        assert_eq!(blocked["oracle_blocked"], true);
+        assert!(blocked.get("automatic").is_none());
+    }
 }
 
 #[tokio::test]

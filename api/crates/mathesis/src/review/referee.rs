@@ -26,13 +26,11 @@ use super::{
 fn transient(error: &ReviewError) -> bool {
     matches!(
         error,
-        ReviewError::Transport(_) | ReviewError::PersistenceFence
-    ) || matches!(
-        error,
-        ReviewError::Provider {
-            status: 429 | 500..=599,
-            ..
-        }
+        ReviewError::Transport(_)
+            | ReviewError::Provider {
+                status: 429 | 500..=599,
+                ..
+            }
     )
 }
 
@@ -130,7 +128,7 @@ impl Worker {
                 let Some(oracle) = &self.oracle else {
                     return Ok(false);
                 };
-                if step.client_ref.is_none() {
+                if round.awaiting_preflight() {
                     let ready = if let Some(factory) = &self.cma_factory {
                         match tokio::time::timeout(
                             std::time::Duration::from_secs(15),
@@ -139,11 +137,23 @@ impl Worker {
                         .await
                         {
                             Ok(Ok(())) => true,
+                            Ok(Err(error @ ReviewError::PersistenceFence)) => {
+                                return Err(model_failure(error));
+                            }
                             Ok(Err(error)) if !transient(&error) => false,
-                            // Read-only checks have no agent or Oracle request to
-                            // recover. Recheck in place after the normal poll delay.
+                            // No request exists yet. Layer 2 retains the first
+                            // failure time and settles a prolonged outage.
                             _ => {
                                 tracing::warn!("temporary CMA preflight failure; deferring review");
+                                self.ensure_lease(job).await?;
+                                self.app
+                                    .update_referee_round(
+                                        &self.referee_account,
+                                        &submission.id,
+                                        number,
+                                        RoundUpdate::Preflight { waiting: true },
+                                    )
+                                    .await?;
                                 return self.defer_referee(job).await;
                             }
                         }
@@ -165,6 +175,19 @@ impl Worker {
                             )
                             .await?;
                         return self.defer_referee(job).await;
+                    }
+                    // A successful preflight ends this outage even if compilation
+                    // or input preparation still has to wait.
+                    if round.preflight_waiting_since.is_some() {
+                        self.ensure_lease(job).await?;
+                        self.app
+                            .update_referee_round(
+                                &self.referee_account,
+                                &submission.id,
+                                number,
+                                RoundUpdate::Preflight { waiting: false },
+                            )
+                            .await?;
                     }
                 }
                 if let Some(version) = submission
@@ -697,12 +720,12 @@ impl Worker {
                             || advisor.managed_client().is_none()
                         {
                             advice.attempts += 1;
+                            advice.state = StepState::Running {
+                                task: None,
+                                queue_position: None,
+                                since: chrono::Utc::now(),
+                            };
                         }
-                        advice.state = StepState::Running {
-                            task: None,
-                            queue_position: None,
-                            since: chrono::Utc::now(),
-                        };
                         self.ensure_lease(job).await?;
                         self.app
                             .update_referee_round(
@@ -712,18 +735,16 @@ impl Worker {
                                 RoundUpdate::Advice(advice.clone()),
                             )
                             .await?;
-                        advice.state = match advisor
-                            .advise_with_store(
-                                &input,
-                                &self.agent_store(job, submission, &format!("r{number}:advice")),
-                            )
-                            .await
-                        {
+                        let store = self.agent_store(job, submission, &format!("r{number}:advice"));
+                        advice.state = match advisor.advise_with_store(&input, &store).await {
                             Ok(raw) => StepState::Done {
                                 result: mapping::advice(raw, &submission.claims),
                                 at: chrono::Utc::now(),
                             },
-                            Err(error) => self.failed(error.to_string(), None, transient(&error)),
+                            Err(error) => {
+                                self.feedback_failure(job, &store, error, advice.state)
+                                    .await?
+                            }
                         };
                     }
                     Err(error) => {
@@ -773,12 +794,12 @@ impl Worker {
                                 || advisor.managed_client().is_none()
                             {
                                 letter.attempts += 1;
+                                letter.state = StepState::Running {
+                                    task: None,
+                                    queue_position: None,
+                                    since: chrono::Utc::now(),
+                                };
                             }
-                            letter.state = StepState::Running {
-                                task: None,
-                                queue_position: None,
-                                since: chrono::Utc::now(),
-                            };
                             self.ensure_lease(job).await?;
                             self.app
                                 .update_referee_round(
@@ -788,16 +809,10 @@ impl Worker {
                                     RoundUpdate::Letter(letter.clone()),
                                 )
                                 .await?;
+                            let store =
+                                self.agent_store(job, submission, &format!("r{number}:letter"));
                             letter.state = match advisor
-                                .letter_with_store(
-                                    &input,
-                                    advice.as_ref(),
-                                    &self.agent_store(
-                                        job,
-                                        submission,
-                                        &format!("r{number}:letter"),
-                                    ),
-                                )
+                                .letter_with_store(&input, advice.as_ref(), &store)
                                 .await
                                 .and_then(mapping::letter)
                             {
@@ -806,7 +821,8 @@ impl Worker {
                                     at: chrono::Utc::now(),
                                 },
                                 Err(error) => {
-                                    self.failed(error.to_string(), None, transient(&error))
+                                    self.feedback_failure(job, &store, error, letter.state)
+                                        .await?
                                 }
                             };
                         }
@@ -1178,6 +1194,27 @@ impl Worker {
             retryable,
             at: chrono::Utc::now(),
         }
+    }
+
+    async fn feedback_failure<T>(
+        &self,
+        job: &LeasedJob,
+        store: &dyn RunStore,
+        error: ReviewError,
+        running: StepState<T>,
+    ) -> Result<StepState<T>, Failure> {
+        // A local advisor has no remote work to resume. Keep its existing
+        // one-shot behavior unless this step already owns a saved execution.
+        if transient(&error)
+            && self
+                .advisor
+                .as_ref()
+                .is_some_and(|a| a.managed_client().is_none())
+            && store.load().await.map_err(model_failure)?.is_none()
+        {
+            return Ok(self.failed(error.to_string(), None, retryable_failure(&error)));
+        }
+        self.referee_failure(job, store, error, running).await
     }
 
     async fn referee_failure<T>(

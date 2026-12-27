@@ -2141,6 +2141,8 @@ export interface InterruptedReview {
   failed_at: string;
   retryable: boolean;
   restartable: boolean;
+  automatic?: boolean;
+  oracle_blocked?: boolean;
 }
 
 /** Private operational observations, available only to administrators. */
