@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef } from 'react';
 import type { RefereeRound, Submission } from './types';
 import { useApi } from './context';
 import { useAsync } from './useAsync';
+import { interruptedReview } from '../lib/authorStanding';
 import { hasWaitingResponse, reviewDelivered } from '../lib/reviewProgress';
 
 function isActive(round: RefereeRound): boolean {
@@ -46,20 +47,23 @@ export function useReferee(submission: Submission, isStaff: boolean, enabled = t
       undefined,
     );
   const active = isStaff && latest !== undefined && isActive(latest);
+  // Follow a scheduled retry without treating a settled round as running.
+  const awaitingRetry = interruptedReview(submission)?.automatic === true;
   const status = resource.state.status;
-  const wasActive = useRef(false);
+  const wasPolling = useRef(false);
   useEffect(() => {
     // A temporary fetch failure must not stop a review that is still in progress.
-    if (status === 'ok') wasActive.current = active;
-    if (!enabled || !isStaff || !wasActive.current) return;
+    if (status === 'ok') wasPolling.current = active || awaitingRetry;
+    if (!enabled || !isStaff || !wasPolling.current) return;
     const timer = window.setInterval(reload, 30_000);
     return () => window.clearInterval(timer);
-  }, [active, enabled, isStaff, status, reload]);
+  }, [active, awaitingRetry, enabled, isStaff, status, reload]);
 
   const paperStatus = submission.status.state;
   // Older projections lack hidden-stage states and retain the existing polling fallback.
   // Keep focus refresh after completion so newly admitted rounds and letters are discovered.
   const authorPolling =
+    awaitingRetry ||
     hasWaitingResponse(resource.value, submission) ||
     !latest?.progress ||
     isActive(latest) ||

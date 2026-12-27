@@ -38,6 +38,10 @@ impl App {
             .get(id)
             .await?
             .unwrap_or_else(|| RefereeFile::new(id.clone()));
+        let mut decision = submission.decision.clone();
+        if let Some(current) = &mut decision {
+            Self::describe_interruption_from_history(&submission, current, &file);
+        }
         for round in &mut file.rounds {
             if round.source_sha256.is_empty() {
                 round.source_sha256 = submission
@@ -70,7 +74,7 @@ impl App {
             source_sha256: version.map_or_else(String::new, |v| v.archive.sha256.clone()),
             claims_revision: submission.claims_revision,
             status: submission.status.clone(),
-            decision: submission.decision.clone(),
+            decision,
             claims: submission.claims.clone(),
             review: file.view(false),
         })

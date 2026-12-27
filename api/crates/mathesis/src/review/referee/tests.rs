@@ -98,7 +98,7 @@ struct FakeAdvisor {
     fail_explanation: bool,
     referee_prompts: Mutex<Vec<String>>,
     referee_keys: Mutex<Vec<String>>,
-    referee_failures: AtomicUsize,
+    referee_failures: Mutex<VecDeque<ReviewError>>,
     knowledge_inputs: Mutex<Vec<Option<serde_json::Value>>>,
     computation_inputs: Mutex<Vec<Option<serde_json::Value>>>,
     request_more_knowledge: AtomicBool,
@@ -250,12 +250,8 @@ impl Advisor for FakeAdvisor {
         self.referee_prompts.lock().await.push(prompt.into());
         self.referee_keys.lock().await.push(store.key().into());
         assert!(store.active().await?);
-        if self
-            .referee_failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
-            .is_ok()
-        {
-            return Err(ReviewError::Transport("temporary CMA interruption".into()));
+        if let Some(error) = self.referee_failures.lock().await.pop_front() {
+            return Err(error);
         }
         let OracleStatus::Completed { text, .. } = completed("accept")? else {
             unreachable!()
@@ -6198,11 +6194,229 @@ async fn internal_cma_referee_completes_the_pipeline_without_oracle() {
     );
 }
 
+#[test]
+fn interrupted_review_classifies_direct_and_saved_cma_failures() {
+    for (error, retry) in [
+        (
+            ReviewError::Output("CMA step deadline exceeded".into()),
+            true,
+        ),
+        (ReviewError::Transport("connection reset".into()), true),
+        (
+            ReviewError::Transport("CMA HTTP request timed out".into()),
+            true,
+        ),
+        (ReviewError::Output("malformed JSON".into()), false),
+        (
+            ReviewError::Output("answer mentions provider returned 503: unavailable".into()),
+            false,
+        ),
+        (ReviewError::PersistenceFence, false),
+        (
+            ReviewError::CmaRefusal(mathesis_review::cma::FailureKind::Auth),
+            false,
+        ),
+    ] {
+        assert_eq!(retryable_failure(&error), retry);
+        assert_eq!(
+            retryable_failure(&ReviewError::Output(error.to_string())),
+            retry
+        );
+    }
+    for status in [400, 401, 403, 404, 409, 429, 500, 502, 503, 504, 599, 600] {
+        let error = ReviewError::Provider {
+            status,
+            body: "not_found".into(),
+        };
+        let retry = matches!(status, 429 | 500..=599);
+        assert_eq!(retryable_failure(&error), retry);
+        assert_eq!(
+            retryable_failure(&ReviewError::Output(error.to_string())),
+            retry
+        );
+    }
+}
+
+#[tokio::test]
+async fn interrupted_review_cma_deadline_and_404_settle_without_an_audit() {
+    for (diagnostic, retry) in [
+        ("unusable model output: CMA step deadline exceeded", true),
+        ("provider returned 404: not_found", false),
+    ] {
+        let mut w = World::new(vec![], true).await;
+        enable_internal_account(&mut w).await;
+        w.worker.oracle = None;
+        w.advisor
+            .referee_failures
+            .lock()
+            .await
+            .push_back(ReviewError::Output(diagnostic.into()));
+        w.run_round().await;
+        let file = w.file().await;
+        let round = file.current().unwrap();
+        assert!(round.is_settled());
+        assert!(
+            matches!(&round.referee.state, StepState::Failed { reason, retryable, .. }
+            if reason.contains(diagnostic) && *retryable == retry)
+        );
+        assert_eq!(round.referee.attempts, 1);
+        assert_eq!(w.advisor.audits.load(Ordering::SeqCst), 0);
+        assert!(file.summary(&w.paper).interrupted);
+        let view = w
+            .worker
+            .app
+            .submission_view(&w.author, &w.paper.id)
+            .await
+            .unwrap();
+        let Some(mathesis_core::policy::Decision::Pending { detail, .. }) = view.decision else {
+            panic!("expected pending publication");
+        };
+        assert!(detail.contains("Review interrupted") && detail.contains("referee"));
+        assert_eq!(detail.contains("automatically"), retry);
+        assert_eq!(detail.contains("editor"), !retry);
+        assert!(!detail.contains(diagnostic));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn interrupted_review_exhausted_transport_resumes_one_key_then_settles() {
+    let mut w = World::new(vec![], true).await;
+    enable_internal_account(&mut w).await;
+    w.advisor.referee_failures.lock().await.extend([
+        ReviewError::Transport("connection timed out".into()),
+        ReviewError::Provider {
+            status: 429,
+            body: "rate_limited".into(),
+        },
+        ReviewError::Provider {
+            status: 503,
+            body: "unavailable".into(),
+        },
+    ]);
+    let mut job = w.job().await;
+    for attempt in 1..=MAX_ATTEMPTS {
+        assert_eq!(job.attempts, attempt);
+        w.worker.handle(job).await;
+        if attempt < MAX_ATTEMPTS {
+            assert!(matches!(
+                w.file().await.rounds[0].referee.state,
+                StepState::Running { .. }
+            ));
+            tokio::time::advance(Duration::from_secs(30 * u64::from(attempt))).await;
+        }
+        job = w.claim_referee().await;
+    }
+    assert_eq!(job.attempts, MAX_ATTEMPTS);
+    w.run_round().await;
+    let file = w.file().await;
+    assert_eq!(file.rounds.len(), 1);
+    assert!(file.rounds[0].is_settled());
+    assert!(matches!(
+        file.rounds[0].referee.state,
+        StepState::Failed {
+            retryable: true,
+            ..
+        }
+    ));
+    assert_eq!(file.rounds[0].referee.attempts, 1);
+    let keys = w.advisor.referee_keys.lock().await;
+    assert_eq!(keys.len(), MAX_ATTEMPTS as usize);
+    assert!(keys.iter().all(|key| key == &keys[0]));
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn interrupted_review_keeps_a_saved_cma_handle_on_the_last_job_attempt() {
+    let mut w = World::new(vec![], true).await;
+    enable_internal_account(&mut w).await;
+    let mut job = w.job().await;
+    job.attempts = MAX_ATTEMPTS;
+    let store = w.worker.agent_store(&job, &w.paper, "r1:referee");
+    let saved = serde_json::json!({
+        "agent_id": "agt_existing", "response_id": "resp_existing",
+        "deadline": chrono::Utc::now().timestamp() + 600,
+    });
+    store.save(saved.clone()).await.unwrap();
+    w.advisor
+        .referee_failures
+        .lock()
+        .await
+        .push_back(ReviewError::Transport(
+            "connection lost during a poll".into(),
+        ));
+    assert!(w.worker.referee_job(&job).await.unwrap());
+    let file = w.file().await;
+    assert_eq!(file.agent_steps[store.key()].progress, saved);
+    assert!(matches!(
+        file.rounds[0].referee.state,
+        StepState::Running { .. }
+    ));
+    let resumed = w.claim_referee().await;
+    assert!(w.worker.referee_job(&resumed).await.unwrap());
+    let file = w.file().await;
+    assert_eq!(file.rounds.len(), 1);
+    assert_eq!(file.rounds[0].referee.attempts, 1);
+    assert!(file.rounds[0].referee.done().is_some());
+    let keys = w.advisor.referee_keys.lock().await;
+    assert_eq!(keys.len(), 2);
+    assert!(keys.iter().all(|key| key == store.key()));
+}
+
+#[tokio::test]
+async fn interrupted_review_reconciles_a_deadline_into_one_successful_round() {
+    struct AfterBackoff;
+    impl mathesis_core::ports::Clock for AfterBackoff {
+        fn now(&self) -> chrono::DateTime<chrono::Utc> {
+            chrono::Utc::now() + chrono::Duration::minutes(11)
+        }
+    }
+    let mut w = World::new(vec![], true).await;
+    enable_internal_account(&mut w).await;
+    w.worker.oracle = None;
+    w.advisor
+        .referee_failures
+        .lock()
+        .await
+        .push_back(ReviewError::Output(
+            "unusable model output: CMA step deadline exceeded".into(),
+        ));
+    w.run_round().await;
+    let failed = w.file().await;
+    w.jobs.complete(&w.job().await).await.unwrap();
+    w.worker.app = App::with_internal_accounts(
+        w.stores
+            .ports(Arc::new(AfterBackoff), Arc::new(LatexReader)),
+        Policy::default(),
+        BTreeSet::new(),
+        20,
+        BTreeSet::from([w.author.person.clone()]),
+    );
+    w.worker.app.reconcile().await.unwrap();
+    assert_eq!(w.claim_referee().await.attempts, 1);
+    w.run_round().await;
+    let file = w.file().await;
+    assert_eq!(file.rounds.len(), 2);
+    assert_eq!(file.rounds[0], failed.rounds[0]);
+    assert_eq!(file.rounds[1].automatic_retry_of, Some(1));
+    assert!(file.rounds[1].is_settled() && file.rounds[1].audit.done().is_some());
+    assert_eq!(file.letters.len(), 1);
+    assert_eq!(file.letters[0].round, Some(2));
+    assert!(!file.summary(&w.paper).interrupted);
+    let keys = w.advisor.referee_keys.lock().await;
+    assert_eq!(keys.len(), 2);
+    assert_ne!(keys[0], keys[1]);
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 0);
+}
+
 #[tokio::test]
 async fn cma_referee_retry_reuses_its_identity_and_does_not_call_oracle() {
     let mut w = World::new(vec![], true).await;
     enable_internal_account(&mut w).await;
-    w.advisor.referee_failures.store(1, Ordering::SeqCst);
+    w.advisor
+        .referee_failures
+        .lock()
+        .await
+        .push_back(ReviewError::Transport("temporary CMA interruption".into()));
     let job = w.job().await;
     assert!(matches!(
         w.worker.referee_job(&job).await,

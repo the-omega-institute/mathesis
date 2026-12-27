@@ -889,6 +889,42 @@ describe('referee polling', () => {
     expect(referee).toHaveBeenCalledTimes(1);
   });
 
+  it.each([true, false])(
+    'polls a settled failure only while automatic recovery is pending (staff %s)',
+    async (staff) => {
+      vi.useFakeTimers();
+      const failed: RefereeRound = {
+        ...refereeRound,
+        progress: {
+          referee: { state: 'failed', retryable: true, at: refereeRound.started_at },
+          audit: { state: 'skipped' },
+          advice: { state: 'skipped' },
+          letter: { state: 'skipped' },
+          formal: { state: 'skipped' },
+        },
+      };
+      for (const automatic of [true, false]) {
+        const referee = vi.fn(async () => refereeFile({ rounds: [failed] }));
+        const view = polling(referee, staff, {
+          ...submission,
+          decision: {
+            decision: 'pending',
+            awaiting: 'literature',
+            detail: automatic
+              ? 'Review interrupted during the referee report. The review will be retried automatically.'
+              : 'Review interrupted during the referee report. An editor needs to restart the review.',
+          },
+        });
+        await act(async () => {});
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(30_000);
+        });
+        expect(referee).toHaveBeenCalledTimes(automatic ? 2 : 1);
+        view.unmount();
+      }
+    },
+  );
+
   it('uses the latest round for polling and restart even when an older round is active', async () => {
     vi.useFakeTimers();
     const referee = vi.fn(async () =>

@@ -874,6 +874,27 @@ impl App {
         }
     }
 
+    /// Read-only projection. Commands and workers use the stored submission so
+    /// a later write can never persist an obsolete interruption message.
+    pub async fn submission_view(
+        &self,
+        caller: &Caller,
+        id: &SubmissionId,
+    ) -> CoreResult<Submission> {
+        let mut submission = self.submission(caller, id).await?;
+        self.project_decision(&mut submission).await?;
+        Ok(submission)
+    }
+
+    async fn project_decision(&self, submission: &mut Submission) -> CoreResult<()> {
+        if let Some(mut decision) = submission.decision.take() {
+            self.describe_interruption(submission, &mut decision)
+                .await?;
+            submission.decision = Some(decision);
+        }
+        Ok(())
+    }
+
     pub async fn list_submissions(
         &self,
         caller: &Caller,
@@ -909,10 +930,15 @@ impl App {
                 SubmissionFilter::default()
             }
         };
-        self.ports
+        let mut page = self
+            .ports
             .submissions
             .list(&filter, clamp(limit), before)
-            .await
+            .await?;
+        for submission in &mut page.items {
+            self.project_decision(submission).await?;
+        }
+        Ok(page)
     }
 
     /// Composition-only: store the result of compiling a version (the PDF,

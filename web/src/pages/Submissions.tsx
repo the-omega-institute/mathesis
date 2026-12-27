@@ -216,7 +216,7 @@ function SubmissionRow({
     !reportReady &&
     ['in_review', 'review_complete'].includes(s.status.state)
       ? 'Review temporarily delayed'
-      : s.status.state === 'in_review'
+      : s.status.state === 'in_review' && !value?.interrupted
         ? waitingForDecision
           ? 'Awaiting decision'
           : 'In review'

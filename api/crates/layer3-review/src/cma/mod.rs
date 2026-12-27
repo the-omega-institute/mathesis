@@ -19,6 +19,7 @@ pub use transport::{
 
 pub const MAX_JSON: usize = 2_000_000;
 const CHUNK: usize = 200 * 1024;
+const STEP_DEADLINE: &str = "CMA step deadline exceeded";
 
 /// The binary persists each transition under its job lease and input revision.
 #[async_trait]
@@ -261,6 +262,29 @@ fn now() -> u64 {
 fn invalid(message: &str) -> ReviewError {
     ReviewError::Output(message.into())
 }
+
+/// A terminal run returns its saved diagnostic inside Output, including on
+/// replay. Recognize only the adapter's own formats, never arbitrary mentions
+/// of an HTTP status or timeout in model output. This does not retry a chunk.
+pub fn retryable_failure(error: &ReviewError) -> bool {
+    let retryable_status = |status: u16| matches!(status, 429 | 500..=599);
+    match error {
+        ReviewError::Transport(_) => true,
+        ReviewError::Provider { status, .. } => retryable_status(*status),
+        ReviewError::Output(saved) => {
+            saved == STEP_DEADLINE
+                || saved.strip_prefix("unusable model output: ") == Some(STEP_DEADLINE)
+                || saved.starts_with("transport: ")
+                || saved
+                    .strip_prefix("provider returned ")
+                    .and_then(|rest| rest.split_once(": "))
+                    .and_then(|(status, _)| status.parse().ok())
+                    .is_some_and(retryable_status)
+        }
+        ReviewError::PersistenceFence | ReviewError::CmaRefusal(_) => false,
+    }
+}
+
 fn transient(e: &ReviewError) -> bool {
     matches!(e, ReviewError::Transport(_))
         || matches!(
@@ -520,7 +544,7 @@ impl Client {
                 "CMA proof work remains pending under its original identity".into(),
             ))
         } else {
-            Err(invalid("CMA step deadline exceeded"))
+            Err(invalid(STEP_DEADLINE))
         }
     }
     async fn run(

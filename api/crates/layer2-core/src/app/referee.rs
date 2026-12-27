@@ -13,8 +13,12 @@ use crate::{
         StageProgress, StageReport, Step, StepState, Submission, SubmissionKind, SubmissionPurpose,
         SubmissionStatus,
     },
+    policy::Decision,
     ports::JobKind,
 };
+
+const MAX_AUTOMATIC_RETRIES: usize = 2;
+const REFEREE_BACKOFF: chrono::Duration = chrono::Duration::minutes(10);
 
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct InterruptedReview {
@@ -44,7 +48,124 @@ fn failed_stage(round: &RefereeRound) -> Option<(&'static str, DateTime<Utc>, bo
     })
 }
 
+struct Interruption {
+    round: u32,
+    stage: &'static str,
+    failed_at: DateTime<Utc>,
+    automatic: bool,
+}
+
+/// Only the current, fully settled pre-decision failure can start new work.
+/// A retryable step stays retryable in history even after the budget is spent.
+fn interruption(submission: &Submission, file: &RefereeFile) -> Option<Interruption> {
+    let round = file.current()?;
+    let version = submission.current_version()?;
+    if !submission.is_open()
+        || submission.latest_report(Stage::Literature).is_some()
+        || round.version != version.number
+        || round.claims_revision != submission.claims_revision
+        || (!round.source_sha256.is_empty() && round.source_sha256 != version.archive.sha256)
+        || !round.is_settled()
+        || file.letters.iter().any(|l| l.round == Some(round.number))
+    {
+        return None;
+    }
+    let (stage, failed_at, retryable) = failed_stage(round)?;
+    let retries = file
+        .rounds
+        .iter()
+        .filter(|r| {
+            r.version == round.version
+                && r.claims_revision == round.claims_revision
+                && r.automatic_retry_of.is_some()
+        })
+        .count();
+    Some(Interruption {
+        round: round.number,
+        stage,
+        failed_at,
+        automatic: retryable
+            && retries < MAX_AUTOMATIC_RETRIES
+            && round.recheck_requests == file.recheck_requests,
+    })
+}
+
 impl App {
+    /// Reconciliation only queues the existing job. Recheck the same predicate
+    /// under the worker's lease before appending a round and spending its slot.
+    pub(super) fn referee_retry_due(
+        &self,
+        submission: &Submission,
+        file: &RefereeFile,
+    ) -> Option<u32> {
+        interruption(submission, file)
+            .filter(|failure| {
+                failure.automatic && self.ports.clock.now() - failure.failed_at >= REFEREE_BACKOFF
+            })
+            .map(|failure| failure.round)
+    }
+
+    /// Decorate an authorized read only. Keep policy inputs and stored decisions
+    /// independent of worker progress, including on old interrupted submissions.
+    pub(super) async fn describe_interruption(
+        &self,
+        submission: &Submission,
+        decision: &mut Decision,
+    ) -> CoreResult<()> {
+        // Keep ordinary list reads on the small version-bound index. Only
+        // interrupted reviews need the snapshot with the failed step and budget.
+        if matches!(
+            decision,
+            Decision::Pending {
+                awaiting: Stage::Literature,
+                ..
+            }
+        ) && submission.is_open()
+            && submission.latest_report(Stage::Literature).is_none()
+            && self
+                .ports
+                .referees
+                .summary(
+                    &submission.id,
+                    submission.current_version().map(|v| v.number),
+                    submission.claims_revision,
+                )
+                .await?
+                .interrupted
+            && let Some(file) = self.ports.referees.get(&submission.id).await?
+        {
+            Self::describe_interruption_from_history(submission, decision, &file);
+        }
+        Ok(())
+    }
+
+    pub(super) fn describe_interruption_from_history(
+        submission: &Submission,
+        decision: &mut Decision,
+        file: &RefereeFile,
+    ) {
+        if let Decision::Pending {
+            awaiting: Stage::Literature,
+            detail,
+        } = decision
+            && submission.purpose == SubmissionPurpose::Publication
+            && let Some(failure) = interruption(submission, file)
+        {
+            let step = match failure.stage {
+                "referee" => "the referee report",
+                "audit" => "the source audit",
+                "advice" => "the improvement suggestions",
+                _ => "the feedback letter",
+            };
+            let recovery = if failure.automatic {
+                "The review will be retried automatically."
+            } else {
+                "An editor needs to restart the review."
+            };
+            *detail = format!("Review interrupted during {step}. {recovery}");
+        }
+    }
+
     pub(crate) async fn request_recheck(&self, id: &SubmissionId, trigger: &str) -> CoreResult<()> {
         loop {
             let (mut file, stored) = self.referee_file(id).await?;
@@ -360,9 +481,11 @@ impl App {
         if let Some(round) = file.current().filter(|r| {
             r.version == submission.current_version().map_or(0, |v| v.number)
                 && r.claims_revision == submission.claims_revision
-        }) {
+        }) && self.referee_retry_due(&submission, &file).is_none()
+        {
             return Ok(round.referee_backend);
         }
+        // A fresh retry will pin the current configuration in push_round.
         Ok(if self.is_internal_account(&submission.submitter) {
             RefereeBackend::Cma
         } else {
@@ -381,11 +504,14 @@ impl App {
         let submission = self.submission(caller, id).await?;
         let (mut file, stored) = self.referee_file(id).await?;
         let version = Self::version_number(&submission)?;
-        if file.current().is_some_and(|r| {
-            r.version == version
-                && r.claims_revision == submission.claims_revision
-                && (!r.is_settled() || r.recheck_requests == file.recheck_requests)
-        }) {
+        let automatic_retry_of = self.referee_retry_due(&submission, &file);
+        if automatic_retry_of.is_none()
+            && file.current().is_some_and(|r| {
+                r.version == version
+                    && r.claims_revision == submission.claims_revision
+                    && (!r.is_settled() || r.recheck_requests == file.recheck_requests)
+            })
+        {
             return Ok(file);
         }
         if !(submission.is_open()
@@ -401,7 +527,7 @@ impl App {
                 submission.status.name()
             )));
         }
-        self.push_round(&mut file, &submission, version);
+        self.push_round(&mut file, &submission, version, automatic_retry_of);
         self.store_referee_file(&mut file, stored).await?;
         Ok(file)
     }
@@ -458,7 +584,7 @@ impl App {
                 file.recheck_requests.push(trigger);
             }
         }
-        self.push_round(&mut file, &submission, version);
+        self.push_round(&mut file, &submission, version, None);
         self.store_referee_file(&mut file, stored).await?;
         self.ports.queue.enqueue(id, JobKind::Referee).await?;
         Ok(file)
@@ -1139,9 +1265,16 @@ impl App {
             .ok_or_else(|| CoreError::conflict("the paper has no version"))
     }
 
-    fn push_round(&self, file: &mut RefereeFile, submission: &Submission, version: u32) {
+    fn push_round(
+        &self,
+        file: &mut RefereeFile,
+        submission: &Submission,
+        version: u32,
+        automatic_retry_of: Option<u32>,
+    ) {
         let number = file.rounds.last().map_or(1, |r| r.number + 1);
         file.rounds.push(RefereeRound {
+            automatic_retry_of,
             referee_backend: if self.is_internal_account(&submission.submitter) {
                 RefereeBackend::Cma
             } else {

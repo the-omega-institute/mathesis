@@ -428,6 +428,10 @@ pub enum RefereeBackend {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefereeRound {
+    /// A fresh automatic attempt, counted only for this version and statement set.
+    /// Unlike a recheck request, it conveys no evidence or authority to reopen a decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_retry_of: Option<u32>,
     /// Persisted at round creation; never switch providers underneath live work.
     #[serde(default)]
     pub referee_backend: RefereeBackend,

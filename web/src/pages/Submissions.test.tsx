@@ -18,6 +18,20 @@ const paper = {
   purpose: 'review_only' as const,
   status: { state: 'review_complete' as const },
 };
+it('shows an interrupted review in My work while the submission remains in review', async () => {
+  const api = fakeApi(
+    {
+      listSubmissions: vi.fn(async () => ({ items: [submission], next_before: null })),
+      reviewSummary: vi.fn(async () => ({ ...delivered, delivered_at: null, interrupted: true })),
+    },
+    author,
+  );
+  renderWithApp(<SubmissionsPage scope="mine" />, api);
+  expect(await screen.findByText('Review interrupted')).toBeVisible();
+  expect(screen.queryByText('In review')).toBeNull();
+  expect(api.referee).not.toHaveBeenCalled();
+});
+
 it('loads only the small current summary and shows a delivered report', async () => {
   const reviewSummary = vi.fn(async () => delivered);
   const api = fakeApi(

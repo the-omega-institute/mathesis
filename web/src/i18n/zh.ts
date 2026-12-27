@@ -1411,6 +1411,14 @@ export const zh: Record<string, string> = {
   'Review details are currently unavailable. Your manuscript is saved.':
     '暂时无法获取审稿详情，稿件已保存。',
   'Review could not finish': '审稿未能完成',
+  'Review interrupted during the referee report. The review will be retried automatically.':
+    '审稿在撰写评审报告时中断。系统将自动重试。',
+  'Review interrupted during the referee report. An editor needs to restart the review.':
+    '审稿在撰写评审报告时中断。需要编辑重新启动审稿。',
+  'Review interrupted during the source audit. The review will be retried automatically.':
+    '审稿在核对原稿时中断。系统将自动重试。',
+  'Review interrupted during the source audit. An editor needs to restart the review.':
+    '审稿在核对原稿时中断。需要编辑重新启动审稿。',
   'Review progress unavailable': '暂时无法获取审稿进度',
   'No review has started.': '尚未开始审稿。',
   'Review complete': '审稿完成',

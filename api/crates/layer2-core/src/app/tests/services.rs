@@ -10,6 +10,367 @@ fn skipped<T>() -> Step<T> {
     }
 }
 
+fn interrupted_step<T>(at: chrono::DateTime<chrono::Utc>, retryable: bool) -> Step<T> {
+    Step {
+        engine: Some("private engine".into()),
+        state: StepState::Failed {
+            reason: if retryable {
+                "CMA step deadline exceeded"
+            } else {
+                "provider returned 404: not_found"
+            }
+            .into(),
+            detail: Some("private diagnostic".into()),
+            retryable,
+            at,
+        },
+        ..Step::pending()
+    }
+}
+
+async fn finish_interrupted_round(
+    w: &World,
+    reviewer: &Caller,
+    paper: &Submission,
+    number: u32,
+    audit: Step<RefereeAudit>,
+) -> RefereeFile {
+    for update in [
+        RoundUpdate::Audit(audit),
+        RoundUpdate::Advice(skipped()),
+        RoundUpdate::Letter(skipped()),
+        RoundUpdate::Formal(skipped()),
+    ] {
+        w.app
+            .update_referee_round(reviewer, &paper.id, number, update)
+            .await
+            .unwrap();
+    }
+    w.app.referee_file(&paper.id).await.unwrap().0
+}
+
+#[tokio::test]
+async fn interrupted_review_decision_is_private_and_clears_on_editor_restart() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let coauthor = w.person("coauthor", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let editor = w.person("editor", &[Role::Editor]).await;
+    let outsider = w.person("outsider", &[]).await;
+    let draft = w.submit(&author, "t", false).await;
+    let mut paper = w.review_paper(&author, &draft).await;
+    paper.authors[0].person = Some(coauthor.person.clone());
+    w.app.save(&mut paper).await.unwrap();
+    let id = &paper.id;
+    while w.stores.take_job().await.is_some() {}
+    w.app.begin_referee_round(&reviewer, id).await.unwrap();
+    let at = chrono::Utc::now() - chrono::Duration::hours(1);
+    w.app
+        .update_referee_round(
+            &reviewer,
+            id,
+            1,
+            RoundUpdate::Referee(interrupted_step(at, false)),
+        )
+        .await
+        .unwrap();
+    assert_eq!(w.app.submission_view(&author, id).await.unwrap(), paper);
+    let failed = finish_interrupted_round(&w, &reviewer, &paper, 1, skipped()).await;
+    let expected = Decision::Pending {
+        awaiting: Stage::Literature,
+        detail:
+            "Review interrupted during the referee report. An editor needs to restart the review."
+                .into(),
+    };
+    for caller in [&author, &coauthor, &reviewer, &editor] {
+        let view = w.app.submission_view(caller, id).await.unwrap();
+        assert_eq!(view.status, SubmissionStatus::InReview);
+        assert_eq!(view.decision.as_ref(), Some(&expected));
+        assert_eq!(w.app.preview_decision(caller, id).await.unwrap(), expected);
+    }
+    for (caller, scope) in [
+        (&author, SubmissionScope::Mine),
+        (&editor, SubmissionScope::Queue),
+    ] {
+        let list = w
+            .app
+            .list_submissions(caller, scope, None, None)
+            .await
+            .unwrap();
+        assert_eq!(list.items[0].decision.as_ref(), Some(&expected));
+    }
+    assert_eq!(
+        w.app
+            .review_report(&author, id)
+            .await
+            .unwrap()
+            .decision
+            .as_ref(),
+        Some(&expected)
+    );
+    assert!(matches!(
+        w.app.submission_view(&outsider, id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(matches!(
+        w.app.preview_decision(&outsider, id).await,
+        Err(CoreError::NotFound { .. })
+    ));
+    assert!(
+        matches!(w.app.decide(&editor, id).await, Err(CoreError::Conflict(message)) if message.contains("Review interrupted"))
+    );
+    w.app.reconcile().await.unwrap();
+    assert!(w.stores.queued().await.is_empty());
+    assert_eq!(w.app.referee_file(id).await.unwrap().0, failed);
+    assert_eq!(w.app.load(id).await.unwrap(), paper);
+    let restarted = w.app.restart_referee(&editor, id).await.unwrap();
+    assert_eq!(restarted.current().unwrap().automatic_retry_of, None);
+    assert_eq!(w.app.submission_view(&author, id).await.unwrap(), paper);
+    assert_eq!(
+        w.app.preview_decision(&editor, id).await.unwrap(),
+        paper.decision.unwrap()
+    );
+}
+
+#[tokio::test]
+async fn interrupted_review_retries_private_work_without_a_publication_decision() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let mut draft = w.submit(&author, "t", false).await;
+    draft.purpose = SubmissionPurpose::ReviewOnly;
+    draft.analysis_visibility = Visibility::Private;
+    w.app.save(&mut draft).await.unwrap();
+    let paper = w.review_paper(&author, &draft).await;
+    let id = &paper.id;
+    w.app.begin_referee_round(&reviewer, id).await.unwrap();
+    let at = chrono::Utc::now() - chrono::Duration::minutes(11);
+    w.app
+        .update_referee_round(
+            &reviewer,
+            id,
+            1,
+            RoundUpdate::Referee(interrupted_step(at, true)),
+        )
+        .await
+        .unwrap();
+    finish_interrupted_round(&w, &reviewer, &paper, 1, skipped()).await;
+    assert!(
+        w.app
+            .submission_view(&author, id)
+            .await
+            .unwrap()
+            .decision
+            .is_none()
+    );
+    assert!(
+        w.app
+            .review_report(&author, id)
+            .await
+            .unwrap()
+            .decision
+            .is_none()
+    );
+    assert!(matches!(
+        w.app.preview_decision(&author, id).await,
+        Err(CoreError::Conflict(_))
+    ));
+    let retry = w.app.begin_referee_round(&reviewer, id).await.unwrap();
+    assert_eq!(retry.current().unwrap().automatic_retry_of, Some(1));
+    assert_eq!(w.app.load(id).await.unwrap(), paper);
+}
+
+#[tokio::test]
+async fn interrupted_review_retries_twice_with_backoff_across_restarts() {
+    use chrono::{DateTime, Duration, Utc};
+    struct FixedClock(DateTime<Utc>);
+    impl crate::ports::Clock for FixedClock {
+        fn now(&self) -> DateTime<Utc> {
+            self.0
+        }
+    }
+    // Recreate the application over the same stores at each clock boundary.
+    fn restart(w: &mut World, now: DateTime<Utc>) {
+        w.app = App::new(
+            w.stores
+                .ports(Arc::new(FixedClock(now)), Arc::new(FakeReader)),
+            Policy::default(),
+            BTreeSet::new(),
+        );
+    }
+
+    let mut w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let editor = w.person("editor", &[Role::Editor]).await;
+    let draft = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &draft).await;
+    while w.stores.take_job().await.is_some() {}
+    let mut at = Utc::now();
+    w.app
+        .begin_referee_round(&reviewer, &paper.id)
+        .await
+        .unwrap();
+    for number in 1..=3 {
+        let id = &paper.id;
+        w.app
+            .update_referee_round(
+                &reviewer,
+                id,
+                number,
+                RoundUpdate::Referee(interrupted_step(at, true)),
+            )
+            .await
+            .unwrap();
+        let failed = finish_interrupted_round(&w, &reviewer, &paper, number, skipped()).await;
+        let Decision::Pending { detail, .. } = w.app.preview_decision(&author, id).await.unwrap()
+        else {
+            panic!("a failed review cannot decide publication");
+        };
+        assert!(detail.contains("Review interrupted"));
+        assert_eq!(detail.contains("retried automatically"), number < 3);
+        assert_eq!(detail.contains("editor"), number == 3);
+        restart(&mut w, at + Duration::seconds(599));
+        w.app.reconcile().await.unwrap();
+        assert!(w.stores.queued().await.is_empty());
+        assert_eq!(
+            w.app.begin_referee_round(&reviewer, id).await.unwrap(),
+            failed
+        );
+        at += Duration::minutes(10);
+        restart(&mut w, at);
+        w.app.reconcile().await.unwrap();
+        if number == 3 {
+            assert!(w.stores.queued().await.is_empty());
+            assert_eq!(
+                w.app.begin_referee_round(&reviewer, id).await.unwrap(),
+                failed
+            );
+            break;
+        }
+        assert_eq!(w.stores.take_job().await.unwrap().kind, JobKind::Referee);
+        // Losing a queue write costs no retry. Repeated scans admit one job.
+        w.app.reconcile().await.unwrap();
+        w.app.reconcile().await.unwrap();
+        assert_eq!(w.stores.queued().await, [(id.clone(), JobKind::Referee)]);
+        w.stores.take_job().await.unwrap();
+        let next = w.app.begin_referee_round(&reviewer, id).await.unwrap();
+        assert_eq!(next.rounds[..failed.rounds.len()], failed.rounds);
+        assert_eq!(next.current().unwrap().automatic_retry_of, Some(number));
+        assert_eq!(next.current().unwrap().number, number + 1);
+        assert!(next.recheck_requests.is_empty());
+        assert_eq!(w.app.submission_view(&author, id).await.unwrap(), paper);
+        restart(&mut w, at);
+        w.app.reconcile().await.unwrap();
+        assert!(w.stores.queued().await.is_empty());
+        assert_eq!(
+            w.app.begin_referee_round(&reviewer, id).await.unwrap(),
+            next
+        );
+    }
+    // Manual intervention neither spends nor replenishes the automatic budget.
+    let manual = w.app.restart_referee(&editor, &paper.id).await.unwrap();
+    assert_eq!(manual.current().unwrap().automatic_retry_of, None);
+    w.stores.take_job().await.unwrap();
+    w.app
+        .update_referee_round(
+            &reviewer,
+            &paper.id,
+            4,
+            RoundUpdate::Referee(interrupted_step(at, true)),
+        )
+        .await
+        .unwrap();
+    let spent = finish_interrupted_round(&w, &reviewer, &paper, 4, skipped()).await;
+    restart(&mut w, at + Duration::minutes(10));
+    assert_eq!(w.app.referee_retry_due(&paper, &spent), None);
+    // The same two receipts for a different version or statement set cannot
+    // exhaust this one's budget. Older documents have no retry marker.
+    let saved = serde_json::to_value(&spent).unwrap();
+    assert!(saved["rounds"][0].get("automatic_retry_of").is_none());
+    let mut other_version: RefereeFile = serde_json::from_value(saved).unwrap();
+    assert_eq!(other_version, spent);
+    let mut other_claims = spent;
+    for index in 1..=2 {
+        other_version.rounds[index].version += 1;
+        other_claims.rounds[index].claims_revision += 1;
+    }
+    for history in [&other_version, &other_claims] {
+        assert_eq!(w.app.referee_retry_due(&paper, history), Some(4));
+    }
+}
+
+#[tokio::test]
+async fn interrupted_review_rechecks_the_audit_inputs_and_current_s2_before_retry() {
+    let w = World::new().await;
+    let author = w.person("author", &[]).await;
+    let reviewer = w.person("reviewer", &[Role::Reviewer]).await;
+    let editor = w.person("editor", &[Role::Editor]).await;
+    let draft = w.submit(&author, "t", false).await;
+    let paper = w.review_paper(&author, &draft).await;
+    let id = &paper.id;
+    while w.stores.take_job().await.is_some() {}
+    w.app.begin_referee_round(&reviewer, id).await.unwrap();
+    w.app
+        .update_referee_round(
+            &reviewer,
+            id,
+            1,
+            RoundUpdate::Referee(done_step(referee_report(None))),
+        )
+        .await
+        .unwrap();
+    let at = chrono::Utc::now() - chrono::Duration::minutes(11);
+    let failed =
+        finish_interrupted_round(&w, &reviewer, &paper, 1, interrupted_step(at, true)).await;
+    assert_eq!(
+        w.app.preview_decision(&author, id).await.unwrap(),
+        Decision::Pending {
+            awaiting: Stage::Literature,
+            detail: "Review interrupted during the source audit. The review will be retried automatically.".into(),
+        }
+    );
+    let mut pending_recheck = failed.clone();
+    pending_recheck
+        .recheck_requests
+        .push("research:goal:attempt".into());
+    assert_eq!(w.app.referee_retry_due(&paper, &pending_recheck), None);
+    let mut changed = paper.clone();
+    changed
+        .versions
+        .last_mut()
+        .unwrap()
+        .archive
+        .sha256
+        .push('0');
+    assert_eq!(w.app.referee_retry_due(&changed, &failed), None);
+    changed = paper.clone();
+    changed.claims_revision += 1;
+    assert_eq!(w.app.referee_retry_due(&changed, &failed), None);
+    changed = paper.clone();
+    changed.versions.last_mut().unwrap().number += 1;
+    assert_eq!(w.app.referee_retry_due(&changed, &failed), None);
+    changed = paper.clone();
+    changed.status = SubmissionStatus::Withdrawn;
+    assert_eq!(w.app.referee_retry_due(&changed, &failed), None);
+    w.app.reconcile().await.unwrap();
+    assert_eq!(w.stores.take_job().await.unwrap().kind, JobKind::Referee);
+    // An editor files S2 after enqueue, before the worker takes up the job.
+    let reported = w.literature(&editor, &paper, vec![]).await;
+    assert_eq!(
+        w.app.begin_referee_round(&reviewer, id).await.unwrap(),
+        failed
+    );
+    assert_eq!(w.app.submission_view(&author, id).await.unwrap(), reported);
+    assert!(matches!(
+        w.app.preview_decision(&author, id).await.unwrap(),
+        Decision::Pending {
+            awaiting: Stage::Escape,
+            ..
+        }
+    ));
+}
+
 #[tokio::test]
 async fn staff_list_only_current_interruptions_until_restart_or_delivery() {
     let w = World::new().await;
