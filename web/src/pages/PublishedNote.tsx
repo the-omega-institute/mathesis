@@ -29,10 +29,11 @@ function programmeEdition(note: ProjectNote) {
   if (note.kind !== 'methodology' || note.id !== 'human-in-the-loop-automated-research')
     return undefined;
   const revision = note.revision;
-  if (revision !== '2' && revision !== '3') return undefined;
+  if (revision !== '2' && revision !== '3' && revision !== '4') return undefined;
   const digests = {
     '2': '442a2947b57863bfd0c1c3a4737583d34fcf2ee0ac450bb7e7d6f285a03d9d46',
     '3': 'cdf7f63e478bfcbe7bdc2beb9beb2668665348d765c43c9b3682b594085762b9',
+    '4': 'acb9027dbc7b696e8407fe50b5a94c2cd2e082ddadfe89403d792b7e57be4ebf',
   };
   return note.pdf.sha256 === digests[revision] ? revision : undefined;
 }

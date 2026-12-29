@@ -13,15 +13,14 @@ type Institution = { name: string; url?: string };
 // the printed cover were already in the v1.2 directory.
 const berkeley = 'University of California, Berkeley';
 const alphabetical = new Intl.Collator('en').compare;
-const editions = {
-  '2': v12,
-  '3': {
-    coauthors: v12.coauthors,
-    correspondence: [...v12.correspondence, berkeley].sort(alphabetical),
-    outreach: v12.outreach.filter((name) => name !== berkeley),
-    cover: [...v12.cover, berkeley, 'University of Washington'].sort(alphabetical),
-  },
+const v13 = {
+  coauthors: v12.coauthors,
+  correspondence: [...v12.correspondence, berkeley].sort(alphabetical),
+  outreach: v12.outreach.filter((name) => name !== berkeley),
+  cover: [...v12.cover, berkeley, 'University of Washington'].sort(alphabetical),
 };
+// v1.4 changes only the project credit on the cover.
+const editions = { '2': v12, '3': v13, '4': v13 };
 
 function normalise(value: string) {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
@@ -136,7 +135,7 @@ export default function ResearchProgramme({
   const directory = editions[edition];
   const correspondents = directory.coauthors.length + directory.correspondence.length;
   const total = correspondents + directory.outreach.length;
-  const openResearch = edition === '3';
+  const openResearch = edition !== '2';
   return (
     <div className="research-programme">
       <div className="programme-intro">
@@ -152,7 +151,14 @@ export default function ResearchProgramme({
           {openResearch ? (
             <>
               <p className="programme-credit">
-                {t('Omega · A Chrono AI project')} ·{' '}
+                {edition === '4' ? (
+                  <span lang="en">Lean4Human (The Omega Institute)</span>
+                ) : (
+                  t('Omega · A Chrono AI project')
+                )}{' '}
+                <span className="programme-credit-separator" aria-hidden="true">
+                  ·
+                </span>{' '}
                 <time dateTime="2026-12-29">{t('29 December 2026')}</time>
               </p>
               <p className="programme-aim">
