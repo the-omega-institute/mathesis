@@ -337,6 +337,17 @@ export const zh: Record<string, string> = {
     '我们将审读全文中的理论贡献与论证。',
   Methodology: '方法论',
   'Research programme': '研究计划',
+  'Lean4Human · Open research programme': 'Lean4Human · 开放科研计划',
+  'Omega · A Chrono AI project': 'Omega · Chrono AI 旗下项目',
+  '29 December 2026': '2026 年 12 月 29 日',
+  'Together, we’ve verified 5,176 results in mathematics and physics on Lean4Human.':
+    '我们在 Lean4Human 上共同核验了 5,176 项数学与物理成果。',
+  'People choose the questions. AI agents search for proofs and counterexamples. Lean 4 checks each proof so anyone can build on it.':
+    '人决定研究什么，AI 智能体寻找证明和反例。Lean 4 核验每一份证明，任何人都可以接着往下做。',
+  'Our research connects scholars across 38 countries and regions.':
+    '来自 38 个国家和地区的学者参与了科研合作与交流。',
+  'Explore problems on Lean4Human': '在 Lean4Human 上探索问题',
+  'Lean4Human programme cover': 'Lean4Human 研究计划封面',
   'Our research community': '科研合作与交流',
   'Selected institutions': '部分机构',
   'Coauthors and correspondents at {count} institutions':

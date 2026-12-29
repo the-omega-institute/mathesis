@@ -24,6 +24,19 @@ import '../styles/published-note.css';
 
 const ResearchProgramme = lazy(() => import('../components/ResearchProgramme'));
 
+// The cover and directory are specific to the published PDF of each edition.
+function programmeEdition(note: ProjectNote) {
+  if (note.kind !== 'methodology' || note.id !== 'human-in-the-loop-automated-research')
+    return undefined;
+  const revision = note.revision;
+  if (revision !== '2' && revision !== '3') return undefined;
+  const digests = {
+    '2': '442a2947b57863bfd0c1c3a4737583d34fcf2ee0ac450bb7e7d6f285a03d9d46',
+    '3': 'cdf7f63e478bfcbe7bdc2beb9beb2668665348d765c43c9b3682b594085762b9',
+  };
+  return note.pdf.sha256 === digests[revision] ? revision : undefined;
+}
+
 export function PublishedNoteEntry({ note }: { note: ProjectNote }) {
   return (
     <article className="paper-entry research-entry">
@@ -91,12 +104,7 @@ export function PublishedNotePage({
       );
   }, [canonicalRecord, routeRecord, routeVersion, navigate]);
   if (!note) return <NotFoundPage path={`/papers/${id}`} />;
-  // The directory is a transcription of this PDF's cover and final six pages.
-  const programme =
-    note.kind === 'methodology' &&
-    note.id === 'human-in-the-loop-automated-research' &&
-    note.revision === '2' &&
-    note.pdf.sha256 === '442a2947b57863bfd0c1c3a4737583d34fcf2ee0ac450bb7e7d6f285a03d9d46';
+  const programme = programmeEdition(note);
   const title = (
     <h1>
       <InlineLatex source={note.title} />
@@ -118,7 +126,7 @@ export function PublishedNotePage({
         <div>
           {programme ? (
             <Suspense fallback={title}>
-              <ResearchProgramme note={note} />
+              <ResearchProgramme key={programme} note={note} edition={programme} />
             </Suspense>
           ) : (
             <>

@@ -1,43 +1,54 @@
 import { useState } from 'react';
-import directory from '../data/programme-institutions.json';
+import v12 from '../data/programme-institutions.json';
 import { t } from '../i18n/locale';
 import type { ProjectNote } from '../lib/projectNotes';
 import { AuthorLine } from './AuthorLine';
+import { PdfPreview } from './PdfPreview';
 import { ExternalLink } from './ui';
 import '../styles/research-programme.css';
 
 type Institution = { name: string; url?: string };
 
-const groups = [
-  {
-    title: 'Joint preprints',
-    description:
-      'Our coauthors listed these affiliations on joint preprints. Select a name to read the paper.',
-    entries: directory.coauthors,
+// The v1.3 appendix moves Berkeley to correspondence. Both additions to
+// the printed cover were already in the v1.2 directory.
+const berkeley = 'University of California, Berkeley';
+const alphabetical = new Intl.Collator('en').compare;
+const editions = {
+  '2': v12,
+  '3': {
+    coauthors: v12.coauthors,
+    correspondence: [...v12.correspondence, berkeley].sort(alphabetical),
+    outreach: v12.outreach.filter((name) => name !== berkeley),
+    cover: [...v12.cover, berkeley, 'University of Washington'].sort(alphabetical),
   },
-  {
-    title: 'Research correspondence',
-    description: 'We corresponded with researchers at these institutions.',
-    entries: directory.correspondence.map((name) => ({ name })),
-  },
-  {
-    title: 'Further outreach',
-    description:
-      'We contacted researchers at these institutions by email. This group includes only outgoing correspondence.',
-    entries: directory.outreach.map((name) => ({ name })),
-  },
-];
-
-const correspondents = directory.coauthors.length + directory.correspondence.length;
-const total = correspondents + directory.outreach.length;
+};
 
 function normalise(value: string) {
   return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().trim();
 }
 
-function Directory() {
+function Directory({ directory, total }: { directory: typeof v12; total: number }) {
   const [query, setQuery] = useState('');
   const term = normalise(query);
+  const groups = [
+    {
+      title: 'Joint preprints',
+      description:
+        'Our coauthors listed these affiliations on joint preprints. Select a name to read the paper.',
+      entries: directory.coauthors,
+    },
+    {
+      title: 'Research correspondence',
+      description: 'We corresponded with researchers at these institutions.',
+      entries: directory.correspondence.map((name) => ({ name })),
+    },
+    {
+      title: 'Further outreach',
+      description:
+        'We contacted researchers at these institutions by email. This group includes only outgoing correspondence.',
+      entries: directory.outreach.map((name) => ({ name })),
+    },
+  ];
   const matches = groups.map((group) => ({
     ...group,
     entries: group.entries.filter(({ name }) => normalise(name).includes(term)),
@@ -113,42 +124,85 @@ function CoverArt() {
   );
 }
 
-export default function ResearchProgramme({ note }: { note: ProjectNote }) {
+export default function ResearchProgramme({
+  note,
+  edition,
+}: {
+  note: ProjectNote;
+  edition: keyof typeof editions;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [title, subtitle] = note.title.split(': ');
+  const directory = editions[edition];
+  const correspondents = directory.coauthors.length + directory.correspondence.length;
+  const total = correspondents + directory.outreach.length;
+  const openResearch = edition === '3';
   return (
     <div className="research-programme">
       <div className="programme-intro">
         <div>
-          <p className="programme-label">{t('Research programme')}</p>
+          <p className="programme-label">
+            {openResearch ? t('Lean4Human · Open research programme') : t('Research programme')}
+          </p>
           <h1 lang="en" aria-label={note.title}>
             {title}
             <span className="visually-hidden">: </span>
             <em>{subtitle}</em>
           </h1>
-          <p className="programme-aim" lang="en">
-            We work with AI to solve open problems and share proofs that other researchers can
-            check, challenge and build on.
-          </p>
+          {openResearch ? (
+            <>
+              <p className="programme-credit">
+                {t('Omega · A Chrono AI project')} ·{' '}
+                <time dateTime="2026-12-29">{t('29 December 2026')}</time>
+              </p>
+              <p className="programme-aim">
+                <strong>
+                  {t(
+                    'Together, we’ve verified 5,176 results in mathematics and physics on Lean4Human.',
+                  )}
+                </strong>{' '}
+                {t(
+                  'People choose the questions. AI agents search for proofs and counterexamples. Lean 4 checks each proof so anyone can build on it.',
+                )}
+              </p>
+            </>
+          ) : (
+            <p className="programme-aim" lang="en">
+              We work with AI to solve open problems and share proofs that other researchers can
+              check, challenge and build on.
+            </p>
+          )}
           <div className="programme-links">
             <a className="button" href={note.pdf.url}>
               {t('Read the paper')}
             </a>
             <a href="#abstract-h">{t('Abstract')}</a>
+            {openResearch ? (
+              <ExternalLink href="https://lean4human.org/en/problems">
+                {t('Explore problems on Lean4Human')}
+              </ExternalLink>
+            ) : null}
           </div>
         </div>
-        <CoverArt />
+        {openResearch ? (
+          <PdfPreview url={note.pdf.url} title={t('Lean4Human programme cover')} coverOnly />
+        ) : (
+          <CoverArt />
+        )}
       </div>
       <section className="programme-community" aria-labelledby="programme-community">
         <h2 id="programme-community">
           <span className="programme-label">{t('Our research community')}</span>
           {t('Coauthors and correspondents at {count} institutions', { count: correspondents })}
         </h2>
+        {openResearch ? (
+          <p>{t('Our research connects scholars across 38 countries and regions.')}</p>
+        ) : null}
         <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
           <summary>
             {t('Explore all {count} institutions, including outreach', { count: total })}
           </summary>
-          {expanded ? <Directory /> : null}
+          {expanded ? <Directory directory={directory} total={total} /> : null}
         </details>
         {!expanded ? (
           <ul className="programme-names" aria-label={t('Selected institutions')} lang="en">
