@@ -2,12 +2,14 @@ import { useEffect, useRef, useState } from 'react';
 import type { PDFDocumentProxy } from 'pdfjs-dist';
 import { t } from '../i18n/locale';
 
+type PreviewProps = { url: string; title: string; coverOnly?: boolean };
+
 /** Render the existing PDF with the bundled reader, including mobile browsers. */
-export function PdfPreview({ url, title }: { url: string; title: string }) {
-  return <PdfDocument key={url} url={url} title={title} />;
+export function PdfPreview(props: PreviewProps) {
+  return <PdfDocument key={props.url} {...props} />;
 }
 
-function PdfDocument({ url, title }: { url: string; title: string }) {
+function PdfDocument({ url, title, coverOnly }: PreviewProps) {
   const holder = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null);
   const [active, setActive] = useState(false),
@@ -92,6 +94,11 @@ function PdfDocument({ url, title }: { url: string; title: string }) {
         <p>
           {t('Preview unavailable')} · <a href={url}>{t('Open PDF')}</a>
         </p>
+      ) : coverOnly ? (
+        <a href={url}>
+          <canvas ref={canvas} role="img" aria-label={title} hidden={!pdf} />
+          {pdf ? null : title}
+        </a>
       ) : (
         <>
           <canvas ref={canvas} role="img" aria-label={title} hidden={!pdf} />

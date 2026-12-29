@@ -1,4 +1,4 @@
-/* One public paper edition. Keep the archive's outer margins and colour scheme. */
+/* Keep the archive's outer margins and colour scheme. */
 .programme-intro {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(12rem, 30%);
@@ -37,6 +37,25 @@
   font-size: clamp(1rem, 1.4vw, 1.2rem);
   margin-block: 1.5rem;
   text-wrap: pretty;
+}
+.programme-aim strong {
+  color: var(--ink);
+}
+.programme-credit {
+  color: var(--ink-soft);
+  font-size: 0.95rem;
+}
+.programme-intro .material-pdf-preview {
+  aspect-ratio: 210 / 297;
+  width: 100%;
+  background: var(--paper);
+  border: 1px solid var(--rule);
+  box-shadow: 0 0.6rem 1.5rem rgb(0 0 0 / 8%);
+}
+.programme-intro .material-pdf-preview a {
+  display: grid;
+  place-items: center;
+  height: 100%;
 }
 .programme-links {
   display: flex;
@@ -143,6 +162,14 @@
     top: -0.9rem;
     right: 0;
     max-width: 4.25rem;
+  }
+  .programme-intro .material-pdf-preview {
+    width: min(85%, 21rem);
+    margin: 2rem auto 0;
+  }
+  .programme-intro:has(.material-pdf-preview) .programme-label {
+    min-height: auto;
+    padding: 0;
   }
   .programme-intro .programme-label {
     padding-inline-end: 5rem;

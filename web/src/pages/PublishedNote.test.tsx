@@ -554,18 +554,103 @@ describe('Human-in-the-Loop programme edition', () => {
     problems: [],
   };
 
-  it.each([{ id: 'another-methodology' }, { revision: '1' }, { revision: '3' }, { pdf: note.pdf }])(
-    'preserves the usual reader for a different work, version or PDF %j',
-    async (change) => {
-      const live = { ...edition, ...change };
+  const v13: CollectedPaper = {
+    ...edition,
+    revision: '3',
+    version_label: 'v1.3',
+    pdf: {
+      url: `/api/v1/collected-papers/${edition.id}/files/pdf?version=3`,
+      bytes: 4725545,
+      sha256: 'cdf7f63e478bfcbe7bdc2beb9beb2668665348d765c43c9b3682b594085762b9',
+    },
+  };
+
+  it.each([
+    { id: 'another-methodology' },
+    { revision: '1' },
+    { revision: '3' },
+    { pdf: note.pdf },
+    { pdf: v13.pdf },
+    { ...v13, revision: '4' },
+    { ...v13, kind: 'paper' as const },
+    { ...v13, id: 'another-methodology' },
+  ])('preserves the usual reader for a different work, version or PDF %j', async (change) => {
+    const live = { ...edition, ...change };
+    renderWithApp(<PaperPage record={live.id} />, fakeApi({ getCollectedPaper: async () => live }));
+    expect(await screen.findByRole('link', { name: 'Researcher 1' })).toBeVisible();
+    expect(screen.queryByText('Research programme')).toBeNull();
+    expect(screen.queryByText('Lean4Human · Open research programme')).toBeNull();
+  });
+
+  it.each([undefined, '3'])(
+    'shows the public research cover for the latest or pinned v1.3 (%s)',
+    async (version) => {
       renderWithApp(
-        <PaperPage record={live.id} />,
-        fakeApi({ getCollectedPaper: async () => live }),
+        <PaperPage record={v13.id} version={version} />,
+        fakeApi({ getCollectedPaper: async () => v13 }),
       );
-      expect(await screen.findByRole('link', { name: 'Researcher 1' })).toBeVisible();
-      expect(screen.queryByText('Research programme')).toBeNull();
+      expect(await screen.findByText('Lean4Human · Open research programme')).toBeVisible();
+      expect(screen.getByRole('heading', { level: 1, name: v13.title })).toBeVisible();
+      expect(screen.getByText(/5,176 results in mathematics and physics/)).toBeVisible();
+      expect(screen.getByText(/38 countries and regions/)).toBeVisible();
+      expect(
+        screen.getByRole('group', { name: 'Lean4Human programme cover' }).querySelector('a'),
+      ).toHaveAttribute('href', v13.pdf.url);
+      expect(screen.getByRole('link', { name: 'Read the paper' })).toHaveAttribute(
+        'href',
+        v13.pdf.url,
+      );
+      expect(screen.getByRole('link', { name: 'Explore problems on Lean4Human' })).toHaveAttribute(
+        'href',
+        'https://lean4human.org/en/problems',
+      );
+      expect(document.querySelectorAll('meta[name="citation_author"]')).toHaveLength(16);
+      expect(screen.getByText(/Authors and affiliations/).closest('details')).not.toHaveAttribute(
+        'open',
+      );
     },
   );
+
+  it('keeps the v1.3 directory and its localized search in sync with the printed edition', async () => {
+    const user = userEvent.setup();
+    function LocalizedPaper() {
+      useLocale();
+      return <PaperPage record={v13.id} version="3" />;
+    }
+    renderWithApp(<LocalizedPaper />, fakeApi({ getCollectedPaper: async () => v13 }));
+    expect(
+      await screen.findByRole('heading', { level: 2, name: /349 institutions/ }),
+    ).toBeVisible();
+    const featured = within(screen.getByRole('list', { name: 'Selected institutions' }))
+      .getAllByRole('listitem')
+      .map((row) => row.textContent);
+    expect(new Set(featured).size).toBe(48);
+    const berkeley = 'University of California, Berkeley';
+    const washington = 'University of Washington';
+    expect(featured).toEqual(expect.arrayContaining([berkeley, washington]));
+    await user.click(screen.getByText(/Explore all 700 institutions/));
+    const search = await screen.findByRole('searchbox', { name: 'Search institutions' });
+    const names = (group: string) =>
+      Array.from(
+        screen.getByRole('region', { name: group }).querySelectorAll('li'),
+        (item) => item.textContent,
+      );
+    const joint = names('Joint preprints');
+    const exchanges = names('Research correspondence');
+    const outreach = names('Further outreach');
+    expect([joint.length, exchanges.length, outreach.length]).toEqual([18, 331, 351]);
+    expect(new Set([...joint, ...exchanges, ...outreach]).size).toBe(700);
+    expect(exchanges).toEqual(expect.arrayContaining([berkeley, washington]));
+    expect(outreach).toContain('University of Washington Bothell');
+    expect(featured.every((name) => joint.includes(name) || exchanges.includes(name))).toBe(true);
+    await user.type(search, 'berkeley');
+    act(() => setLocale('zh'));
+    expect(screen.getByText(/5,176 项数学与物理成果/)).toBeVisible();
+    expect(screen.getByText(/38 个国家和地区/)).toBeVisible();
+    expect(screen.getByRole('searchbox', { name: '搜索机构' })).toHaveValue('berkeley');
+    expect(screen.getByRole('region', { name: '科研邮件往来' })).toHaveTextContent(berkeley);
+    expect(screen.getByText('共 700 家机构，匹配 1 家')).toBeVisible();
+  });
 
   it('presents the directory alongside the verified edition and preserves the paper metadata', async () => {
     const user = userEvent.setup();
@@ -591,6 +676,8 @@ describe('Human-in-the-Loop programme edition', () => {
     const featured = selected.getAllByRole('listitem').map((row) => row.textContent);
     expect(new Set(featured).size).toBe(46);
     expect(featured).toContain('University of Michigan');
+    expect(featured).not.toContain('University of California, Berkeley');
+    expect(featured).not.toContain('University of Washington');
     const summary = screen.getByText(/Explore all 700 institutions/);
     await user.click(summary);
     const search = await screen.findByRole('searchbox', { name: 'Search institutions' });
@@ -607,6 +694,7 @@ describe('Human-in-the-Loop programme edition', () => {
     const exchanges = names('Research correspondence');
     const outreach = names('Further outreach');
     expect([joint.length, exchanges.length, outreach.length]).toEqual([18, 330, 352]);
+    expect(outreach).toContain('University of California, Berkeley');
     expect(featured.every((name) => joint.includes(name) || exchanges.includes(name))).toBe(true);
     const active = within(directory);
     expect(active.getByText('University of Michigan')).toHaveAttribute(
