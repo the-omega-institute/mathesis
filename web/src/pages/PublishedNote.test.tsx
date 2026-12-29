@@ -565,6 +565,17 @@ describe('Human-in-the-Loop programme edition', () => {
     },
   };
 
+  const v14: CollectedPaper = {
+    ...edition,
+    revision: '4',
+    version_label: 'v1.4',
+    pdf: {
+      url: `/api/v1/collected-papers/${edition.id}/files/pdf?version=4`,
+      bytes: 4725160,
+      sha256: 'acb9027dbc7b696e8407fe50b5a94c2cd2e082ddadfe89403d792b7e57be4ebf',
+    },
+  };
+
   it.each([
     { id: 'another-methodology' },
     { revision: '1' },
@@ -572,6 +583,8 @@ describe('Human-in-the-Loop programme edition', () => {
     { pdf: note.pdf },
     { pdf: v13.pdf },
     { ...v13, revision: '4' },
+    { ...v14, revision: '3' },
+    { ...v14, revision: '5' },
     { ...v13, kind: 'paper' as const },
     { ...v13, id: 'another-methodology' },
   ])('preserves the usual reader for a different work, version or PDF %j', async (change) => {
@@ -582,42 +595,55 @@ describe('Human-in-the-Loop programme edition', () => {
     expect(screen.queryByText('Lean4Human · Open research programme')).toBeNull();
   });
 
-  it.each([undefined, '3'])(
-    'shows the public research cover for the latest or pinned v1.3 (%s)',
-    async (version) => {
+  it.each([
+    { live: v13, version: undefined },
+    { live: v13, version: '3' },
+    { live: v14, version: undefined },
+    { live: v14, version: '4' },
+  ])(
+    'shows the matching cover and project credit for $live.version_label (version=$version)',
+    async ({ live, version }) => {
       renderWithApp(
-        <PaperPage record={v13.id} version={version} />,
-        fakeApi({ getCollectedPaper: async () => v13 }),
+        <PaperPage record={live.id} version={version} />,
+        fakeApi({ getCollectedPaper: async () => live }),
       );
       expect(await screen.findByText('Lean4Human · Open research programme')).toBeVisible();
-      expect(screen.getByRole('heading', { level: 1, name: v13.title })).toBeVisible();
+      expect(screen.getByRole('heading', { level: 1, name: live.title })).toBeVisible();
+      const credit =
+        live === v14 ? 'Lean4Human (The Omega Institute)' : 'Omega · A Chrono AI project';
+      expect(screen.getByText('29 December 2026').parentElement).toHaveTextContent(
+        `${credit} · 29 December 2026`,
+      );
       expect(screen.getByText(/5,176 results in mathematics and physics/)).toBeVisible();
       expect(screen.getByText(/38 countries and regions/)).toBeVisible();
       expect(
         screen.getByRole('group', { name: 'Lean4Human programme cover' }).querySelector('a'),
-      ).toHaveAttribute('href', v13.pdf.url);
+      ).toHaveAttribute('href', live.pdf.url);
       expect(screen.getByRole('link', { name: 'Read the paper' })).toHaveAttribute(
         'href',
-        v13.pdf.url,
+        live.pdf.url,
       );
       expect(screen.getByRole('link', { name: 'Explore problems on Lean4Human' })).toHaveAttribute(
         'href',
         'https://lean4human.org/en/problems',
       );
-      expect(document.querySelectorAll('meta[name="citation_author"]')).toHaveLength(16);
-      expect(screen.getByText(/Authors and affiliations/).closest('details')).not.toHaveAttribute(
-        'open',
+      const authors = document.querySelectorAll('meta[name="citation_author"]');
+      expect(Array.from(authors, (tag) => tag.getAttribute('content'))).toEqual(
+        live.authors.map(({ name }) => name),
       );
+      const byline = screen.getByText(/Authors and affiliations/).closest('details');
+      expect(byline).not.toHaveAttribute('open');
+      expect(byline).not.toHaveTextContent('The Omega Institute');
     },
   );
 
-  it('keeps the v1.3 directory and its localized search in sync with the printed edition', async () => {
+  it.each([v13, v14])('searches the $version_label directory in both languages', async (live) => {
     const user = userEvent.setup();
     function LocalizedPaper() {
       useLocale();
-      return <PaperPage record={v13.id} version="3" />;
+      return <PaperPage record={live.id} version={live.revision} />;
     }
-    renderWithApp(<LocalizedPaper />, fakeApi({ getCollectedPaper: async () => v13 }));
+    renderWithApp(<LocalizedPaper />, fakeApi({ getCollectedPaper: async () => live }));
     expect(
       await screen.findByRole('heading', { level: 2, name: /349 institutions/ }),
     ).toBeVisible();
@@ -645,6 +671,8 @@ describe('Human-in-the-Loop programme edition', () => {
     expect(featured.every((name) => joint.includes(name) || exchanges.includes(name))).toBe(true);
     await user.type(search, 'berkeley');
     act(() => setLocale('zh'));
+    const credit = live === v14 ? 'Lean4Human (The Omega Institute)' : 'Omega · Chrono AI 旗下项目';
+    expect(screen.getByText('2026 年 12 月 29 日').parentElement).toHaveTextContent(credit);
     expect(screen.getByText(/5,176 项数学与物理成果/)).toBeVisible();
     expect(screen.getByText(/38 个国家和地区/)).toBeVisible();
     expect(screen.getByRole('searchbox', { name: '搜索机构' })).toHaveValue('berkeley');
