@@ -336,6 +336,27 @@ export const zh: Record<string, string> = {
   'We will review the contributions and arguments in your full manuscript.':
     '我们将审读全文中的理论贡献与论证。',
   Methodology: '方法论',
+  'Research programme': '研究计划',
+  'Our research community': '科研合作与交流',
+  'Selected institutions': '部分机构',
+  'Coauthors and correspondents at {count} institutions':
+    '我们与来自 {count} 家机构的研究者合著论文或有过邮件往来',
+  'Explore all {count} institutions, including outreach':
+    '查看全部 {count} 家机构（含仅发出邮件的机构）',
+  'Affiliations come from public preprints, researcher profiles and institutional email addresses. Each institution appears once.':
+    '单位信息来自公开预印本、研究者资料和机构邮箱。每家机构仅列一次。',
+  'Search institutions': '搜索机构',
+  '{count} of {total} institutions': '共 {total} 家机构，匹配 {count} 家',
+  'No matching institutions': '没有匹配的机构',
+  'Joint preprints': '联合预印本',
+  'Our coauthors listed these affiliations on joint preprints. Select a name to read the paper.':
+    '这些是合著者在预印本中的署名单位。选择机构名称可阅读相应论文。',
+  'Research correspondence': '科研邮件往来',
+  'We corresponded with researchers at these institutions.':
+    '我们与来自以下机构的研究者有过邮件往来。',
+  'Further outreach': '其他联系',
+  'We contacted researchers at these institutions by email. This group includes only outgoing correspondence.':
+    '我们向以下机构的研究者发送过邮件。这一组仅有发信记录。',
   'Research tracks': '研究类别',
   Mathematics: '数学',
   'View source repository': '查看源代码仓库',
