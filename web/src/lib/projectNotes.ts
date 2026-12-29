@@ -70,7 +70,7 @@ export function collectedPaperNote(paper: CollectedPaper): ProjectNote {
       id: paper.problem_links?.[index]?.id,
     })),
     lean: paper.lean,
-    pdf: { ...paper.pdf, sha256: '' },
+    pdf: paper.pdf,
     source: { ...paper.source, sha256: '' },
     review: { basis: 'trusted collection', source: 'published upstream review' },
     msc: paper.msc,

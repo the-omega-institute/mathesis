@@ -536,3 +536,93 @@ it('keeps explicit collected-version reads pinned when that version has an archi
   renderWithApp(<PublishedNotePage id={live.id} version="999" note={live} />, fakeApi());
   expect(screen.getByRole('heading', { level: 1, name: 'Page not found' })).toBeVisible();
 });
+
+describe('Human-in-the-Loop programme edition', () => {
+  const note = liveVersion();
+  const edition: CollectedPaper = {
+    ...note,
+    title: 'Human-in-the-Loop Automated Research: Verification-Centered Scientific Discovery',
+    id: 'human-in-the-loop-automated-research',
+    kind: 'methodology',
+    revision: '2',
+    pdf: {
+      ...note.pdf,
+      sha256: '442a2947b57863bfd0c1c3a4737583d34fcf2ee0ac450bb7e7d6f285a03d9d46',
+    },
+    authors: Array.from({ length: 16 }, (_, i) => ({ name: 'Researcher ' + (i + 1) })),
+    archive: undefined,
+    problems: [],
+  };
+
+  it.each([{ id: 'another-methodology' }, { revision: '1' }, { revision: '3' }, { pdf: note.pdf }])(
+    'preserves the usual reader for a different work, version or PDF %j',
+    async (change) => {
+      const live = { ...edition, ...change };
+      renderWithApp(
+        <PaperPage record={live.id} />,
+        fakeApi({ getCollectedPaper: async () => live }),
+      );
+      expect(await screen.findByRole('link', { name: 'Researcher 1' })).toBeVisible();
+      expect(screen.queryByText('Research programme')).toBeNull();
+    },
+  );
+
+  it('presents the directory alongside the verified edition and preserves the paper metadata', async () => {
+    const user = userEvent.setup();
+    function LocalizedPaper() {
+      useLocale();
+      return <PaperPage record={edition.id} version="2" />;
+    }
+    renderWithApp(<LocalizedPaper />, fakeApi({ getCollectedPaper: async () => edition }));
+    await screen.findByText('Research programme');
+    expect(screen.getByRole('heading', { level: 1, name: edition.title })).toBeVisible();
+    expect(screen.getByRole('heading', { level: 2, name: /348 institutions/ })).toBeVisible();
+    expect(screen.getByRole('link', { name: 'Read the paper' })).toHaveAttribute(
+      'href',
+      edition.pdf.url,
+    );
+    expect(screen.getByRole('heading', { name: 'Abstract' })).toBeVisible();
+    expect(document.querySelectorAll('meta[name="citation_author"]')).toHaveLength(16);
+    const byline = screen.getByText(/Authors and affiliations/);
+    expect(byline.closest('details')).not.toHaveAttribute('open');
+    await user.click(byline);
+    expect(screen.getByRole('link', { name: 'Researcher 16' })).toBeVisible();
+    const selected = within(screen.getByRole('list', { name: 'Selected institutions' }));
+    const featured = selected.getAllByRole('listitem').map((row) => row.textContent);
+    expect(new Set(featured).size).toBe(46);
+    expect(featured).toContain('University of Michigan');
+    const summary = screen.getByText(/Explore all 700 institutions/);
+    await user.click(summary);
+    const search = await screen.findByRole('searchbox', { name: 'Search institutions' });
+    const directory = summary.closest('details')!;
+    const all = Array.from(directory.querySelectorAll('li'), (item) => item.textContent);
+    expect(all).toHaveLength(700);
+    expect(new Set(all).size).toBe(700);
+    const names = (group: string) =>
+      Array.from(
+        screen.getByRole('region', { name: group }).querySelectorAll('li'),
+        (item) => item.textContent,
+      );
+    const joint = names('Joint preprints');
+    const exchanges = names('Research correspondence');
+    const outreach = names('Further outreach');
+    expect([joint.length, exchanges.length, outreach.length]).toEqual([18, 330, 352]);
+    expect(featured.every((name) => joint.includes(name) || exchanges.includes(name))).toBe(true);
+    const active = within(directory);
+    expect(active.getByText('University of Michigan')).toHaveAttribute(
+      'href',
+      'https://arxiv.org/abs/2612.34816v1',
+    );
+    expect(all.join('')).not.toContain('@');
+    await user.type(search, 'sao paulo');
+    expect(active.getByText('University of São Paulo')).toBeVisible();
+    act(() => setLocale('zh'));
+    expect(screen.getByRole('searchbox', { name: '搜索机构' })).toHaveValue('sao paulo');
+    await user.type(search, 'zz');
+    expect(active.getByText('没有匹配的机构')).toBeVisible();
+    expect(document.querySelector('meta[name="citation_title"]')).toHaveAttribute(
+      'content',
+      edition.title,
+    );
+  });
+});

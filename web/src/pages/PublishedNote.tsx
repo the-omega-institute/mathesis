@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { t } from '../i18n/locale';
 import { PaperResearch } from '../components/PaperResearch';
 import { PreparedTargets } from '../components/PreparedTargets';
@@ -21,6 +21,8 @@ import {
 import { Link, useRouter } from '../routing/router';
 import { NotFoundPage } from './NotFound';
 import '../styles/published-note.css';
+
+const ResearchProgramme = lazy(() => import('../components/ResearchProgramme'));
 
 export function PublishedNoteEntry({ note }: { note: ProjectNote }) {
   return (
@@ -89,6 +91,17 @@ export function PublishedNotePage({
       );
   }, [canonicalRecord, routeRecord, routeVersion, navigate]);
   if (!note) return <NotFoundPage path={`/papers/${id}`} />;
+  // The directory is a transcription of this PDF's cover and final six pages.
+  const programme =
+    note.kind === 'methodology' &&
+    note.id === 'human-in-the-loop-automated-research' &&
+    note.revision === '2' &&
+    note.pdf.sha256 === '442a2947b57863bfd0c1c3a4737583d34fcf2ee0ac450bb7e7d6f285a03d9d46';
+  const title = (
+    <h1>
+      <InlineLatex source={note.title} />
+    </h1>
+  );
   return (
     <article className="page published-note paper-reading">
       <CitationMetadata
@@ -103,10 +116,16 @@ export function PublishedNotePage({
       <Link to={{ kind: 'papers' }}>{t('Research archive')}</Link>
       <header className="paper-heading">
         <div>
-          <h1>
-            <InlineLatex source={note.title} />
-          </h1>
-          <AuthorLine authors={note.authors} />
+          {programme ? (
+            <Suspense fallback={title}>
+              <ResearchProgramme note={note} />
+            </Suspense>
+          ) : (
+            <>
+              {title}
+              <AuthorLine authors={note.authors} />
+            </>
+          )}
           {note.writing_credit ? (
             <p className="entry-meta">
               {t('Writing contribution')}{' '}
