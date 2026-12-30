@@ -21,6 +21,16 @@ remain separate.
 | `npm run format:check` | Prettier check (`npm run format` rewrites) |
 | `npm run test`         | Vitest + Testing Library (jsdom)           |
 
+## Public page analytics
+
+正式站只统计允许的公开路由。GA4 使用无 Cookie 衡量，拒绝统计存储和广告用途，仍会向 Google 发送请求。GPC 或 DNT 开启时跳过。投稿、工作区和私密链接不计入浏览量。仅修改筛选条件不重复计数。
+
+Only allowlisted routes on the production origin send cookieless GA4 pings. Analytics storage and advertising consent remain denied. GPC and DNT opt out. Submissions, workspaces, private links and filter-only changes do not generate page views.
+
+保持数据流的增强型衡量关闭。将 `src/analytics.config.ts` 中的 `enabled` 设为 `false` 并重新构建发布，即可停用。
+
+Keep enhanced measurement off for this stream. To disable the tag, set `enabled` to `false` in `src/analytics.config.ts`, rebuild and deploy.
+
 ## Dev proxy
 
 `npm run dev` forwards `/api` and `/auth` to the API binary at

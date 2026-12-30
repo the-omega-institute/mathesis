@@ -5,6 +5,7 @@ import './styles/tokens.css';
 import './styles/app.css';
 import './styles/layout.css';
 import { App } from './App';
+import { PageAnalytics } from './analytics';
 import { createApiClient } from './api/client';
 import { ApiProvider } from './api/context';
 import { PolicyProvider } from './api/policy';
@@ -22,6 +23,7 @@ createRoot(container).render(
       <SessionProvider>
         <PolicyProvider>
           <RouterProvider>
+            {import.meta.env.PROD && <PageAnalytics />}
             <App />
           </RouterProvider>
         </PolicyProvider>
