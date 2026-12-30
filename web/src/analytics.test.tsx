@@ -8,7 +8,7 @@ import { analyticsConfig } from './analytics.config';
 const id = 'G-2K7MWX2RK6';
 const host = window;
 const originalTitle = document.title;
-const testConfig = { ...analyticsConfig, origin: location.origin };
+const testConfig = { ...analyticsConfig, enabled: true, origin: location.origin };
 
 function visit(path: string) {
   act(() => {
@@ -45,7 +45,13 @@ afterEach(() => {
 it('uses the Mathesis stream only on its exact production origin', () => {
   expect(analyticsConfig.origin).toBe('https://mathesis-omega-research.apps.chrono-ai.fun');
   expect(analyticsConfig.measurementId).toBe(id);
-  mount(analyticsConfig);
+  mount({ ...analyticsConfig, enabled: true });
+  expect(host.dataLayer).toBeUndefined();
+  expect(document.querySelector('script[data-page-analytics]')).toBeNull();
+});
+
+it('keeps the deployed configuration inactive until reporting is verified', () => {
+  mount({ ...analyticsConfig, origin: location.origin });
   expect(host.dataLayer).toBeUndefined();
   expect(document.querySelector('script[data-page-analytics]')).toBeNull();
 });
