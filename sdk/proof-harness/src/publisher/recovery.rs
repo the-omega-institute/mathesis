@@ -42,7 +42,7 @@ pub(super) struct Registration<'a> {
 
 // Reviewed PR, exact attempt, original protected Git inputs and provider ZIP.
 // GitHub's exact-attempt response for these runs has an empty PR association.
-const REGISTERED: [Registration<'static>; 11] = [
+const REGISTERED: [Registration<'static>; 12] = [
     Registration {
         repo: "lean4human/L4H-20261209-181838-768B-ZhangQubitIncompatibilityProbability",
         repo_id: 1490286082,
@@ -291,6 +291,31 @@ const REGISTERED: [Registration<'static>; 11] = [
         fork: Some(Fork {
             repo: "ElonSG/L4H-20261211-234406-3660-HaarMomentAndStochasticGapEquivalence",
             repo_id: 1503794298,
+            branch: "feat/lean-proof",
+        }),
+    },
+    Registration {
+        repo: "lean4human-staging/L4H-20261213-113405-5C7C-AdditiveDisplacementForSignedIntervals",
+        repo_id: 1494949400,
+        number: 2,
+        pr_id: 6013636655,
+        contributor_id: 1593871,
+        run: 51451263977,
+        attempt: 1,
+        workflow: 452211758,
+        suite: 139024901394,
+        job: 158993236070,
+        base: "6dc33ce7141135b4f55039086465e2b7407c9f7c",
+        head: "24b560950f5ca73dc89e14791e4782bbfef3774d",
+        merge: "6971085494eb9fab4a2c72dedc9c6e5254d5c2ee",
+        checker: "84009d86218d9cbd7ae39fa138402d8f2b212e07",
+        workflow_digest: "bd410478fb806f7fd65b7938e032d97800add62935327dadf7dce21d8c490a0a",
+        artifact: 17711464345,
+        zip_digest: "sha256:a8b494a3529edd7c2b5666b3513edd755dd20934410b34b8da0edc13cc8b664f",
+        proof_step: SANDBOX_STEP,
+        fork: Some(Fork {
+            repo: "loning/L4H-20261213-113405-5C7C-AdditiveDisplacementForSignedIntervals",
+            repo_id: 1509226289,
             branch: "feat/lean-proof",
         }),
     },
@@ -1031,6 +1056,29 @@ mod tests {
     }
 
     #[test]
+    fn staged_historical_recovery_binds_the_original_fork_and_attempt() {
+        let pin = REGISTERED
+            .iter()
+            .find(|pin| pin.run == 51451263977)
+            .expect("the original staged 5C7C proof has an exact recovery registration");
+        let fork = pin
+            .fork
+            .expect("the proof was submitted from the author's fork");
+        assert_eq!((pin.repo_id, pin.number, pin.attempt), (1494949400, 2, 1));
+        assert_eq!((fork.repo_id, fork.branch), (1509226289, "feat/lean-proof"));
+        assert_eq!(pin.checker, "84009d86218d9cbd7ae39fa138402d8f2b212e07");
+        let event = dispatch_event(pin);
+        let provider = RecoveryProvider::new(pin, b"wrong ZIP".to_vec());
+        assert_reaches_zip(provider.clone(), &event);
+        let mut changed = provider;
+        changed.edit("actions/runs/51451263977/attempts/1", |row| {
+            row["head_repository"]["id"] = json!(1494949400);
+        });
+        assert!(dispatch(&mut changed, &event).contains("original attempt differs"));
+        assert_eq!(changed.zip_reads, 0);
+    }
+
+    #[test]
     fn historical_dispatch_binds_the_original_fork_and_optional_pr_link() {
         let pin = &fork_registration();
         let fork = pin.fork.unwrap();
@@ -1303,7 +1351,12 @@ mod tests {
             if pin.fork.is_some() {
                 assert!(matches!(
                     pin.run,
-                    50094357943 | 50544140354 | 50548220423 | 50551403450 | 50555419118
+                    50094357943
+                        | 50544140354
+                        | 50548220423
+                        | 50551403450
+                        | 50555419118
+                        | 51451263977
                 ));
                 continue;
             }
