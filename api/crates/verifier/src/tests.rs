@@ -264,6 +264,88 @@ theorem wishpool_solution : wishpool_answer_spec wishpool_answer := fun _ => Iff
     }
 }
 
+#[tokio::test]
+#[ignore = "requires WISHPOOL_TEST_LEAN_WORKSPACE with pinned Lean and built Mathlib"]
+async fn real_lean_paper_requires_exact_statement_at_independent_universes() {
+    let workspace = std::env::var("WISHPOOL_TEST_LEAN_WORKSPACE")
+        .expect("real Lean tests require WISHPOOL_TEST_LEAN_WORKSPACE");
+    let scratch = tempfile::tempdir().unwrap();
+    let limit = Duration::from_secs(600);
+    let checker = Checker {
+        workspace: workspace.into(),
+        scratch: scratch.path().into(),
+        timeout: limit,
+    };
+    let toolchain = Environment::read(&checker.workspace).unwrap().label();
+    let ordinary = "import Mathlib.Data.Nat.Basic\ndef wishpool_target_prop : Prop := True\n";
+    let polymorphic = "import Mathlib.Data.Nat.Basic\nuniverse u v\n\
+        def wishpool_target_prop : Prop := ∀ (α : Type u) (β : Type v), α = α ∧ β = β\n";
+    let negation = "import Mathlib.Data.Nat.Basic\nuniverse u\n\
+        def wishpool_target_prop : Prop := ∀ (α : Type u), α ≠ α\n";
+    for (target, declaration, expected) in [
+        (
+            ordinary,
+            "theorem wishpool_solution : wishpool_target_prop := True.intro",
+            Verdict::Proved,
+        ),
+        (
+            polymorphic,
+            "theorem wishpool_solution.{y,x} : wishpool_target_prop.{x,y} := fun _ _ => ⟨rfl, rfl⟩",
+            Verdict::Proved,
+        ),
+        (
+            negation,
+            "theorem wishpool_disproof.{x} : ¬ wishpool_target_prop.{x} := by intro h; exact h PUnit rfl",
+            Verdict::Disproved,
+        ),
+        (
+            polymorphic,
+            "theorem wishpool_solution : wishpool_target_prop.{0,0} := fun _ _ => ⟨rfl, rfl⟩",
+            Verdict::Rejected,
+        ),
+        (
+            polymorphic,
+            "theorem wishpool_solution.{x} : wishpool_target_prop.{x,x} := fun _ _ => ⟨rfl, rfl⟩",
+            Verdict::Rejected,
+        ),
+        (
+            polymorphic,
+            "theorem wishpool_solution.{x,y} : wishpool_target_prop.{x+1,y} := fun _ _ => ⟨rfl, rfl⟩",
+            Verdict::Rejected,
+        ),
+        (
+            ordinary,
+            "theorem wishpool_solution : True := True.intro",
+            Verdict::Rejected,
+        ),
+    ] {
+        let request = Request {
+            required_declaration: None,
+            inspect_constants: vec![],
+            target_digest: digest(target),
+            target: target.into(),
+            modules: BTreeMap::new(),
+            toolchain: toolchain.clone(),
+            solution: format!("import Target\n{declaration}\n"),
+        };
+        let checked = checker.verify_paper_with_limit(&request, limit).await;
+        assert_eq!(
+            checked.verdict, expected,
+            "{declaration}: {}",
+            checked.reason
+        );
+        if expected == Verdict::Rejected {
+            assert!(
+                checked
+                    .reason
+                    .contains("the theorem must have the exact requested statement"),
+                "{declaration}: {}",
+                checked.reason
+            );
+        }
+    }
+}
+
 #[cfg(unix)]
 #[tokio::test]
 async fn executable_fakes_enforce_exit_status_output_limit_and_axiom_receipts() {
