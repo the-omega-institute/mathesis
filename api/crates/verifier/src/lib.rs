@@ -1268,10 +1268,15 @@ fn valid_declaration_name(name: &str) -> bool {
 }
 // A type ascription alone also accepts a definitionally equal but different statement.
 fn paper_type_guard(constant: &str) -> String {
-    let expected = if constant == "wishpool_disproof" {
-        "_root_.Lean.mkApp (_root_.Lean.mkConst `Not) target"
+    let target = if constant == "wishpool_disproof" {
+        r#"  let _root_.Lean.Expr.app neg target := _root_.Lean.ConstantInfo.type proof
+    | _root_.Lean.throwError "the theorem must have the exact requested statement"
+  unless neg == _root_.Lean.mkConst `Not do
+    _root_.Lean.throwError "the theorem must have the exact requested statement"
+"#
     } else {
-        "target"
+        r#"  let target := _root_.Lean.ConstantInfo.type proof
+"#
     };
     format!(
         r#"
@@ -1280,8 +1285,12 @@ run_cmd _root_.Lean.Elab.Command.liftTermElabM do
   unless _root_.Lean.ConstantInfo.type prop == _root_.Lean.mkSort _root_.Lean.Level.zero do
     _root_.Lean.throwError "the target must be a closed proposition"
   let proof ← _root_.Lean.getConstInfo `{constant}
-  let target := _root_.Lean.mkConst `wishpool_target_prop
-  unless _root_.Lean.ConstantInfo.isTheorem proof && _root_.Lean.ConstantInfo.type proof == {expected} do
+{target}  let _root_.Lean.Expr.const name levels := target
+    | _root_.Lean.throwError "the theorem must have the exact requested statement"
+  let params := (_root_.Lean.ConstantInfo.levelParams proof).map _root_.Lean.Level.param
+  unless _root_.Lean.ConstantInfo.isTheorem proof && name == `wishpool_target_prop &&
+      levels.length == (_root_.Lean.ConstantInfo.levelParams prop).length &&
+      levels.all (params.contains ·) && levels.eraseDups == levels do
     _root_.Lean.throwError "the theorem must have the exact requested statement"
 "#
     )
