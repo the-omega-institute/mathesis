@@ -168,9 +168,12 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
 - A worker has one compile lane, one verification lane and 1–8 remote review
   lanes (`WISHPOOL_REVIEW_CONCURRENCY`, default 2). Compile jobs never wait on
   CMA cleanup. Each job retains its own lease and cancellation fence.
-- Every CMA configuration pins a published agent profile. Before a new Oracle
-  request is admitted, read-only CMA resource preflight checks the eligible
+- Every CMA configuration pins an inline profile or a legacy published revision.
+  Before a new manuscript referee request is admitted on either the Oracle or
+  direct CMA path, read-only CMA resource preflight checks the eligible
   author/operator resources without creating an agent or recording a payer.
+  A step that already has a request identity or is running skips this check
+  and resumes under its saved identity, even if the current workspace changed.
   A timeout, transport error, HTTP 429 or 5xx during this preflight defers
   the same job for the Oracle polling interval. The round records the first
   such deferral as `preflight_waiting_since` and exposes it as `waiting_since`

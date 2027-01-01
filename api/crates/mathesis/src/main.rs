@@ -151,6 +151,19 @@ async fn main() -> anyhow::Result<()> {
     let mongo = composition.mongo;
     let mut background = Vec::new();
     if config.role.runs_workers() {
+        // Liveness probes must not restart the worker on a provider outage.
+        // Observe its own resources once, without delaying any lane or
+        // submitting a manuscript to diagnose a deployment.
+        if let Some(runtime) = composition.readiness.runtime.clone() {
+            background.push(tokio::spawn(async move {
+                let (_, services) = runtime.check().await;
+                tracing::info!(
+                    cma = services["cma"].as_str().unwrap_or("unknown"),
+                    oracle = services["oracle"].as_str().unwrap_or("unknown"),
+                    "review resources at worker startup"
+                );
+            }));
+        }
         background.push(tokio::spawn(review::source_readings::run(
             composition.app.clone(),
             shutdown_rx.clone(),
