@@ -3079,6 +3079,8 @@ async fn conjecture_listing_pages_past_other_kinds_and_private_records_in_record
         .await
         .unwrap()
         .unwrap();
+    let year = original_record.id.as_str().split('-').nth(1).unwrap();
+    let year = year.parse().unwrap();
     for (index, kind, visibility) in [
         (2, SubmissionKind::Conjecture, Visibility::Public),
         (3, SubmissionKind::Paper, Visibility::Public),
@@ -3093,12 +3095,13 @@ async fn conjecture_listing_pages_past_other_kinds_and_private_records_in_record
         publication.analysis_visibility = visibility;
         publication.claims[0].statement = format!("For every n,\n  property {index} holds.");
         publication.title = format!("Submission {index}");
+        let record_id = RecordId::format(year, index);
         publication.status = SubmissionStatus::Accepted {
-            record: format!("WP-2026-{index:04}").as_str().into(),
+            record: record_id.clone(),
         };
         w.app.ports.submissions.insert(&publication).await.unwrap();
         let mut record = original_record.clone();
-        record.id = format!("WP-2026-{index:04}").as_str().into();
+        record.id = record_id;
         record.kind = kind;
         record.submission = publication.id.clone();
         record.title = publication.title.clone();
@@ -3107,12 +3110,8 @@ async fn conjecture_listing_pages_past_other_kinds_and_private_records_in_record
     }
     let first = w.app.list_conjectures(Some(2), None).await.unwrap();
     assert_eq!(
-        first
-            .items
-            .iter()
-            .map(|c| c.record.as_str())
-            .collect::<Vec<_>>(),
-        ["WP-2026-0007", "WP-2026-0002"]
+        first.items.iter().map(|c| &c.record).collect::<Vec<_>>(),
+        [&RecordId::format(year, 7), &RecordId::format(year, 2)]
     );
     assert_eq!(first.items[0].statement, "For every n, property 7 holds.");
     assert_eq!(
