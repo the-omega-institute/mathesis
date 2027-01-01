@@ -1,6 +1,133 @@
 //! A trusted Catalog receipt is only consumed by the anonymous, fixed-origin worker.
 use super::*;
 
+const PLATFORM: &str = "Lean4Human";
+const PROJECT: &str = "The Omega Institute";
+const COMPANY: &str = "ChronoAI Pte. Ltd.";
+const TEAM_AFFILIATION: &str = "A project of ChronoAI Pte. Ltd., Singapore";
+
+// A field that belongs only to the other track must be absent, even if null.
+fn present_string<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<String>, D::Error> {
+    String::deserialize(d).map(Some)
+}
+
+/// The receipt has a narrower author schema than a Mathesis account profile.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CatalogAuthor {
+    name: String,
+    #[serde(default, deserialize_with = "present_string")]
+    affiliation: Option<String>,
+    #[serde(default, deserialize_with = "present_string")]
+    orcid: Option<String>,
+}
+
+impl From<CatalogAuthor> for Author {
+    fn from(a: CatalogAuthor) -> Self {
+        Self {
+            name: a.name,
+            affiliation: a.affiliation,
+            orcid: a.orcid,
+            person: None,
+            google_scholar: None,
+            website: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Track {
+    Individual,
+    Joint,
+}
+
+/// Public fields attested by the fixed Catalog origin for one immutable edition.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Authorship {
+    track: Track,
+    platform: String,
+    project: String,
+    company: String,
+    contributions: Vec<String>,
+    corresponding_author: usize,
+    ai_use: String,
+    authors_approved: bool,
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    archive_doi: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present_string",
+        skip_serializing_if = "Option::is_none"
+    )]
+    company_approval: Option<String>,
+}
+
+impl Authorship {
+    fn validate(&self, authors: &[CatalogAuthor], authorize_zenodo: bool) -> CoreResult<()> {
+        let text = |s: &str, limit| !s.trim().is_empty() && s.len() <= limit;
+        if self.platform != PLATFORM
+            || self.project != PROJECT
+            || self.company != COMPANY
+            || !self.authors_approved
+            || self.contributions.len() != authors.len()
+            || self.contributions.iter().any(|s| !text(s, 500))
+            || !text(&self.ai_use, 1000)
+            || authorize_zenodo != (self.track == Track::Joint)
+        {
+            return Err(CoreError::invalid(
+                "invalid Catalog authorship or archive delegation",
+            ));
+        }
+        let individuals = match self.track {
+            Track::Individual => {
+                if self.company_approval.is_some() {
+                    return Err(CoreError::invalid(
+                        "individual paper cannot claim company approval",
+                    ));
+                }
+                zenodo_record_id(self.archive_doi.as_deref().unwrap_or_default())?;
+                authors
+            }
+            Track::Joint => {
+                let Some((team, people)) = authors.split_last() else {
+                    return Err(CoreError::invalid("missing joint byline"));
+                };
+                if team.name != PROJECT
+                    || team.affiliation.as_deref() != Some(TEAM_AFFILIATION)
+                    || team.orcid.is_some()
+                    || self.archive_doi.is_some()
+                    || !self.company_approval.as_deref().is_some_and(|s| hex(s, 40))
+                {
+                    return Err(CoreError::invalid(
+                        "require the final project team and Catalog's approval revision",
+                    ));
+                }
+                people
+            }
+        };
+        if self.corresponding_author >= individuals.len()
+            || individuals.iter().any(|a| {
+                let name = canonical_author_name(a.name.trim());
+                name.is_empty()
+                    || [PLATFORM, PROJECT, COMPANY]
+                        .iter()
+                        .any(|s| name.eq_ignore_ascii_case(s))
+            })
+        {
+            return Err(CoreError::invalid(
+                "require personal authors and a personal correspondence contact",
+            ));
+        }
+        Ok(())
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct WritingCredit {
@@ -24,7 +151,8 @@ pub struct CatalogNote {
     pub source_sha256: String,
     pub title: String,
     pub r#abstract: String,
-    pub authors: Vec<Author>,
+    authors: Vec<CatalogAuthor>,
+    authorship: Authorship,
     pub plain_language: Option<PlainLanguageText>,
     pub authorize_publication: bool,
     pub authorize_zenodo: bool,
@@ -48,21 +176,16 @@ impl CatalogNote {
             || c.agent.len() > 80
             || c.agent.chars().any(char::is_control)
             || !self.authorize_publication
-            || !self.authorize_zenodo
             || !self.checked_proof
             || !self.checked_render
             || self.license != "CC-BY-4.0"
-            || self.authors.len() < 2
-            || !self.authors.last().is_some_and(|a| {
-                a.name == "The Omega Institute"
-                    && a.affiliation.as_deref()
-                        == Some("Independent research institute within Chrono AI, Singapore")
-            })
         {
             return Err(CoreError::invalid(
                 "invalid Catalog writing credit or publication authority",
             ));
         }
+        self.authorship
+            .validate(&self.authors, self.authorize_zenodo)?;
         key(&self.problem)
     }
 }
@@ -91,10 +214,16 @@ impl App {
                 "Catalog note no longer matches the accepted proof",
             ));
         }
-        let publication = format!(
-            "https://github.com/the-omega-institute/mathesis-catalog/issues/{}",
-            n.writing_credit.issue
-        );
+        let mut record = json!({
+            "writing_credit": n.writing_credit, "resolution_sha256": r.digest(),
+            "authorship": n.authorship, "checked_proof": n.checked_proof, "checked_render": n.checked_render
+        });
+        if n.authorize_zenodo {
+            record["zenodo_consent"] = json!(format!(
+                "https://github.com/the-omega-institute/mathesis-catalog/issues/{}",
+                n.writing_credit.issue
+            ));
+        }
         let delivery = PreReviewedDelivery {
             schema: "mathesis.pre-reviewed-delivery.v1".into(),
             producer: "lean4human-paper".into(),
@@ -106,13 +235,13 @@ impl App {
                 kind: Some(SubmissionKind::Note),
                 title: n.title,
                 abstract_text: n.r#abstract,
-                authors: n.authors,
+                authors: n.authors.into_iter().map(Author::from).collect(),
                 license: n.license,
                 plain_language: n.plain_language,
                 msc: vec![],
                 version_label: None,
                 changelog: None,
-                archive_doi: None,
+                archive_doi: n.authorship.archive_doi,
                 repository_url: None,
                 issues_url: None,
                 lean: Some(CollectedLean {
@@ -132,8 +261,7 @@ impl App {
                 verdict: "INTERNAL_EDITORIAL".into(),
                 pdf_sha256: n.pdf_sha256,
                 source_sha256: n.source_sha256,
-                record: json!({"writing_credit":n.writing_credit,"resolution_sha256":r.digest(),"zenodo_consent":publication,
-                "checked_proof":n.checked_proof,"checked_render":n.checked_render}),
+                record,
             },
         };
         delivery.validate()?;

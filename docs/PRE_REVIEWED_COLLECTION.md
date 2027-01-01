@@ -49,6 +49,66 @@ The public `writing_credit` contains only the GitHub ID, login, self-reported
 agent, issue number and pinned commit. It changes neither citation authors
 nor proof credit. These notes never start a hosted reading-guide job.
 
+### New Catalog bylines
+
+For new editions the fixed Catalog receipt adds a required top-level
+`authorship` object. The public list item and
+`GET /api/v1/collected-papers/{id}?version=1` return that same object.
+The ordered `authors` entries contain a name and optional affiliation and
+ORCID. The first solver, submitting GitHub account, writing agent and paper
+authors have separate roles. A solver's permission to submit on their behalf
+is specific to the submitted version. Catalog verifies that permission,
+the manuscript disclosures and any independent company approval before
+writing its receipt. A changed manuscript requires a new check.
+
+The platform is Lean4Human. The Omega Institute is a project of ChronoAI
+Pte. Ltd., Singapore, with no independent legal personality. These names
+occupy `platform`, `project` and `company` respectively. The exact company
+field is `ChronoAI Pte. Ltd.`. The company has no second author slot.
+
+The user personally chose this Lean4Human problem, solved it and is the
+first author. Each author has a corresponding entry in `contributions`
+(1–500 UTF-8 bytes). Record the first author's choice of problem, solution,
+research decisions, substantive review, final revisions and responsibility
+in `contributions[0]`. Starting a task alone cannot establish authorship.
+
+Describe the agent's actual assistance separately in `ai_use` (1–1000 UTF-8
+bytes). Identify the steps it performed, such as checking the author's
+proof in Lean or editing the draft, and the tools, model, project methods
+and infrastructure it used. Report automated problem selection separately
+only when it actually occurred.
+
+`corresponding_author` indexes a person from zero. `authors_approved` and
+`authorize_publication` must be true. The authors confirm their substantive
+contributions, approval of this edition and shared academic responsibility.
+The manuscript must state the scope of individual and team responsibilities.
+Platform support alone grants no endorsement or release from liability.
+
+The authoring workflow proposes `joint` first. The receiver requires an
+explicit `track` and never changes it. Keep the manuscript private if
+authorship or the requested permissions remain unconfirmed.
+
+| Track | Required receipt and byline | Public archive handoff |
+| --- | --- | --- |
+| `individual` | One or more people, `authorize_zenodo=false`, the author's published version DOI in `authorship.archive_doi`, no company approval | Mathesis checks the published record and both file hashes before collection. `archive.doi` equals the supplied DOI. `resolution_archive` is absent. |
+| `joint` | At least one person followed by The Omega Institute exactly once, affiliation `A project of ChronoAI Pte. Ltd., Singapore`, no team ORCID. `authorize_zenodo=true`, no supplied DOI | Catalog adds `authorship.company_approval`, the 40-character lowercase Git revision of the independent approval. The existing `resolution_archive` marker covers the two files. Only a verified archive citation establishes a DOI. |
+
+For a joint byline the team entry records its substantive research,
+participants and responsible contact. Only an authorized representative
+can approve the exact edition. The approval revision is public. Private
+consent references stay internal. Mathesis relies on the fixed, digest-bound
+Catalog receipt for this attestation. An internal delivery cannot provide it.
+The archive consumer must preserve the team's organization type and stop
+if its upload interface cannot represent that type.
+
+The delivery envelope remains `mathesis.pre-reviewed-delivery.v1`. Each
+canonical problem has one frozen first edition. Existing stored editions
+retain their original authors, writing credit, citation and archive rights
+without an inferred `authorship` object. A historical receipt without the
+object cannot create a new edition. Retrying identical inputs is safe.
+On a mismatch, preserve the published edition and resolve the discrepancy
+with the authors and Catalog before retrying.
+
 ### Direct internal delivery
 
 An internal Lean4Human publisher writes in its own workspace and posts the

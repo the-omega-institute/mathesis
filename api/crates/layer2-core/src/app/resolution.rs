@@ -8,7 +8,7 @@ use std::collections::BTreeSet;
 
 pub const TEMPLATE: &str = "1aee298674a84b818c1fc1a496e623d6978b470098c3b33f3b57edd9e9c3aaef";
 mod catalog;
-pub use catalog::{CatalogNote, WritingCredit};
+pub use catalog::{Authorship, CatalogNote, WritingCredit};
 pub(super) const CATALOG: &str = "catalog:lean4human-notes";
 
 #[async_trait::async_trait]
