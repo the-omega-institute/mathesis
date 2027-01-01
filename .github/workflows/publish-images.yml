@@ -87,9 +87,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
           fetch-depth: 1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # Rust 1.95.0
       - name: Build native immutable image receipt control
         id: ops
         shell: bash
@@ -200,9 +198,7 @@ jobs:
         with:
           ref: ${{ github.event.workflow_run.head_sha || inputs.ref }}
           fetch-depth: 1
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # Rust 1.95.0
       - name: Build native immutable image receipt control
         id: ops
         shell: bash

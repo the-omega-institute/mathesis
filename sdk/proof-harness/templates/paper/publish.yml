@@ -41,9 +41,7 @@ jobs:
           repository: the-omega-institute/mathesis
           ref: __HARNESS_REVISION__
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # Rust 1.95.0
       - run: cargo build --locked --release --manifest-path sdk/proof-harness/Cargo.toml
       - name: Preserve the original receipt with exact execution provenance
         env:

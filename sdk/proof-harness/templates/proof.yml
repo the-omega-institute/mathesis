@@ -50,9 +50,7 @@ jobs:
           ref: __HARNESS_REVISION__
           path: checker
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # Rust 1.95.0
       - name: Build the trusted checker
         run: cargo build --locked --release --manifest-path checker/sdk/proof-harness/Cargo.toml
       - name: Read candidate Git objects and select the target
