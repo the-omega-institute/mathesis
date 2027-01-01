@@ -84,6 +84,79 @@ impl Worker {
         result
     }
 
+    /// Both initial readings need the review workspace. A negative result
+    /// defers the job before any request identity or payer can be admitted.
+    async fn referee_resources_ready(
+        &self,
+        job: &LeasedJob,
+        submission: &Submission,
+        round: &RefereeRound,
+    ) -> Result<bool, Failure> {
+        let number = round.number;
+        let ready = if let Some(factory) = &self.cma_factory {
+            match tokio::time::timeout(
+                std::time::Duration::from_secs(15),
+                factory.preflight(&submission.submitter),
+            )
+            .await
+            {
+                Ok(Ok(())) => true,
+                Ok(Err(error @ ReviewError::PersistenceFence)) => {
+                    return Err(model_failure(error));
+                }
+                Ok(Err(error)) if !transient(&error) => false,
+                // No request exists yet. Layer 2 retains the first
+                // failure time and settles a prolonged outage.
+                _ => {
+                    tracing::warn!("temporary CMA preflight failure; deferring review");
+                    self.ensure_lease(job).await?;
+                    self.app
+                        .update_referee_round(
+                            &self.referee_account,
+                            &submission.id,
+                            number,
+                            RoundUpdate::Preflight { waiting: true },
+                        )
+                        .await?;
+                    return Ok(false);
+                }
+            }
+        } else {
+            self.advisor.is_some()
+        };
+        if !ready {
+            let mut step = round.referee.clone();
+            step.state = self.failed(
+                "Review execution is unavailable. Check CMA login, workspace, sandbox and pinned profile before restarting this review.".into(),
+                None, false,
+            );
+            self.ensure_lease(job).await?;
+            self.app
+                .update_referee_round(
+                    &self.referee_account,
+                    &submission.id,
+                    number,
+                    RoundUpdate::Referee(step),
+                )
+                .await?;
+            return Ok(false);
+        }
+        // A successful preflight ends this outage even if compilation
+        // or input preparation still has to wait.
+        if round.preflight_waiting_since.is_some() {
+            self.ensure_lease(job).await?;
+            self.app
+                .update_referee_round(
+                    &self.referee_account,
+                    &submission.id,
+                    number,
+                    RoundUpdate::Preflight { waiting: false },
+                )
+                .await?;
+        }
+        Ok(true)
+    }
+
     async fn resume_referee(
         &self,
         job: &LeasedJob,
@@ -118,6 +191,11 @@ impl Worker {
         if round.is_settled() {
             return Ok(false);
         }
+        if round.awaiting_preflight()
+            && !self.referee_resources_ready(job, submission, round).await?
+        {
+            return self.defer_referee(job).await;
+        }
         let number = round.number;
         let mut step = round.referee.clone();
         if round.referee_backend == RefereeBackend::Cma && !step.is_settled() {
@@ -128,68 +206,6 @@ impl Worker {
                 let Some(oracle) = &self.oracle else {
                     return Ok(false);
                 };
-                if round.awaiting_preflight() {
-                    let ready = if let Some(factory) = &self.cma_factory {
-                        match tokio::time::timeout(
-                            std::time::Duration::from_secs(15),
-                            factory.preflight(&submission.submitter),
-                        )
-                        .await
-                        {
-                            Ok(Ok(())) => true,
-                            Ok(Err(error @ ReviewError::PersistenceFence)) => {
-                                return Err(model_failure(error));
-                            }
-                            Ok(Err(error)) if !transient(&error) => false,
-                            // No request exists yet. Layer 2 retains the first
-                            // failure time and settles a prolonged outage.
-                            _ => {
-                                tracing::warn!("temporary CMA preflight failure; deferring review");
-                                self.ensure_lease(job).await?;
-                                self.app
-                                    .update_referee_round(
-                                        &self.referee_account,
-                                        &submission.id,
-                                        number,
-                                        RoundUpdate::Preflight { waiting: true },
-                                    )
-                                    .await?;
-                                return self.defer_referee(job).await;
-                            }
-                        }
-                    } else {
-                        self.advisor.is_some()
-                    };
-                    if !ready {
-                        step.state = self.failed(
-                            "Review execution is unavailable. Check CMA login, workspace, sandbox and pinned profile before restarting this review.".into(),
-                            None, false,
-                        );
-                        self.ensure_lease(job).await?;
-                        self.app
-                            .update_referee_round(
-                                &self.referee_account,
-                                &submission.id,
-                                number,
-                                RoundUpdate::Referee(step),
-                            )
-                            .await?;
-                        return self.defer_referee(job).await;
-                    }
-                    // A successful preflight ends this outage even if compilation
-                    // or input preparation still has to wait.
-                    if round.preflight_waiting_since.is_some() {
-                        self.ensure_lease(job).await?;
-                        self.app
-                            .update_referee_round(
-                                &self.referee_account,
-                                &submission.id,
-                                number,
-                                RoundUpdate::Preflight { waiting: false },
-                            )
-                            .await?;
-                    }
-                }
                 if let Some(version) = submission
                     .versions
                     .iter()

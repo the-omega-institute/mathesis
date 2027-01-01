@@ -478,9 +478,7 @@ pub struct RefereeRound {
 
 impl RefereeRound {
     pub fn awaiting_preflight(&self) -> bool {
-        self.referee_backend == RefereeBackend::Oracle
-            && matches!(self.referee.state, StepState::Pending)
-            && self.referee.client_ref.is_none()
+        matches!(self.referee.state, StepState::Pending) && self.referee.client_ref.is_none()
     }
 
     pub fn is_settled(&self) -> bool {

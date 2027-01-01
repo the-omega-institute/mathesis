@@ -6822,6 +6822,58 @@ async fn enable_internal_account(w: &mut World) {
 }
 
 #[tokio::test]
+async fn direct_referee_preflight_refusal_admits_no_agent_or_cleanup() {
+    let mut w = World::new(vec![], true).await;
+    enable_internal_account(&mut w).await;
+    w.worker.oracle = None;
+    fail_preflights(&mut w, vec![PreflightFailure::Http(404)]);
+    w.run_round().await;
+    let file = w.file().await;
+    let round = file.current().unwrap();
+    assert!(round.is_settled());
+    assert!(matches!(
+        round.referee.state,
+        StepState::Failed {
+            retryable: false,
+            ..
+        }
+    ));
+    assert_eq!(round.referee.attempts, 0);
+    assert!(round.referee.client_ref.is_none());
+    assert!(round.referee.input_digest.is_none());
+    assert!(file.agent_steps.is_empty());
+    assert!(w.advisor.referee_keys.lock().await.is_empty());
+    assert!(file.letters.is_empty());
+    let view = w.worker.app.referee(&w.author, &w.paper.id).await.unwrap();
+    assert!(!view.rounds[0].interruption.as_ref().unwrap().automatic);
+}
+
+#[tokio::test(start_paused = true)]
+async fn direct_referee_preflight_recovers_in_place_before_the_first_request() {
+    let mut w = World::new(vec![], true).await;
+    enable_internal_account(&mut w).await;
+    w.worker.oracle = None;
+    fail_preflights(&mut w, vec![PreflightFailure::Http(503)]);
+    w.worker.oracle_poll = Duration::from_secs(60);
+    assert!(w.worker.referee_job(&w.job().await).await.unwrap());
+    let waiting = w.file().await;
+    let round = waiting.current().unwrap();
+    assert!(round.preflight_waiting_since.is_some());
+    assert!(matches!(round.referee.state, StepState::Pending));
+    assert!(w.advisor.referee_keys.lock().await.is_empty());
+    tokio::time::advance(Duration::from_secs(60)).await;
+    let job = w.claim_referee().await;
+    assert_eq!(job.attempts, 1);
+    assert!(w.worker.referee_job(&job).await.unwrap());
+    let file = w.file().await;
+    assert_eq!(file.rounds.len(), 1);
+    assert!(file.rounds[0].preflight_waiting_since.is_none());
+    assert!(file.rounds[0].referee.done().is_some());
+    assert_eq!(w.advisor.referee_keys.lock().await.len(), 1);
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
 async fn internal_cma_referee_completes_the_pipeline_without_oracle() {
     let mut w = World::new(vec![], true).await;
     enable_internal_account(&mut w).await;
@@ -7088,6 +7140,9 @@ async fn cma_referee_retry_reuses_its_identity_and_does_not_call_oracle() {
         BTreeSet::new(),
     );
     w.worker.oracle = None;
+    // The current operator workspace could also be gone. Resume the saved
+    // execution without making a fresh resource decision.
+    fail_preflights(&mut w, vec![PreflightFailure::Http(404)]);
     assert!(w.worker.referee_job(&job).await.unwrap());
     let after = w.file().await.current().unwrap().referee.clone();
     assert!(after.done().is_some());

@@ -73,6 +73,9 @@ accounts; the command creates no CMA agent and requests no model execution.
 - API-only readiness does not depend on CMA, so a provider outage does not remove
   access to existing papers and reports. Check the worker endpoint or use
   `WISHPOOL_ROLE=worker` for execution diagnostics.
+- On startup the worker logs its own CMA resource and Oracle configuration
+  status once through the same read-only readiness check. This neither admits a
+  review nor changes liveness. A ready workspace does not establish model access.
 - Runtime observations are cached for 30 seconds. CMA checks have an eight-second
   deadline; remote verifier checks have five seconds. Probe timeout is 20 seconds.
 - `disabled` means not configured; it is not the same as `unavailable`.
@@ -81,11 +84,13 @@ accounts; the command creates no CMA agent and requests no model execution.
   mathematical quality. `automatic_review` describes the basic execution
   prerequisites, not a completed end-to-end test.
 
-Before a new referee request starts its first Oracle call, the worker checks
-the eligible CMA account's resources with a 15-second overall deadline. Failure
-records an actionable retryable step and avoids starting that new Oracle task.
-After fixing configuration, restart the settled review through the existing
-author/staff workflow. A persisted request identity bypasses this new admission
+Before a new Oracle or direct CMA manuscript reading, the worker checks
+the eligible CMA account's resources with a 15-second overall deadline.
+Transient failures defer that job for up to 30 minutes. A permanent refusal
+such as HTTP 404 interrupts the round before any request or cleanup intent.
+After repairing the resource, an editor can restart a settled interrupted
+review. Check the staff queue for automatic recovery first. A persisted
+request identity bypasses this new admission
 check, preserving replay keys and the existing payer contract. Read-only
 preflight itself never admits a payer or creates an agent.
 
