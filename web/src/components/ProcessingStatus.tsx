@@ -1,5 +1,6 @@
 import { useCallback } from 'react';
 import { useApi } from '../api/context';
+import type { InterruptedReview } from '../api/types';
 import { useAsync } from '../api/useAsync';
 import { Async, DateText } from './ui';
 import { t } from '../i18n/locale';
@@ -7,6 +8,12 @@ import { SUBMISSION_KIND_LABELS, SUBMISSION_STATE_LABELS } from '../lib/labels';
 import { Link } from '../routing/router';
 
 const STAGE_LABELS = { referee: 'Referee', audit: 'Audit', advice: 'Advice', letter: 'Letter' };
+
+function recoveryLabel(row: InterruptedReview) {
+  if (row.oracle_blocked) return t('Manual restart (Oracle blocked)');
+  if (row.automatic) return t('Automatic retry');
+  return t(row.restartable ? 'Manual restart' : 'No automatic retry');
+}
 
 export function InterruptedReviews() {
   const api = useApi();
@@ -27,6 +34,7 @@ export function InterruptedReviews() {
                     <th>{t('Round')}</th>
                     <th>{t('Failed stage')}</th>
                     <th>{t('Failed at')}</th>
+                    <th>{t('Recovery')}</th>
                     <th>{t('Step retryable')}</th>
                     <th>{t('Review restartable')}</th>
                   </tr>
@@ -55,6 +63,7 @@ export function InterruptedReviews() {
                       <td>
                         <DateText iso={row.failed_at} withTime />
                       </td>
+                      <td>{recoveryLabel(row)}</td>
                       <td>{t(row.retryable ? 'Yes' : 'No')}</td>
                       <td>{t(row.restartable ? 'Yes' : 'No')}</td>
                     </tr>

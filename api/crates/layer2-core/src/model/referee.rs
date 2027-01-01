@@ -428,6 +428,17 @@ pub enum RefereeBackend {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefereeRound {
+    /// Only rounds pinned to the transient-failure policy may use a failed
+    /// step's retryable flag for automation. Legacy flags were advisory.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub retry_policy: Option<u32>,
+    /// A fresh automatic attempt, counted only for this version and statement set.
+    /// Unlike a recheck request, it conveys no evidence or authority to reopen a decision.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub automatic_retry_of: Option<u32>,
+    /// First consecutive temporary resource failure, before any Oracle admission.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preflight_waiting_since: Option<DateTime<Utc>>,
     /// Persisted at round creation; never switch providers underneath live work.
     #[serde(default)]
     pub referee_backend: RefereeBackend,
@@ -466,6 +477,12 @@ pub struct RefereeRound {
 }
 
 impl RefereeRound {
+    pub fn awaiting_preflight(&self) -> bool {
+        self.referee_backend == RefereeBackend::Oracle
+            && matches!(self.referee.state, StepState::Pending)
+            && self.referee.client_ref.is_none()
+    }
+
     pub fn is_settled(&self) -> bool {
         self.referee.is_settled()
             && self.audit.is_settled()
@@ -531,6 +548,10 @@ pub struct NewFindingResponse {
 /// Every round and letter of one paper.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RefereeFile {
+    /// A worker found no Oracle for this round's automatic retry. Keep the
+    /// settled step immutable and leave recovery of this round to an editor.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub oracle_blocked_retry_of: Option<u32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub feedback_proposals: Vec<super::FeedbackProposal>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -562,6 +583,7 @@ impl RefereeFile {
     pub fn new(id: SubmissionId) -> Self {
         Self {
             id,
+            oracle_blocked_retry_of: None,
             research_obligations: vec![],
             binding_boards: vec![],
             feedback_proposals: vec![],
@@ -597,6 +619,9 @@ pub struct ReviewSummary {
 impl RefereeFile {
     /// A recorded service failure, never elapsed time or a model's description.
     fn review_waiting_since(&self, round: &RefereeRound) -> Option<DateTime<Utc>> {
+        if round.awaiting_preflight() && round.preflight_waiting_since.is_some() {
+            return round.preflight_waiting_since;
+        }
         self.agent_steps
             .values()
             .filter_map(|step| {
@@ -722,8 +747,17 @@ pub struct RefereeView {
     pub revision: u64,
 }
 
+/// Author-safe recovery for the current round, independent of publication.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ReviewInterruption {
+    pub automatic: bool,
+    pub detail: String,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct RefereeRoundView {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub interruption: Option<ReviewInterruption>,
     pub letter_contract: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub waiting_since: Option<DateTime<Utc>>,
@@ -1001,6 +1035,7 @@ impl RefereeFile {
                 .rounds
                 .into_iter()
                 .map(|r| RefereeRoundView {
+                    interruption: None,
                     letter_contract: r.letter_contract,
                     waiting_since: (!delivered.contains(&r.number))
                         .then(|| waiting.get(&r.number).copied())
@@ -1077,6 +1112,10 @@ impl RefereeFile {
 /// A machine update to one step of a round.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RoundUpdate {
+    /// Start, continue or clear a temporary wait before Oracle admission.
+    Preflight {
+        waiting: bool,
+    },
     Referee(Step<RefereeReport>),
     Audit(Step<RefereeAudit>),
     Advice(Step<Advice>),

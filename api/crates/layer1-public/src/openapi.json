@@ -5394,7 +5394,7 @@
         ],
         "responses": {
           "200": {
-            "description": "Current interrupted rounds without manuscript or provider data",
+            "description": "Current interrupted rounds and recovery flags without manuscript text, request identifiers or provider diagnostics",
             "content": {
               "application/json": {
                 "schema": {
@@ -11770,6 +11770,14 @@
           "restartable": {
             "type": "boolean",
             "description": "Whether the caller may currently restart the review"
+          },
+          "automatic": {
+            "type": "boolean",
+            "description": "Present when this settled interruption qualifies for an automatic retry, including during backoff."
+          },
+          "oracle_blocked": {
+            "type": "boolean",
+            "description": "Present when missing Oracle configuration blocked this round's automatic retry. An editor must restart it after configuration is restored."
           }
         }
       },

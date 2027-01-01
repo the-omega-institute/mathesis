@@ -262,6 +262,8 @@ export type FormalizationSuggestion = {
   plan: string;
 };
 export type RefereeRound = {
+  /** Server-projected recovery for a settled interruption, including private reviews. */
+  interruption?: { automatic: boolean; detail: string };
   waiting_since?: string;
   letter_contract?: number;
   formalization_suggestions?: FormalizationSuggestion[];
@@ -2139,6 +2141,8 @@ export interface InterruptedReview {
   failed_at: string;
   retryable: boolean;
   restartable: boolean;
+  automatic?: boolean;
+  oracle_blocked?: boolean;
 }
 
 /** Private operational observations, available only to administrators. */

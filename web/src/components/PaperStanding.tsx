@@ -50,7 +50,7 @@ export function PaperStanding({
           ? decisionWaitingMessage(submission)
           : standing.headline.startsWith('Your response')
             ? 'Your response is saved. A follow-up review will address it.'
-            : standing.waitingForService
+            : standing.waitingForService || standing.headline === 'Review interrupted'
               ? standing.doing
               : standing.headline === 'Review could not finish'
                 ? 'Your manuscript is saved. The review needs attention before it can continue.'

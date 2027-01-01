@@ -325,7 +325,10 @@ impl App {
             ));
         }
         let endorsements = self.ports.endorsements.for_submission(id).await?;
-        Ok(self.policy.decide(&submission, &endorsements))
+        let mut decision = self.policy.decide(&submission, &endorsements);
+        self.describe_interruption(&submission, &mut decision)
+            .await?;
+        Ok(decision)
     }
 
     /// Apply the threshold. Accepted papers get a record and a public page;
@@ -368,7 +371,9 @@ impl App {
             ));
         }
         let endorsements = self.ports.endorsements.for_submission(id).await?;
-        let decision = self.policy.decide(&submission, &endorsements);
+        let mut decision = self.policy.decide(&submission, &endorsements);
+        self.describe_interruption(&submission, &mut decision)
+            .await?;
         let now = self.ports.clock.now();
         match &decision {
             Decision::Pending { awaiting, detail } => {

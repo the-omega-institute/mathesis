@@ -12,21 +12,26 @@ use mathesis_core::{
 use mathesis_review::{
     Document, ReviewError,
     advisor::AdvisorInput,
+    cma::{RunStore, retryable_failure},
     oracle::{OracleRequest, OracleStatus},
     referee_prompts::{self, RefereeOut, parse_answer, parse_referee_answer},
 };
 use sha2::{Digest, Sha256};
 
 use super::{
-    LeasedJob, mapping,
-    worker::{Failure, Worker},
+    LeasedJob, MAX_ATTEMPTS, mapping,
+    worker::{Failure, Worker, model_failure},
 };
 
 fn transient(error: &ReviewError) -> bool {
     matches!(
         error,
-        ReviewError::Transport(_) | ReviewError::PersistenceFence
-    ) || matches!(error, ReviewError::Provider { status, .. } if *status == 429 || *status >= 500)
+        ReviewError::Transport(_)
+            | ReviewError::Provider {
+                status: 429 | 500..=599,
+                ..
+            }
+    )
 }
 
 fn retryable(reason: &str) -> bool {
@@ -97,6 +102,9 @@ impl Worker {
                 .await?
                 == RefereeBackend::Oracle
         {
+            self.app
+                .block_unconfigured_oracle_retry(&self.referee_account, job, self.jobs.as_ref())
+                .await?;
             return Ok(false);
         }
         self.ensure_lease(job).await?;
@@ -120,23 +128,42 @@ impl Worker {
                 let Some(oracle) = &self.oracle else {
                     return Ok(false);
                 };
-                if step.client_ref.is_none() {
-                    let preflight = if let Some(factory) = &self.cma_factory {
-                        matches!(
-                            tokio::time::timeout(
-                                std::time::Duration::from_secs(15),
-                                factory.preflight(&submission.submitter),
-                            )
-                            .await,
-                            Ok(Ok(()))
+                if round.awaiting_preflight() {
+                    let ready = if let Some(factory) = &self.cma_factory {
+                        match tokio::time::timeout(
+                            std::time::Duration::from_secs(15),
+                            factory.preflight(&submission.submitter),
                         )
+                        .await
+                        {
+                            Ok(Ok(())) => true,
+                            Ok(Err(error @ ReviewError::PersistenceFence)) => {
+                                return Err(model_failure(error));
+                            }
+                            Ok(Err(error)) if !transient(&error) => false,
+                            // No request exists yet. Layer 2 retains the first
+                            // failure time and settles a prolonged outage.
+                            _ => {
+                                tracing::warn!("temporary CMA preflight failure; deferring review");
+                                self.ensure_lease(job).await?;
+                                self.app
+                                    .update_referee_round(
+                                        &self.referee_account,
+                                        &submission.id,
+                                        number,
+                                        RoundUpdate::Preflight { waiting: true },
+                                    )
+                                    .await?;
+                                return self.defer_referee(job).await;
+                            }
+                        }
                     } else {
                         self.advisor.is_some()
                     };
-                    if !preflight {
+                    if !ready {
                         step.state = self.failed(
                             "Review execution is unavailable. Check CMA login, workspace, sandbox and pinned profile before restarting this review.".into(),
-                            None, true,
+                            None, false,
                         );
                         self.ensure_lease(job).await?;
                         self.app
@@ -148,6 +175,19 @@ impl Worker {
                             )
                             .await?;
                         return self.defer_referee(job).await;
+                    }
+                    // A successful preflight ends this outage even if compilation
+                    // or input preparation still has to wait.
+                    if round.preflight_waiting_since.is_some() {
+                        self.ensure_lease(job).await?;
+                        self.app
+                            .update_referee_round(
+                                &self.referee_account,
+                                &submission.id,
+                                number,
+                                RoundUpdate::Preflight { waiting: false },
+                            )
+                            .await?;
                     }
                 }
                 if let Some(version) = submission
@@ -550,16 +590,19 @@ impl Worker {
                         } else {
                             format!("r{number}:audit")
                         };
-                        audit.state = match tokio::time::timeout(
+                        let store = self.agent_store(job, submission, &audit_label);
+                        let answer = tokio::time::timeout(
                             self.audit_budget,
-                            advisor.audit_with_store(
-                                &input,
-                                &self.agent_store(job, submission, &audit_label),
-                            ),
+                            advisor.audit_with_store(&input, &store),
                         )
                         .await
-                        {
-                            Ok(Ok(mut raw)) => {
+                        .unwrap_or_else(|_| {
+                            Err(ReviewError::Transport(
+                                "the audit exceeded its time budget".into(),
+                            ))
+                        });
+                        audit.state = match answer {
+                            Ok(mut raw) => {
                                 if round.knowledge_contract >= 2 {
                                     let proposed = self
                                         .admit_query_proposals(
@@ -608,14 +651,9 @@ impl Worker {
                                     Err(error) => self.failed(error.to_string(), None, false),
                                 }
                             }
-                            Ok(Err(error)) if transient(&error) => {
-                                return Err(Failure::Transient(error.to_string()));
-                            }
-                            Ok(Err(error)) => self.failed(error.to_string(), None, false),
-                            Err(_) => {
-                                return Err(Failure::Transient(
-                                    "the audit exceeded its time budget".into(),
-                                ));
+                            Err(error) => {
+                                self.referee_failure(job, &store, error, audit.state)
+                                    .await?
                             }
                         };
                     }
@@ -682,12 +720,12 @@ impl Worker {
                             || advisor.managed_client().is_none()
                         {
                             advice.attempts += 1;
+                            advice.state = StepState::Running {
+                                task: None,
+                                queue_position: None,
+                                since: chrono::Utc::now(),
+                            };
                         }
-                        advice.state = StepState::Running {
-                            task: None,
-                            queue_position: None,
-                            since: chrono::Utc::now(),
-                        };
                         self.ensure_lease(job).await?;
                         self.app
                             .update_referee_round(
@@ -697,18 +735,16 @@ impl Worker {
                                 RoundUpdate::Advice(advice.clone()),
                             )
                             .await?;
-                        advice.state = match advisor
-                            .advise_with_store(
-                                &input,
-                                &self.agent_store(job, submission, &format!("r{number}:advice")),
-                            )
-                            .await
-                        {
+                        let store = self.agent_store(job, submission, &format!("r{number}:advice"));
+                        advice.state = match advisor.advise_with_store(&input, &store).await {
                             Ok(raw) => StepState::Done {
                                 result: mapping::advice(raw, &submission.claims),
                                 at: chrono::Utc::now(),
                             },
-                            Err(error) => self.failed(error.to_string(), None, transient(&error)),
+                            Err(error) => {
+                                self.feedback_failure(job, &store, error, advice.state)
+                                    .await?
+                            }
                         };
                     }
                     Err(error) => {
@@ -758,12 +794,12 @@ impl Worker {
                                 || advisor.managed_client().is_none()
                             {
                                 letter.attempts += 1;
+                                letter.state = StepState::Running {
+                                    task: None,
+                                    queue_position: None,
+                                    since: chrono::Utc::now(),
+                                };
                             }
-                            letter.state = StepState::Running {
-                                task: None,
-                                queue_position: None,
-                                since: chrono::Utc::now(),
-                            };
                             self.ensure_lease(job).await?;
                             self.app
                                 .update_referee_round(
@@ -773,16 +809,10 @@ impl Worker {
                                     RoundUpdate::Letter(letter.clone()),
                                 )
                                 .await?;
+                            let store =
+                                self.agent_store(job, submission, &format!("r{number}:letter"));
                             letter.state = match advisor
-                                .letter_with_store(
-                                    &input,
-                                    advice.as_ref(),
-                                    &self.agent_store(
-                                        job,
-                                        submission,
-                                        &format!("r{number}:letter"),
-                                    ),
-                                )
+                                .letter_with_store(&input, advice.as_ref(), &store)
                                 .await
                                 .and_then(mapping::letter)
                             {
@@ -791,7 +821,8 @@ impl Worker {
                                     at: chrono::Utc::now(),
                                 },
                                 Err(error) => {
-                                    self.failed(error.to_string(), None, transient(&error))
+                                    self.feedback_failure(job, &store, error, letter.state)
+                                        .await?
                                 }
                             };
                         }
@@ -1165,6 +1196,50 @@ impl Worker {
         }
     }
 
+    async fn feedback_failure<T>(
+        &self,
+        job: &LeasedJob,
+        store: &dyn RunStore,
+        error: ReviewError,
+        running: StepState<T>,
+    ) -> Result<StepState<T>, Failure> {
+        // A local advisor has no remote work to resume. Keep its existing
+        // one-shot behavior unless this step already owns a saved execution.
+        if transient(&error)
+            && self
+                .advisor
+                .as_ref()
+                .is_some_and(|a| a.managed_client().is_none())
+            && store.load().await.map_err(model_failure)?.is_none()
+        {
+            return Ok(self.failed(error.to_string(), None, retryable_failure(&error)));
+        }
+        self.referee_failure(job, store, error, running).await
+    }
+
+    async fn referee_failure<T>(
+        &self,
+        job: &LeasedJob,
+        store: &dyn RunStore,
+        error: ReviewError,
+        running: StepState<T>,
+    ) -> Result<StepState<T>, Failure> {
+        // Uncertain calls first resume the admitted execution with its original
+        // key and deadline. Never turn a lost persistence fence into a new round.
+        if matches!(error, ReviewError::PersistenceFence)
+            || (transient(&error) && job.attempts < MAX_ATTEMPTS)
+        {
+            return Err(Failure::Transient(error.to_string()));
+        }
+        // A timeout outside the adapter may have interrupted a live command
+        // or the read of a saved result. Defer under the same key and deadline.
+        // The adapter returns terminal failures as Output, not transport errors.
+        if transient(&error) && store.load().await.map_err(model_failure)?.is_some() {
+            return Ok(running);
+        }
+        Ok(self.failed(error.to_string(), None, retryable_failure(&error)))
+    }
+
     async fn defer_referee(&self, job: &LeasedJob) -> Result<bool, Failure> {
         self.jobs.defer(job, self.oracle_poll).await?;
         Ok(true)
@@ -1365,16 +1440,19 @@ impl Worker {
                 RoundUpdate::Referee(step.clone()),
             )
             .await?;
+        let store = self.agent_store(job, submission, &format!("r{}:referee", round.number));
         let answer = tokio::time::timeout(
             self.audit_budget,
-            advisor.referee_with_store(
-                &prompt,
-                &self.agent_store(job, submission, &format!("r{}:referee", round.number)),
-            ),
+            advisor.referee_with_store(&prompt, &store),
         )
-        .await;
+        .await
+        .unwrap_or_else(|_| {
+            Err(ReviewError::Transport(
+                "CMA referee deadline exceeded; resume the saved execution".into(),
+            ))
+        });
         step.state = match answer {
-            Ok(Ok(text)) => {
+            Ok(text) => {
                 let raw = parse_referee_answer(&text).unwrap_or_else(|error| RefereeOut {
                     summary: "The referee answer could not be parsed as a structured report."
                         .into(),
@@ -1391,15 +1469,7 @@ impl Worker {
                     at: chrono::Utc::now(),
                 }
             }
-            Ok(Err(error)) if transient(&error) => {
-                return Err(Failure::Transient(error.to_string()));
-            }
-            Ok(Err(error)) => self.failed(error.to_string(), None, false),
-            Err(_) => {
-                return Err(Failure::Transient(
-                    "CMA referee deadline exceeded; resume the saved execution".into(),
-                ));
-            }
+            Err(error) => self.referee_failure(job, &store, error, step.state).await?,
         };
         self.ensure_lease(job).await?;
         self.app

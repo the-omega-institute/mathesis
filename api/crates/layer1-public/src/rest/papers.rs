@@ -334,7 +334,7 @@ async fn get_submission(
     AuthenticatedCaller(caller): AuthenticatedCaller,
     Path(id): Path<String>,
 ) -> ApiResult<impl IntoResponse> {
-    Ok(Json(app.submission(&caller, &SubmissionId(id)).await?))
+    Ok(Json(app.submission_view(&caller, &SubmissionId(id)).await?))
 }
 
 #[derive(Debug, Deserialize)]

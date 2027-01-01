@@ -17,9 +17,45 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   and live rounds cannot use this recovery path.
 - Staff can list interrupted current reviews awaiting recovery. Each read checks
   up to 500 candidate histories in submission ID order and lists the oldest
-  failures first. Rows contain only submission ID, kind, purpose, status, round,
+  failures first. Rows contain submission ID, kind, purpose, status, round,
   first failed stage, failure time, step retryability and whether the caller can
-  restart the review. This observation starts no work.
+  restart the review. Two optional flags describe recovery. `automatic: true`
+  means the settled round qualifies for automatic recovery, including during
+  backoff. `oracle_blocked: true` means the worker blocked this round's retry
+  because Oracle was unconfigured. False flags are omitted. The recorded
+  step's retryability alone does not determine recovery. This read starts no work.
+- New manuscript rounds pin `retry_policy: 1`. Under this policy the first
+  failed step's `retryable: true` drives automatic whole-round recovery for
+  both publication and private reviews. Legacy rounds without the marker need
+  an editor restart even when the old flag is true. Earlier workers set it
+  for every failed preflight, including missing workspaces. Never infer
+  eligibility from a legacy diagnostic or an absent `automatic_retry_of`.
+- Only the fully settled current round of an `in_review` submission can retry.
+  The version, source digest (when recorded), claims revision and recheck
+  requests must still match. A current literature report or a delivered
+  same-round letter precludes a retry. At least 10 minutes must pass after
+  `failed_at` (the first failed step's recorded time). Reconciliation queues
+  the referee job and the leased worker checks again before appending a round.
+  At most two automatic rounds per version and claims revision may be appended.
+  Each records `automatic_retry_of`. Queuing and editor restarts neither spend
+  nor reset this allowance. If the worker finds Oracle unconfigured for
+  an eligible retry, even during backoff, it records the failed round number
+  in `oracle_blocked_retry_of`. Reconciliation stops queuing that retry.
+  An editor must restart it after configuration is restored. Live requests
+  retain their identities. A fresh retry assigned to CMA needs no Oracle.
+- Transient failures include transport errors, timeouts (including the CMA
+  step deadline), HTTP 429 and HTTP 5xx. HTTP 404 and every other 4xx except
+  429 never authorize automatic whole-round retry. Oracle terminal reasons
+  eligible for retry are `infrastructure_retry_exhausted`,
+  `prompt_delivery_uncertain`, `usage_limit_reached` and `model_unavailable`.
+  Uncertain submissions and polls, including advice and letter calls, first
+  resume under their saved identities and deadlines. A lost persistence
+  fence leaves the admitted step for its next lease holder. It never authorizes
+  a fresh round. Invalid output and configuration refusals also stay manual.
+- Layer 2 projects interruption and recovery text for the current round
+  and the pending publication decision on authorized reads (§19). This text
+  is never saved as a decision or supplied by a model. Private reviews receive
+  the same recovery information without a publication decision.
 - For conjectures, the referee supplies well-posedness reasons, open/known/unclear
   status, reported work names, content/bind-only escape reasons and sharpening
   suggestions. CMA Codex checks missing symbols/quantifiers and small cases, and
@@ -135,6 +171,18 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
 - Every CMA configuration pins a published agent profile. Before a new Oracle
   request is admitted, read-only CMA resource preflight checks the eligible
   author/operator resources without creating an agent or recording a payer.
+  A timeout, transport error, HTTP 429 or 5xx during this preflight defers
+  the same job for the Oracle polling interval. The round records the first
+  such deferral as `preflight_waiting_since` and exposes it as `waiting_since`
+  in the round and review summary. While pending, repeated failures keep
+  that time across worker restarts and spend no job attempt or automatic
+  round. Success clears the wait even if PDF compilation is still pending.
+  On the first further transient failure at least 30 minutes after the first
+  deferral, the worker clears the wait and fails the referee step with
+  `retryable: true`. The interruption enters the staff queue. The usual
+  policy, settlement and retry limits apply, with the 10-minute backoff
+  measured from this failure. Other preflight errors, including HTTP 404,
+  clear the wait and settle the step with `retryable: false`.
   Execution admission still chooses and persists the payer in Layer 2; existing
   attempts never change identity during preflight. Resource readiness is not
   proof of working model credentials or quota.

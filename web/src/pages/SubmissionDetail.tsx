@@ -105,19 +105,27 @@ export function Workspace({
   const reviewed = state !== 'draft' && s.claims.length > 0;
   const referee = useReferee(s, isStaff, canInspect || isAuthor);
   const reviewRevision = referee.value?.revision;
+  const pendingDetail = s.decision?.decision === 'pending' ? s.decision.detail : undefined;
   useEffect(() => {
     if (reviewRevision === undefined) return;
     const controller = new AbortController();
     void api
       .getSubmission(s.id, { signal: controller.signal })
       .then((current) => {
-        if (!controller.signal.aborted && current.revision > s.revision) onChange(current);
+        // A settled failure or a fresh round changes the projected pending
+        // detail without rewriting the submission.
+        const detailChanged =
+          current.revision === s.revision &&
+          current.decision?.decision === 'pending' &&
+          current.decision.detail !== pendingDetail;
+        if (!controller.signal.aborted && (current.revision > s.revision || detailChanged))
+          onChange(current);
       })
       .catch(() => {
         /* The existing paper and referee fetches handle visible errors. */
       });
     return () => controller.abort();
-  }, [api, s.id, s.revision, reviewRevision, onChange]);
+  }, [api, s.id, s.revision, pendingDetail, reviewRevision, onChange]);
   useEffect(() => {
     if (s.status.state !== 'accepted' || !isAuthor) return;
     const controller = new AbortController();
@@ -151,14 +159,15 @@ export function Workspace({
     if (showRevisionForm) document.getElementById('version-file')?.focus();
   }, [showRevisionForm]);
 
-  // Keyed on the revision, so every change reloads the preview and the analysis.
+  // The preview also follows changes in the referee's pending explanation.
   const revision = s.revision;
   const loadDecision = useCallback(
     (signal: AbortSignal) => {
       void revision;
+      void pendingDetail;
       return api.previewDecision(s.id, { signal });
     },
-    [api, s.id, revision],
+    [api, s.id, revision, pendingDetail],
   );
   const decision = useAsync(
     !isStaff || state === 'withdrawn' || s.purpose === 'review_only' ? null : loadDecision,

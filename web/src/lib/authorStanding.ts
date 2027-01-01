@@ -17,6 +17,31 @@ export function decisionWaitingMessage(s: Submission): string {
     : 'The review analysis is complete. The publication decision is pending.';
 }
 
+/** The server accounts for the retry limit. A step's retryable flag alone
+ * cannot tell us whether another review is due. */
+export function interruptedReview(s: Submission, round?: RefereeRound) {
+  if (s.status.state !== 'in_review') return undefined;
+  if (
+    round?.interruption &&
+    round.version === s.versions.at(-1)?.number &&
+    round.claims_revision === s.claims_revision
+  )
+    return round.interruption;
+
+  // Publication views may arrive before the referee file, or from an older server.
+  const decision = s.decision;
+  if (
+    decision?.decision !== 'pending' ||
+    decision.awaiting !== 'literature' ||
+    !decision.detail.startsWith('Review interrupted during ')
+  )
+    return undefined;
+  return {
+    detail: decision.detail,
+    automatic: decision.detail.endsWith('The review will be retried automatically.'),
+  };
+}
+
 export function currentAuthorRound(s: Submission, file?: RefereeFile): RefereeRound | undefined {
   return file?.rounds
     .filter(
@@ -180,6 +205,14 @@ export function authorStanding(s: Submission, file?: RefereeFile, now = Date.now
       'No action is needed from you. Please keep this submission; there is no need to upload it again.';
     since = round!.waiting_since!;
     elapsedLabel = 'Elapsed waiting for the review service';
+  }
+  // Only show the venue's interruption explanation, never a raw failed step
+  // or an internal pending reason. A newer live round supersedes the message.
+  const interruption = interruptedReview(s, round);
+  if (interruption && (!round || headline === 'Review could not finish')) {
+    headline = 'Review interrupted';
+    doing = interruption.detail;
+    nextAction = 'No action is needed from you.';
   }
   return {
     waitingForService,
