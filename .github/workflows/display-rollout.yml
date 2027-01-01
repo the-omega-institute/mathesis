@@ -23,6 +23,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
+    name: Check display rollout
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
