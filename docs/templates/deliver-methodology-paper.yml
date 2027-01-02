@@ -31,9 +31,7 @@ jobs:
           ref: ${{ vars.MATHESIS_DELIVERY_REVISION }}
           path: mathesis
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0
-        with:
-          toolchain: 1.95.0
+      - uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0 # Rust 1.95.0
       - name: Test and build the pinned native helper
         id: ops
         shell: bash

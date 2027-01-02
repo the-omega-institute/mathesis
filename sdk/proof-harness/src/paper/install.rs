@@ -234,9 +234,20 @@ pub(super) fn prepare_guides(workspace: &Path) -> Result<()> {
 /// Reconstruct the previous fork pair for archived Lean-only submissions.
 /// Never accept these bytes for admission, publication or a note.
 pub(super) fn previous_fork_pair(revision: &str) -> (String, String) {
+    // The archived installer emitted the ignored Rust input after any step guard.
+    const RUST: &str = "uses: dtolnay/rust-toolchain@1961bfc0c4a8bf07e0a0c98e1e2459c642ea70a0";
+    const GUARD: &str = "\n        if: steps.base.outputs.proof == 'true'";
+    const INPUT: &str = "\n        with:\n          toolchain: 1.95.0";
+    let step = format!("{RUST} # Rust 1.95.0");
+    let archived = |workflow: String| {
+        workflow
+            .replace(&format!("{step}{GUARD}"), &format!("{RUST}{GUARD}{INPUT}"))
+            .replace(&step, &format!("{RUST}{INPUT}"))
+    };
     (
-        gated_workflow(revision).replace(" -- lean/proofs/ paper/note.tex;", " -- lean/proofs/;"),
-        gated_publisher(revision).replace(" or . == \"paper/note.tex\"", ""),
+        archived(gated_workflow(revision))
+            .replace(" -- lean/proofs/ paper/note.tex;", " -- lean/proofs/;"),
+        archived(gated_publisher(revision)).replace(" or . == \"paper/note.tex\"", ""),
     )
 }
 
