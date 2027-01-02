@@ -260,8 +260,25 @@ impl RefereeStore for MongoStore {
 
     async fn onprem_candidates(&self, now: i64) -> CoreResult<Vec<SubmissionId>> {
         use futures::TryStreamExt;
+        // Only a leased worker can be waiting for a handoff. Use the queue's
+        // existing state index and the unique history id index. Deployment
+        // must not wait for a new index build across all referee histories.
+        let active = self
+            .raw(super::REVIEW_JOBS)
+            .distinct(
+                "submission",
+                doc! {
+                    "state":"leased",
+                    "lease_until":{"$gt":mongodb::bson::DateTime::now()},
+                },
+            )
+            .await
+            .map_err(unavailable)?;
+        if active.is_empty() {
+            return Ok(vec![]);
+        }
         self.raw(REFEREE_FILES)
-            .find(doc! {"onprem_until":{"$gt":now}})
+            .find(doc! {"id":{"$in":active}, "onprem_until":{"$gt":now}})
             .projection(doc! {"id":1,"_id":0})
             .sort(doc! {"onprem_until":1})
             .limit(100)
