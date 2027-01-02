@@ -22,6 +22,7 @@ pub mod exploration;
 pub mod knowledge;
 pub mod lean;
 pub mod lean_environment;
+pub mod onprem;
 pub mod openai_compat;
 pub mod oracle;
 pub mod referee_prompts;

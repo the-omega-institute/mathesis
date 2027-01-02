@@ -48,6 +48,7 @@ impl MongoStore {
         if bytes.len() <= INLINE_BYTES {
             let mut document = to_document(file)?;
             document.insert("review_status_v1", status_index);
+            document.insert("onprem_until", file.onprem_until());
             document.insert("binding_directory", !file.binding_boards.is_empty());
             document.insert("feedback_directory", !file.feedback_proposals.is_empty());
             return Ok((document, None));
@@ -62,6 +63,7 @@ impl MongoStore {
             "storage_format": "gridfs-json-v1",
             "snapshot": to_document(&snapshot)?,
             "review_status_v1": status_index,
+            "onprem_until": file.onprem_until(),
         };
         Ok((document, Some(snapshot)))
     }
@@ -254,6 +256,25 @@ impl RefereeStore for MongoStore {
             None
         };
         Ok(Listing { items, next_before })
+    }
+
+    async fn onprem_candidates(&self, now: i64) -> CoreResult<Vec<SubmissionId>> {
+        use futures::TryStreamExt;
+        self.raw(REFEREE_FILES)
+            .find(doc! {"onprem_until":{"$gt":now}})
+            .projection(doc! {"id":1,"_id":0})
+            .sort(doc! {"onprem_until":1})
+            .limit(100)
+            .await
+            .map_err(unavailable)?
+            .map_err(unavailable)
+            .and_then(|doc| async move {
+                doc.get_str("id")
+                    .map(|id| SubmissionId(id.into()))
+                    .map_err(|_| CoreError::Unavailable("invalid review identity".into()))
+            })
+            .try_collect()
+            .await
     }
 
     async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>> {

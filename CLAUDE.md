@@ -68,7 +68,7 @@ pipeline; only their labels differ.
   letters and advice stay private to authors/staff. Private or legacy undecided
   records expose title, authors, kind and record id only.
 - **Readable exposition**: every accepted manuscript queues a separate durable
-  CMA job for one English and one Simplified Chinese plain-language explanation.
+  agent job for one English and one Simplified Chinese plain-language explanation.
   Both describe the question, result, mechanism, significance and limits from the
   manuscript only; private review findings are never supplied. Exposition is not an
   admission or verification receipt. It is bound to the exact source version and
@@ -112,8 +112,8 @@ pipeline; only their labels differ.
   statements is treated as a conjecture. Explicit note inputs stay compatible.
 
 Venue preparation accounts explicitly configured in `WISHPOOL_INTERNAL_SUBJECTS`
-use CMA for their new initial manuscript and paper-problem readings, followed by
-separate CMA source audits. They have no active-submission count cap. This grants
+use the configured direct agent backend (on-prem Codex or CMA) for new initial
+manuscript and paper-problem readings, followed by separate source audits. They have no active-submission count cap. This grants
 no roles, publication waiver or automatic formalization credit. Each round pins its
 backend; absent historical pins remain Oracle, preserving live task identities.
 API and worker use the same allowlist. Ordinary submissions retain the pipeline below.

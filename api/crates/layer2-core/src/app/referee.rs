@@ -558,9 +558,13 @@ impl App {
         Ok(self.new_referee_backend(&submission))
     }
 
-    fn new_referee_backend(&self, submission: &Submission) -> RefereeBackend {
+    pub(super) fn new_referee_backend(&self, submission: &Submission) -> RefereeBackend {
         if self.is_internal_account(&submission.submitter) {
-            RefereeBackend::Cma
+            if self.onprem {
+                RefereeBackend::Onprem
+            } else {
+                RefereeBackend::Cma
+            }
         } else {
             RefereeBackend::Oracle
         }

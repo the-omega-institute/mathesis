@@ -177,7 +177,7 @@ impl Composition {
         if let Some(connection) = &cma_connection {
             ports.cma_setup = Arc::new(crate::cma_connection::CmaSetupAdapter(connection.clone()));
         }
-        let app = App::with_paper_credit_identities(
+        let mut app = App::with_paper_credit_identities(
             ports,
             Policy::default(),
             config.bootstrap_admins.clone(),
@@ -187,6 +187,11 @@ impl Composition {
             config.requests_unranked_logins.clone(),
         );
 
+        if matches!(config.advisor, Some(AdvisorConfig::Onprem { .. })) {
+            Arc::get_mut(&mut app)
+                .expect("unshared during composition")
+                .enable_onprem();
+        }
         let donations = match &config.hosted {
             Some(hosted) => {
                 let tokens: Arc<dyn DonorTokens> = match &mongo {
@@ -309,7 +314,22 @@ impl Composition {
             }
             _ => None,
         };
+        let onprem = match &config.advisor {
+            Some(AdvisorConfig::Onprem { model }) => {
+                Some(Arc::new(mathesis_review::onprem::Onprem {
+                    model: model.clone(),
+                }))
+            }
+            _ => None,
+        };
         let advisor: Option<Arc<dyn mathesis_review::advisor::Advisor>> = match &config.advisor {
+            Some(AdvisorConfig::Onprem { .. }) => {
+                Some(Arc::new(mathesis_review::cma::adapters::StoredAdvisor {
+                    client: onprem.clone().unwrap(),
+                    timeout: Duration::from_secs(config.advisor_timeout_secs),
+                    audit_timeout: Duration::from_secs(config.audit_timeout_secs),
+                }))
+            }
             Some(AdvisorConfig::Cma(_)) => Some(Arc::new(mathesis_review::cma::CmaAdvisor {
                 client: cma.as_ref().unwrap().clone(),
                 timeout: Duration::from_secs(config.advisor_timeout_secs),
@@ -352,6 +372,7 @@ impl Composition {
                 }
                 // Local development also has separate queue capacity. In CMA
                 // mode an absent internal workspace must never borrow external.
+                (None, _) if onprem.is_some() => None, // The public catalog has its own runner.
                 (None, _) => advisor.clone(),
                 _ => None,
             };
@@ -364,6 +385,18 @@ impl Composition {
                         workspace: workspace.into(),
                         timeout: Duration::from_secs(config.formal_timeout_secs),
                         check_timeout: Duration::from_secs(120),
+                    }))
+                }
+                (Some(workspace), Some(AdvisorConfig::Onprem { .. })) => {
+                    Some(Arc::new(mathesis_review::cma::adapters::StoredLean {
+                        client: onprem.clone().unwrap(),
+                        checker: mathesis_review::lean::CodexLean {
+                            program: "unused".into(),
+                            model: None,
+                            workspace: workspace.into(),
+                            timeout: Duration::from_secs(config.formal_timeout_secs),
+                            check_timeout: Duration::from_secs(120),
+                        },
                     }))
                 }
                 (Some(workspace), Some(AdvisorConfig::Cma(_))) => {
@@ -411,12 +444,12 @@ impl Composition {
             formalizer,
             oracle_poll: Duration::from_secs(config.oracle_poll_secs),
             advisor_work_dir: config.advisor_work_dir.clone().into(),
-            audit_budget: Duration::from_secs(if cma.is_some() {
+            audit_budget: Duration::from_secs(if cma.is_some() || onprem.is_some() {
                 (config.audit_timeout_secs + REVIEW_STEP_MARGIN_SECS).min(3600)
             } else {
                 config.audit_timeout_secs + REVIEW_STEP_MARGIN_SECS
             }),
-            formal_budget: Duration::from_secs(if cma.is_some() {
+            formal_budget: Duration::from_secs(if cma.is_some() || onprem.is_some() {
                 (config.formal_timeout_secs + REVIEW_STEP_MARGIN_SECS).min(3600)
             } else {
                 config.formal_timeout_secs + REVIEW_STEP_MARGIN_SECS

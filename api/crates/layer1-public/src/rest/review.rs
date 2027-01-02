@@ -22,6 +22,12 @@ use crate::auth::AuthenticatedCaller;
 
 pub(super) fn routes() -> Router<Arc<App>> {
     Router::new()
+        .route(
+            "/staff/onprem-reviews",
+            axum::routing::get(onprem_queue)
+                .post(onprem_exchange)
+                .layer(axum::extract::DefaultBodyLimit::max(4_100_000)),
+        )
         .route("/submissions/{id}/referee", axum::routing::get(referee))
         .route(
             "/submissions/{id}/review-summary",
@@ -64,6 +70,20 @@ pub(super) fn routes() -> Router<Arc<App>> {
             "/submissions/{id}/conjectures/{claim}",
             put(update_conjecture),
         )
+}
+
+async fn onprem_queue(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.onprem_reviews(&caller).await?))
+}
+async fn onprem_exchange(
+    State(app): AppState,
+    AuthenticatedCaller(caller): AuthenticatedCaller,
+    Body(request): Body<mathesis_core::app::OnpremExchange>,
+) -> ApiResult<impl IntoResponse> {
+    Ok(Json(app.onprem_exchange(&caller, request).await?))
 }
 
 #[derive(Debug, Deserialize)]

@@ -107,6 +107,9 @@ impl MongoStore {
         // GridFS only creates these indexes automatically for an empty bucket.
         // Restored/populated buckets still need a bounded lookup of each file's
         // chunks, rather than a scan of all stored manuscript/knowledge bytes.
+        self.raw(REFEREE_FILES)
+            .create_index(plain(doc! {"onprem_until":1}))
+            .await?;
         self.raw("processing_workers")
             .create_index(ttl("expires_at"))
             .await?;
