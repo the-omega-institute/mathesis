@@ -19,7 +19,7 @@ permissions:
 jobs:
   monitor:
     if: github.event_name != 'workflow_run' || github.event.workflow_run.head_repository.full_name == github.repository
-    uses: the-omega-institute/.github/.github/workflows/display-monitor.yml@9734dd3ea6677bf8838d0d53a79ae327c487a255
+    uses: the-omega-institute/.github/.github/workflows/display-monitor.yml@9fe71f79230f01f185e0f9ae7c68659319dbb058
     with:
       monitor_revision: 9734dd3ea6677bf8838d0d53a79ae327c487a255
       verify_model: ${{ inputs.verify_model || false }}
