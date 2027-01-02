@@ -53,8 +53,10 @@ impl MongoStore {
         let client = Client::with_uri_str(uri).await?;
         let db = client.database(database);
         db.run_command(doc! { "ping": 1 }).await?;
+        tracing::info!("MongoDB connected; checking storage indexes");
         let store = Self { client, db };
         store.ensure_indexes().await?;
+        tracing::info!("storage indexes ready");
         Ok(store)
     }
 
@@ -104,15 +106,12 @@ impl MongoStore {
                 )
                 .build()
         };
-        // GridFS only creates these indexes automatically for an empty bucket.
-        // Restored/populated buckets still need a bounded lookup of each file's
-        // chunks, rather than a scan of all stored manuscript/knowledge bytes.
-        self.raw(REFEREE_FILES)
-            .create_index(plain(doc! {"onprem_until":1}))
-            .await?;
         self.raw("processing_workers")
             .create_index(ttl("expires_at"))
             .await?;
+        // GridFS only creates these indexes automatically for an empty bucket.
+        // Restored/populated buckets still need a bounded lookup of each file's
+        // chunks, rather than a scan of all stored manuscript/knowledge bytes.
         let chunks = self.raw("papers.chunks");
         let mut indexed = false;
         match chunks.list_indexes().await {

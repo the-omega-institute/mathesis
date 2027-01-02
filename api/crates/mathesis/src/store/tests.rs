@@ -1074,6 +1074,64 @@ async fn referee_files_are_unique_and_revision_fenced() {
 }
 
 #[tokio::test]
+async fn onprem_dispatch_follows_the_live_lease_and_saved_deadline() {
+    let Some(db) = TestDb::open().await else {
+        return;
+    };
+    let s = &db.store;
+    for size in [16, 600_000] {
+        let mut file = RefereeFile::new(format!("handoff-{size}").into());
+        let id = file.id.clone();
+        file.agent_steps.insert(
+            "step".into(),
+            AgentStep {
+                cma_attempts: vec![],
+                version: 1,
+                claims_revision: 1,
+                progress: serde_json::json!({
+                    "carrier":"onprem-v1", "deadline":200, "prompt":"x".repeat(size),
+                    "job":"original-job"
+                }),
+            },
+        );
+        RefereeStore::insert(s, &file).await.unwrap();
+        ReviewQueue::enqueue(s, &id, JobKind::Referee)
+            .await
+            .unwrap();
+        assert!(s.onprem_candidates(100).await.unwrap().is_empty());
+        let job = JobLease::claim(s).await.unwrap().unwrap();
+        assert_eq!(
+            s.onprem_candidates(100).await.unwrap(),
+            std::slice::from_ref(&id)
+        );
+        assert!(s.onprem_candidates(200).await.unwrap().is_empty());
+        s.raw(REVIEW_JOBS)
+            .update_one(
+                doc! {"lease":&job.lease},
+                doc! {"$set":{
+                    "lease_until":mongodb::bson::DateTime::from_millis(0)
+                }},
+            )
+            .await
+            .unwrap();
+        assert!(s.onprem_candidates(100).await.unwrap().is_empty());
+        let resumed = JobLease::claim(s).await.unwrap().unwrap();
+        assert_ne!(resumed.lease, job.lease);
+        assert_eq!(
+            s.onprem_candidates(100).await.unwrap(),
+            std::slice::from_ref(&id)
+        );
+        let saved = RefereeStore::get(s, &id).await.unwrap().unwrap();
+        assert_eq!(saved.agent_steps["step"].progress["job"], "original-job");
+        file.agent_steps.get_mut("step").unwrap().progress["receipt"] = "done".into();
+        RefereeStore::replace(s, &file, 0).await.unwrap();
+        assert!(s.onprem_candidates(100).await.unwrap().is_empty());
+        JobLease::complete(s, &resumed).await.unwrap();
+    }
+    db.drop().await;
+}
+
+#[tokio::test]
 async fn referee_job_deferral_preserves_attempts_and_lease_fence() {
     let Some(db) = TestDb::open().await else {
         return;

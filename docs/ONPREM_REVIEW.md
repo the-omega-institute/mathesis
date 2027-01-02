@@ -7,8 +7,11 @@ collection runner independent. No cluster connectivity is needed for CI.
 Do not switch providers beneath a live admitted request.
 
 The worker saves the prompt digest, stage, model and deadline under the
-current job lease in private review history. A small Mongo header indexes
-pending handoffs for both inline and GridFS histories. Only a signed-in
+current job lease in private review history. Polling selects submissions with
+live leases from the existing queue, then checks the deadline in the Mongo
+header by submission ID for both inline and GridFS histories. A worker
+restart can temporarily hide an outstanding handoff until the lease is
+reacquired. Its ticket and any claimed Job UID are preserved. Only a signed-in
 administrator can list or claim them at `/api/v1/staff/onprem-reviews`.
 GET returns opaque work identities, without prompts. POST takes a ticket
 and the cluster Job UID. A claim returns the prompt once, after a revision
