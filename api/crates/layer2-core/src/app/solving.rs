@@ -244,11 +244,7 @@ impl App {
         }
         let file = SolveFile {
             collected: None,
-            referee_backend: if self.is_internal_account(&s.submitter) {
-                RefereeBackend::Cma
-            } else {
-                RefereeBackend::Oracle
-            },
+            referee_backend: self.new_referee_backend(&s),
             authorization: None,
             agent_attempted: Default::default(),
             agent_rounds: Default::default(),

@@ -424,6 +424,7 @@ pub enum RefereeBackend {
     #[default]
     Oracle,
     Cma,
+    Onprem,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

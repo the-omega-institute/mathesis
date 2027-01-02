@@ -98,6 +98,7 @@ impl RuntimeReadiness {
             "disabled"
         };
         let audit = match &self.config.advisor {
+            Some(AdvisorConfig::Onprem { .. }) => true,
             Some(AdvisorConfig::Cma(_)) => cma == "resources_ready",
             Some(AdvisorConfig::Codex { program, .. }) => executable(PathBuf::from(program)),
             _ => false,
@@ -119,6 +120,7 @@ impl RuntimeReadiness {
             "oracle": oracle,
             "cma": cma,
             "auditor_configured": audit,
+            "onprem_configured": matches!(self.config.advisor, Some(AdvisorConfig::Onprem{..})),
             "verifier": verifier,
             "automatic_review": review_enabled && audit && compile == "ready" && oracle != "unavailable",
             "provider_execution_verified": false

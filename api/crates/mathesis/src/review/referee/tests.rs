@@ -7494,3 +7494,161 @@ mod exploration_lifecycle;
 
 #[path = "tests/workspace_runtime.rs"]
 mod workspace_runtime;
+
+#[tokio::test(start_paused = true)]
+async fn onprem_exchange_is_private_fenced_and_reuses_one_oracle_reading() {
+    use mathesis_core::app::OnpremExchange;
+    use mathesis_review::cma::Transport;
+    use serde_json::json;
+    let mut w = World::new(vec![completed("accept")], true).await;
+    Arc::get_mut(&mut w.worker.app).unwrap().enable_onprem();
+    w.worker.advisor = Some(Arc::new(mathesis_review::cma::adapters::StoredAdvisor {
+        client: Arc::new(mathesis_review::onprem::Onprem {
+            model: "test".into(),
+        }),
+        timeout: Duration::from_secs(120),
+        audit_timeout: Duration::from_secs(120),
+    }));
+    let app = &w.worker.app;
+    let admin = app
+        .ensure_service_account(&"operator".into(), "Operator", Role::Admin)
+        .await
+        .unwrap();
+    assert!(app.onprem_reviews(&w.author).await.is_err());
+    assert!(app.onprem_reviews(&w.worker.reviewer).await.is_err());
+    let jobs = async {
+        for _ in 0..3 {
+            let ticket = loop {
+                if let Some(t) = app.onprem_reviews(&admin).await.unwrap().into_iter().next() {
+                    break t;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            };
+            let uid = mathesis_core::ids::new_uuid();
+            let claim = || OnpremExchange {
+                ticket: ticket.clone(),
+                uid: uid.clone(),
+                answer: None,
+                interrupted: false,
+            };
+            assert!(app.onprem_exchange(&w.author, claim()).await.is_err());
+            let prompt = app.onprem_exchange(&admin, claim()).await.unwrap()["prompt"].clone();
+            assert!(app.onprem_exchange(&admin, claim()).await.is_err());
+            let mut live = ticket.clone();
+            live.job = Some(uid.clone());
+            assert_eq!(app.onprem_reviews(&admin).await.unwrap(), [live.clone()]);
+            let transport = ManagedTransport {
+                created: AtomicUsize::new(0),
+                calls: Default::default(),
+                answers: Default::default(),
+            };
+            transport
+                .request(
+                    "POST",
+                    "fixture/responses",
+                    Some(json!({"input":prompt,"stream":true})),
+                    None,
+                )
+                .await
+                .unwrap();
+            let text = transport
+                .answers
+                .lock()
+                .await
+                .values()
+                .next()
+                .unwrap()
+                .clone();
+            let reply = || OnpremExchange {
+                ticket: live.clone(),
+                uid: uid.clone(),
+                answer: Some(text.clone()),
+                interrupted: false,
+            };
+            let mut wrong = reply();
+            wrong.uid = mathesis_core::ids::new_uuid();
+            assert!(app.onprem_exchange(&admin, wrong).await.is_err());
+            let mut stale = reply();
+            stale.ticket.input = "different".into();
+            assert!(app.onprem_exchange(&admin, stale).await.is_err());
+            assert_eq!(
+                app.onprem_exchange(&admin, reply()).await.unwrap()["received"],
+                true
+            );
+            assert!(app.onprem_exchange(&admin, reply()).await.is_err());
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(90), async {
+        tokio::join!(w.run_round(), jobs);
+    })
+    .await
+    .unwrap();
+    let file = w.file().await;
+    assert_eq!(w.oracle.submitted.load(Ordering::SeqCst), 1);
+    assert_eq!(file.letters.len(), 1);
+    assert_eq!(file.agent_steps.len(), 3);
+    assert_eq!(file.onprem_until(), 0);
+    assert!(file.agent_steps.values().all(|s| s.cma_attempts.is_empty()
+        && s.progress["prompt"].is_null()
+        && s.progress["answer"].is_string()));
+    let view = serde_json::to_string(&app.referee(&w.author, &w.paper.id).await.unwrap()).unwrap();
+    assert!(!view.contains("onprem-v1") && !view.contains("agent_steps"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn onprem_withdrawal_fences_late_receipts_after_worker_shutdown() {
+    use mathesis_core::app::OnpremExchange;
+    let mut w = World::new(vec![completed("accept")], true).await;
+    Arc::get_mut(&mut w.worker.app).unwrap().enable_onprem();
+    w.worker.advisor = Some(Arc::new(mathesis_review::cma::adapters::StoredAdvisor {
+        client: Arc::new(mathesis_review::onprem::Onprem {
+            model: "test".into(),
+        }),
+        timeout: Duration::from_secs(120),
+        audit_timeout: Duration::from_secs(120),
+    }));
+    let app = &w.worker.app;
+    let admin = app
+        .ensure_service_account(&"operator".into(), "Operator", Role::Admin)
+        .await
+        .unwrap();
+    let job = prepare_audit(&w).await;
+    let mut ticket = tokio::select! {
+        _=w.worker.referee_job(&job)=>panic!("no audit pending"),
+        t=async{
+            loop{
+                if let Some(t)=app.onprem_reviews(&admin).await.unwrap().into_iter().next(){break t}
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        }=>t,
+    };
+    let uid = mathesis_core::ids::new_uuid();
+    app.onprem_exchange(
+        &admin,
+        OnpremExchange {
+            ticket: ticket.clone(),
+            uid: uid.clone(),
+            answer: None,
+            interrupted: false,
+        },
+    )
+    .await
+    .unwrap();
+    ticket.job = Some(uid.clone());
+    app.withdraw(&w.author, &w.paper.id).await.unwrap();
+    assert!(app.onprem_reviews(&admin).await.unwrap().is_empty());
+    assert!(
+        app.onprem_exchange(
+            &admin,
+            OnpremExchange {
+                ticket,
+                uid,
+                answer: Some("late".into()),
+                interrupted: false
+            }
+        )
+        .await
+        .is_err()
+    );
+    assert!(w.file().await.letters.is_empty());
+}

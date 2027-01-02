@@ -83,6 +83,12 @@ pub trait Advisor: Send + Sync {
     ) -> ReviewResult<InspectionOut> {
         Err(ReviewError::Output("a Codex inspection is required".into()))
     }
+    fn durable(&self) -> bool {
+        self.managed_client().is_some()
+    }
+    fn onprem(&self) -> bool {
+        false
+    }
     fn managed_client(&self) -> Option<&crate::cma::Client> {
         None
     }

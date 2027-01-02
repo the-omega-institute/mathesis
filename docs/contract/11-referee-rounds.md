@@ -127,7 +127,7 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   Anyone else receives `not_found`, including readers of an accepted paper.
 - Referee readings remain machine judgements under `wishpool:referee` by default
   (engine `nyxid-oracle`). Audit reports and automatic letters use the separate
-  `wishpool:auditor` account by default (engine `nyxid-cma`; `codex-cli` only for explicit development fallback). All model output is
+  `wishpool:auditor` account by default (engine `onprem-codex` or `nyxid-cma`, with `codex-cli` only for explicit development fallback). All model output is
   untrusted and sanitised in the binary; never invent witnesses or citations.
 - A referee request goes to every configured Oracle pool; the first completed
   answer is the report. The default pool is `chrono-chatgpt-pro-pool` on the
@@ -138,7 +138,15 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   30-minute lease about every five minutes. A lost lease fences the pending
   result. Transport completion is not mathematical verification. Model output
   is sanitised in the binary.
-- All Codex agent steps use CMA through NyxID: audit, advice, letter,
+- In on-prem mode the venue runs a separate Linux Codex Job for each
+  submission agent step. Ordinary initial readings still use the Oracle
+  broker. New internal direct readings pin `onprem`. Each subsequent audit,
+  advice request and letter has its own execution key, full inline input
+  and independent Codex process. Only the operator may use the private
+  exchange. A receipt is untrusted input for the leased worker and never
+  changes a report, letter or decision by itself. See
+  [operator deployment](../ONPREM_REVIEW.md).
+- In CMA deployments the following steps use CMA through NyxID: audit, advice, letter,
   accepted-paper Lean probe, conjecture target generation and paper-problem
   audits. CMA network access is on. Paper TeX and needed inputs travel inline,
   split into turns above 200 KiB. A final JSON object split across assistant
@@ -194,7 +202,7 @@ Part of the repository contract in [CLAUDE.md](../../CLAUDE.md); equally binding
   unchanged. Always stop and delete the CMA Agent after the final answer or on
   cancellation/failure, best effort with logged failures. Credentials stay in
   the transport, never in a model prompt.
-- `WISHPOOL_AGENT_BACKEND=cma|codex-local` selects the carrier; configuring a
+- `WISHPOOL_AGENT_BACKEND=onprem|cma|codex-local` selects the carrier; configuring a
   CMA workspace defaults to CMA. `codex-local` is an explicit development
   fallback, refused on non-loopback binds. Oracle CLI and CMA CLI are also
   loopback-only. CLI children inherit only operator `PATH` and `HOME`.

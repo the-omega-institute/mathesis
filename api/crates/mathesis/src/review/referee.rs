@@ -191,6 +191,26 @@ impl Worker {
         if round.is_settled() {
             return Ok(false);
         }
+        // A rollout must not relabel, restart or overwrite any admitted
+        // conversation, even between marking a step running and saving its handle.
+        if let Some(advisor) = &self.advisor {
+            macro_rules! check_agent {
+                ($step:expr) => {
+                    if matches!($step.state, StepState::Running { .. })
+                        && ($step.engine.as_deref() == Some("onprem-codex") || advisor.onprem())
+                        && ($step.engine.as_deref() != Some(advisor.engine())
+                            || $step.model.as_deref() != Some(advisor.model()))
+                    {
+                        return Err(Failure::Permanent(
+                            "running review is pinned to another agent".into(),
+                        ));
+                    }
+                };
+            }
+            check_agent!(round.audit);
+            check_agent!(round.advice);
+            check_agent!(round.letter);
+        }
         if round.awaiting_preflight()
             && !self.referee_resources_ready(job, submission, round).await?
         {
@@ -198,8 +218,8 @@ impl Worker {
         }
         let number = round.number;
         let mut step = round.referee.clone();
-        if round.referee_backend == RefereeBackend::Cma && !step.is_settled() {
-            return self.cma_referee(job, submission, round).await;
+        if round.referee_backend != RefereeBackend::Oracle && !step.is_settled() {
+            return self.agent_referee(job, submission, round).await;
         }
         match &step.state {
             StepState::Pending => {
@@ -486,11 +506,11 @@ impl Worker {
             }
             _ => {}
         }
-        if round.referee_backend == RefereeBackend::Cma
+        if round.referee_backend != RefereeBackend::Oracle
             && !round.audit.is_settled()
             && let Some(report) = round.referee.done()
         {
-            self.file_cma_referee_readings(
+            self.file_agent_referee_readings(
                 job,
                 submission,
                 report,
@@ -578,7 +598,7 @@ impl Worker {
                             .is_some_and(|old| old != &next_digest);
                         audit.input_digest = Some(next_digest);
                         if matches!(audit.state, StepState::Pending)
-                            || advisor.managed_client().is_none()
+                            || !advisor.durable()
                             || (round.knowledge_contract >= 2 && changed_input)
                         {
                             audit.attempts += 1;
@@ -732,9 +752,7 @@ impl Worker {
                         advice.model = Some(advisor.model().into());
                         advice.input_digest =
                             Some(input_digest(&referee_prompts::advice(&input), &source));
-                        if matches!(advice.state, StepState::Pending)
-                            || advisor.managed_client().is_none()
-                        {
+                        if matches!(advice.state, StepState::Pending) || !advisor.durable() {
                             advice.attempts += 1;
                             advice.state = StepState::Running {
                                 task: None,
@@ -806,9 +824,7 @@ impl Worker {
                                 &referee_prompts::letter(&input, advice.as_ref()),
                                 &source,
                             ));
-                            if matches!(letter.state, StepState::Pending)
-                                || advisor.managed_client().is_none()
-                            {
+                            if matches!(letter.state, StepState::Pending) || !advisor.durable() {
                                 letter.attempts += 1;
                                 letter.state = StepState::Running {
                                     task: None,
@@ -952,10 +968,7 @@ impl Worker {
                                 &source,
                             ));
                             if matches!(formal.state, StepState::Pending)
-                                || self
-                                    .advisor
-                                    .as_ref()
-                                    .is_none_or(|a| a.managed_client().is_none())
+                                || self.advisor.as_ref().is_none_or(|a| !a.durable())
                             {
                                 formal.attempts += 1;
                             }
@@ -1222,10 +1235,7 @@ impl Worker {
         // A local advisor has no remote work to resume. Keep its existing
         // one-shot behavior unless this step already owns a saved execution.
         if transient(&error)
-            && self
-                .advisor
-                .as_ref()
-                .is_some_and(|a| a.managed_client().is_none())
+            && self.advisor.as_ref().is_some_and(|a| !a.durable())
             && store.load().await.map_err(model_failure)?.is_none()
         {
             return Ok(self.failed(error.to_string(), None, retryable_failure(&error)));
@@ -1373,15 +1383,20 @@ impl Worker {
         Ok(prompt)
     }
 
-    async fn cma_referee(
+    async fn agent_referee(
         &self,
         job: &LeasedJob,
         submission: &Submission,
         round: &RefereeRound,
     ) -> Result<bool, Failure> {
         let Some(advisor) = &self.advisor else {
-            return Err(Failure::Transient("CMA referee is not configured".into()));
+            return Err(Failure::Transient("agent referee is not configured".into()));
         };
+        if advisor.onprem() != (round.referee_backend == RefereeBackend::Onprem) {
+            return Err(Failure::Permanent(
+                "referee backend is pinned to another provider".into(),
+            ));
+        }
         let version = submission
             .current_version()
             .ok_or_else(|| Failure::Permanent("the paper has no version".into()))?;
@@ -1426,7 +1441,7 @@ impl Worker {
                 .is_some_and(|old| old != advisor.model())
         {
             return Err(Failure::Permanent(
-                "CMA referee inputs or provider changed after admission".into(),
+                "agent referee inputs or provider changed after admission".into(),
             ));
         }
         if matches!(step.state, StepState::Pending) {
@@ -1436,8 +1451,12 @@ impl Worker {
         step.model = Some(advisor.model().into());
         step.input_digest = Some(digest);
         step.client_ref = Some(format!(
-            "wishpool:{}:r{}:v{}:c{}:cma-referee",
-            submission.id, round.number, round.version, round.claims_revision
+            "wishpool:{}:r{}:v{}:c{}:{}-referee",
+            submission.id,
+            round.number,
+            round.version,
+            round.claims_revision,
+            if advisor.onprem() { "onprem" } else { "cma" }
         ));
         step.state = StepState::Running {
             task: None,
@@ -1464,7 +1483,7 @@ impl Worker {
         .await
         .unwrap_or_else(|_| {
             Err(ReviewError::Transport(
-                "CMA referee deadline exceeded; resume the saved execution".into(),
+                "agent referee deadline exceeded; resume the saved execution".into(),
             ))
         });
         step.state = match answer {
@@ -1499,7 +1518,7 @@ impl Worker {
         self.defer_referee(job).await
     }
 
-    async fn file_cma_referee_readings(
+    async fn file_agent_referee_readings(
         &self,
         job: &LeasedJob,
         submission: &Submission,

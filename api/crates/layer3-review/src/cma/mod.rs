@@ -1,5 +1,5 @@
 //! Durable CMA conversations through NyxID. Output remains untrusted.
-mod adapters;
+pub mod adapters;
 pub mod files;
 pub mod resources;
 mod transport;
@@ -25,6 +25,10 @@ const STEP_DEADLINE: &str = "CMA step deadline exceeded";
 #[async_trait]
 pub trait RunStore: Send + Sync {
     fn key(&self) -> &str;
+    /// Only submission histories support the private agent handoff.
+    fn submission_step(&self) -> Option<&str> {
+        None
+    }
     /// Venue proof work survives provider outages under the same admitted IDs.
     fn retain_pending(&self) -> bool {
         false
@@ -436,6 +440,9 @@ impl Client {
         }
         let cleanup_reserve = (timeout.as_secs() / 10).min(60);
         let mut state: RunState = match store.load().await? {
+            Some(value) if value["carrier"] == "onprem-v1" => {
+                return Err(invalid("cannot resume on-prem work as CMA"));
+            }
             Some(value) => {
                 serde_json::from_value(value).map_err(|_| invalid("invalid stored CMA state"))?
             }

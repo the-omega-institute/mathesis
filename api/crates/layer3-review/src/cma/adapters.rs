@@ -8,13 +8,50 @@ use crate::{
 use async_trait::async_trait;
 use std::{path::Path, sync::Arc, time::Duration};
 
-pub struct CmaAdvisor {
-    pub client: Arc<Client>,
+/// Shared prompt construction, parsing and independent Lean checks. Only
+/// the transport, execution identity and durable polling differ.
+#[async_trait]
+pub trait AgentTransport: Send + Sync {
+    fn cma(&self) -> Option<&Client> {
+        None
+    }
+    fn engine(&self) -> &'static str;
+    fn model(&self) -> &str;
+    async fn answer(
+        &self,
+        store: &dyn RunStore,
+        prompt: String,
+        timeout: Duration,
+    ) -> ReviewResult<String>;
+}
+#[async_trait]
+impl AgentTransport for Client {
+    fn cma(&self) -> Option<&Client> {
+        Some(self)
+    }
+    fn engine(&self) -> &'static str {
+        "nyxid-cma"
+    }
+    fn model(&self) -> &str {
+        "cma-profile"
+    }
+    async fn answer(
+        &self,
+        store: &dyn RunStore,
+        prompt: String,
+        timeout: Duration,
+    ) -> ReviewResult<String> {
+        Client::answer(self, store, prompt, timeout).await
+    }
+}
+pub type CmaAdvisor = StoredAdvisor<Client>;
+pub struct StoredAdvisor<T> {
+    pub client: Arc<T>,
     pub timeout: Duration,
     pub audit_timeout: Duration,
 }
 #[async_trait]
-impl Advisor for CmaAdvisor {
+impl<T: AgentTransport> Advisor for StoredAdvisor<T> {
     async fn explain_with_store(
         &self,
         input: &AdvisorInput,
@@ -58,23 +95,29 @@ impl Advisor for CmaAdvisor {
         )
     }
     fn managed_client(&self) -> Option<&Client> {
-        Some(&self.client)
+        self.client.cma()
+    }
+    fn durable(&self) -> bool {
+        true
+    }
+    fn onprem(&self) -> bool {
+        self.client.cma().is_none()
     }
     fn engine(&self) -> &str {
-        "nyxid-cma"
+        self.client.engine()
     }
     fn model(&self) -> &str {
-        "cma-profile"
+        self.client.model()
     }
     async fn advise(&self, _: &AdvisorInput) -> ReviewResult<AdviceOut> {
-        Err(invalid("CMA requires durable step storage"))
+        Err(invalid("agent requires durable step storage"))
     }
     async fn draft_letter(
         &self,
         _: &AdvisorInput,
         _: Option<&AdviceOut>,
     ) -> ReviewResult<LetterOut> {
-        Err(invalid("CMA requires durable step storage"))
+        Err(invalid("agent requires durable step storage"))
     }
     async fn audit_with_store(
         &self,
@@ -115,20 +158,25 @@ impl Advisor for CmaAdvisor {
     }
 }
 
-pub struct CmaLean {
-    pub client: Arc<Client>,
+pub type CmaLean = StoredLean<Client>;
+pub struct StoredLean<T> {
+    pub client: Arc<T>,
     pub checker: CodexLean,
 }
 #[async_trait]
-impl Formalizer for CmaLean {
+impl<T: AgentTransport> Formalizer for StoredLean<T> {
     fn engine(&self) -> &str {
-        "nyxid-cma+lean"
+        if self.client.cma().is_some() {
+            "nyxid-cma+lean"
+        } else {
+            "onprem-codex+lean"
+        }
     }
     fn model(&self) -> &str {
-        "cma-profile"
+        self.client.model()
     }
     async fn formalize(&self, _: &FormalInput, _: &Path) -> ReviewResult<FormalOut> {
-        Err(invalid("CMA requires durable step storage"))
+        Err(invalid("agent requires durable step storage"))
     }
     async fn elaborate_target(
         &self,

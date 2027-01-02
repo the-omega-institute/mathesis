@@ -680,6 +680,16 @@ impl RefereeStore for MemoryStores {
         Ok(Listing { items, next_before })
     }
 
+    async fn onprem_candidates(&self, now: i64) -> CoreResult<Vec<SubmissionId>> {
+        Ok(self
+            .referees
+            .lock()
+            .await
+            .values()
+            .filter(|f| f.onprem_until() > now)
+            .map(|f| f.id.clone())
+            .collect())
+    }
     async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>> {
         Ok(self
             .referees

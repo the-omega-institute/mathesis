@@ -33,7 +33,10 @@ impl Worker {
             claim.role = ClaimRole::Main;
             let claims = vec![claim];
             if file.report.is_none() {
-                if file.referee_backend == RefereeBackend::Cma {
+                if file.referee_backend != RefereeBackend::Oracle {
+                    if advisor.onprem() != (file.referee_backend == RefereeBackend::Onprem) {
+                        return Err(Failure::Permanent("problem referee backend changed".into()));
+                    }
                     let source = self
                         .app
                         .paper_file(

@@ -60,6 +60,9 @@ impl Worker {
                     .collect()
             };
             for (cleanup_ordinal, progress) in attempts {
+                if progress["carrier"] == "onprem-v1" {
+                    continue;
+                }
                 let state: mathesis_review::cma::RunState = match serde_json::from_value(progress) {
                     Ok(s) => s,
                     Err(_) => continue,
@@ -166,6 +169,9 @@ impl Worker {
 }
 #[async_trait]
 impl RunStore for AgentStore {
+    fn submission_step(&self) -> Option<&str> {
+        Some(&self.logical_step)
+    }
     fn key(&self) -> &str {
         &self.key
     }

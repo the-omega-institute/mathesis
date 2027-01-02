@@ -66,6 +66,8 @@ data:
   WISHPOOL_AUDITOR_ACCOUNT: "wishpool:auditor"
   # CMA is the default when an existing workspace is configured. HTTP accepts
   # NyxID user access tokens only; provision the mounted token file out of band.
+  # onprem selects isolated Linux Codex Jobs via the venue operator. Set
+  # WISHPOOL_CODEX_MODEL explicitly on both API and worker for this backend.
   WISHPOOL_AGENT_BACKEND: ""
   WISHPOOL_CMA_WORKSPACE: ""
   # Must resolve to a different live sandbox; no fallback to external review.

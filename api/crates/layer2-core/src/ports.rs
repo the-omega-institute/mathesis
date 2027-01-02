@@ -410,6 +410,10 @@ pub trait RefereeStore: Send + Sync {
         limit: u32,
         before: Option<String>,
     ) -> CoreResult<Listing<SubmissionId>>;
+    /// Private dispatch index only. The application rechecks the full history.
+    async fn onprem_candidates(&self, _now: i64) -> CoreResult<Vec<SubmissionId>> {
+        Ok(vec![])
+    }
     /// Bounded candidates in submission ID order, including histories without a
     /// current index. The application checks the exact source and claims revision.
     async fn interrupted_candidates(&self, limit: u32) -> CoreResult<Vec<SubmissionId>>;

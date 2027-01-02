@@ -1,6 +1,8 @@
 //! Application services: the complete set of operations any interface may
 //! project. Authorization is decided here, never in an interface.
 
+mod onprem;
+pub use onprem::*;
 mod callable;
 pub use callable::*;
 mod cma;
@@ -74,6 +76,7 @@ pub struct App {
     pub(crate) bootstrap_admins: BTreeSet<PersonId>,
     /// Explicit venue preparation accounts; independent of administrative roles.
     internal_accounts: BTreeSet<PersonId>,
+    onprem: bool,
     /// Operator-verified GitHub numeric account IDs bound to existing entrant IDs.
     paper_credit_identities: PaperCreditIdentities,
     paper_credit_excluded_logins: BTreeSet<String>,
@@ -87,6 +90,7 @@ impl App {
             attempts_per_day: 20,
             bootstrap_admins,
             internal_accounts: BTreeSet::new(),
+            onprem: false,
             paper_credit_identities: PaperCreditIdentities::default(),
             paper_credit_excluded_logins: BTreeSet::new(),
         })
@@ -134,6 +138,7 @@ impl App {
             bootstrap_admins: admins,
             attempts_per_day: limit.max(1),
             internal_accounts,
+            onprem: false,
             paper_credit_identities,
             paper_credit_excluded_logins,
         })

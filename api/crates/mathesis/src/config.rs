@@ -138,6 +138,9 @@ impl std::fmt::Debug for OracleToken {
 
 #[derive(Debug, Clone)]
 pub enum AdvisorConfig {
+    Onprem {
+        model: String,
+    },
     Cma(CmaConfig),
     Codex {
         program: String,
@@ -603,6 +606,18 @@ impl Config {
                     poll_secs: seconds("WISHPOOL_CMA_POLL_SECS", 5)?,
                 }));
             }
+            Some("onprem") => {
+                let model = required("WISHPOOL_CODEX_MODEL")?;
+                if model.is_empty()
+                    || model.len() > 100
+                    || !model
+                        .bytes()
+                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b))
+                {
+                    bail!("invalid WISHPOOL_CODEX_MODEL");
+                }
+                advisor = Some(AdvisorConfig::Onprem { model });
+            }
             Some("codex-local") if loopback => {
                 advisor = Some(AdvisorConfig::Codex {
                     program: get("WISHPOOL_CODEX_BIN").unwrap_or_else(|| "codex".into()),
@@ -610,7 +625,7 @@ impl Config {
                 })
             }
             Some("codex-local") => bail!("codex-local requires a loopback WISHPOOL_BIND"),
-            Some(_) => bail!("WISHPOOL_AGENT_BACKEND must be cma or codex-local"),
+            Some(_) => bail!("WISHPOOL_AGENT_BACKEND must be cma, onprem or codex-local"),
             None => {}
         }
         let oracle_poll_secs = seconds("WISHPOOL_ORACLE_POLL_SECS", 60)?;
@@ -619,8 +634,12 @@ impl Config {
             bail!("WISHPOOL_ADVISOR_TIMEOUT_SECS must be at most 3600 seconds");
         }
         let audit_timeout_secs = seconds("WISHPOOL_AUDIT_TIMEOUT_SECS", 3600)?;
-        if matches!(advisor, Some(AdvisorConfig::Cma(_))) && audit_timeout_secs > 3600 {
-            bail!("CMA audit timeout must be at most 3600 seconds");
+        if matches!(
+            advisor,
+            Some(AdvisorConfig::Cma(_) | AdvisorConfig::Onprem { .. })
+        ) && audit_timeout_secs > 3600
+        {
+            bail!("agent audit timeout must be at most 3600 seconds");
         }
         if audit_timeout_secs > 7200 {
             bail!("WISHPOOL_AUDIT_TIMEOUT_SECS must be at most 7200 seconds");
@@ -652,10 +671,14 @@ impl Config {
         if lean_workspace.is_some()
             && !matches!(
                 advisor,
-                Some(AdvisorConfig::Codex { .. } | AdvisorConfig::Cma(_))
+                Some(
+                    AdvisorConfig::Codex { .. }
+                        | AdvisorConfig::Cma(_)
+                        | AdvisorConfig::Onprem { .. }
+                )
             )
         {
-            bail!("WISHPOOL_LEAN_WORKSPACE requires cma or codex-local");
+            bail!("WISHPOOL_LEAN_WORKSPACE requires cma, onprem or codex-local");
         }
 
         let review_account = PersonId(
@@ -1364,6 +1387,17 @@ mod referee_tests {
         Config::from_lookup(|k| values.get(k).cloned())
     }
 
+    #[test]
+    fn onprem_requires_an_explicit_model_and_no_workspace() {
+        assert!(local(&[("WISHPOOL_AGENT_BACKEND", "onprem")]).is_err());
+        let config = local(&[
+            ("WISHPOOL_AGENT_BACKEND", "onprem"),
+            ("WISHPOOL_CODEX_MODEL", "gpt-test"),
+            ("WISHPOOL_CMA_WORKSPACE", "old"),
+        ])
+        .unwrap();
+        assert!(matches!(config.advisor,Some(AdvisorConfig::Onprem{model}) if model=="gpt-test"));
+    }
     #[test]
     fn defaults_and_cli_settings() {
         let disabled = local(&[]).unwrap();
